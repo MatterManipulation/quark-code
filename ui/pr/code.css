@@ -1,0 +1,518 @@
+/* The PR tab's Code: T3's toolbar over the diff, the file tree beside it,
+   review threads, pending comments and drafts on lines, and what `@` and
+   `#` complete. Sizes on a 4 px grid, icons at 14 px. */
+.code-pr-code {
+  container: code-pr-code / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.code-pr-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  height: 40px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.code-pr-code-facts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.code-pr-code-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.code-pr-wide-only,
+.code-pr-layout {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.code-pr-layout {
+  padding: 0 2px;
+}
+.code-pr-narrow-only {
+  display: none;
+}
+@container code-pr-code (max-width: 511px) {
+  .code-pr-wide-only {
+    display: none;
+  }
+  .code-pr-narrow-only {
+    display: inline-flex;
+  }
+  .code-pr-code-tree {
+    display: none;
+  }
+  /* The scope keeps room to be read; the drafts' count says the rest. */
+  .code-pr-code-facts .code-pr-scope {
+    min-width: 5rem;
+  }
+  .code-pr-code-review-word {
+    display: none;
+  }
+}
+.code-pr-scope {
+  min-width: 0;
+  max-width: 16rem;
+  flex: 0 1 auto;
+}
+.code-pr-scope-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-pr-code-review {
+  flex: none;
+}
+.code-pr-code-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.code-pr-code-viewed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.code-pr-code-viewed-word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-pr-hint-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--matter-text-secondary);
+  border-radius: var(--matter-radius-small);
+}
+.code-pr-hint-mark .code-pr-glyph {
+  width: 14px;
+  height: 14px;
+}
+.code-pr-hint-mark[data-tone="warn"] {
+  color: var(--matter-warn);
+}
+.code-pr-hint-mark:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-pr-tool .code-pr-glyph {
+  width: 14px;
+  height: 14px;
+}
+.code-pr-tool[aria-pressed="true"] {
+  background: var(--matter-hover);
+  color: var(--matter-text-strong);
+}
+
+.code-pr-code-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.code-pr-code-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.code-pr-code-files {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 72px;
+}
+.code-pr-code-empty {
+  margin: 0;
+  padding: 20px 16px;
+  color: var(--matter-text-secondary);
+  font-size: 13px;
+}
+.code-pr-code-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  color: var(--matter-text-secondary);
+}
+.code-pr-code-tree {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: min(280px, 40%);
+  min-width: 192px;
+  border-left: 1px solid var(--matter-border-subtle);
+  overflow: auto;
+}
+.code-pr-code-tree .code-tree {
+  flex: 1 1 auto;
+  padding: 8px 4px;
+}
+.code-pr-code-tree-foot {
+  display: flex;
+  flex: none;
+  padding: 8px;
+  border-top: 1px solid var(--matter-border-subtle);
+}
+.code-pr-code-tree-foot > * {
+  flex: 1;
+}
+
+/* A file the host withheld: T3's warning band, Load diff at its end. */
+.code-pr-withheld {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: color-mix(in srgb, var(--matter-warn) 8%, transparent);
+  color: var(--matter-warn);
+  font-size: 12px;
+}
+.code-pr-withheld > .code-pr-glyph {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.code-pr-viewed[data-stale] .code-viewed-word {
+  color: var(--matter-warn);
+}
+
+/* Conversations not on the diff shown: one quiet bar that opens a list. */
+.code-pr-elsewhere {
+  flex: none;
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.code-pr-older {
+  flex: none;
+  display: grid;
+  gap: 6px;
+  max-height: 40%;
+  overflow: auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.code-pr-elsewhere h3 {
+  margin: 0;
+  font: inherit;
+}
+.code-pr-elsewhere h3 button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 16px;
+  border: 0;
+  background: none;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+.code-pr-elsewhere h3 button:hover {
+  color: var(--matter-text-strong);
+}
+.code-pr-elsewhere h3 button:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-pr-count-number {
+  font-variant-numeric: tabular-nums;
+}
+.code-pr-elsewhere-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 16rem;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+.code-pr-elsewhere-file {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.code-pr-elsewhere-file > p,
+.code-pr-elsewhere-file > div > p {
+  margin: 0;
+  padding: 0 4px;
+}
+
+/* On a line: threads, pending comments, a draft. */
+.code-line-threads:has(> .code-pr-line-threads[data-only-folded]:only-child) {
+  padding-block: 0;
+}
+.code-pr-line-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.code-pr-resolved-faces {
+  position: absolute;
+  right: 12px;
+  bottom: 100%;
+  display: flex;
+  align-items: center;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+}
+.code-pr-resolved-faces > * + * {
+  margin-left: -4px;
+}
+.code-pr-resolved-faces .code-pr-avatar {
+  box-shadow: 0 0 0 1px var(--matter-sunken);
+}
+.code-pr-resolved-faces:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-pr-conv-card,
+.code-pr-pending-card,
+.code-pr-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  font-family: var(--matter-font);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--matter-text);
+  white-space: normal;
+}
+.code-pr-conv-card[data-folded] {
+  padding-block: 4px;
+}
+.code-pr-conv-head,
+.code-pr-pending-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.code-pr-conv-state .code-pr-glyph,
+.code-pr-pending-head > .code-pr-glyph {
+  width: 14px;
+  height: 14px;
+}
+.code-pr-conv-state[data-resolved] {
+  color: var(--matter-ok);
+}
+.code-pr-conv-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: var(--matter-radius-small);
+}
+.code-pr-conv-toggle:hover {
+  color: var(--matter-text-strong);
+}
+.code-pr-conv-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-pr-conv-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.code-pr-conv-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.code-pr-conv-comment {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.code-pr-conv-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.code-pr-conv-reactions {
+  margin-left: auto;
+}
+.code-pr-conv-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.code-pr-conv-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.code-pr-conv-reply-open {
+  align-self: flex-start;
+}
+.code-pr-pending-card {
+  border-style: dashed;
+  border-color: var(--matter-border);
+}
+.code-pr-pending-head {
+  flex-wrap: nowrap;
+}
+.code-pr-pending-head > span:not(:last-child) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.code-pr-pending-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-pr-draft-place {
+  color: var(--matter-text-secondary);
+  font-family: var(--matter-font-mono);
+  font-size: 11.5px;
+}
+
+/* What `@` and `#` complete: a list under the word, or above it. */
+.code-pr-completing {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.code-pr-completions {
+  position: absolute;
+  left: 0;
+  z-index: 30;
+  width: min(320px, 100%);
+  max-height: 320px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--matter-border);
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+}
+.code-pr-completions[data-side="bottom"] {
+  top: calc(100% + 4px);
+}
+.code-pr-completions[data-side="top"] {
+  bottom: calc(100% + 4px);
+}
+.code-pr-completion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: var(--matter-radius-small);
+  color: var(--matter-text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.code-pr-completion[aria-selected="true"] {
+  background: var(--matter-hover);
+  color: var(--matter-text-strong);
+}
+.code-pr-completion-main {
+  flex: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.code-pr-completion-aside {
+  min-width: 0;
+  color: var(--matter-text-secondary);
+}
+.code-pr-completion-state {
+  display: inline-flex;
+  flex: none;
+}
+.code-pr-completion-state .code-pr-glyph {
+  width: 14px;
+  height: 14px;
+}
+.code-pr-completion-state[data-tone="open"] {
+  color: var(--matter-ok);
+}
+.code-pr-completion-state[data-tone="merged"] {
+  color: var(--matter-accent);
+}
+.code-pr-completion-state[data-tone="closed"] {
+  color: var(--matter-danger);
+}
+.code-pr-completion-empty {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+
+/* A Timeline commit opens it here. */
+.code-pr-commit-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  border-radius: var(--matter-radius-small);
+}
+.code-pr-commit-open:hover {
+  text-decoration: underline;
+}
+.code-pr-commit-open:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+
+/* A narrow file's head keeps its name: the status and the word Viewed go
+   first (T3's `@max-xs:hidden`); Changed stays, as it warns. */
+@container code-file (max-width: 440px) {
+  .code-pr-code .code-file-status,
+  .code-pr-viewed:not([data-stale]) .code-viewed-word {
+    display: none;
+  }
+}
+
+/* The lines a followed link names, marked for a moment. */
+.code-pr-code .code-line[data-revealed] {
+  box-shadow: inset 3px 0 0 var(--matter-accent);
+  background: color-mix(in srgb, var(--matter-accent) 12%, transparent);
+}
+
+/* The folded conversations' chevron, last: its selectors outrank the glyph sizes above. */
+.code-pr-elsewhere h3 .code-pr-glyph {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--matter-motion-quick) var(--matter-ease-move);
+}
+.code-pr-elsewhere[data-open] h3 .code-pr-glyph {
+  transform: rotate(90deg);
+}

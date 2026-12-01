@@ -1,0 +1,171 @@
+/* The list on a compact page, as it was drawn: Code's places in words,
+   scrolling away with the rows; what is at hand in cards, each row its
+   title and one line; the shelves' rows plain. */
+.code-threads[data-compact] {
+  padding: 0 12px 4px;
+}
+.code-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 40px;
+  padding-inline: 6px;
+}
+.code-places {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding-inline: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+}
+.code-places > * {
+  appearance: none;
+  flex: none;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--matter-text-faint);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 40px;
+  cursor: pointer;
+}
+/* The narrowest phone has them whole too. */
+@container (max-width: 310px) {
+  .code-places {
+    gap: 6px;
+  }
+  .code-places > * {
+    font-size: 12.5px;
+  }
+}
+.code-places > span {
+  cursor: default;
+}
+.code-places > [aria-current="true"] {
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+.code-places > :focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-threads[data-compact] .code-thread-list {
+  gap: 0;
+}
+.code-threads[data-compact] .code-marker {
+  margin-bottom: 0;
+}
+
+/* A shelf: its heading, then plain rows. */
+.code-threads[data-compact] .code-shelf {
+  height: 40px;
+  margin: 8px 0 0;
+}
+.code-threads[data-compact] .code-shelf-button {
+  padding-inline: 6px;
+  font-size: 13px;
+}
+.code-threads[data-compact] .code-trow[data-variant="slim"] .code-trow-surface {
+  height: 40px;
+  padding-inline: 6px;
+}
+.code-threads[data-compact] .code-trow[data-variant="slim"] .code-trow-title {
+  color: var(--matter-text-secondary);
+}
+.code-threads[data-compact] .code-more {
+  padding-inline: 6px;
+}
+
+/* Undo's line, under the rows' words. */
+.code-threads[data-compact] ~ .code-sidebar-foot {
+  padding-inline: 18px;
+}
+
+/* A card: the rows that follow each other, one face behind them all. */
+.code-threads[data-compact] .code-trow[data-variant="card"] {
+  padding-block: 0;
+}
+.code-threads[data-compact] .code-trow[data-variant="card"] .code-trow-surface {
+  height: auto;
+  padding: 10px 14px;
+  border-radius: var(--code-first, 0) var(--code-first, 0) var(--code-last, 0) var(--code-last, 0);
+}
+.code-threads[data-compact] .code-trow[data-lifted] .code-trow-surface {
+  border-radius: 18px;
+}
+.code-threads[data-compact] .code-trow[data-variant="card"]:not(:has(+ .code-trow)) {
+  --code-last: 18px;
+  padding-block-end: 4px;
+}
+.code-threads[data-compact] .code-trow[data-variant="card"]:not(.code-trow + .code-trow) {
+  --code-first: 18px;
+  --code-over: 6px;
+  padding-block-start: var(--code-over);
+}
+.code-threads[data-compact]
+  .code-trow[data-variant="card"]
+  .code-trow-surface:not(:hover, [aria-current="page"], [data-picked]) {
+  background: color-mix(in srgb, var(--matter-text) 4.5%, transparent);
+}
+/* At rest a row is drawn whole: what it waits on says itself. Away stays quiet. */
+.code-threads[data-compact] .code-trow-surface:is([data-at-work], [data-away]) {
+  opacity: 1;
+}
+/* Its words, not its card's face. */
+.code-threads[data-compact] .code-trow-surface[data-away] > * {
+  opacity: 0.7;
+}
+.code-threads[data-compact] .code-trow[data-variant="card"] .code-trow-title {
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--matter-text-strong);
+}
+.code-threads[data-compact] .code-trow-line1 {
+  gap: 8px;
+  height: 22px;
+}
+.code-threads[data-compact] .code-trow-line2 {
+  gap: 8px;
+  margin-top: 1px;
+  height: 18px;
+  font-size: 12.5px;
+  color: var(--matter-text-secondary);
+}
+.code-threads[data-compact] .code-trow-where {
+  align-items: center;
+  font-size: inherit;
+}
+.code-threads[data-compact] :is(.code-trow-on, .code-trow-where > .code-trow-asks) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-threads[data-compact] :is(.code-trow-on, .code-trow-where > .code-trow-asks)::before {
+  content: "· ";
+}
+.code-trow-live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline: 3px 1px;
+  border-radius: 50%;
+  background: var(--matter-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--matter-accent) 16%, transparent);
+}
+.code-threads[data-compact] .code-trow-live ~ .code-trow-slot .code-trow-status {
+  color: var(--matter-accent);
+}
+.code-threads[data-compact] .code-trow-time {
+  color: var(--matter-text-faint);
+}
+.code-threads[data-compact] .code-trow-rename {
+  top: calc(5px + var(--code-over, 0px));
+  inset-inline: 8px 40px;
+}

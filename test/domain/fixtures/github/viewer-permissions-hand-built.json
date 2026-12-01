@@ -1,0 +1,35 @@
+{
+  "data": {
+    "repository": {
+      "mergeCommitAllowed": true,
+      "squashMergeAllowed": true,
+      "rebaseMergeAllowed": false,
+      "autoMergeAllowed": false,
+      "viewerPermission": "WRITE",
+      "pullRequest": {
+        "title": "Apply issue triage labels directly",
+        "state": "OPEN",
+        "isDraft": false,
+        "headRefOid": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+        "headRefName": "sam-example/direct-triage-labels",
+        "baseRefName": "trunk",
+        "viewerCanUpdate": true,
+        "viewerDidAuthor": true,
+        "viewerCanUpdateBranch": false,
+        "headRepository": {
+          "viewerPermission": "WRITE",
+          "nameWithOwner": "acme/app"
+        },
+        "isCrossRepository": false,
+        "maintainerCanModify": false,
+        "isMergeQueueEnabled": false,
+        "headRepositoryOwner": {
+          "__typename": "User"
+        },
+        "headRef": {
+          "id": "REF_kwDOAcme"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,787 @@
+// Adapted from T3 Code (MIT, © T3 Tools Inc.):
+// apps/web/src/components/pullRequest/{PullRequestsPage,PullRequestsColumn,PullRequestListGroups,PullRequestListEmptyState,PullRequestsUnavailableState,PullRequestGhosts}.tsx
+// and usePullRequestListView.ts.
+//
+// The Pull requests page: T3's column (the search, Sort, Filters, Host and
+// Refresh; the groups Authored and Review requested; the rows; Load more)
+// and, beside it, a strip of the pull requests opened with the one shown
+// whole, as a thread's PR tab shows its own. Everything it draws comes from
+// Code's one pull request lane (`listService.list`, read every 30 s while
+// shown); nothing reads per window. Its filters, sort, words and opened pull
+// requests are its place, as Matter keeps it.
+import { type PlaceProps, useCall, useLive, useNavigate, useRead } from "@matter/sdk/window";
+import { Button, ListState, SearchField, Tooltip } from "@matter/ui";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
+import type { ListEntry } from "../../src/domain/prs/list.ts";
+import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
+import { listKey, listService, type PrList } from "../../src/prs/list-service.ts";
+import { prOfUrl } from "../../src/prs/name.ts";
+import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
+import type { ThreadId } from "../../src/stored/ids.ts";
+import { hostOf } from "../../src/stored/repositories.ts";
+import { ChromeIcon } from "../ChromeIcon.tsx";
+import { ClientContext } from "../client.ts";
+import { Frame, Framed } from "../Frame.tsx";
+import {
+  answerOf,
+  followRevision,
+  listReads,
+  readKey,
+  useKeptValue,
+  usePrReadCache,
+} from "../kept-reads.ts";
+import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "../pr/BitbucketScopeRecovery.tsx";
+import { Glyph } from "../pr/glyphs.tsx";
+import { PrDetail } from "../pr/PrDetail.tsx";
+import { usePrShown } from "../pr/reading.ts";
+import type { views } from "../views.ts";
+import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
+import {
+  closing,
+  codeAt,
+  emptyKindOf,
+  facetsOf,
+  hostsOf,
+  notConnected,
+  opening,
+  placeOf,
+  quoted,
+  type Sizes,
+  scopeOf,
+  shownGroups,
+  sizedSort,
+  spansHosts,
+  versionOf,
+} from "./logic.ts";
+import type { PullsParams } from "./place.ts";
+import { Row } from "./Row.tsx";
+import "../pr/pr.css";
+import "./pulls.css";
+
+/** T3's `SEARCH_DEBOUNCE_MS`: words go to the host this long after the last. */
+const SEARCH_WAIT_MS = 250;
+/** T3's list ghost: seven rows, each its own key. */
+const GHOST_ROWS = 7;
+const GHOST_IDS = Array.from({ length: GHOST_ROWS }, (_, at) => `ghost-${at}`);
+/** T3's diff stats read near the screen: rows within this of it. */
+const NEAR_PX = 480;
+/** T3's panel starts at half the window; Code's page starts it here. */
+const BESIDE_WIDTH = 640;
+
+type Change = (patch: Partial<PullsParams>) => void;
+
+/** T3's list ghost, with its caption. */
+function Ghost({ caption, rows = GHOST_ROWS }: { caption?: string; rows?: number }) {
+  return (
+    <div
+      className="code-pulls-ghost"
+      role="status"
+      aria-busy="true"
+      aria-label={caption ?? "Loading pull requests"}
+    >
+      {caption !== undefined && <p className="code-pulls-ghost-caption">{caption}</p>}
+      {GHOST_IDS.slice(0, rows).map((id, at) => (
+        <span key={id} className="code-pulls-ghost-row">
+          <span className="code-pr-ghost-dot" />
+          <span className="code-pulls-ghost-lines">
+            <span className="code-pr-ghost-bar" style={{ width: `${70 - ((at * 13) % 35)}%` }} />
+            <span className="code-pr-ghost-bar code-pulls-ghost-short" />
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** T3's empty and unavailable states: a mark, a title, a line, and what acts. */
+function Empty({
+  title,
+  line,
+  children,
+  tone,
+}: {
+  title: string;
+  line?: ReactNode;
+  children?: ReactNode;
+  tone?: "danger";
+}) {
+  return (
+    <div className="code-pulls-empty" role={tone === "danger" ? "alert" : "status"}>
+      <span className="code-pulls-empty-mark" aria-hidden="true">
+        <Glyph name="pullRequest" />
+      </span>
+      <p className="code-pulls-empty-title">{title}</p>
+      {line !== undefined && <p className="code-pulls-empty-line">{line}</p>}
+      {children !== undefined && <div className="code-pulls-empty-acts">{children}</div>}
+    </div>
+  );
+}
+
+/** How long a row whose lines weren't read waits to be asked again. */
+const STATS_RETRY_MS = 30_000;
+
+/** A row's detail read ahead while the pointer rests on it. */
+function Ahead({ pr }: { pr: PrRef }) {
+  usePrShown({ pr }, pr);
+  return null;
+}
+
+/** GitHub's diff stats of the rows: T3's batched read, every row for the
+ * sorts that need sizes and the rows near the screen otherwise. */
+const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<string>) => {
+  const stats = useCall(listService.stats);
+  const [sizes, setSizes] = useState<Sizes>(new Map());
+  // Asked by the row as it is now: a push moves its update, and its lines are read again.
+  const asked = useRef(new Set<string>());
+  const [retry, setRetry] = useState(0);
+  const wanted = rows.filter(
+    (entry) =>
+      entry.ref.repo.host === "github.com" &&
+      !asked.current.has(versionOf(entry)) &&
+      (eager || near.has(prKey(entry.ref))),
+  );
+  const wantedKey = wanted.map(versionOf).join(" ");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the rows wanted are named by `wantedKey`.
+  useEffect(() => {
+    if (wanted.length === 0) return;
+    const versions = wanted.map(versionOf);
+    for (const version of versions) asked.current.add(version);
+    void stats.run({ refs: wanted.map((entry) => entry.ref) }).then((ran) => {
+      const read = ran.ok ? new Set(ran.value.stats.map((each) => prKey(each.ref))) : new Set();
+      // A batch that failed is asked again in a while, on the lane's own backoff.
+      const missed = versions.filter(
+        (version) => !read.has(version.slice(0, version.lastIndexOf("@"))),
+      );
+      if (missed.length > 0)
+        setTimeout(() => {
+          for (const version of missed) asked.current.delete(version);
+          setRetry((n) => n + 1);
+        }, STATS_RETRY_MS);
+      if (!ran.ok) return;
+      setSizes((was) => {
+        const next = new Map(was);
+        for (const each of ran.value.stats) next.set(prKey(each.ref), each);
+        return next;
+      });
+    });
+  }, [wantedKey, retry, stats.run]);
+  return sizes;
+};
+
+/** Which rows are near the screen, as T3's IntersectionObserver keeps it. */
+const useNear = () => {
+  const [near, setNear] = useState<ReadonlySet<string>>(new Set());
+  const observer = useRef<IntersectionObserver | null>(null);
+  const keys = useRef(new WeakMap<Element, string>());
+  useEffect(() => {
+    observer.current = new IntersectionObserver(
+      (entries) =>
+        setNear((was) => {
+          const next = new Set(was);
+          for (const entry of entries) {
+            const key = keys.current.get(entry.target);
+            if (key === undefined) continue;
+            if (entry.isIntersecting) next.add(key);
+            else next.delete(key);
+          }
+          return next;
+        }),
+      { rootMargin: `${NEAR_PX}px` },
+    );
+    return () => observer.current?.disconnect();
+  }, []);
+  const seen = (key: string) => (node: HTMLElement | null) => {
+    if (node === null) return;
+    keys.current.set(node, key);
+    observer.current?.observe(node);
+  };
+  return { near, seen };
+};
+
+/** The column's search: words go to the host 250 ms after the last; Enter
+ * and a paste send them at once. */
+function Search({
+  query,
+  change,
+  autoFocus,
+  busy,
+}: {
+  query: string;
+  change: Change;
+  autoFocus?: boolean;
+  busy: boolean;
+}) {
+  const [typed, setTyped] = useState(query);
+  const sent = useRef(query);
+  // The place moved on (Clear search, another window): the box follows it.
+  useEffect(() => {
+    if (query !== sent.current) setTyped(query);
+    sent.current = query;
+  }, [query]);
+  const send = (words: string) => {
+    sent.current = words;
+    change({ query: words.length === 0 ? undefined : words });
+  };
+  useEffect(() => {
+    if (typed === sent.current) return;
+    const timer = setTimeout(() => send(typed), SEARCH_WAIT_MS);
+    return () => clearTimeout(timer);
+  });
+  return (
+    <SearchField
+      className="code-pulls-search"
+      label="Search pull requests"
+      placeholder="Search pull requests, or label:bug"
+      value={typed}
+      autoFocus={autoFocus}
+      aria-busy={busy || typed !== sent.current || undefined}
+      onValue={setTyped}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.nativeEvent.isComposing) send(typed);
+      }}
+      onPaste={(event) => {
+        const pasted = event.clipboardData.getData("text");
+        const field = event.currentTarget;
+        const next =
+          field.value.slice(0, field.selectionStart ?? field.value.length) +
+          pasted +
+          field.value.slice(field.selectionEnd ?? field.value.length);
+        event.preventDefault();
+        setTyped(next);
+        send(next);
+      }}
+    />
+  );
+}
+
+/** The column: its head, the groups of rows, and what it says around them. */
+function Column({
+  params,
+  change,
+  list,
+  failure,
+  pending,
+  refresh,
+  refreshing,
+  more,
+  loadingMore,
+  connected,
+  open,
+  connect,
+}: {
+  params: PullsParams;
+  change: Change;
+  list: PrList | undefined;
+  /** The read failed before it said anything (a repository Code no longer has). */
+  failure: string | null;
+  pending: boolean;
+  refresh: () => void;
+  refreshing: boolean;
+  more: () => void;
+  loadingMore: boolean;
+  connected: ReadonlySet<Host>;
+  open: (entry: ListEntry) => void;
+  connect: () => void;
+}) {
+  const sort = params.sort ?? "ready";
+  const query = params.query ?? "";
+  const rows = useMemo(
+    () =>
+      list?.hosts.flatMap((each) => [
+        ...(each.list?.authored ?? []),
+        ...(each.list?.reviewRequested ?? []),
+      ]) ?? [],
+    [list],
+  );
+  const { near, seen } = useNear();
+  const sizes = useSizes(rows, sizedSort(sort), near);
+  const groups = list === undefined ? undefined : shownGroups(list, sort, query, sizes);
+  const facets = useMemo(() => facetsOf(rows), [rows]);
+  const spans = list !== undefined && spansHosts(list);
+  // The hosts of Code's repositories, whichever one the list is narrowed to.
+  const repositories = useLive(repositoriesService.repositories);
+  const hosts = hostsOf(repositories);
+  const missing = list === undefined ? [] : notConnected(list.hosts, connected);
+  const [intent, setIntent] = useState<PrRef | null>(null);
+  const [condensed, setCondensed] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const marker = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // The head condenses once the controls have scrolled away, as T3's does.
+  // It sits above the list's scroller, as T3's top bar does: nothing passes under it.
+  useEffect(() => {
+    const node = marker.current;
+    if (node === null || scroller.current === null) return;
+    const observer = new IntersectionObserver(
+      ([entry]) =>
+        setCondensed(
+          entry !== undefined &&
+            !entry.isIntersecting &&
+            entry.boundingClientRect.top < (entry.rootBounds?.top ?? 0),
+        ),
+      { root: scroller.current },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const activeKey = params.active === undefined ? null : prOfUrl(params.active);
+  const rowsShown = (groups?.authored.length ?? 0) + (groups?.reviewRequested.length ?? 0);
+  const readHosts = list?.hosts.filter((each) => each.list !== null) ?? [];
+  const failedHosts =
+    list?.hosts.filter((each) => each.failure !== null && connected.has(each.host)) ?? [];
+  const bitbucket = list?.hosts.find(({ host }) => host === "bitbucket.org");
+  const bitbucketScopeRefused =
+    isBitbucketScopeFailure("bitbucket.org", bitbucket?.failure) ||
+    bitbucket?.list?.failures.some(({ failure }) =>
+      isBitbucketScopeFailure("bitbucket.org", failure),
+    ) === true;
+  const retryableHosts = failedHosts.filter(
+    ({ host, failure }) => !isBitbucketScopeFailure(host, failure),
+  );
+  const nothingRead = list !== undefined && readHosts.length === 0;
+  // None of Code's repositories is on GitHub or Bitbucket: no list comes.
+  const hostless = hosts.length === 0;
+  const waiting =
+    list === undefined ||
+    (list.hosts.length === 0 && !hostless) ||
+    (nothingRead && failedHosts.length === 0 && missing.length < list.hosts.length);
+  const hasMore = list?.hosts.some((each) => each.list?.more === true) ?? false;
+  const capped = list?.hosts.some((each) => each.list?.capped === true) ?? false;
+  const repoFailures =
+    list?.hosts.flatMap(
+      ({ host, list }) =>
+        list?.failures.filter(({ failure }) => !isBitbucketScopeFailure(host, failure)) ?? [],
+    ) ?? [];
+  const refreshButton = (size: "xs" | undefined) => (
+    <Tooltip label="Refresh pull requests">
+      <Button
+        size={size}
+        variant={size === "xs" ? "ghost" : undefined}
+        icon={<ChromeIcon name="refresh" />}
+        aria-label="Refresh pull requests"
+        busy={refreshing}
+        onClick={refresh}
+      />
+    </Tooltip>
+  );
+  const groupOf = (key: "authored" | "reviewRequested", entries: readonly ListEntry[]) => {
+    const headed = (params.involvement ?? "all") === "all";
+    if (entries.length === 0) return null;
+    return (
+      <section
+        key={key}
+        className="code-pulls-group"
+        aria-label={headed ? undefined : "Pull requests"}
+      >
+        {headed && (
+          <h2 className="code-pulls-group-head">
+            <Glyph name={key === "authored" ? "penLine" : "eye"} />
+            <span>{key === "authored" ? "Authored" : "Review requested"}</span>
+            <span className="code-pulls-group-count">{entries.length}</span>
+            <span className="code-pulls-group-rule" aria-hidden="true" />
+          </h2>
+        )}
+        <ul
+          className="code-pulls-rows"
+          aria-label={key === "authored" ? "Authored" : "Review requested"}
+        >
+          {entries.map((entry) => (
+            <li key={prKey(entry.ref)}>
+              <Row
+                entry={entry}
+                selected={activeKey !== null && prKey(activeKey) === prKey(entry.ref)}
+                spans={spans}
+                size={sizes.get(prKey(entry.ref))}
+                open={() => open(entry)}
+                intent={(resting) => setIntent(resting ? entry.ref : null)}
+                seen={seen(prKey(entry.ref))}
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  };
+  const kind = emptyKindOf(params);
+  const body = (() => {
+    if (failure !== null)
+      return (
+        <Empty title="Could not load pull requests" line={failure} tone="danger">
+          <Button size="sm" busy={refreshing} onClick={refresh}>
+            Retry
+          </Button>
+        </Empty>
+      );
+    if (list !== undefined && list.hosts.length === 0 && hostless)
+      return (
+        <Empty
+          title="No pull requests"
+          line="Pull requests that involve you in Code's repositories appear here."
+        />
+      );
+    if (list !== undefined && list.hosts.length > 0 && missing.length === list.hosts.length)
+      return (
+        <Empty
+          title={`${missing.map(hostName).join(" and ")} isn't connected`}
+          line="Connect it to see the pull requests that involve you."
+        >
+          <Button size="sm" onClick={connect}>
+            Connect in Settings
+          </Button>
+        </Empty>
+      );
+    if (waiting && pending && query.length > 0)
+      return <Ghost rows={5} caption={`Searching every host for “${quoted(query)}”`} />;
+    if (waiting) return <Ghost caption="Loading pull requests…" />;
+    if (rowsShown === 0 && bitbucketScopeRefused && retryableHosts.length === 0) return null;
+    if (nothingRead)
+      return (
+        <Empty
+          title="Could not load pull requests"
+          line={retryableHosts
+            .map((each) => `${hostName(each.host)}: ${each.failure?.reason ?? ""}`)
+            .join(" ")}
+          tone="danger"
+        >
+          <Button size="sm" busy={refreshing} onClick={refresh}>
+            Retry
+          </Button>
+        </Empty>
+      );
+    if (rowsShown === 0)
+      return kind === "search" ? (
+        <Empty
+          title={`Nothing matches “${quoted(query)}”`}
+          line="The hosts were searched for it. Try fewer words, or search by number, author or branch."
+        >
+          <Button
+            size="sm"
+            icon={<Glyph name="search" />}
+            onClick={() => change({ query: undefined })}
+          >
+            Clear search
+          </Button>
+          <Button size="sm" variant="ghost" busy={refreshing} onClick={refresh}>
+            {refreshing ? "Checking..." : "Check again"}
+          </Button>
+        </Empty>
+      ) : (
+        <Empty
+          title={kind === "filtered" ? "Nothing under these filters" : "No pull requests"}
+          line={
+            kind === "filtered"
+              ? "Widen the state, involvement or repository filter to see more."
+              : "Pull requests that involve you in Code's repositories appear here."
+          }
+        >
+          {hasMore && (
+            <Button size="sm" variant="ghost" busy={loadingMore} disabled={pending} onClick={more}>
+              {loadingMore ? "Loading..." : "Load more pull requests"}
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" busy={refreshing} onClick={refresh}>
+            {refreshing ? "Checking..." : "Check again"}
+          </Button>
+        </Empty>
+      );
+    return (
+      <>
+        {groups !== undefined && groupOf("authored", groups.authored)}
+        {groups !== undefined && groupOf("reviewRequested", groups.reviewRequested)}
+        <footer className="code-pulls-foot">
+          {loadingMore || (refreshing && hasMore) ? (
+            <ListState tone="loading">
+              {loadingMore ? "Loading more" : "Updating pull requests"}
+            </ListState>
+          ) : hasMore ? (
+            <Button size="sm" variant="ghost" disabled={pending} onClick={more}>
+              Load more pull requests
+            </Button>
+          ) : capped ? (
+            <p className="code-pr-muted">Narrow your search to find more pull requests.</p>
+          ) : null}
+        </footer>
+      </>
+    );
+  })();
+  return (
+    <div className="code-pulls-column">
+      {intent !== null && <Ahead pr={intent} />}
+      <header className="code-pulls-top" data-condensed={condensed || undefined}>
+        {condensed ? (
+          <div className="code-pulls-crumbs">
+            {!searching && <h1 className="code-pulls-title">Pull requests</h1>}
+            {!searching && (
+              <span aria-hidden="true" className="code-pr-muted">
+                ›
+              </span>
+            )}
+            <CompactMenu
+              label="Filter by state"
+              options={STATES}
+              value={params.state ?? "open"}
+              pick={(value) => change({ state: value })}
+            />
+            <CompactMenu
+              label="Filter by involvement"
+              options={INVOLVEMENTS}
+              value={params.involvement ?? "all"}
+              pick={(value) => change({ involvement: value })}
+            />
+            <HostMenu host={params.host} hosts={hosts} change={change} compact />
+            <span className="code-pulls-crumbs-end">
+              {searching ? (
+                <Search query={query} change={change} autoFocus busy={pending} />
+              ) : (
+                <Tooltip label="Search pull requests">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    icon={<Glyph name="search" />}
+                    aria-label="Search pull requests"
+                    onClick={() => setSearching(true)}
+                  />
+                </Tooltip>
+              )}
+              {refreshButton("xs")}
+            </span>
+          </div>
+        ) : (
+          <h1 className="code-pulls-title">Pull requests</h1>
+        )}
+      </header>
+      <div ref={scroller} className="code-pulls-scroll">
+        <div className="code-pulls-controls">
+          <Search query={query} change={change} busy={pending && query.length > 0} />
+          <SortMenu sort={sort} change={change} />
+          <FiltersMenu
+            params={params}
+            change={change}
+            hosts={hosts}
+            authors={facets.authors}
+            labels={facets.labels}
+          />
+          <HostMenu host={params.host} hosts={hosts} change={change} />
+          {refreshButton(undefined)}
+        </div>
+        <div ref={marker} className="code-pulls-marker" aria-hidden="true" />
+        {list !== undefined && missing.length > 0 && missing.length < list.hosts.length && (
+          <div className="code-pulls-banner" role="status">
+            <span>{missing.map(hostName).join(" and ")} isn't connected.</span>
+            <Button size="xs" variant="ghost" onClick={connect}>
+              Connect in Settings
+            </Button>
+          </div>
+        )}
+        {!nothingRead &&
+          retryableHosts.map((each) => (
+            <div key={each.host} className="code-pulls-banner" role="alert">
+              <span>
+                {hostName(each.host)}: {each.failure?.reason} Showing the pull requests last read.
+              </span>
+              <Button size="xs" variant="ghost" busy={refreshing} onClick={refresh}>
+                Retry
+              </Button>
+            </div>
+          ))}
+        {bitbucketScopeRefused && (
+          <div className="code-pulls-banner" role="alert">
+            <BitbucketScopeRecovery compact />
+          </div>
+        )}
+        {repoFailures.map((each) => (
+          <div key={each.repo} className="code-pulls-banner" role="alert">
+            <span>
+              {each.repo} could not be read. {each.failure.reason}
+            </span>
+          </div>
+        ))}
+        <div className="code-pulls-body">{body}</div>
+      </div>
+    </div>
+  );
+}
+
+/** The pull requests opened beside the list: a strip of them, and the one shown whole. */
+function Beside({
+  params,
+  change,
+  rows,
+  maximised,
+  openThread,
+}: {
+  params: PullsParams;
+  change: Change;
+  rows: readonly ListEntry[];
+  maximised: boolean;
+  openThread: (id: ThreadId) => void;
+}) {
+  const repositories = useLive(repositoriesService.repositories);
+  // Each title the list has shown, so a tab keeps its own when filters hide its row.
+  const titles = useRef(new Map<string, string>());
+  for (const entry of rows) titles.current.set(prKey(entry.ref), entry.title);
+  const opened = params.opened ?? [];
+  const active = params.active;
+  const ref = active === undefined ? null : prOfUrl(active);
+  if (ref === null || active === undefined) return null;
+  const row = rows.find((entry) => prKey(entry.ref) === prKey(ref));
+  const repository =
+    repositories.find((each) => each.title.toLowerCase() === ref.repo.name.toLowerCase())?.title ??
+    ref.repo.name;
+  return (
+    <div className="code-pulls-beside">
+      <div className="code-pulls-strip" role="tablist" aria-label="Pull requests opened">
+        {opened.map((url) => {
+          const each = prOfUrl(url);
+          if (each === null) return null;
+          const known = titles.current.get(prKey(each));
+          const label = `#${each.number}${known === undefined ? "" : ` ${known}`}`;
+          return (
+            <span key={url} className="code-pulls-tab" data-active={url === active || undefined}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={url === active}
+                className="code-pulls-tab-name code-truncate"
+                title={label}
+                onClick={() => change({ active: url, tab: undefined, commit: undefined })}
+              >
+                {label}
+              </button>
+              <Tooltip label={`Close #${each.number}`}>
+                <button
+                  type="button"
+                  className="code-pulls-tab-close"
+                  aria-label={`Close #${each.number}`}
+                  onClick={() => change(closing(params, url))}
+                >
+                  <Glyph name="close" />
+                </button>
+              </Tooltip>
+            </span>
+          );
+        })}
+        <Tooltip label={maximised ? "Restore panel size" : "Maximise panel"}>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="code-pulls-maximise"
+            aria-label={maximised ? "Restore panel size" : "Maximise panel"}
+            aria-pressed={maximised}
+            icon={<Glyph name={maximised ? "minimise" : "maximise"} />}
+            onClick={() => change({ maximised: maximised ? undefined : true })}
+          />
+        </Tooltip>
+      </div>
+      <PrDetail
+        key={active}
+        page={{
+          pr: ref,
+          tab: params.tab,
+          // Maximise turns on when the Guide shows, as T3's does.
+          setTab: (tab) =>
+            change({
+              tab: tab === "summary" ? undefined : tab,
+              ...(tab === "guide" ? { maximised: true } : {}),
+            }),
+          commit: params.commit,
+          setCommit: (commit) => change({ commit }),
+          openCode: (commit) => change(codeAt(commit)),
+          openThread,
+        }}
+        kept={{
+          ref,
+          branch: row?.headBranch ?? "",
+          mergedAt: null,
+          ...(row === undefined
+            ? {}
+            : { summary: { title: row.title, base: row.baseBranch, head: row.headBranch } }),
+        }}
+        repository={repository}
+      />
+    </div>
+  );
+}
+
+export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
+  const navigate = useNavigate<typeof views>();
+  return (
+    <Framed at={{ place: "pulls" }} navigate={navigate}>
+      <PullsPage {...props} />
+    </Framed>
+  );
+}
+
+function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
+  const navigate = useNavigate<typeof views>();
+  const change: Change = (patch) => navigate("pulls", placeOf({ ...params, ...patch }));
+  const scope = scopeOf(params);
+  const revision = followRevision(usePrReadCache());
+  const read = useRead(listService.list, { ...scope, ...revision });
+  const live = answerOf(read) ?? undefined;
+  const failure = read.kind === "failed" ? read.problem.message : null;
+  const refresh = useCall(listService.refresh);
+  const more = useCall(listService.more);
+  const connections = useLive(connectionsService.connections);
+  const list = useKeptValue(
+    listReads,
+    listKey(scope),
+    readKey(listService.list.member, revision),
+    live,
+  );
+  const connected = new Set(connections.map((each) => hostOf(each)));
+  const rows =
+    list?.hosts.flatMap((each) => [
+      ...(each.list?.authored ?? []),
+      ...(each.list?.reviewRequested ?? []),
+    ]) ?? [];
+  const maximised = params.maximised === true && params.active !== undefined;
+  const beside =
+    params.active === undefined ? undefined : (
+      <Beside
+        params={params}
+        change={change}
+        rows={rows}
+        maximised={maximised}
+        openThread={(id) => navigate("thread", { id })}
+      />
+    );
+  const column = (
+    <Column
+      params={params}
+      change={change}
+      list={list}
+      failure={failure}
+      pending={live === undefined}
+      refresh={() => void refresh.run(scope)}
+      refreshing={refresh.busy}
+      more={() => void more.run(scope)}
+      loadingMore={more.busy}
+      connected={connected}
+      open={(entry) => change(opening(params, prPage(entry.ref)))}
+      connect={() => navigate("repositories", { connections: true })}
+    />
+  );
+  // Maximised, the detail takes the page and the list is put away.
+  return (
+    <ClientContext value={client}>
+      {maximised ? (
+        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
+          {beside}
+        </Frame>
+      ) : (
+        <Frame
+          at={{ place: "pulls" }}
+          navigate={navigate}
+          stage
+          {...(beside === undefined
+            ? {}
+            : { review: beside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
+        >
+          {column}
+        </Frame>
+      )}
+    </ClientContext>
+  );
+}

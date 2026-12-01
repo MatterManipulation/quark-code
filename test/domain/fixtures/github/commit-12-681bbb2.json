@@ -1,0 +1,17 @@
+{
+ "sha": "681bbb254bad3786271090dc2c12493d352500e5",
+ "files": [
+  {
+   "sha": "9348003ccc035e8dddcbdb14e96a3e00e0e311ca",
+   "filename": "src/greet.ts",
+   "status": "modified",
+   "additions": 7,
+   "deletions": 3,
+   "changes": 10,
+   "blob_url": "https://github.com/pat-example/review-sandbox/blob/681bbb254bad3786271090dc2c12493d352500e5/src%2Fgreet.ts",
+   "raw_url": "https://github.com/pat-example/review-sandbox/raw/681bbb254bad3786271090dc2c12493d352500e5/src%2Fgreet.ts",
+   "contents_url": "https://api.github.com/repos/pat-example/review-sandbox/contents/src%2Fgreet.ts?ref=681bbb254bad3786271090dc2c12493d352500e5",
+   "patch": "@@ -1,11 +1,15 @@\n import { titleCase } from \"./words\";\n \n+const EVERYONE = \"everyone\";\n+\n /** Greets someone by name, or everyone when no name is given. */\n export function greet(name?: string): string {\n-  if (!name || name.trim() === \"\") return \"Hello, everyone\";\n-  return `Hello, ${titleCase(name.trim())}`;\n+  const trimmed = name?.trim() ?? \"\";\n+  if (trimmed === \"\") return `Hello, ${EVERYONE}`;\n+  return `Hello, ${titleCase(trimmed)}`;\n }\n \n+/** Says goodbye by name. */\n export function farewell(name: string): string {\n-  return `Goodbye, ${titleCase(name)}`;\n+    return `Goodbye, ${titleCase(name)}`;\n }"
+  }
+ ]
+}

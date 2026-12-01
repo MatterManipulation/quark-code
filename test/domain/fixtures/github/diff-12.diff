@@ -1,0 +1,86 @@
+diff --git a/README.md b/README.md
+index 936b8ee..c2ff726 100644
+--- a/README.md
++++ b/README.md
+@@ -1,2 +1,5 @@
+ # review-sandbox
+-Disposable Code stage 1 pull request QA
++
++A private repository for testing Code’s pull request review.
++
++It greets people by name.
+diff --git a/docs/guide.md b/docs/guide.md
+new file mode 100644
+index 0000000..65c9237
+--- /dev/null
++++ b/docs/guide.md
+@@ -0,0 +1,8 @@
++# Greeting guide
++
++Call `greet(name)` with a person's name.
++An empty name greets everyone.
++
++## Farewell
++
++Call `farewell(name)` when they leave.
+diff --git a/package-lock.json b/package-lock.json
+new file mode 100644
+index 0000000..5450033
+--- /dev/null
++++ b/package-lock.json
+@@ -0,0 +1,8 @@
++{
++  "name": "review-sandbox",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": { "name": "review-sandbox", "devDependencies": { "vitest": "^4.0.0" } }
++  }
++}
+diff --git a/src/greet.test.ts b/src/greet.test.ts
+new file mode 100644
+index 0000000..1f19f98
+--- /dev/null
++++ b/src/greet.test.ts
+@@ -0,0 +1,8 @@
++import { describe, expect, it } from "vitest";
++import { farewell, greet } from "./greet";
++
++describe("greet", () => {
++  it("greets by name", () => expect(greet("ada lovelace")).toBe("Hello, Ada Lovelace"));
++  it("greets everyone without a name", () => expect(greet()).toBe("Hello, everyone"));
++  it("says goodbye", () => expect(farewell("ada")).toBe("Goodbye, Ada"));
++});
+diff --git a/src/greet.ts b/src/greet.ts
+new file mode 100644
+index 0000000..9348003
+--- /dev/null
++++ b/src/greet.ts
+@@ -0,0 +1,15 @@
++import { titleCase } from "./words";
++
++const EVERYONE = "everyone";
++
++/** Greets someone by name, or everyone when no name is given. */
++export function greet(name?: string): string {
++  const trimmed = name?.trim() ?? "";
++  if (trimmed === "") return `Hello, ${EVERYONE}`;
++  return `Hello, ${titleCase(trimmed)}`;
++}
++
++/** Says goodbye by name. */
++export function farewell(name: string): string {
++    return `Goodbye, ${titleCase(name)}`;
++}
+diff --git a/src/words.ts b/src/words.ts
+new file mode 100644
+index 0000000..67e844c
+--- /dev/null
++++ b/src/words.ts
+@@ -0,0 +1,6 @@
++/** Each word with its first letter in capitals. */
++export const titleCase = (text: string): string =>
++  text
++    .split(/\s+/)
++    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
++    .join(" ");

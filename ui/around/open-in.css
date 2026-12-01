@@ -1,0 +1,12 @@
+/* Open in: its button, and its menu under it. */
+.code-open-in {
+  position: relative;
+}
+.code-open-in-problem {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  z-index: 9;
+}

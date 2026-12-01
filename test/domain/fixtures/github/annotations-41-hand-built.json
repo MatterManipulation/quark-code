@@ -1,0 +1,122 @@
+[
+  {
+    "path": "test/bake.test.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 12,
+    "end_line": 12,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "expected 'cake', got undefined",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file1.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 13,
+    "end_line": 13,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 1",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file2.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 14,
+    "end_line": 14,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 2",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file3.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 15,
+    "end_line": 15,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 3",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file4.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 16,
+    "end_line": 16,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 4",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file5.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 17,
+    "end_line": 17,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 5",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file6.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 18,
+    "end_line": 18,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 6",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file7.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 19,
+    "end_line": 19,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 7",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file8.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 20,
+    "end_line": 20,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 8",
+    "raw_details": ""
+  },
+  {
+    "path": "src/file9.js",
+    "blob_href": "https://github.com/acme/app/blob/7c98193/test/bake.test.js",
+    "start_line": 21,
+    "end_line": 21,
+    "start_column": null,
+    "end_column": null,
+    "annotation_level": "failure",
+    "title": "",
+    "message": "problem 9",
+    "raw_details": ""
+  }
+]

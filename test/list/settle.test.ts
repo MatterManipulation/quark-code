@@ -1,0 +1,354 @@
+// Settling a thread by hand: refused while its agent works, its worktrees
+// left alone while Undo is offered, then each removed or kept by Git's rule;
+// a Code stopped meanwhile does the same at its next start, and Unsettle
+// makes a removed worktree again on its branch.
+import { existsSync } from "node:fs";
+import { assert, describe, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
+import { gitService } from "../../src/git/service.ts";
+import { SETTLE_UNDO_MS, threadListService } from "../../src/list/service.ts";
+import { repositoriesService } from "../../src/repositories/service.ts";
+import type { ThreadId } from "../../src/stored/ids.ts";
+import type { Thread } from "../../src/stored/threads.ts";
+import { threadsService } from "../../src/threads/service.ts";
+import { write } from "../domain/testing.ts";
+import { looked, threadIn, withGitHub } from "../git/git-testing.ts";
+import {
+  type Code,
+  cloned,
+  FOREVER,
+  folderOf,
+  membershipOf,
+  originRepo,
+  setupEnded,
+  start,
+  startedThread,
+  threadOf,
+  withCode,
+  withRepository,
+} from "../threads-testing.ts";
+
+const UNDO = `${SETTLE_UNDO_MS} millis` as const;
+
+/** Waits until the thread's membership's worktree is removed. */
+const removed = (quark: Code, id: ThreadId, index = 0) =>
+  quark.until(
+    threadsService.threads,
+    (threads) =>
+      threads.find((each) => each.id === id)?.repositories[index]?.worktree._tag === "removed",
+  );
+
+describe("Settling a thread by hand", () => {
+  it.effect("is refused while its agent works, and nothing moves", () =>
+    Effect.gen(function* () {
+      const { quark, repository, turn } = yield* withRepository();
+      const { id } = yield* startedThread(quark, repository.id);
+      const { agentKey } = yield* threadOf(quark, id);
+      yield* turn(agentKey, true);
+      yield* quark.until(threadsService.agents, (agents) => {
+        const agent = agents[agentKey];
+        return agent?._tag === "open" && agent.running;
+      });
+      const refused = yield* Effect.flip(quark.call(threadListService.settle, { threadId: id }));
+      assert.strictEqual(refused._tag, "AGENT_WORKING");
+      assert.deepStrictEqual((yield* threadOf(quark, id)).place, { _tag: "active" });
+    }),
+  );
+
+  it.effect("moves it at once and touches no worktree while Undo is offered", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository();
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      yield* quark.call(threadListService.settle, { threadId: id });
+      assert.deepStrictEqual((yield* threadOf(quark, id)).place, {
+        _tag: "settled",
+        at: 0,
+        reason: "byHand",
+      });
+      yield* TestClock.adjust(SETTLE_UNDO_MS / 2);
+      yield* quark.call(threadListService.unsettle, { threadId: id });
+      yield* TestClock.adjust(UNDO);
+      assert.deepStrictEqual((yield* threadOf(quark, id)).place, { _tag: "active" });
+      assert.deepStrictEqual((yield* membershipOf(quark, id)).worktree, membership.worktree);
+      assert.isTrue(existsSync(folderOf(quark, id, membership)));
+    }),
+  );
+
+  it.effect(
+    "once Undo has passed, removes a clean worktree and keeps one with changes, listed",
+    () =>
+      Effect.gen(function* () {
+        const { quark, repository } = yield* withRepository();
+        const { id, membership: busy } = yield* startedThread(quark, repository.id);
+        const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
+        const clean = yield* quark.call(threadsService.addRepository, {
+          threadId: id,
+          repositoryId: lib.id,
+        });
+        yield* setupEnded(quark, id, clean.id);
+        yield* write(folderOf(quark, id, busy), { "notes.txt": "mine\n" });
+        yield* quark.call(threadListService.settle, { threadId: id });
+        yield* TestClock.adjust(UNDO);
+        // The worktree with changes is settled first, in the thread's order.
+        yield* removed(quark, id, 1);
+        assert.isFalse(existsSync(folderOf(quark, id, clean)));
+        assert.strictEqual((yield* membershipOf(quark, id)).worktree._tag, "present");
+        assert.isTrue(existsSync(folderOf(quark, id, busy)));
+        const rows = yield* quark.call(threadsService.worktrees);
+        assert.deepStrictEqual(
+          rows.map((row) => [row.membershipId, row.kept]),
+          [[busy.id, true]],
+        );
+      }),
+  );
+
+  it.effect("cut short by a stop, is done at the next start by the same rule", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository();
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      yield* quark.call(threadListService.settle, { threadId: id });
+      yield* TestClock.adjust(SETTLE_UNDO_MS / 2);
+      yield* quark.restart;
+      // Still within its undo time: nothing yet.
+      assert.isTrue(existsSync(folderOf(quark, id, membership)));
+      yield* TestClock.adjust(UNDO);
+      yield* removed(quark, id);
+      assert.isFalse(existsSync(folderOf(quark, id, membership)));
+    }),
+  );
+});
+
+it.effect("a restored worktree with fresh edits cannot be deleted as kept after settling", () =>
+  Effect.gen(function* () {
+    const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
+    const { id, membership } = yield* startedThread(quark, repository.id);
+    yield* quark.call(threadListService.settle, { threadId: id });
+    yield* TestClock.adjust(UNDO);
+    yield* removed(quark, id);
+    yield* quark.call(threadsService.runSetup, { membershipId: membership.id });
+    yield* setupEnded(quark, id, membership.id);
+    const folder = folderOf(quark, id, membership);
+    yield* write(folder, { "fresh.txt": "new work" });
+    const [row] = yield* quark.call(threadsService.worktrees);
+    assert.isFalse(row?.kept);
+    if (row?.facts._tag !== "read") throw new Error("No worktree facts");
+    const refused = yield* Effect.flip(
+      quark.call(threadsService.removeKeptWorktree, {
+        membershipId: membership.id,
+        revision: row.facts.revision,
+      }),
+    );
+    assert.strictEqual(refused._tag, "WORKTREE_NOT_KEPT");
+    assert.isTrue(existsSync(folder));
+  }),
+);
+
+it.effect(
+  "settle and thread deletion stop a running project script before removing its folder",
+  () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository(
+        {
+          ".matter/code.json": JSON.stringify({
+            scripts: [{ name: "Dev", command: `echo listening && ${FOREVER}` }],
+          }),
+        },
+        { answer: () => "confirmed" },
+      );
+      yield* quark.call(repositoriesService.trust, { id: repository.id });
+      for (const by of ["settle", "delete"] as const) {
+        const { id, membership } = yield* startedThread(quark, repository.id, by);
+        const membershipId = membership.id;
+        yield* quark.call(threadsService.runScript, { membershipId, name: "Dev" });
+        yield* quark.until(
+          threadsService.scriptRuns,
+          (runs) => runs[membershipId]?.output.includes("listening") === true,
+        );
+        if (by === "settle") {
+          yield* quark.call(threadListService.settle, { threadId: id });
+          yield* TestClock.adjust(UNDO);
+          yield* removed(quark, id);
+        } else {
+          yield* quark.call(threadListService.delete, { threadIds: [id] });
+        }
+        assert.isFalse((yield* quark.read(threadsService.scriptRuns))[membershipId]?.running);
+        assert.isFalse(existsSync(folderOf(quark, id, membership)));
+      }
+    }),
+);
+
+describe("Unsettling a thread", () => {
+  it.effect("makes the worktree its settle removed again on its branch, as a setup", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository();
+      const { id, membership } = yield* startedThread(quark, repository.id, "Come back");
+      yield* quark.call(threadListService.settle, { threadId: id });
+      yield* TestClock.adjust(UNDO);
+      yield* removed(quark, id);
+      yield* quark.call(threadListService.unsettle, { threadId: id });
+      const again = yield* setupEnded(quark, id, membership.id);
+      assert.deepStrictEqual((yield* threadOf(quark, id)).place, { _tag: "active" });
+      assert.strictEqual(
+        again.worktree._tag === "present" && again.worktree.branch,
+        "code/come-back",
+      );
+      assert.isTrue(existsSync(folderOf(quark, id, membership)));
+    }),
+  );
+
+  it.effect("during the removal waits for it, then makes the worktree again", () =>
+    Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>();
+      const removing = yield* Deferred.make<void>();
+      let settling = false;
+      const { quark, repository } = yield* withRepository(
+        {},
+        {},
+        {
+          // The settle's removal is held; making the worktree removes what Git
+          // had at its path first, which isn't.
+          gitWaits: (args) =>
+            settling && args[0] === "worktree" && args[1] === "remove"
+              ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(removing))
+              : undefined,
+        },
+      );
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      yield* quark.call(threadListService.settle, { threadId: id });
+      settling = true;
+      yield* TestClock.adjust(UNDO);
+      yield* Deferred.await(reached);
+      const undo = yield* Effect.forkChild(
+        quark.call(threadListService.unsettle, { threadId: id }),
+      );
+      yield* Deferred.succeed(removing, undefined);
+      yield* Fiber.join(undo);
+      // Back once the removal had ended, and made again at once.
+      assert.isDefined((yield* quark.read(threadsService.settingUp))[membership.id]);
+      const again = yield* setupEnded(quark, id, membership.id);
+      assert.strictEqual(again.worktree._tag, "present");
+      assert.isTrue(existsSync(folderOf(quark, id, membership)));
+    }),
+  );
+});
+
+describe("A settled thread shown", () => {
+  it.effect("is read, not woken: its removed worktree stays removed and no setup runs", () =>
+    Effect.gen(function* () {
+      let ran = 0;
+      const { quark, repository } = yield* withRepository(
+        {},
+        {},
+        {
+          gitWaits: () => {
+            ran += 1;
+            return undefined;
+          },
+        },
+      );
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      yield* quark.call(threadListService.settle, { threadId: id });
+      yield* TestClock.adjust(UNDO);
+      const before = (yield* removed(quark, id)).find((each) => each.id === id);
+      ran = 0;
+      yield* quark.call(threadsService.open, { threadId: id });
+      assert.strictEqual(ran, 0);
+      assert.deepStrictEqual(yield* quark.read(threadsService.settingUp), {});
+      assert.deepStrictEqual((yield* threadOf(quark, id)).repositories, before?.repositories);
+      assert.isFalse(existsSync(folderOf(quark, id, membership)));
+    }),
+  );
+});
+
+describe("A thread quiet for seven days", () => {
+  it.effect("settles by itself, idle, with Undo, and its clean worktree goes as by hand", () =>
+    Effect.gen(function* () {
+      const { quark, repository, turn } = yield* withRepository();
+      const quiet = yield* startedThread(quark, repository.id, "Quiet one");
+      const busy = yield* startedThread(quark, repository.id, "Busy one");
+      const { agentKey } = yield* threadOf(quark, busy.id);
+      yield* TestClock.adjust("6 days");
+      // A turn on the busy one: something happened there.
+      yield* turn(agentKey, true);
+      yield* quark.until(threadListService.turns, (turns) => turns[agentKey]?._tag === "at");
+      yield* turn(agentKey, false);
+      yield* quark.until(threadListService.turns, (turns) => turns[agentKey]?._tag === "done");
+      // Seven days to the hour since the quiet one was made: Code's hourly look settles it.
+      yield* TestClock.adjust("1 day");
+      const settled = yield* quark.until(
+        threadsService.threads,
+        (threads) => threads.find((each) => each.id === quiet.id)?.place._tag === "settled",
+      );
+      const place = settled.find((each) => each.id === quiet.id)?.place;
+      assert.strictEqual(place?._tag === "settled" && place.reason, "idle");
+      assert.strictEqual((yield* threadOf(quark, busy.id)).place._tag, "active");
+      // Its worktree waits out the Undo, then goes as a settle by hand's would.
+      assert.isTrue(existsSync(folderOf(quark, quiet.id, quiet.membership)));
+      yield* TestClock.adjust(UNDO);
+      yield* removed(quark, quiet.id);
+    }),
+  );
+
+  it.effect("isn't settled by a check that waited on its lane behind a commit", () =>
+    Effect.gen(function* () {
+      let gate: Deferred.Deferred<void> | undefined;
+      const reached = yield* Deferred.make<void>();
+      const { quark, repository } = yield* withGitHub({
+        gitWaits: (args) =>
+          args[0] === "commit" && gate !== undefined
+            ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate))
+            : undefined,
+      });
+      const { at, worktree } = yield* threadIn(quark, repository.id);
+      // Five minutes short of seven quiet days.
+      yield* TestClock.adjust("6 days");
+      yield* TestClock.adjust("23 hours");
+      yield* TestClock.adjust("55 minutes");
+      yield* write(worktree, { "a.txt": "two\n" });
+      const { shown } = yield* looked(quark, at);
+      const held = yield* Deferred.make<void>();
+      gate = held;
+      const committing = yield* Effect.forkScoped(
+        quark.call(gitService.commit, { ...at, shown, message: "Late work" }),
+      );
+      yield* Deferred.await(reached);
+      // The hourly look finds it quiet and waits on its lane, behind the commit.
+      yield* TestClock.adjust("5 minutes");
+      gate = undefined;
+      yield* Deferred.succeed(held, undefined);
+      yield* Fiber.join(committing);
+      // The next look, an hour on, is the one that would settle it, and doesn't either.
+      yield* TestClock.adjust("1 hour");
+      assert.strictEqual((yield* threadOf(quark, at.threadId)).place._tag, "active");
+    }),
+  );
+
+  it.effect("moved back by hand starts its seven days again", () =>
+    Effect.gen(function* () {
+      const { quark } = yield* withCode();
+      const id = yield* start(quark, null, "Quiet");
+      const settledOf = (threads: readonly Thread[], which: ThreadId) => {
+        const place = threads.find((each) => each.id === which)?.place;
+        return place?._tag === "settled" ? place.at : null;
+      };
+      yield* TestClock.adjust("7 days");
+      yield* TestClock.adjust("1 hour");
+      yield* quark.until(threadsService.threads, (threads) => settledOf(threads, id) !== null);
+      const back = yield* Clock.currentTimeMillis;
+      yield* quark.call(threadListService.unsettle, { threadId: id });
+      // Started as it moves back: quiet as long as it, from then.
+      const twin = yield* start(quark, null, "Twin");
+      yield* TestClock.adjust("7 days");
+      yield* TestClock.adjust("1 hour");
+      const both = yield* quark.until(
+        threadsService.threads,
+        (threads) => settledOf(threads, twin) !== null && settledOf(threads, id) !== null,
+      );
+      assert.isAtLeast(settledOf(both, id) ?? 0, back + 7 * 24 * 60 * 60 * 1000);
+    }),
+  );
+});

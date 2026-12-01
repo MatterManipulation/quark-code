@@ -1,0 +1,42 @@
+[
+  {
+    "type": "workspace_membership",
+    "user": {
+      "uuid": "{77d9497a-2ac1-462b-b7c8-123fd60fd965}",
+      "display_name": "Robin Example"
+    },
+    "workspace": {
+      "slug": "atlassian"
+    }
+  },
+  {
+    "type": "workspace_membership",
+    "user": {
+      "uuid": "{88a05925-32b2-4d97-b8b6-915003613c83}",
+      "display_name": "dc-core-bot"
+    },
+    "workspace": {
+      "slug": "atlassian"
+    }
+  },
+  {
+    "type": "workspace_membership",
+    "user": {
+      "uuid": "{e9c176b0-d88f-4e03-ab3c-fd7472391e5a}",
+      "display_name": "Sam Example"
+    },
+    "workspace": {
+      "slug": "atlassian"
+    }
+  },
+  {
+    "type": "workspace_membership",
+    "user": {
+      "uuid": "{f10596e8-181f-4571-bfc3-35fe2df8c090}",
+      "display_name": "Code Reviewer"
+    },
+    "workspace": {
+      "slug": "atlassian"
+    }
+  }
+]

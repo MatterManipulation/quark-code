@@ -1,0 +1,21 @@
+{
+  "id": "browser",
+  "title": "Browser",
+  "version": "0.1.0",
+  "kit": "2026.11.27.15",
+  "description": "A stand-in for Browser in Code's tests: it opens tabs that are only names, and serves them as gluons.",
+  "window": {
+    "width": 480,
+    "height": 360
+  },
+  "permissions": [
+    {
+      "id": "see",
+      "title": "See your tabs and read their pages"
+    },
+    {
+      "id": "use",
+      "title": "Open pages and act on them"
+    }
+  ]
+}

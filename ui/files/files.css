@@ -1,0 +1,126 @@
+/* A scratch thread's Files: its folder as a tree, then one file read-only. */
+.code-files .code-review-toggle {
+  flex: 1;
+}
+.code-files-tree {
+  padding: 6px 6px 12px;
+}
+.code-files-row {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+  padding-inline-end: 10px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text);
+  font: inherit;
+  font-family: var(--matter-font-mono);
+  font-size: 0.84rem;
+  text-align: start;
+  cursor: pointer;
+}
+.code-files-row:hover {
+  background: var(--matter-hover);
+}
+.code-files-row:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-files-row svg {
+  flex: none;
+  transition: transform var(--matter-motion-quick) var(--matter-ease-move);
+}
+.code-files-row[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-files-row svg {
+    transition: none;
+  }
+}
+/* A file's name lines up with a folder's beside it, past the chevron. */
+.code-files-spacer {
+  flex: none;
+  width: 10px;
+}
+.code-files-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-files-row[data-kind="link"] .code-files-name,
+.code-files-row[data-kind="other"] .code-files-name {
+  font-style: italic;
+}
+.code-files-size,
+.code-files-more {
+  flex: none;
+  font-size: 0.74rem;
+  color: var(--matter-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.code-files-more {
+  margin: 4px 0;
+}
+.code-files-file {
+  padding: 10px 16px 16px;
+}
+.code-files-path {
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+  overflow-wrap: anywhere;
+}
+.code-files-text {
+  margin: 0;
+  font-family: var(--matter-font-mono, ui-monospace, monospace);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--matter-text);
+}
+/* The line a path in the agent's answer named. */
+.code-files-line[data-marked] {
+  background: color-mix(in srgb, var(--matter-accent) 22%, transparent);
+  box-decoration-break: clone;
+  border-radius: 2px;
+}
+.code-files-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--matter-radius-small);
+}
+/* A file's path and its Open, on one line while there is room. */
+.code-files-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.code-files-head .code-files-path {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.code-files-line {
+  display: block;
+  position: relative;
+  padding-inline-start: 4em;
+}
+.code-files-number {
+  position: absolute;
+  inset-inline-start: 0;
+  width: 3em;
+  text-align: end;
+  color: var(--matter-text-secondary);
+  user-select: none;
+}

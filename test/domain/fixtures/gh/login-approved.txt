@@ -1,0 +1,2 @@
+✓ Authentication complete.
+✓ Logged in as octocat

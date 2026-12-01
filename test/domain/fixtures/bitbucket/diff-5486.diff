@@ -1,0 +1,195 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 29b4d6a6d..920260528 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,3 +1,4 @@
++<<<<<<< HEAD
+ # 10.2.8 [Unreleased]
+ * [Documentation](https://aui.atlassian.com/aui/10.2/)
+ * [JIRA issues](https://ecosystem.atlassian.net/issues/?jql=project=AUI%20and%20fixVersion=10.2.8)
+@@ -415,6 +416,13 @@
+   `--atl-theme-header-bg-color`; provide other input colors (DCA11Y-1495)
+ 
+ # 9.12.17 [Unreleased]
++=======
++# 9.12.18 [Unreleased]
++* [Documentation](https://aui.atlassian.com/aui/9.12/)
++* [JIRA issues](https://ecosystem.atlassian.net/issues/?jql=project=AUI%20and%20fixVersion=9.12.18)
++
++# 9.12.17
++>>>>>>> release/9.12.x
+ * [Documentation](https://aui.atlassian.com/aui/9.12/)
+ * [JIRA issues](https://ecosystem.atlassian.net/issues/?jql=project=AUI%20and%20fixVersion=9.12.17)
+ 
+diff --git a/p2/p2-harness/pom.xml b/p2/p2-harness/pom.xml
+index e4fd8f92d..fcfba3473 100644
+--- a/p2/p2-harness/pom.xml
++++ b/p2/p2-harness/pom.xml
+@@ -6,8 +6,12 @@
+     <parent>
+         <groupId>com.atlassian.auinext</groupId>
+         <artifactId>workspace</artifactId>
++<<<<<<< HEAD
+         <version>10.2.8-SNAPSHOT</version>
+         <relativePath>../../pom.xml</relativePath>
++=======
++        <version>9.12.18-SNAPSHOT</version>
++>>>>>>> release/9.12.x
+     </parent>
+     <artifactId>p2-harness</artifactId>
+ 
+diff --git a/p2/p2-plugin/package.json b/p2/p2-plugin/package.json
+index b6e18b4c5..4a04a348a 100644
+--- a/p2/p2-plugin/package.json
++++ b/p2/p2-plugin/package.json
+@@ -7,7 +7,14 @@
+     "description": "Builds AUI's source in to a P2 plugin",
+     "private": true,
+     "dependencies": {
++<<<<<<< HEAD
+         "@atlassian/aui": "10.2.8-SNAPSHOT"
++=======
++        "@atlassian/aui": "9.12.18-SNAPSHOT",
++        "@atlassian/aui-template": "1.1.1",
++        "@atlassian/aui-legacy-dropdown": "1.0.0",
++        "@atlassian/aui-legacy-toolbar": "1.0.0"
++>>>>>>> release/9.12.x
+     },
+     "devDependencies": {
+         "@atlassian/aui-webpack-config": "3.0.2",
+diff --git a/p2/p2-plugin/pom.xml b/p2/p2-plugin/pom.xml
+index cf512c48c..aa2ec8480 100644
+--- a/p2/p2-plugin/pom.xml
++++ b/p2/p2-plugin/pom.xml
+@@ -6,8 +6,12 @@
+     <parent>
+         <artifactId>workspace</artifactId>
+         <groupId>com.atlassian.auinext</groupId>
++<<<<<<< HEAD
+         <version>10.2.8-SNAPSHOT</version>
+         <relativePath>../../pom.xml</relativePath>
++=======
++        <version>9.12.18-SNAPSHOT</version>
++>>>>>>> release/9.12.x
+     </parent>
+ 
+     <groupId>com.atlassian.aui</groupId>
+diff --git a/p2/p2-soy/pom.xml b/p2/p2-soy/pom.xml
+index 511117a5a..b292d1285 100644
+--- a/p2/p2-soy/pom.xml
++++ b/p2/p2-soy/pom.xml
+@@ -3,8 +3,12 @@
+     <parent>
+         <artifactId>workspace</artifactId>
+         <groupId>com.atlassian.auinext</groupId>
++<<<<<<< HEAD
+         <version>10.2.8-SNAPSHOT</version>
+         <relativePath>../../pom.xml</relativePath>
++=======
++        <version>9.12.18-SNAPSHOT</version>
++>>>>>>> release/9.12.x
+     </parent>
+     <modelVersion>4.0.0</modelVersion>
+ 
+diff --git a/packages/docs/package.json b/packages/docs/package.json
+index 3ead2cac2..bac57b8f6 100644
+--- a/packages/docs/package.json
++++ b/packages/docs/package.json
+@@ -25,8 +25,13 @@
+         "jquery": "^2 || ^3 || ^4"
+     },
+     "dependencies": {
++<<<<<<< HEAD
+         "@atlassian/adg-server-iconfont": "3.1.2",
+         "@atlassian/aui": "10.2.8-SNAPSHOT",
++=======
++        "@atlassian/adg-server-iconfont": "3.1.0",
++        "@atlassian/aui": "9.12.18-SNAPSHOT",
++>>>>>>> release/9.12.x
+         "classnames": "2.5.1",
+         "clipboard-js": "0.3.6",
+         "fuzzysort": "3.1.0",
+diff --git a/pom.xml b/pom.xml
+index e752b6855..32ea1197a 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -10,8 +10,13 @@
+     <groupId>com.atlassian.auinext</groupId>
+     <artifactId>workspace</artifactId>
+     <packaging>pom</packaging>
++<<<<<<< HEAD:pom.xml
+     <version>10.2.8-SNAPSHOT</version>
+     <name>AUI Next - Parent</name>
++=======
++    <version>9.12.18-SNAPSHOT</version>
++    <name>AUI Next - Workspace</name>
++>>>>>>> release/9.12.x:p2/pom.xml
+     <url>https://bitbucket.org/atlassian/aui</url>
+ 
+     <organization>
+diff --git a/tests/a11y-unit-tests/package.json b/tests/a11y-unit-tests/package.json
+index cc534dbf8..d54449f89 100644
+--- a/tests/a11y-unit-tests/package.json
++++ b/tests/a11y-unit-tests/package.json
+@@ -4,9 +4,15 @@
+     "private": true,
+     "license": "SEE LICENSE IN LICENSE.txt",
+     "dependencies": {
++<<<<<<< HEAD
+         "@atlassian/adg-server-iconfont": "3.1.2",
+         "@atlassian/aui": "10.2.8-SNAPSHOT",
+         "@atlassian/aui-soy": "10.2.8-SNAPSHOT"
++=======
++        "@atlassian/adg-server-iconfont": "3.1.0",
++        "@atlassian/aui": "9.12.18-SNAPSHOT",
++        "@atlassian/aui-soy": "9.12.18-SNAPSHOT"
++>>>>>>> release/9.12.x
+     },
+     "devDependencies": {
+         "@atlassian/a11y-unit-tests": "0.2.0",
+diff --git a/tests/flatapp/package.json b/tests/flatapp/package.json
+index 9f73899d4..1f3885bde 100644
+--- a/tests/flatapp/package.json
++++ b/tests/flatapp/package.json
+@@ -1,11 +1,21 @@
+ {
+     "name": "@atlassian/aui-flatapp",
++<<<<<<< HEAD
+     "version": "10.2.8-SNAPSHOT",
+     "private": true,
+     "dependencies": {
+         "@atlassian/adg-server-iconfont": "3.1.2",
+         "@atlassian/aui": "10.2.8-SNAPSHOT",
+         "@atlassian/aui-soy": "10.2.8-SNAPSHOT",
++=======
++    "version": "9.12.18-SNAPSHOT",
++    "license": "SEE LICENSE IN LICENSE.txt",
++    "private": true,
++    "dependencies": {
++        "@atlassian/adg-server-iconfont": "3.1.0",
++        "@atlassian/aui": "9.12.18-SNAPSHOT",
++        "@atlassian/aui-soy": "9.12.18-SNAPSHOT",
++>>>>>>> release/9.12.x
+         "focus-visible": "^5.1.0",
+         "jquery": "4.0.0",
+         "jquery-3": "npm:jquery@3.7.1",
+diff --git a/tests/integration/package.json b/tests/integration/package.json
+index e93763dc2..bdcb92026 100644
+--- a/tests/integration/package.json
++++ b/tests/integration/package.json
+@@ -6,9 +6,15 @@
+     "license": "Apache-2.0",
+     "private": true,
+     "dependencies": {
++<<<<<<< HEAD
+         "@atlassian/adg-server-iconfont": "3.1.2",
+         "@atlassian/aui": "10.2.8-SNAPSHOT",
+         "@atlassian/aui-soy": "10.2.8-SNAPSHOT"
++=======
++        "@atlassian/adg-server-iconfont": "3.1.0",
++        "@atlassian/aui": "9.12.18-SNAPSHOT",
++        "@atlassian/aui-soy": "9.12.18-SNAPSHOT"
++>>>>>>> release/9.12.x
+     },
+     "devDependencies": {
+         "@atlassian/aui-webpack-config": "3.0.2",

@@ -1,0 +1,674 @@
+/* The review panel: its bar, then each repository's changed files. */
+.code-review {
+  box-sizing: border-box;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--matter-text);
+  container: code-review / inline-size;
+}
+.code-review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  background: var(--matter-window);
+}
+/* The files scroll under the bar, each file's header held at their top. */
+.code-review-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Its height is the panel's, so the last repository can come to the top. */
+  container: code-review-body / size;
+}
+.code-review-view {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding-block: 8px 2px;
+}
+.code-review-toggle,
+.code-review-layout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.code-review-turn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 0;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+}
+.code-commit-picker {
+  min-width: 0;
+  width: 100%;
+  max-width: 260px;
+}
+.code-review-body > .code-hint,
+.code-review-body > [role="status"],
+.code-review-missed {
+  margin: 0;
+  padding: 12px 16px 0;
+}
+.code-review-missed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.code-review-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 14px 16px 32px;
+}
+.code-review-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.code-review-section h3 {
+  margin: 0;
+  color: var(--matter-text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+.code-review-section > .code-hint {
+  margin: 0;
+}
+.code-review-section > button {
+  align-self: start;
+}
+.code-review-state {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 10px;
+}
+.code-review-trust {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+/* Narrow, the bar's two rows stack and the files take the whole width. */
+@container code-review (width < 420px) {
+  .code-review-bar,
+  .code-review-sections {
+    padding-inline: 10px;
+  }
+  /* The file's name keeps its room; Viewed is its box, named for a reader. */
+  .code-file-path {
+    min-width: min(16ch, 45%);
+  }
+  .code-viewed-word,
+  .code-undo-file span {
+    display: none;
+  }
+}
+@container code-review (width >= 420px) {
+  .code-undo-file svg {
+    display: none;
+  }
+}
+.code-history {
+  list-style: none;
+  margin: 0;
+  padding: 6px 16px 32px;
+}
+/* A point: its name on one line with its time at the end, then what it
+   changed, quietly, with Restore at the end of that line. */
+.code-history-point {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.code-history-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.code-history-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+.code-history-time,
+.code-history-facts {
+  flex: none;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.code-history-now {
+  color: var(--matter-accent);
+  font-weight: 500;
+}
+/* A row's actions show as the pointer or the focus reaches it; where nothing
+   hovers they are always there. */
+.code-history-actions {
+  margin-inline-start: auto;
+  opacity: 0;
+  transition: opacity var(--matter-motion-quick) var(--matter-ease-move);
+}
+.code-history-point:is(:hover, :focus-within) .code-history-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .code-history-actions {
+    opacity: 1;
+  }
+}
+.code-comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.code-comment-form label {
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+}
+.code-review-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.code-review-scope select {
+  min-width: 0;
+}
+.code-review-note {
+  padding: 12px 16px 0;
+}
+/* A repository's changed files as a tree, above its diffs. */
+.code-tree {
+  padding: 4px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  font-family: var(--matter-font-mono);
+  font-size: 12px;
+}
+.code-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding-inline-end: 10px;
+  color: var(--matter-text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.code-tree-row[data-kind="folder"] {
+  color: var(--matter-text-secondary);
+}
+.code-tree-row svg {
+  flex: none;
+  transition: transform 120ms;
+}
+.code-tree-row[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.code-tree-row:hover {
+  background: color-mix(in srgb, var(--matter-text) 6%, transparent);
+}
+.code-tree-row:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+.code-tree-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-file:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 1px;
+}
+/* The view's options take a row of their own under the bar when shown. */
+.code-review-bar > .code-review-view {
+  flex-basis: 100%;
+}
+.code-tree-row[data-viewed] .code-tree-name {
+  color: var(--matter-text-faint);
+}
+.code-tree-viewed {
+  margin-inline-start: auto;
+  color: var(--matter-text-faint);
+  font-family: var(--matter-font);
+  font-size: 11px;
+}
+.code-viewed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.code-viewed > input {
+  accent-color: var(--matter-accent);
+}
+/* One conversation on lines: an accent rule and wash beside the code, its
+   messages as plain text. A resolved or outdated one folds to a line. */
+.code-line-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--matter-accent);
+  border-radius: 0 var(--matter-radius) var(--matter-radius) 0;
+  background: color-mix(in srgb, var(--matter-accent) 7%, var(--matter-window));
+  color: var(--matter-text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.code-line-thread[data-folded] {
+  border-inline-start-color: var(--matter-border-subtle);
+  background: transparent;
+}
+.code-line-thread[data-folded]:not([open]) {
+  padding-block: 4px;
+}
+.code-line-thread > summary {
+  color: var(--matter-text-secondary);
+  cursor: pointer;
+}
+.code-line-thread > summary:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 2px;
+}
+.code-line-thread-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.code-line-thread-place {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.code-line-thread-quoted {
+  margin: 0;
+}
+.code-line-thread-quoted figcaption {
+  color: var(--matter-text-faint);
+  font-size: 12px;
+}
+.code-line-thread-quoted pre {
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--matter-radius);
+  background: color-mix(in srgb, var(--matter-text) 6%, transparent);
+  font-family: var(--matter-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-line-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.code-line-message {
+  display: grid;
+  gap: 1px;
+}
+.code-line-author {
+  color: var(--matter-text-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+.code-line-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-line-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.code-line-reply-label {
+  color: var(--matter-text-faint);
+  font-size: 12px;
+}
+.code-line-threads-away {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.code-line-threads-away h4 {
+  margin: 0;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+/* The agent's reply in the conversation: where it went. */
+.code-line-reply-card {
+  margin: 0;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+}
+.code-line-reply-card code {
+  font-family: var(--matter-font-mono);
+}
+
+.code-line-thread > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+.code-line-thread > summary::-webkit-details-marker {
+  display: none;
+}
+.code-line-thread[open] > summary svg {
+  transform: rotate(90deg);
+}
+.code-line-thread-head {
+  justify-content: flex-end;
+}
+.code-line-thread-place {
+  margin-inline-end: auto;
+}
+.code-line-text code {
+  font-family: var(--matter-font-mono);
+  background: var(--matter-sunken);
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+.code-review-options {
+  position: relative;
+}
+.code-review-options .code-review-view {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 5;
+  width: min(300px, 80vw);
+  padding: 12px;
+  background: var(--matter-raised);
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-small);
+}
+.code-history-point > .code-actions {
+  justify-content: flex-end;
+}
+.code-history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+/* Keep each side readable in a narrow panel; the file owns horizontal scroll. */
+.code-review .code-lines[data-layout="split"] {
+  min-width: max(100%, 640px);
+}
+/* One repository's files: a scope to find a file's section in, no box of its own. */
+.code-repository-files {
+  display: contents;
+}
+
+/* Several repositories: how many changed, beside Show. */
+.code-review-count-slot {
+  margin-inline-start: auto;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.code-review-count-slot:empty {
+  display: none;
+}
+/* The overview: a row a changed repository, then the fold. */
+.code-overview {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  overflow: hidden;
+}
+.code-overview-row,
+.code-overview-fold {
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--matter-border-subtle);
+  background: transparent;
+  color: var(--matter-text);
+  font: inherit;
+  text-align: start;
+}
+.code-overview > :first-child {
+  border-top: 0;
+}
+.code-overview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 64px 12px;
+  align-items: center;
+  column-gap: 12px;
+  min-height: 40px;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background-color var(--matter-motion-quick) var(--matter-ease-out);
+}
+.code-overview-row:hover,
+.code-overview-fold:is(button):hover {
+  background: var(--matter-hover);
+}
+.code-overview-row[data-chosen] {
+  box-shadow: inset 2px 0 0 var(--matter-accent);
+}
+.code-overview-row:focus-visible,
+.code-overview-fold:focus-visible,
+.code-section-head:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-overview-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.code-overview-own {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--matter-text-strong);
+  font-weight: 600;
+}
+.code-overview-files {
+  flex: none;
+  color: var(--matter-text-faint);
+  font-size: 12px;
+}
+.code-overview-stat,
+.code-section-viewed {
+  display: inline-flex;
+  gap: 4px;
+  font-family: var(--matter-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.code-overview-viewed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.code-overview-bar {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--matter-border);
+  overflow: hidden;
+}
+.code-overview-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: var(--matter-ok);
+  transition: width var(--matter-motion-move) var(--matter-ease-move);
+}
+.code-overview-count {
+  min-height: 1em;
+  color: var(--matter-text-faint);
+  font-size: 10.5px;
+  line-height: 1;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.code-overview-mark {
+  display: grid;
+  place-items: center;
+}
+.code-overview-fold {
+  display: block;
+  min-height: 32px;
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+button.code-overview-fold {
+  cursor: pointer;
+}
+/* Narrow, the bars go; the counts stay. */
+@container code-review (width < 420px) {
+  .code-overview-row {
+    grid-template-columns: minmax(0, 1fr) auto auto 12px;
+  }
+  .code-overview-bar {
+    display: none;
+  }
+}
+
+/* A repository's header stays in view while its files scroll; its files'
+   headers stay under it. */
+.code-review-sections[data-many] .code-review-section {
+  --code-sticky-top: 40px;
+  gap: 12px;
+}
+/* A repository taken to (picked, or an arrow) comes to the top even when it
+   is the last. */
+.code-review-sections[data-many] > .code-review-section:last-child {
+  min-height: 100cqh;
+}
+.code-section-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-inline: -16px;
+  padding: 0 12px 0 16px;
+  border-block: 1px solid var(--matter-border-subtle);
+  background: var(--matter-raised);
+  font-size: 12.5px;
+}
+.code-section-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-strong);
+  font-size: 13px;
+  font-weight: 600;
+}
+.code-section-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-secondary);
+  font-family: var(--matter-font-mono);
+  font-size: 11.5px;
+}
+.code-section-viewed {
+  margin-inline-start: auto;
+  color: var(--matter-text-faint);
+  font-family: inherit;
+  font-size: 11.5px;
+}
+.code-section-arrows {
+  flex: none;
+  display: inline-flex;
+  gap: 2px;
+}
+@container code-review (width < 420px) {
+  .code-section-head {
+    margin-inline: -10px;
+    padding-inline: 10px 8px;
+  }
+  .code-section-branch {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-overview-row,
+  .code-overview-bar > span {
+    transition: none;
+  }
+}
+
+/* Until every repository of the thread is read: one line, its names one
+   step away, in the overview's place. */
+.code-review-progress {
+  padding: 10px 12px;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+}
+.code-review-progress > summary {
+  cursor: pointer;
+}
+.code-review-progress > summary:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-review-progress > .code-hint {
+  margin: 8px 0 0;
+}

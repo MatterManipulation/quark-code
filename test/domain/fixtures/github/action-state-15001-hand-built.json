@@ -1,0 +1,14 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "id": "PR_kwDODKw3uc6Acme",
+        "headRefOid": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+        "baseRefName": "trunk",
+        "isMergeQueueEnabled": false,
+        "mergeStateStatus": "CLEAN",
+        "baseRef": { "compare": { "behindBy": 0 } }
+      }
+    }
+  }
+}

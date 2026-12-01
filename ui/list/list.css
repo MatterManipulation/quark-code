@@ -1,0 +1,1222 @@
+/* The thread list, drawn as T3 Code's sidebar in Matter's roles: one list
+   of rows and markers whose shelves hug the bottom. */
+.code-threads {
+  /* Its rows' quick controls say less in a narrow sidebar. */
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  padding: 0 8px 4px;
+}
+.code-threads > * {
+  flex-shrink: 0;
+}
+.code-threads-none {
+  margin: 0;
+  padding: 24px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}
+.code-threads-problem {
+  margin: 0 2px 8px;
+}
+.code-thread-list {
+  position: relative;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* While a drag runs, room below for the last row to be dragged past. */
+.code-thread-list[data-dragging]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -120px;
+  height: 1px;
+}
+
+/* A row: its surface, and the menu's button over its end. */
+.code-trow {
+  position: relative;
+  list-style: none;
+}
+.code-trow[data-variant="card"] {
+  padding-block: 2px;
+}
+.code-trow[data-lifted] {
+  z-index: 20;
+}
+.code-trow-surface {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--matter-radius-small);
+  color: var(--matter-text);
+  text-align: start;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+.code-trow[data-variant="card"] .code-trow-surface {
+  height: 78px;
+  padding: 7px 10px;
+}
+.code-trow[data-variant="card"] .code-trow-surface:not(:has(.code-trow-line3)) {
+  height: auto;
+}
+.code-trow[data-variant="slim"] .code-trow-surface {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+}
+.code-trow-surface:hover {
+  background: var(--matter-hover);
+}
+.code-trow-surface:focus-visible {
+  box-shadow: var(--matter-focus-ring);
+}
+/* The open thread a light accent; a picked or swept row the full wash, the
+   strongest of the marks, so a set reads at a glance. Nothing moves. */
+.code-trow-surface[aria-current="page"] {
+  background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
+}
+.code-trow-surface[data-picked] {
+  background: color-mix(in srgb, var(--matter-accent) 36%, transparent);
+}
+.code-trow-surface[data-picked]:hover {
+  background: color-mix(in srgb, var(--matter-accent) 42%, transparent);
+}
+/* Lifted by a drag: a solid card over the rows it passes. */
+.code-trow[data-lifted] .code-trow-surface {
+  background: var(--matter-raised);
+  box-shadow:
+    0 0 0 1px var(--matter-border-subtle),
+    0 10px 24px color-mix(in srgb, var(--matter-shadow-color) 28%, transparent);
+}
+/* At work, or at rest with nothing new: quieter until reached for. */
+.code-trow-surface[data-recede] {
+  color: var(--matter-text-secondary);
+}
+.code-trow-surface[data-at-work] {
+  opacity: 0.7;
+  transition: opacity var(--matter-motion-quick) var(--matter-ease-out);
+}
+.code-trow-surface[data-at-work]:is(:hover, :focus-within) {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-trow-surface[data-at-work] {
+    transition: none;
+  }
+}
+/* Its computer away: as last read, quiet even when reached for. Its pin and
+   Woke are said, not pressed. */
+.code-trow-surface[data-away] {
+  opacity: 0.7;
+}
+.code-trow-surface[data-away] :is(.code-trow-pin, .code-trow-woke) {
+  pointer-events: none;
+}
+
+/* The card's three lines. */
+.code-trow-line1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  min-width: 0;
+}
+.code-trow-line2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+}
+.code-trow-line3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}
+/* Its width follows the line, never its name: the name is cut to fit it. */
+.code-trow-where {
+  display: flex;
+  flex: 1 1 0;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}
+.code-trow-repository {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.code-trow-more {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.code-trow-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--matter-text-strong);
+  transition: opacity var(--matter-motion-quick) var(--matter-ease-out);
+}
+.code-trow-title[data-renaming] {
+  visibility: hidden;
+}
+.code-trow-surface[data-recede] .code-trow-title {
+  font-weight: 400;
+  color: color-mix(in srgb, var(--matter-text) 75%, transparent);
+}
+.code-trow[data-variant="slim"] .code-trow-title {
+  color: color-mix(in srgb, var(--matter-text-secondary) 70%, transparent);
+}
+.code-trow-surface[data-recede]:is(:hover, :focus-visible) .code-trow-title {
+  color: var(--matter-text);
+}
+.code-trow-branch {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.code-trow-branch > span:not(.code-middle) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* What a waiting row asks, in the status's own colour, cut at its end. */
+.code-trow-asks {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text);
+}
+/* T3's worktree indicator: a 14 px muted folder before the branch. */
+.code-trow-worktree {
+  display: inline-flex;
+  flex: none;
+  color: var(--matter-text-faint);
+}
+.code-trow-worktree-icon {
+  width: 14px;
+  height: 14px;
+}
+.code-middle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.code-trow-pr {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.code-trow-pr > .code-glyph {
+  width: 12px;
+  height: 12px;
+}
+.code-pr-open {
+  color: var(--matter-ok);
+}
+.code-pr-draft,
+.code-pr-pending {
+  color: var(--matter-text-faint);
+}
+.code-pr-closed {
+  color: var(--matter-danger);
+}
+.code-pr-merged {
+  color: var(--matter-hue-4);
+}
+/* The computer's mark and the agent's, alone and quiet (T3's): the
+   computer's name and the agent's model are in the hover card. */
+.code-trow-marks {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  opacity: 0.6;
+}
+.code-trow[data-variant="slim"] .code-trow-marks {
+  margin-inline-start: 0;
+}
+.code-trow-engine {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.code-search-on {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.6;
+}
+:is(.code-trow-marks, .code-search-on) svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A repository's mark, where T3 draws a project's favicon. */
+.code-repo-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--matter-text) 12%, transparent);
+  color: var(--matter-text-secondary);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+.code-repo-mark[data-small] {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  font-size: 7.5px;
+}
+.code-repo-none {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--matter-text-faint);
+}
+/* On a shelf the mark stays quiet until the row is reached for; on Settled
+   even while open. */
+.code-trow-mark {
+  display: flex;
+  flex: none;
+  opacity: 0.4;
+  filter: grayscale(1);
+  transition: opacity var(--matter-motion-quick) var(--matter-ease-out);
+}
+.code-trow-surface:is(:hover, :focus-within) .code-trow-mark,
+.code-trow-surface[aria-current="page"]:not([data-settled]) .code-trow-mark {
+  opacity: 1;
+  filter: none;
+}
+.code-trow[data-variant="slim"]
+  .code-trow-surface:is(:hover, :focus-within, [aria-current="page"])
+  .code-trow-title {
+  color: var(--matter-text);
+}
+
+/* The pin, left of the slot so nothing slides; its own press unpins. */
+.code-trow-pin {
+  appearance: none;
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: color-mix(in srgb, var(--matter-text-secondary) 65%, transparent);
+  cursor: pointer;
+}
+.code-trow-pin > .code-glyph {
+  width: 12px;
+  height: 12px;
+}
+.code-trow-pin:hover,
+.code-trow-pin:focus-visible {
+  color: var(--matter-text);
+}
+.code-trow-pin:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-trow-pin-off,
+.code-trow-pin:is(:hover, :focus-visible) .code-trow-pin-on {
+  display: none;
+}
+.code-trow-pin:is(:hover, :focus-visible) .code-trow-pin-off {
+  display: block;
+}
+
+/* The slot: what the row says at rest, and the quick controls in its place
+   while the row is reached for. The controls take their room only while
+   they show (T3's absolute at rest, static on hover), so at rest the
+   repository's name has the whole line. */
+.code-trow-slot {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 32px;
+  height: 20px;
+  margin-inline-start: auto;
+  font-size: 12px;
+}
+.code-trow-rest {
+  display: inline-flex;
+  align-items: center;
+}
+.code-trow-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--matter-text-secondary);
+}
+.code-trow-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.code-trow-status > .code-glyph {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.code-trow-status:is([data-status="working"], [data-status="settingUp"]) {
+  color: var(--matter-info);
+}
+.code-trow-status[data-status="waiting"] {
+  color: var(--matter-text-secondary);
+}
+.code-trow-status:is([data-status="approval"], [data-status="setup"]) {
+  color: var(--matter-warn);
+}
+.code-trow-status:is([data-status="input"], [data-status="plan"]) {
+  color: var(--matter-hue-6);
+}
+.code-trow-status[data-status="failed"] {
+  color: var(--matter-danger);
+}
+.code-trow-status[data-status="done"] {
+  color: var(--matter-ok);
+}
+.code-trow-wake {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+  color: var(--matter-info);
+}
+.code-trow-wake > .code-glyph {
+  width: 12px;
+  height: 12px;
+}
+/* Woke stays when the row is reached for; the controls show beside it. */
+.code-trow-slot[data-woke] {
+  display: flex;
+  gap: 2px;
+}
+.code-trow-woke {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--matter-warn);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.code-trow-woke:hover {
+  text-decoration: underline;
+}
+.code-trow-woke:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+
+/* The quick controls: under the pointer or the keyboard, in the slot's
+   place. At rest they lie over its end, unseen and taking no room. */
+.code-trow-quick {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: stretch;
+  height: 20px;
+  opacity: 0;
+  pointer-events: none;
+}
+.code-trow-quick[data-open] {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Beside Woke the controls take room, shown only as the row is reached for. */
+.code-trow-slot[data-woke] > .code-trow-quick {
+  position: static;
+  display: none;
+}
+.code-trow:is(:hover, :has(:focus-visible), [data-menu])
+  .code-trow-slot[data-woke]
+  > .code-trow-quick {
+  display: flex;
+}
+/* Reached for, outside a drag (a drag owns the pointer): the controls show. */
+.code-thread-list:not([data-dragging])
+  .code-trow:is(:hover, :has(:focus-visible), [data-menu])
+  .code-trow-quick {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+.code-thread-list:not([data-dragging])
+  .code-trow:is(:hover, :has(:focus-visible), [data-menu])
+  .code-trow-slot:not([data-woke]):has(> .code-trow-quick)
+  > .code-trow-rest {
+  display: none;
+}
+.code-quick {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.code-trow-quick-menu {
+  display: contents;
+}
+.code-quick > .code-glyph {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+button.code-quick {
+  cursor: pointer;
+}
+button.code-quick:hover,
+button.code-quick[aria-expanded="true"] {
+  color: var(--matter-text);
+}
+button.code-quick:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+button.code-quick[aria-disabled="true"] {
+  color: var(--matter-text-faint);
+  cursor: default;
+}
+/* In the narrowest sidebar, Settle gives way to its sign. */
+@container (max-width: 200px) {
+  .code-quick-word {
+    display: none;
+  }
+}
+
+/* What a drag or a sweep does to the row, in its slot's place. */
+.code-trow-verb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-inline-start: auto;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, var(--matter-accent) 40%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--matter-accent) 10%, transparent);
+  color: var(--matter-accent);
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+.code-trow-verb > .code-glyph {
+  width: 12px;
+  height: 12px;
+}
+
+/* The whole menu is the right click and the menu key; its "…" is for where
+   nothing hovers, which has neither. */
+.code-trow-more-button {
+  position: absolute;
+  /* The middle of the row's first line, whatever its own height. */
+  top: 19px;
+  inset-inline-end: 6px;
+  translate: 0 -50%;
+}
+.code-trow[data-variant="slim"] .code-trow-more-button {
+  top: 18px;
+}
+@media (hover: hover) {
+  .code-trow-more-button {
+    display: none;
+  }
+}
+@media (hover: none) {
+  .code-trow-quick {
+    display: none;
+  }
+  .code-trow:has(.code-trow-more-button:not([data-unseen])) .code-trow-slot {
+    padding-inline-end: 28px;
+  }
+}
+/* A finger holds the row instead: it is there for a screen reader, and for the
+   keys, which see it. */
+.code-trow .code-trow-more-button[data-unseen]:not(:focus-visible) {
+  width: 1px;
+  min-width: 0;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (pointer: coarse) {
+  .code-trow-surface {
+    -webkit-touch-callout: none;
+  }
+}
+/* Rename: the title as a field, over where it was. */
+.code-trow-rename {
+  position: absolute;
+  top: 31px;
+  inset-inline: 6px;
+  width: auto;
+  font-size: 14px;
+}
+.code-trow[data-variant="slim"] .code-trow-rename {
+  top: 4px;
+  inset-inline-start: 30px;
+}
+/* Why the agent couldn't name a thread, under its row. */
+.code-trow-problem {
+  margin: 2px 10px 6px;
+}
+
+/* The markers: zero high, so a drag's labels and boxes lie over the rows
+   it moves aside. */
+.code-marker {
+  position: relative;
+  height: 0;
+  margin-bottom: -1px;
+  list-style: none;
+  pointer-events: none;
+}
+.code-drag-label {
+  position: absolute;
+  top: 4px;
+  inset-inline: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 16px;
+  font-size: 12px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--matter-text) 80%, transparent);
+}
+.code-drag-rule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: color-mix(in srgb, var(--matter-text) 25%, transparent);
+}
+.code-drag-label[data-target] {
+  color: var(--matter-accent);
+}
+.code-drag-label[data-target] .code-drag-rule {
+  background: color-mix(in srgb, var(--matter-accent) 50%, transparent);
+}
+.code-drop-box {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  box-sizing: border-box;
+  border: 1px dashed color-mix(in srgb, var(--matter-text) 25%, transparent);
+  border-radius: var(--matter-radius-small);
+  font-size: 12px;
+  color: color-mix(in srgb, var(--matter-text) 80%, transparent);
+}
+.code-drop-box[data-target] {
+  border-color: color-mix(in srgb, var(--matter-accent) 40%, transparent);
+  background: color-mix(in srgb, var(--matter-accent) 5%, transparent);
+  color: var(--matter-accent);
+}
+
+/* A shelf's heading: its name, a muted count, its fold. The first shelf
+   takes the free space above it, so the shelves hug the bottom. */
+.code-shelf {
+  position: relative;
+  height: 32px;
+  margin: 0 2px;
+  list-style: none;
+}
+.code-shelf[data-anchored] {
+  margin-top: auto;
+}
+.code-shelf-button {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+.code-shelf-button:hover,
+.code-shelf[data-tone="emphasized"] .code-shelf-button {
+  color: var(--matter-text);
+}
+.code-shelf[data-tone="accent"] .code-shelf-button {
+  color: var(--matter-accent);
+}
+.code-shelf-button:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-shelf-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-shelf-rule {
+  flex: 1;
+  min-width: 8px;
+  visibility: hidden;
+}
+.code-shelf-count {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--matter-text-faint);
+}
+.code-shelf[data-tone] .code-shelf-count {
+  color: inherit;
+}
+.code-shelf-chevron {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+  transition: transform var(--matter-motion-quick) var(--matter-ease-move);
+}
+.code-shelf-button[aria-expanded="true"] .code-shelf-chevron {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-shelf-chevron {
+    transition: none;
+  }
+}
+/* Show N more: a chevron, since plus means add (T3's). */
+.code-more-item {
+  list-style: none;
+}
+.code-more {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+.code-more > svg {
+  width: 16px;
+  height: 16px;
+}
+.code-more:hover {
+  background: var(--matter-hover);
+  color: var(--matter-text);
+}
+.code-more:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+
+/* The hover card, in the top layer to the row's right. */
+.code-hover-card {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 320px;
+  margin: 0;
+  padding: 10px 10px 10px 8px;
+  overflow: visible;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  color: var(--matter-text);
+  font-size: 12px;
+  pointer-events: none;
+  user-select: none;
+  visibility: hidden;
+}
+.code-hover-card[data-placed] {
+  visibility: visible;
+}
+/* The title whole, up to three lines: the row cuts it, and reading it is
+   what the person hovers for. */
+.code-hover-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  padding-inline-start: 2px;
+  line-height: 1.25;
+  font-weight: 500;
+  color: var(--matter-text-strong);
+}
+.code-hover-lines {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-inline-start: 2px;
+  color: var(--matter-text-secondary);
+}
+.code-hover-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-hover-icon {
+  display: inline-flex;
+  flex: none;
+  width: 12px;
+  justify-content: center;
+}
+.code-hover-icon > .code-glyph,
+.code-hover-icon svg,
+.code-hover-icon > img {
+  width: 12px;
+  height: 12px;
+}
+.code-hover-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--matter-text) 75%, transparent);
+}
+/* Several repositories are read whole, every one, the icon at the first. */
+.code-hover-line[data-wrap] {
+  align-items: flex-start;
+}
+.code-hover-line[data-wrap] .code-hover-icon {
+  margin-top: 1px;
+}
+/* A name with nowhere to break breaks anywhere rather than run out of the card. */
+.code-hover-line[data-wrap] .code-hover-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* Fainter than the line around it in every theme, which a theme's own
+   faint text, drawn whole, isn't against the line's 75%. */
+.code-hover-prefix {
+  color: color-mix(in srgb, var(--matter-text) 45%, transparent);
+}
+.code-hover-line[data-tone="danger"],
+.code-hover-line[data-tone="danger"] .code-hover-text {
+  color: var(--matter-danger);
+}
+.code-hover-prs {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 8px 0 0 2px;
+  border-top: 1px solid var(--matter-border-subtle);
+  list-style: none;
+  color: var(--matter-text-secondary);
+}
+.code-hover-prs > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-hover-prs .code-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.code-hover-pr-number {
+  flex: none;
+  font-family: var(--matter-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.code-hover-pr-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--matter-text) 75%, transparent);
+}
+
+/* The foot's undo notice: what was just done, short, then Undo; a summary
+   too wide drops to a clipped second line rather than cutting a word. */
+.code-undo {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: row-reverse;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 4px;
+  min-width: 0;
+  height: 24px;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 24px;
+  white-space: nowrap;
+  color: var(--matter-text-secondary);
+  transition: opacity 200ms var(--matter-ease-out);
+}
+@starting-style {
+  .code-undo {
+    opacity: 0;
+  }
+}
+.code-undo[data-gone] {
+  opacity: 0;
+}
+.code-undo-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--matter-text);
+  font: inherit;
+  cursor: pointer;
+}
+.code-undo-button > svg {
+  width: 12px;
+  height: 12px;
+}
+.code-undo-button:hover {
+  text-decoration: underline;
+}
+.code-undo-button:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-undo {
+    transition: none;
+  }
+}
+
+/* Search results: T3's search rows. */
+.code-search-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.code-search-heading {
+  margin: 12px 10px 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+}
+.code-search-row {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-align: start;
+  cursor: pointer;
+}
+.code-search-row:hover {
+  background: var(--matter-hover);
+  color: var(--matter-text);
+}
+.code-search-row[aria-current="page"] {
+  background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
+  color: var(--matter-text);
+}
+.code-search-row:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-search-mark {
+  display: flex;
+  flex: none;
+}
+.code-search-row[data-settled]:not(:hover) .code-search-mark {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+.code-search-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.code-search-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-search-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--matter-text);
+}
+.code-search-row[data-settled] .code-search-title {
+  font-weight: 400;
+  color: var(--matter-text-secondary);
+}
+.code-search-time {
+  flex: none;
+  width: 32px;
+  text-align: end;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--matter-text-faint);
+}
+.code-search-match {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--matter-text-secondary);
+}
+.code-search-row mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--matter-accent) 28%, transparent);
+  border-radius: 2px;
+}
+
+/* A thread's status as the start page and a held thread draw it: a word
+   beside its mark, so none rests on colour alone. */
+.code-thread-status {
+  flex: none;
+  max-width: calc(100% - 8px);
+  overflow: hidden;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+}
+.code-thread-status[data-status="failed"] {
+  color: var(--matter-danger);
+}
+.code-thread-status:is([data-status="approval"], [data-status="input"], [data-status="setup"]) {
+  color: var(--matter-warn);
+}
+.code-thread-status:is(
+  [data-status="working"],
+  [data-status="connecting"],
+  [data-status="settingUp"]
+) {
+  color: var(--matter-info);
+}
+.code-thread-status[data-status="waiting"] {
+  color: var(--matter-text-faint);
+  font-weight: 500;
+}
+.code-thread-status-waiting {
+  width: 12px;
+  height: 12px;
+}
+.code-thread-status[data-status="completed"] {
+  color: var(--matter-ok);
+}
+.code-thread-status[data-status="settled"] {
+  font-weight: 500;
+}
+.code-thread-row-where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  color: var(--matter-text-secondary);
+}
+
+/* A thread held as a gluon, drawn where it is held. */
+.code-thread-gluon {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.code-thread-gluon-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.code-thread-gluon-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-strong);
+}
+.code-thread-gluon p {
+  margin: 0;
+}
+/* Under Matter's head, what matters now about a held thread: one quiet line. */
+.code-thread-now {
+  margin: 0;
+  overflow: hidden;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-thread-now[data-tone="danger"] {
+  color: var(--matter-danger);
+  white-space: normal;
+}
+/* A thread beside a conversation: its own conversation fills the pane. */
+.code-thread-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.code-thread-pane > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Snooze's Custom…: a day and time, then Snooze. */
+.code-snooze-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.code-snooze-dialog h2 {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-strong);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.code-snooze-dialog p {
+  margin: 0;
+}
+.code-snooze-dialog .code-actions {
+  justify-content: flex-end;
+}
+
+/* The most particular rules last, so each comes after the plainer ones on
+   the same elements. */
+/* Rows move aside while a drag runs (T3's), the lifted one and the empty
+   sections' drop boxes excepted; none under reduced motion. */
+.code-thread-list[data-dragging] > li {
+  transition: transform 150ms var(--matter-ease-out);
+}
+.code-thread-list[data-dragging] > li[data-lifted],
+.code-thread-list[data-dragging] > li[data-marker$="placeholder"] {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-thread-list[data-dragging] > li {
+    transition: none;
+  }
+}
+/* The hover card's model mark, quiet, as T3's. */
+.code-hover-line[data-engine] .code-hover-icon > * {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+/* A sweep owns the pointer across the list. */
+.code-threads[data-sweeping] .code-thread-list * {
+  pointer-events: none;
+}
+/* A settled row is quiet until reached for. */
+.code-trow-surface[data-settled]:not(:hover):not(:focus-within) * {
+  color: var(--matter-text-secondary);
+}
+/* Woke's alarm at the row's own size. */
+.code-trow[data-variant="card"] .code-trow-woke > .code-glyph {
+  width: 16px;
+  height: 16px;
+}
+.code-trow[data-variant="slim"] .code-trow-woke > .code-glyph {
+  width: 12px;
+  height: 12px;
+}

@@ -1,0 +1,95 @@
+{
+  "total_count": 3,
+  "check_runs": [
+    {
+      "id": 41,
+      "name": "test",
+      "node_id": "CR_41",
+      "head_sha": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+      "external_id": "",
+      "url": "https://api.github.com/repos/acme/app/check-runs/41",
+      "html_url": "https://github.com/acme/app/runs/41",
+      "details_url": "https://github.com/acme/app/actions/runs/9/job/41",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-11-11T10:00:00Z",
+      "completed_at": "2026-11-11T10:01:00Z",
+      "output": {
+        "title": "1 test failed",
+        "summary": "bake.test.js: cake() returned undefined",
+        "text": null,
+        "annotations_count": 12,
+        "annotations_url": "https://api.github.com/repos/acme/app/check-runs/41/annotations"
+      },
+      "check_suite": {
+        "id": 7
+      },
+      "app": {
+        "id": 15368,
+        "slug": "github-actions",
+        "name": "GitHub Actions"
+      },
+      "pull_requests": []
+    },
+    {
+      "id": 42,
+      "name": "lint",
+      "node_id": "CR_42",
+      "head_sha": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+      "external_id": "",
+      "url": "https://api.github.com/repos/acme/app/check-runs/42",
+      "html_url": "https://github.com/acme/app/runs/42",
+      "details_url": "https://github.com/acme/app/actions/runs/9/job/42",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-11-11T10:00:00Z",
+      "completed_at": "2026-11-11T10:01:00Z",
+      "output": {
+        "title": null,
+        "summary": null,
+        "text": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/acme/app/check-runs/42/annotations"
+      },
+      "check_suite": {
+        "id": 7
+      },
+      "app": {
+        "id": 15368,
+        "slug": "github-actions",
+        "name": "GitHub Actions"
+      },
+      "pull_requests": []
+    },
+    {
+      "id": 43,
+      "name": "build",
+      "node_id": "CR_43",
+      "head_sha": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+      "external_id": "",
+      "url": "https://api.github.com/repos/acme/app/check-runs/43",
+      "html_url": "https://github.com/acme/app/runs/43",
+      "details_url": "https://github.com/acme/app/actions/runs/9/job/43",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-11-11T10:00:00Z",
+      "completed_at": "2026-11-11T10:01:00Z",
+      "output": {
+        "title": "Build passed",
+        "summary": "",
+        "text": null,
+        "annotations_count": 0,
+        "annotations_url": "https://api.github.com/repos/acme/app/check-runs/43/annotations"
+      },
+      "check_suite": {
+        "id": 7
+      },
+      "app": {
+        "id": 15368,
+        "slug": "github-actions",
+        "name": "GitHub Actions"
+      },
+      "pull_requests": []
+    }
+  ]
+}

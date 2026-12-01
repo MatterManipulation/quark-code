@@ -1,0 +1,133 @@
+// The branch on origin a worktree starts from, beside its repository: the
+// default until the person picks another. Matter's popover owns placement,
+// keys and focus return; past a few branches it opens on a search.
+import { Button, Icon, ProblemNotice, SearchField, usePopoverMenu } from "@matter/ui";
+import { useEffect, useRef, useState } from "react";
+
+/** Past this many branches, the menu opens on a search. */
+const SEARCHED_FROM = 8;
+
+export function FromBranch({
+  branches,
+  main,
+  value,
+  waiting,
+  size,
+  onChange,
+}: {
+  /** Origin's branches as last fetched, the default first. */
+  branches: readonly string[];
+  /** The default branch, when the clone has said which. */
+  main: string | null;
+  /** The branch the thread starts from now. */
+  value: string;
+  /** No branches read yet: shown, but not open to pick. */
+  waiting: boolean;
+  /** Beside small controls; left out, a form field's own height. */
+  size?: "sm";
+  onChange(branch: string): void;
+}) {
+  const { open, setOpen, wrap, trigger, close, onKeyDown } = usePopoverMenu(waiting);
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const searched = branches.length > SEARCHED_FROM;
+  // Opened on its search, after Matter's popover lit the current branch.
+  useEffect(() => {
+    if (!open) return setQuery("");
+    if (searched) search.current?.focus({ preventScroll: true });
+  }, [open, searched]);
+  const words = query.trim().toLowerCase();
+  const shown =
+    words === "" ? branches : branches.filter((name) => name.toLowerCase().includes(words));
+  const label = value === main ? `From ${value}, the default branch` : `From ${value}`;
+  return (
+    <span ref={wrap} className="matter-menu-field code-from">
+      <button
+        ref={trigger}
+        type="button"
+        className="matter-field matter-menu-button code-from-button"
+        data-size={size}
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={label}
+        disabled={waiting}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="code-from-word">From</span>
+        <span className="matter-menu-value code-from-value">{value}</span>
+        <Icon name="chevronDown" className="matter-menu-chevron" />
+      </button>
+      {open && (
+        <div className="matter-menu code-from-menu">
+          {searched && (
+            <SearchField
+              ref={search}
+              label="Search branches"
+              className="code-from-search"
+              value={query}
+              onValue={setQuery}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowDown" && event.key !== "Enter") return;
+                event.preventDefault();
+                const first = wrap.current?.querySelector<HTMLElement>(".code-from-list > button");
+                if (event.key === "Enter") first?.click();
+                else first?.focus();
+              }}
+            />
+          )}
+          <div
+            role="listbox"
+            aria-label="Branches on origin"
+            className="code-from-list"
+            onKeyDown={onKeyDown}
+          >
+            {shown.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="option"
+                aria-selected={name === value}
+                className="matter-menu-item code-from-item"
+                title={name}
+                onClick={() => {
+                  close();
+                  if (name !== value) onChange(name);
+                }}
+              >
+                <span className="matter-menu-check" aria-hidden="true">
+                  {name === value && <Icon name="check" />}
+                </span>
+                <span className="matter-menu-name code-from-name">
+                  <span className="code-from-branch">{name}</span>
+                  {name === main && <span className="code-from-default">default</span>}
+                </span>
+              </button>
+            ))}
+          </div>
+          {shown.length === 0 && <p className="code-from-none">No branch matches.</p>}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** Why origin's branches couldn't be read, and reading them again: the
+ * person fixes the cause (trusts the clone's settings) and tries again. */
+export function FromProblem({
+  problem,
+  again,
+}: {
+  problem: { readonly message: string; readonly guidance?: string | undefined } | undefined;
+  again: () => void;
+}) {
+  if (problem === undefined) return null;
+  return (
+    <div className="code-from-problem">
+      <ProblemNotice problem={problem} />
+      <Button size="sm" onClick={again}>
+        Try again
+      </Button>
+    </div>
+  );
+}

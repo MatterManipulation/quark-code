@@ -1,0 +1,247 @@
+/* The one Git button, its lines, and the commit and pull request dialogs. */
+.code-git-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.code-git {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(100%, 420px);
+}
+/* The act keeps one width, whatever its words. */
+.code-git button:first-child {
+  width: 100px;
+  white-space: nowrap;
+}
+/* A compact page has it in its title's sheet, not here. */
+.code-git-bar:has(> .code-git:empty) {
+  display: none;
+}
+.code-git-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--matter-text-secondary);
+  text-align: right;
+}
+.code-git-line p {
+  margin: 0;
+}
+/* A pull request's mark and its words, kept together when the line wraps;
+   its title truncates inside the line's own column. */
+.code-git-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.code-git-pr .code-git-pr-link {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.code-git-pr-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-git-pr-word {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Watch PR: the thread's one switch, beside the button that acts on one repository. */
+.code-git-watch {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: min(100%, 320px);
+}
+
+.code-git-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+/* The commit dialog holds diffs: as wide as a code line needs, up to 720 px
+   (two of its classes, so it wins over the panel's own medium width). */
+.code-git-dialog.code-commit-dialog,
+.code-git-dialog.code-pr-dialog {
+  max-width: 720px;
+}
+.code-git-dialog h2 {
+  margin: 0;
+  font-family: var(--matter-font);
+  font-size: 1.05rem;
+  color: var(--matter-text-strong);
+}
+.code-thread-said > div:empty {
+  display: none;
+}
+.code-git-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-small);
+  font-size: 13px;
+}
+.code-git-summary dt {
+  color: var(--matter-text-secondary);
+}
+.code-git-summary dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-strong);
+}
+.code-git-footer {
+  justify-content: flex-end;
+}
+.code-git-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.code-git-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(50vh, 28em);
+  overflow: auto;
+  min-width: 0;
+}
+.code-git-file {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.code-git-file > input {
+  flex: none;
+  margin-top: 10px;
+}
+/* A tick takes the theme's accent, as Matter's own controls do. */
+.code-git-file > input,
+.code-git-new-branch > input {
+  accent-color: var(--matter-accent);
+}
+.code-git-file > .code-file {
+  flex: 1;
+  min-width: 0;
+}
+.code-git-new-branch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: var(--matter-text);
+}
+.code-git-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.code-git-output {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+  color: var(--matter-text);
+  background: var(--matter-sunken);
+  border-radius: var(--matter-radius-small);
+}
+
+.code-git-checks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.code-git-checks > span {
+  min-width: 0;
+  max-width: 100%;
+}
+.code-git-checks button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.code-pr-comments {
+  max-height: 60vh;
+  overflow: auto;
+}
+.code-pr-comments article {
+  padding-block: 8px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.code-pr-comments p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-git-watch {
+  display: inline-flex;
+  flex-direction: row;
+}
+
+/* A merged thread's one line, at any width: the title gives way first, then
+   the words about its worktrees; Restore stays. */
+.code-merged-what {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.code-merged-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-merged {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.code-merged > * {
+  flex: none;
+}
+.code-merged-failed {
+  color: var(--matter-danger);
+}
+.code-merged > .code-merged-what,
+.code-merged > .code-merged-words {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Folded, the act is its menu's width. */
+[data-actions="menu"] .code-git button {
+  width: 100%;
+}

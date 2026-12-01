@@ -1,0 +1,18 @@
+name: Check
+
+# Every pull request: the quark's install, type check, tests, Biome and build
+# on Matter's kit, on a GitHub-hosted Linux runner, read-only and with no
+# secrets (Matter's .github/workflows/quark.yml).
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    uses: MatterManipulation/matter/.github/workflows/quark.yml@main

@@ -1,0 +1,583 @@
+// One repository's changed files in a view: a tree of them, and the files
+// themselves in pages, each read as it nears the view. The tree covers every
+// page shown, and picking a file in it takes the view to that file.
+import { useCall, useHere, useRead } from "@matter/sdk/window";
+import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
+import { openInService } from "../../src/around/service.ts";
+import type { RestoreTarget } from "../../src/domain/checkpoints/targets.ts";
+import { viewedKey } from "../../src/domain/diffs/review.ts";
+import type { Comparison, DiffFile } from "../../src/domain/diffs/shapes.ts";
+import { QUOTED_LINES, reviewService } from "../../src/review/service.ts";
+import type { MembershipId, RepositoryId, ThreadId } from "../../src/stored/ids.ts";
+import { ChromeIcon } from "../ChromeIcon.tsx";
+import { ClientContext } from "../client.ts";
+import { diffRows, type Picked, picked } from "../diff/diff-rows.ts";
+import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
+import { useThreadLocation } from "../thread/location.tsx";
+import { CountFiles } from "./ChangesDock.tsx";
+import { CommentBox } from "./CommentBox.tsx";
+import { FileTree } from "./FileTree.tsx";
+import { useFileAdmission } from "./file-admission.tsx";
+import { LineThreadView, useLineThreads } from "./LineThreads.tsx";
+import { fileThreads, threadPlaces } from "./line-places.ts";
+import { useHeld, useReviewValue } from "./reading.ts";
+import type { View } from "./Sections.tsx";
+import { shownFiles } from "./turns.ts";
+
+/** Which file's diff a section is, for the tree to take the view there. It is
+ * looked up within the repository's files, never the document: two windows
+ * on one thread draw the same file. */
+const anchorOf = (membershipId: MembershipId, path: string) =>
+  `code-file-${membershipId}-${encodeURIComponent(path)}`;
+
+/** The files each page shown listed, by the cursor it was read from. */
+type Pages = Readonly<Record<string, readonly DiffFile[]>>;
+
+/** On a compact page: the repository whose tree the panel's options opened,
+ * and whether one has a tree to open. */
+export const GoToFile = createContext<{
+  readonly open: string | null;
+  readonly offer: (id: string, has: boolean) => void;
+}>({ open: null, offer: () => {} });
+
+export function RepositoryFiles({
+  threadId,
+  membershipId,
+  comparison,
+  view,
+  nothing,
+  counted = true,
+}: {
+  threadId: ThreadId;
+  membershipId: MembershipId;
+  comparison: Comparison;
+  view: View;
+  nothing: string;
+  /** Says how many of its files are viewed; a repository's header says it instead. */
+  counted?: boolean;
+}) {
+  const { params, change } = useThreadLocation();
+  const target =
+    params.repository === undefined || params.repository === comparison.repository
+      ? params.file
+      : undefined;
+  const [pages, setPages] = useState<Pages>({});
+  const { shown, hidden } = shownFiles(Object.values(pages).flat(), view.hideTests, target);
+  const marks = useRead(reviewService.viewed, { threadId });
+  const marked = new Set(
+    (useReviewValue(reviewService.viewed, { threadId }, marks) ?? []).map((mark) =>
+      viewedKey(mark.repositoryId, mark),
+    ),
+  );
+  const isViewed = (file: DiffFile) => marked.has(viewedKey(comparison.repository, file));
+  const viewedCount = shown.filter(isViewed).length;
+  // On a compact page the dock says the count (`ChangesDock.tsx`).
+  const compact = useCompact();
+  const count = useContext(CountFiles);
+  useEffect(() => {
+    if (!compact) return;
+    count(membershipId, shown.length, viewedCount);
+    return () => count(membershipId, 0, 0);
+  }, [compact, count, membershipId, shown.length, viewedCount]);
+  const root = useRef<HTMLDivElement>(null);
+  const listing = useCallback(
+    (cursor: string, files: readonly DiffFile[] | null) =>
+      setPages((before) => {
+        if (before[cursor] === (files ?? undefined)) return before;
+        if (files === null) {
+          const { [cursor]: _gone, ...rest } = before;
+          return rest;
+        }
+        return { ...before, [cursor]: files };
+      }),
+    [],
+  );
+  return (
+    <div ref={root} className="code-repository-files">
+      {counted && !compact && shown.length > 1 && (
+        <p className="code-hint">
+          {viewedCount} of {shown.length} viewed
+        </p>
+      )}
+      {hidden > 0 && (
+        <p className="code-hint">
+          {hidden === 1 ? "1 test file hidden" : `${hidden} test files hidden`}
+        </p>
+      )}
+      {shown.length > 6 && (
+        <Tree membershipId={membershipId}>
+          <FileTree
+            paths={shown.map((file) => file.path)}
+            viewed={new Set(shown.filter(isViewed).map((file) => file.path))}
+            pick={(path) => {
+              change?.({
+                file: path,
+                repository: comparison.repository as RepositoryId,
+                line: undefined,
+              });
+              const target = root.current?.querySelector<HTMLElement>(
+                `[data-anchor="${CSS.escape(anchorOf(membershipId, path))}"]`,
+              );
+              target?.scrollIntoView({ block: "start" });
+              target?.focus({ preventScroll: true });
+            }}
+          />
+        </Tree>
+      )}
+      <FilePage
+        threadId={threadId}
+        membershipId={membershipId}
+        comparison={comparison}
+        view={view}
+        nothing={nothing}
+        listing={listing}
+        viewing={{ isViewed, reread: marks.again }}
+      />
+      <ThreadsAway threadId={threadId} repository={comparison.repository} listed={shown} />
+    </div>
+  );
+}
+
+/** The files' tree: on a compact page the panel's options open it. */
+function Tree({ membershipId, children }: { membershipId: MembershipId; children: ReactNode }) {
+  const compact = useCompact();
+  const { open, offer } = useContext(GoToFile);
+  const part = useRef<HTMLDivElement>(null);
+  const shown = !compact || open === membershipId;
+  useEffect(() => {
+    if (!compact) return;
+    offer(membershipId, true);
+    return () => offer(membershipId, false);
+  }, [compact, offer, membershipId]);
+  useEffect(() => {
+    if (compact && shown) part.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  }, [compact, shown]);
+  return compact ? (
+    <div ref={part} className="code-tree-opened" hidden={!shown}>
+      {children}
+    </div>
+  ) : (
+    children
+  );
+}
+
+/** The repository's conversations on files this view doesn't list, so none
+ * is out of reach: a file put back as it was still has its conversations,
+ * and a repository with nothing to compare in this view still shows its own. */
+export function ThreadsAway({
+  threadId,
+  repository,
+  listed,
+}: {
+  threadId: ThreadId;
+  repository: string;
+  listed: readonly DiffFile[];
+}) {
+  const conversations = useLineThreads();
+  const shown = new Set(
+    listed.flatMap((file) => fileThreads(conversations?.all ?? [], repository, file)),
+  );
+  const away = (conversations?.all ?? []).filter(
+    (line) => line.repositoryId === repository && !shown.has(line),
+  );
+  if (away.length === 0) return null;
+  return (
+    <section className="code-line-threads-away" aria-label="On files not in this diff">
+      <h4>On files not in this diff</h4>
+      {away.map((line) => (
+        <LineThreadView key={line.id} threadId={threadId} line={line} place={line.path} />
+      ))}
+    </section>
+  );
+}
+
+/** Whether a file is marked Viewed, and how to read the marks again. */
+interface Viewing {
+  isViewed(file: DiffFile): boolean;
+  reread(): void;
+}
+
+/** A page of a comparison's files, and the next once the person asks. */
+function FilePage({
+  threadId,
+  membershipId,
+  comparison,
+  view,
+  nothing,
+  listing,
+  viewing,
+  after,
+}: {
+  threadId: ThreadId;
+  membershipId: MembershipId;
+  comparison: Comparison;
+  view: View;
+  nothing: string;
+  /** Says which files this page lists now, or none once it is gone. */
+  listing(cursor: string, files: readonly DiffFile[] | null): void;
+  viewing: Viewing;
+  after?: string;
+}) {
+  const input = {
+    threadId,
+    comparison,
+    whitespace: view.whitespace,
+    ...(after === undefined ? {} : { after }),
+  };
+  const read = useRead(reviewService.files, input);
+  const { params } = useThreadLocation();
+  const target =
+    params.repository === undefined || params.repository === comparison.repository
+      ? params.file
+      : undefined;
+  const [more, setMore] = useState(false);
+  const keptPage = useReviewValue(reviewService.files, input, read);
+  const inPlace = useHeld(read);
+  const page = keptPage ?? inPlace;
+  const listedFiles = page?.files;
+  const cursor = after ?? "";
+  useEffect(() => {
+    if (listedFiles !== undefined) listing(cursor, listedFiles);
+  }, [listing, cursor, listedFiles]);
+  useEffect(() => () => listing(cursor, null), [listing, cursor]);
+  if (read.kind === "failed")
+    return (
+      <div className="code-review-state">
+        <ProblemNotice problem={read.problem} />
+        <Button size="sm" onClick={read.again}>
+          Try again
+        </Button>
+      </div>
+    );
+  if (page === undefined)
+    return (
+      <p className="code-hint" aria-busy="true">
+        Reading…
+      </p>
+    );
+  const { files, next } = page;
+  if (after === undefined && files.length === 0)
+    return (
+      <ListState>
+        {target === undefined ? nothing : "That file has no changes in this comparison."}
+      </ListState>
+    );
+  return (
+    <>
+      {target !== undefined &&
+        (after === undefined || target > after) &&
+        (next === null || target <= next) &&
+        !files.some((file) => file.path === target) && (
+          <ListState>That file has no changes in this comparison.</ListState>
+        )}
+      {shownFiles(files, view.hideTests, target).shown.map((file) => (
+        <ChangedFile
+          key={`${file.path}:${file.pair}`}
+          anchor={anchorOf(membershipId, file.path)}
+          viewed={viewing.isViewed(file)}
+          reread={viewing.reread}
+          threadId={threadId}
+          membershipId={membershipId}
+          comparison={comparison}
+          file={file}
+          view={view}
+        />
+      ))}
+      {next !== null &&
+        (more || (target !== undefined && target > next) ? (
+          <FilePage
+            threadId={threadId}
+            membershipId={membershipId}
+            comparison={comparison}
+            view={view}
+            nothing={nothing}
+            listing={listing}
+            viewing={viewing}
+            after={next}
+          />
+        ) : (
+          <Button size="sm" onClick={() => setMore(true)}>
+            Show more files
+          </Button>
+        ))}
+    </>
+  );
+}
+
+function ChangedFile({
+  anchor,
+  viewed,
+  reread,
+  threadId,
+  membershipId,
+  comparison,
+  file,
+  view,
+}: {
+  anchor: string;
+  /** The worktree the file is in now, which its path opens in. */
+  membershipId: MembershipId;
+  viewed: boolean;
+  /** Reads the thread's Viewed marks again, once one changed. */
+  reread(): void;
+  threadId: ThreadId;
+  comparison: Comparison;
+  file: DiffFile;
+  view: View;
+}) {
+  const { params, change } = useThreadLocation();
+  const compact = useCompact();
+  const requested =
+    params.file === file.path &&
+    (params.repository === undefined || params.repository === comparison.repository);
+  // Read for the comparison it was first listed in: the row is keyed by its
+  // pair of sides, which alone decide its diff, so a comparison that moved
+  // on (the agent changed another file) is no reason to read it again.
+  const [listedIn] = useState(comparison);
+  const input = { threadId, comparison: listedIn, file, whitespace: view.whitespace };
+  const admission = useFileAdmission(input, () => read);
+  const read = useRead(reviewService.file, admission.allowed ? input : undefined);
+  const unfolding = useUnfolding(threadId, comparison, file.path);
+  const section = useRef<HTMLElement>(null);
+  const admitRequested = useEffectEvent(() => {
+    const element = section.current;
+    if (requested && element !== null) admission.near(true, element);
+  });
+  useEffect(() => {
+    admitRequested();
+  }, [requested, anchor]);
+  // Its key is its pair of sides: lines read for an earlier comparison are this file's too.
+  const keptLines = useReviewValue(reviewService.file, input, read);
+  const inPlace = useHeld(read);
+  const lines = keptLines ?? inPlace;
+  const revealRequested = useEffectEvent(() => {
+    if (!requested || lines?.kind !== "text") return;
+    const element = section.current;
+    if (
+      params.line !== undefined &&
+      !diffRows(lines.hunks, unfolding.unfolded).some(
+        (row) => row.kind === "line" && row.line.new === params.line,
+      )
+    ) {
+      const from = Math.max(1, params.line - 3);
+      if (unfolding.unfolded[from] === undefined) void unfolding.unfold(from, params.line + 3);
+      return;
+    }
+    const row =
+      params.line === undefined
+        ? null
+        : element?.querySelector<HTMLElement>(`[data-new-line="${params.line}"]`);
+    (row ?? element)?.scrollIntoView({ block: "center" });
+    // A line picked here is shown too, with the focus in its comment's box.
+    if (!element?.contains(document.activeElement)) element?.focus({ preventScroll: true });
+  });
+  useEffect(() => {
+    revealRequested();
+  }, [requested, params.line, lines, unfolding.unfolded, anchor]);
+  const missingLine =
+    requested &&
+    params.line !== undefined &&
+    lines?.kind === "text" &&
+    unfolding.unfolded[Math.max(1, params.line - 3)] !== undefined &&
+    !diffRows(lines.hunks, unfolding.unfolded).some(
+      (row) => row.kind === "line" && row.line.new === params.line,
+    );
+  const restore = useCall(reviewService.restore);
+  const client = useContext(ClientContext);
+  const opening = useCall(openInService.openFile);
+  const here = useHere();
+  /** Opens the file as it is in the worktree now, at its first changed line:
+   * in the editor chosen in Code's settings, else in the system's app. */
+  const openFile = (line: number | undefined) =>
+    void opening
+      .run({ threadId, membershipId, path: file.path, ...(line === undefined ? {} : { line }) })
+      .then((ran) => {
+        if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
+      });
+  const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
+  const [chosen, setPicked] = useState<Picked | null>(null);
+  const conversations = useLineThreads();
+  const places = threadPlaces(
+    fileThreads(conversations?.all ?? [], comparison.repository, file),
+    file,
+    lines?.kind === "text" ? lines.hunks : [],
+  );
+  const commenting: Commenting = {
+    picked: chosen,
+    pick: (at, extend) => {
+      change?.({
+        file: file.path,
+        repository: comparison.repository as RepositoryId,
+        line: at.line,
+      });
+      setPicked((before) => picked(before, at, extend, QUOTED_LINES));
+    },
+    box: chosen && (
+      <CommentBox
+        threadId={threadId}
+        comparison={comparison}
+        path={chosen.side === "old" ? (file.from ?? file.path) : file.path}
+        pair={file.pair}
+        range={chosen}
+        close={() => setPicked(null)}
+      />
+    ),
+    threads: new Map(
+      [...places].map(([key, here]) => [
+        key,
+        here.map((line) => <LineThreadView key={line.id} threadId={threadId} line={line} />),
+      ]),
+    ),
+  };
+  // A rename's two paths would come back as one: it is undone with its repository.
+  const undoFile = file.status !== "renamed" && (
+    <Tooltip label="Undo file…">
+      <Button
+        size="xs"
+        variant="ghost"
+        className="code-undo-file"
+        busy={restore.busy}
+        aria-label={`Undo file ${file.path}`}
+        onClick={() =>
+          undo({
+            kind: "file",
+            repository: comparison.repository,
+            source: comparison.from,
+            path: file.path,
+          })
+        }
+      >
+        {/* Its icon alone where its words have no room. */}
+        <ChromeIcon name="undo" />
+        <span>Undo file…</span>
+      </Button>
+    </Tooltip>
+  );
+  return (
+    <FileDiff
+      anchor={anchor}
+      sectionRef={section}
+      foldedWhen={requested ? false : viewed}
+      // The file a link names stays drawn, so its line is there to be shown.
+      kept={requested}
+      revealLine={requested ? params.line : undefined}
+      file={file}
+      diff={read.kind !== "ready" && lines !== undefined ? { kind: "ready", value: lines } : read}
+      again={admission.again}
+      colors={view.colors}
+      layout={view.layout}
+      wrap={view.wrap}
+      unfolding={unfolding}
+      onNear={admission.near}
+      notice={
+        <>
+          <ProblemNotice problem={shownProblem(restore.problem)} />
+          <ProblemNotice problem={opening.problem} />
+          {missingLine && (
+            <p className="code-hint">Line {params.line} is not on this comparison's new side.</p>
+          )}
+        </>
+      }
+      // A file the change deleted isn't there to open; the editor opens on
+      // the thread's computer's screen, so only for the person at it.
+      openFile={file.status === "deleted" || !here ? undefined : openFile}
+      actions={
+        <>
+          <ViewedBox
+            threadId={threadId}
+            repositoryId={comparison.repository}
+            file={file}
+            viewed={viewed}
+            reread={reread}
+          />
+          {!compact && undoFile}
+        </>
+      }
+      // On a compact page its row is its name, its lines and its tick.
+      plain={compact}
+      after={compact && undoFile}
+      commenting={commenting}
+      undoHunk={(hunk) =>
+        undo({
+          kind: "hunk",
+          comparison,
+          path: file.path,
+          renamedFrom: file.from,
+          hunk,
+          // As the lines were read: a hunk is found by its id in that diff alone.
+          whitespace: view.whitespace,
+        })
+      }
+    />
+  );
+}
+
+/** The file's Viewed box: marks it for the pair of sides shown, or unmarks
+ * it, then the marks are read again. */
+function ViewedBox({
+  threadId,
+  repositoryId,
+  file,
+  viewed,
+  reread,
+}: {
+  threadId: ThreadId;
+  repositoryId: string;
+  file: DiffFile;
+  viewed: boolean;
+  reread(): void;
+}) {
+  const mark = useCall(reviewService.markViewed);
+  return (
+    <label className="code-viewed" title={mark.problem?.message}>
+      <input
+        type="checkbox"
+        checked={viewed}
+        disabled={mark.busy}
+        aria-label={`Viewed ${file.path}`}
+        onChange={(event) =>
+          void mark
+            .run({
+              threadId,
+              repositoryId: repositoryId as RepositoryId,
+              path: file.path,
+              pair: file.pair,
+              viewed: event.target.checked,
+            })
+            .then((ran) => {
+              if (ran.ok) reread();
+            })
+        }
+      />
+      <span className="code-viewed-word">Viewed</span>
+    </label>
+  );
+}
+
+/** A restore's failure as the file shows it: none for the person's own no. */
+const shownProblem = <P extends { readonly code?: string }>(problem: P | undefined) =>
+  problem?.code === "DECLINED" ? undefined : problem;
+
+/** A file's unchanged lines as the person unfolds them, read from its new side. */
+function useUnfolding(threadId: ThreadId, comparison: Comparison, path: string): Unfolding {
+  const lines = useCall(reviewService.lines);
+  const [unfolded, setUnfolded] = useState<Unfolding["unfolded"]>({});
+  return {
+    unfolded,
+    problem: lines.problem,
+    unfold: (from, to) =>
+      lines.run({ threadId, comparison, path, from, to }).then((ran) => {
+        if (ran.ok) setUnfolded((before) => ({ ...before, [from]: ran.value }));
+      }),
+  };
+}

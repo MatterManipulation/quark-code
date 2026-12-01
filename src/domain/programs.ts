@@ -1,0 +1,45 @@
+// The one way Code starts a program: the part of the SDK's `Processes`
+// service Code uses, bound to it in `bindings.ts`. Code never writes to a
+// program's input: the binding closes it as the program starts, so one that
+// reads its input to the end ends.
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
+
+/** How a program ended. */
+export type Ended =
+  | { readonly kind: "exited"; readonly code: number }
+  | { readonly kind: "signalled"; readonly signal: string };
+
+/** A program Code started, ended with the scope it was started in. */
+export interface Program {
+  readonly stdout: Stream.Stream<Uint8Array>;
+  readonly stderr: Stream.Stream<Uint8Array>;
+  readonly exited: Effect.Effect<Ended>;
+}
+
+export interface ProgramOptions {
+  readonly cwd?: string;
+  /** Overrides of the quark's environment; undefined removes a variable. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+}
+
+/** Why a program didn't start; the SDK's `ProcessFailed` is one. */
+export interface NotStarted {
+  readonly _tag: string;
+  readonly message: string;
+}
+
+export class Programs extends Context.Service<
+  Programs,
+  {
+    /** Starts exactly `file` with `args`, no shell, leading a process group
+     * that ends with the scope. */
+    readonly command: (
+      file: string,
+      args: readonly string[],
+      options?: ProgramOptions,
+    ) => Effect.Effect<Program, NotStarted, Scope.Scope>;
+  }
+>()("@matter/code/Programs") {}

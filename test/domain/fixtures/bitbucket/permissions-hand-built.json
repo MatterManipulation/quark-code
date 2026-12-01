@@ -1,0 +1,23 @@
+{
+  "pagelen": 10,
+  "values": [
+    {
+      "type": "repository_permission",
+      "user": {
+        "type": "user",
+        "nickname": "aexample",
+        "display_name": "Avery Example",
+        "uuid": "{231b9ee7-4c48-4b9c-9e4b-ce7ff2284b92}"
+      },
+      "repository": {
+        "type": "repository",
+        "name": "aui",
+        "full_name": "atlassian/aui",
+        "uuid": "{585074de-7b60-4fd1-81ed-e0bc7fafbda5}"
+      },
+      "permission": "read"
+    }
+  ],
+  "page": 1,
+  "size": 1
+}

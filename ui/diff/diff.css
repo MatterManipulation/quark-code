@@ -1,0 +1,354 @@
+/* One changed file: its header and its lines, stacked or side by side. Its
+   added and removed colours are a pair the person chooses (Diff colours). */
+/* A size container: never put one inside a <fieldset>. In Matter's Chromium
+   (Electron 45) its descendants there sometimes get no layout box at all,
+   and a file showed as an empty line (the commit dialog, 5 of 10 opens). */
+.code-file {
+  container: code-file / inline-size;
+  --code-add: var(--matter-ok);
+  --code-del: var(--matter-danger);
+  /* A line's tint: the one green and red Matter's own diffs lie on. */
+  --code-add-line: var(--matter-added);
+  --code-del-line: var(--matter-removed);
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  background: var(--matter-sunken);
+}
+.code-file-head {
+  position: sticky;
+  /* Under a repository's own header where one stays in view (`Overview.tsx`). */
+  top: var(--code-sticky-top, 0);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 12px 0 8px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  background: var(--matter-raised);
+}
+.code-file[data-colors="blue-orange"] {
+  --code-add: var(--matter-info);
+  --code-del: var(--matter-warn);
+  /* Matter has no blue and orange line tints: a light mix of the pair. */
+  --code-add-line: color-mix(in srgb, var(--code-add) 10%, transparent);
+  --code-del-line: color-mix(in srgb, var(--code-del) 10%, transparent);
+}
+.code-file[data-folded] .code-file-head {
+  border-bottom-color: transparent;
+}
+.code-fold svg {
+  transition: transform var(--matter-motion-quick) var(--matter-ease-move);
+}
+.code-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.code-file-path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+  color: var(--matter-text-strong);
+  font-family: var(--matter-font-mono);
+  font-size: 12.5px;
+  white-space: pre;
+}
+.code-file-where {
+  /* Room for its ellipsis, so a shortened folder reads as one. */
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--matter-text-secondary);
+}
+.code-file-where:empty {
+  display: none;
+}
+.code-file-name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-file-status {
+  flex: none;
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+}
+.code-diffstat {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-family: var(--matter-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.code-diffstat [data-kind="add"] {
+  color: var(--code-add);
+}
+.code-diffstat [data-kind="del"] {
+  color: var(--code-del);
+}
+.code-unshown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--matter-text-secondary);
+  font-size: 13px;
+}
+
+/* Lines: unwrapped, the file scrolls sideways within itself; wrapped, never. */
+.code-file-body {
+  overflow-x: auto;
+}
+.code-lines {
+  container-type: inline-size;
+  min-width: 100%;
+  width: max-content;
+  font-family: var(--matter-font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  font-variant-ligatures: none;
+}
+.code-lines[data-wrap] {
+  width: auto;
+}
+.code-line {
+  position: relative;
+  display: grid;
+  grid-template-columns: 46px 46px minmax(0, 1fr);
+}
+.code-lines[data-layout="split"] .code-line {
+  grid-template-columns: 46px minmax(0, 1fr);
+}
+.code-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.code-pair > .code-line + .code-line {
+  border-inline-start: 1px solid var(--matter-border-subtle);
+}
+.code-line[data-kind="add"] {
+  background: var(--code-add-line);
+}
+.code-line[data-kind="del"] {
+  background: var(--code-del-line);
+}
+.code-line[data-kind="none"] {
+  background: color-mix(in srgb, var(--matter-text) 3%, transparent);
+}
+/* Line numbers and signs are never copied with the code. */
+.code-number {
+  padding-right: 10px;
+  color: var(--matter-text-faint);
+  font-size: 11.5px;
+  text-align: right;
+  user-select: none;
+}
+.code-line[data-kind="add"] .code-number,
+.code-line[data-kind="del"] .code-number {
+  color: var(--matter-text-secondary);
+}
+.code-text {
+  padding-right: 16px;
+  white-space: pre;
+}
+.code-lines[data-wrap] .code-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.code-text::before {
+  content: " ";
+  display: inline-block;
+  width: 14px;
+  user-select: none;
+}
+.code-line[data-kind="add"] .code-text::before {
+  content: "+";
+  color: var(--code-add);
+}
+.code-line[data-kind="del"] .code-text::before {
+  content: "−";
+  color: var(--code-del);
+}
+/* In a narrow diff the code keeps the room: the numbers draw smaller. */
+@container (width < 560px) {
+  .code-line {
+    grid-template-columns: 34px 34px minmax(0, 1fr);
+  }
+  .code-lines[data-layout="split"] .code-line {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+  .code-number {
+    padding-right: 6px;
+    font-size: 10.5px;
+  }
+  .code-text {
+    padding-right: 8px;
+  }
+  .code-text::before {
+    width: 10px;
+  }
+}
+.code-text mark {
+  border-radius: 3px;
+  color: inherit;
+}
+.code-line[data-kind="add"] mark {
+  background: color-mix(in srgb, var(--code-add) 30%, transparent);
+}
+.code-line[data-kind="del"] mark {
+  background: color-mix(in srgb, var(--code-del) 30%, transparent);
+}
+.code-syntax-keyword {
+  color: var(--matter-hue-4);
+}
+.code-syntax-string {
+  color: var(--matter-hue-3);
+}
+.code-syntax-number {
+  color: var(--matter-hue-2);
+}
+.code-syntax-comment {
+  color: var(--matter-text-faint);
+  font-style: italic;
+}
+.code-syntax-function {
+  color: var(--matter-hue-6);
+}
+.code-syntax-type {
+  color: var(--matter-hue-1);
+}
+.code-syntax-tag {
+  color: var(--matter-hue-5);
+}
+.code-unfold {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 8px;
+  padding: 3px 0 3px 106px;
+  border: none;
+  border-block: 1px solid var(--matter-border-subtle);
+  background: color-mix(in srgb, var(--matter-text) 3%, transparent);
+  color: var(--matter-text-faint);
+  font-family: var(--matter-font);
+  font-size: 12px;
+  text-align: start;
+}
+button.code-unfold {
+  cursor: pointer;
+}
+button.code-unfold:hover:not(:disabled) {
+  color: var(--matter-accent);
+}
+button.code-unfold:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+/* Hunk actions share the unchanged-lines row, never a code line. */
+.code-hunk-tools {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
+  background: var(--matter-sunken);
+}
+.code-hunk-tools > .code-unfold {
+  flex: 1;
+}
+.code-hunk {
+  position: relative;
+}
+.code-hunk-undo {
+  margin-inline: auto 4px;
+  flex: none;
+}
+/* A line's Comment sits on its first number, shown while the pointer or the focus is on the line. */
+.code-comment {
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: var(--matter-accent);
+  color: var(--matter-on-accent);
+  font: 600 13px / 1 var(--matter-font);
+  opacity: 0;
+  transform: scale(0.85);
+  cursor: pointer;
+  transition:
+    opacity 90ms,
+    transform 90ms;
+}
+.code-line:hover .code-comment,
+.code-comment:focus-visible {
+  opacity: 1;
+  transform: none;
+}
+.code-comment:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 1px;
+}
+@media (hover: none) {
+  .code-comment {
+    opacity: 0.6;
+  }
+}
+.code-line[data-picked] {
+  box-shadow: inset 3px 0 0 var(--matter-accent);
+  background: color-mix(in srgb, var(--matter-accent) 12%, transparent);
+}
+.code-comment-box {
+  /* Held in view while long lines scroll sideways under it. */
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  max-width: min(100%, 640px);
+  padding: 10px 12px;
+  border-block: 1px solid var(--matter-border-subtle);
+  background: var(--matter-raised);
+  font-family: var(--matter-font);
+  white-space: normal;
+}
+/* Conversations on lines, under the line each ends on: held in view while
+   long lines scroll sideways under them, as the comment box is. */
+.code-line-threads {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(100%, 640px);
+  padding: 6px 12px;
+  font-family: var(--matter-font);
+  white-space: normal;
+}
+/* A path that opens its file: the header's own look, underlined on hover. */
+button.code-file-path {
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-family: var(--matter-font-mono);
+  font-size: 12.5px;
+}
+button.code-file-path:hover .code-file-name,
+button.code-file-path:focus-visible .code-file-name {
+  text-decoration: underline;
+}
+button.code-file-path:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: 1px;
+}

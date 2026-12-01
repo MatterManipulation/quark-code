@@ -1,0 +1,170 @@
+[
+  {
+    "id": 5832663923,
+    "node_id": "PRR_kwDODKw3uc8AAAABW6djcw",
+    "user": {
+      "login": "copilot-pull-request-reviewer[bot]",
+      "id": 90000001,
+      "node_id": "BOT_kgDOTbnftA",
+      "avatar_url": "https://avatars.example.invalid/copilot.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D",
+      "html_url": "https://github.com/apps/copilot-pull-request-reviewer",
+      "followers_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/followers",
+      "following_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/following{/other_user}",
+      "gists_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/subscriptions",
+      "organizations_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/orgs",
+      "repos_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/repos",
+      "events_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/copilot-pull-request-reviewer%5Bbot%5D/received_events",
+      "type": "Bot",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "body": "<!-- ccr-overview-v2 -->\n\n### 🟡 Changes recommended\n\nWorkflow reruns can apply changed labels and close issues without publishing the current reasoning, and validation also blocks legitimate user-facing labeling instructions.\n\n<details open>\n<summary><strong>2 open issues</strong></summary>\n\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/high-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/high-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/high-v2-light.png\" alt=\"High severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Verify current publication before applying labels](https://github.com/cli/cli/pull/15001#discussion_r4517930708) · New\n- <picture><source media=\"(prefers-color-scheme: dark)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-dark.svg\"><source media=\"(prefers-color-scheme: light)\" srcset=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.svg\"><img src=\"https://github.githubassets.com/static/images/icons/copilot-code-review/medium-v2-light.png\" alt=\"Medium severity\" width=\"62\" height=\"18\" align=\"texttop\"></picture> [Allow legitimate CLI instructions for applying labels](https://github.com/cli/cli/pull/15001#discussion_r4517930787) · New\n</details>\n\n<details>\n<summary><strong>What changed in this PR</strong></summary>\n\nThis PR changes GitHub CLI’s issue-triage automation from suggesting labels to applying them directly, while retaining rationale and confidence and ordering report publication before label processing.\n\n**Changes:**\n- Adds a publisher dependency and success guard for native label outputs.\n- Accepts direct-label decisions, including the runtime’s omitted `suggest: false`, and removes “Suggestion only” from reports.\n- Updates tests and documentation for direct labeling and existing label-driven actions.\n\n| File | Description |\r\n| ---- | ----------- |\r\n| docs/​issue-triage.md | Documents direct labeling, publication ordering, and label-driven actions. |\r\n| .github/​workflows/​issue-triage.md | Updates agent instructions and gates label processing on publication. |\r\n| .github/​workflows/​issue-triage.lock.yml | Regenerates workflow metadata and publication dependencies. |\r\n| .github/​scripts/​issue-triage-report.test.cjs | Adds direct-label validation and publication cases. |\r\n| .github/​scripts/​issue-triage-report.cjs | Validates direct-label decisions and updates report wording. |\n</details>\n\n<sub>Review effort: Balanced</sub>",
+    "state": "COMMENTED",
+    "html_url": "https://github.com/cli/cli/pull/15001#pullrequestreview-5832663923",
+    "pull_request_url": "https://api.github.com/repos/cli/cli/pulls/15001",
+    "author_association": "CONTRIBUTOR",
+    "is_copilot_code_review": true,
+    "copilot_code_review_effort": "balanced",
+    "_links": {
+      "html": {
+        "href": "https://github.com/cli/cli/pull/15001#pullrequestreview-5832663923"
+      },
+      "pull_request": {
+        "href": "https://api.github.com/repos/cli/cli/pulls/15001"
+      }
+    },
+    "submitted_at": "2026-11-09T21:01:34Z",
+    "commit_id": "7c981936881a9e27d0a462d5ee9675701c1dfdbd"
+  },
+  {
+    "id": 5843890140,
+    "node_id": "PRR_kwDODKw3uc8AAAABXFKv3A",
+    "user": {
+      "login": "sam-example",
+      "id": 90000008,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA4",
+      "avatar_url": "https://avatars.example.invalid/sam-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/sam-example",
+      "html_url": "https://github.com/sam-example",
+      "followers_url": "https://api.github.com/users/sam-example/followers",
+      "following_url": "https://api.github.com/users/sam-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/sam-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/sam-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/sam-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/sam-example/orgs",
+      "repos_url": "https://api.github.com/users/sam-example/repos",
+      "events_url": "https://api.github.com/users/sam-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/sam-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "body": "",
+    "state": "COMMENTED",
+    "html_url": "https://github.com/cli/cli/pull/15001#pullrequestreview-5843890140",
+    "pull_request_url": "https://api.github.com/repos/cli/cli/pulls/15001",
+    "author_association": "MEMBER",
+    "is_copilot_code_review": false,
+    "copilot_code_review_effort": null,
+    "_links": {
+      "html": {
+        "href": "https://github.com/cli/cli/pull/15001#pullrequestreview-5843890140"
+      },
+      "pull_request": {
+        "href": "https://api.github.com/repos/cli/cli/pulls/15001"
+      }
+    },
+    "submitted_at": "2026-11-10T14:53:22Z",
+    "commit_id": "ebec795004b5c21bff38ab524e971f4022bd618c"
+  },
+  {
+    "id": 5843890187,
+    "node_id": "PRR_kwDODKw3uc8AAAABXFKwCw",
+    "user": {
+      "login": "sam-example",
+      "id": 90000008,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA4",
+      "avatar_url": "https://avatars.example.invalid/sam-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/sam-example",
+      "html_url": "https://github.com/sam-example",
+      "followers_url": "https://api.github.com/users/sam-example/followers",
+      "following_url": "https://api.github.com/users/sam-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/sam-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/sam-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/sam-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/sam-example/orgs",
+      "repos_url": "https://api.github.com/users/sam-example/repos",
+      "events_url": "https://api.github.com/users/sam-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/sam-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "body": "",
+    "state": "COMMENTED",
+    "html_url": "https://github.com/cli/cli/pull/15001#pullrequestreview-5843890187",
+    "pull_request_url": "https://api.github.com/repos/cli/cli/pulls/15001",
+    "author_association": "MEMBER",
+    "is_copilot_code_review": false,
+    "copilot_code_review_effort": null,
+    "_links": {
+      "html": {
+        "href": "https://github.com/cli/cli/pull/15001#pullrequestreview-5843890187"
+      },
+      "pull_request": {
+        "href": "https://api.github.com/repos/cli/cli/pulls/15001"
+      }
+    },
+    "submitted_at": "2026-11-10T14:53:22Z",
+    "commit_id": "ebec795004b5c21bff38ab524e971f4022bd618c"
+  },
+  {
+    "id": 5846157035,
+    "node_id": "PRR_kwDODKw3uc8AAAABXHVG6w",
+    "user": {
+      "login": "jordan-example",
+      "id": 90000005,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA1",
+      "avatar_url": "https://avatars.example.invalid/jordan-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/jordan-example",
+      "html_url": "https://github.com/jordan-example",
+      "followers_url": "https://api.github.com/users/jordan-example/followers",
+      "following_url": "https://api.github.com/users/jordan-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/jordan-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/jordan-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/jordan-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/jordan-example/orgs",
+      "repos_url": "https://api.github.com/users/jordan-example/repos",
+      "events_url": "https://api.github.com/users/jordan-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/jordan-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "body": "",
+    "state": "APPROVED",
+    "html_url": "https://github.com/cli/cli/pull/15001#pullrequestreview-5846157035",
+    "pull_request_url": "https://api.github.com/repos/cli/cli/pulls/15001",
+    "author_association": "MEMBER",
+    "is_copilot_code_review": false,
+    "copilot_code_review_effort": null,
+    "_links": {
+      "html": {
+        "href": "https://github.com/cli/cli/pull/15001#pullrequestreview-5846157035"
+      },
+      "pull_request": {
+        "href": "https://api.github.com/repos/cli/cli/pulls/15001"
+      }
+    },
+    "submitted_at": "2026-11-10T17:13:42Z",
+    "commit_id": "ebec795004b5c21bff38ab524e971f4022bd618c"
+  }
+]

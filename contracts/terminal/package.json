@@ -1,0 +1,9 @@
+{
+  "name": "@matter/terminal",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./terminal": "./terminal.ts"
+  },
+  "matterQuark": "terminal"
+}

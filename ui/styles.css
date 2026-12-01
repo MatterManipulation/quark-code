@@ -1,0 +1,1414 @@
+.code-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-inline-row {
+  display: inline-flex;
+  align-items: center;
+}
+.code-page {
+  overflow-y: auto;
+}
+.code-main {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 24px clamp(16px, 4vw, 28px) 48px;
+  container: code-main / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  color: var(--matter-text);
+  overflow-wrap: anywhere;
+}
+.code-main h1,
+.code-main h2,
+.code-main h3,
+.code-main p {
+  margin: 0;
+}
+.code-main h1 {
+  font-family: var(--matter-font);
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: var(--matter-text-strong);
+}
+.code-main h2 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+  margin-bottom: 12px;
+}
+.code-main section {
+  min-width: 0;
+}
+.code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.code-head > h2 {
+  margin-bottom: 0;
+}
+.code-worktrees-search {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+.code-hint {
+  color: var(--matter-text-secondary);
+  font-size: 0.84rem;
+}
+.code-main h2 + .code-hint {
+  margin-top: -6px;
+  margin-bottom: 12px;
+}
+
+.code-form {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.code-form > button {
+  align-self: end;
+}
+.code-form-two {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: 18px;
+}
+
+.code-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--matter-border-subtle);
+}
+.code-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 4px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  scroll-margin: 24px;
+}
+.code-row[aria-current="true"] {
+  background: color-mix(in srgb, var(--matter-accent) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--matter-accent);
+  padding-inline: 12px;
+}
+.code-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+}
+.code-row-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.code-row-title {
+  font-size: 0.98rem;
+  font-weight: 600;
+  color: var(--matter-text-strong);
+  flex: 1 1 auto;
+}
+.code-row-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--matter-text-secondary);
+}
+.code-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: var(--matter-text-secondary);
+}
+.code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* Read by a screen reader, drawn by nothing: the code is drawn in cells. */
+.code-read-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.code-gh-sign-in {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--matter-sunken);
+  border-radius: var(--matter-radius-small);
+}
+.code-gh-sign-in-line {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--matter-text-secondary);
+}
+/* One line at any width: the cells give way before the code wraps. */
+.code-gh-sign-in-code {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-family: var(--matter-font-mono);
+  font-size: 1.15rem;
+  font-weight: 500;
+  color: var(--matter-text-strong);
+}
+.code-gh-sign-in-cell {
+  display: grid;
+  place-items: center;
+  flex: 0 1 1.75em;
+  min-width: 0;
+  height: 2.2em;
+  background: var(--matter-raised);
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-small);
+}
+.code-gh-sign-in-dash {
+  flex: none;
+  padding-inline: 2px;
+  color: var(--matter-text-faint);
+}
+.code-connection-summary {
+  margin: 0;
+  padding-inline: 14px;
+  color: var(--matter-text-secondary);
+  font: 12px / 1.45 var(--matter-font);
+}
+.code-connection-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.code-connection-note > p {
+  margin: 0;
+}
+.code-connection-help {
+  color: var(--matter-text-secondary);
+  font-size: 0.86rem;
+}
+.code-connection-help p {
+  margin: 6px 0;
+}
+.code-connection-steps {
+  white-space: pre-line;
+}
+.code-reason {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 9.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--matter-font-mono);
+  font-size: 0.8rem;
+  color: var(--matter-text);
+  background: var(--matter-sunken);
+  border-radius: var(--matter-radius-small);
+  border-inline-start: 2px solid var(--matter-danger);
+}
+.code-progress {
+  appearance: none;
+  flex: 1 1 140px;
+  max-width: 260px;
+  height: 4px;
+  border: 0;
+  border-radius: var(--matter-radius-pill);
+  background: var(--matter-border-subtle);
+  overflow: hidden;
+}
+.code-progress::-webkit-progress-bar {
+  background: transparent;
+}
+.code-progress::-webkit-progress-value {
+  background: var(--matter-accent);
+  transition: width 200ms ease-out;
+}
+
+.code-project {
+  appearance: none;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 12px 4px;
+  cursor: pointer;
+}
+.code-project:hover {
+  background: color-mix(in srgb, var(--matter-text) 5%, transparent);
+}
+.code-project .code-row-title {
+  flex: 0 1 auto;
+}
+
+/* By the window's own width, which is not the screen's: Matter tiles windows. */
+@container code-main (max-width: 520px) {
+  .code-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  /* A row's acts take the line under it; a "…" alone stays at its end. */
+  .code-row-main > .code-actions:not([data-acts="alone"]) {
+    flex: 0 0 100%;
+  }
+  .code-row-main {
+    align-items: flex-start;
+  }
+}
+
+/* The sidebar: New thread, the threads, then Code's other places. */
+.code-side {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.code-start {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+/* The start: T3's centered draft, with repository context above the box.
+   The draft alone is centred, between two equal rows of the page's height:
+   what was just started grows down from under it, past the page's end if it
+   must (the page scrolls), and never moves the box, so the next press lands
+   where the last did. */
+.code-main:has(.code-start) {
+  /* A definite height: rows sized by content would grow the first with the
+     last and move the box down. */
+  height: 100%;
+  display: grid;
+  /* Never wider than the page: a long branch name truncates instead. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding-block: clamp(32px, 10vh, 96px);
+  gap: 24px;
+}
+.code-main:has(.code-start) > .code-start {
+  grid-row: 2;
+}
+.code-main:has(.code-start) > section {
+  grid-row: 3;
+  align-self: start;
+}
+/* A just started thread's state, at its row's end, as the sidebar says it. */
+.code-start-status {
+  flex: none;
+  margin-inline-start: auto;
+  align-self: center;
+}
+/* The slot is the status's own width: a percentage cap would read itself. */
+.code-start-status > .code-thread-status {
+  max-width: none;
+}
+.code-start-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.code-start-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--matter-text-secondary);
+}
+.code-start-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  min-width: 0;
+  margin-top: -8px;
+}
+/* From at the row's start, Run on another model at its end. */
+.code-start-more > .code-also {
+  margin-left: auto;
+}
+.code-also-button {
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+}
+.code-also-button:hover,
+.code-also-button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--matter-text) 7%, transparent);
+  color: var(--matter-text-strong);
+}
+.code-also-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 4px;
+  font-weight: 600;
+  color: var(--matter-text-secondary);
+}
+/* A clone still under way where the thread starts: what it does, and its action. */
+.code-start-clone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: -8px;
+  font-size: 0.84rem;
+  color: var(--matter-text-secondary);
+}
+.code-start-clone > span {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.code-start-address {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  animation: code-row-arrive var(--matter-motion-arrive) var(--matter-ease-out);
+}
+.code-start-address > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* Matter's box, its own height. */
+.code-start-box {
+  min-width: 0;
+}
+/* "Run on another model": Matter's menu by its button, inside the window; the
+   button reads as the picker beside it. */
+/* Inside the box, "100%" is the box's height: the menu's own room is the window's. */
+.code-also > .code-also-menu {
+  max-height: min(320px, 50vh);
+}
+/* The repository's menu, while it is open, lies over the fields after it;
+   closed, nothing is lifted, so the agent picker's menu in the box below
+   opens over this field instead of under it. */
+.code-start-repository {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  width: 100%;
+  min-width: 0;
+  position: relative;
+}
+.code-start-repository:has([aria-expanded="true"]) {
+  z-index: 3;
+}
+.code-also-empty {
+  margin: 4px 8px;
+  font-size: 12px;
+  color: var(--matter-text-faint);
+}
+/* What picking does, on the headings' own inset. */
+.code-also-description {
+  margin: 6px 10px 4px;
+  font-size: 12px;
+  color: var(--matter-text-faint);
+}
+
+/* A thread's stage: its header, its worktrees' setup, then the chat, which
+   takes what is left. */
+.code-stage {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container: code-main / inline-size;
+  color: var(--matter-text);
+  overflow-wrap: anywhere;
+}
+.code-stage h1,
+.code-stage h2,
+.code-stage p {
+  margin: 0;
+}
+.code-thread-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px clamp(14px, 3vw, 22px);
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.code-thread-heading {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+/* The header's buttons keep their own height when the Git button's lines
+   (what it did, a failure) grow its column. */
+.code-thread-heading .code-actions {
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* What the header's actions say, in one place and one alignment. */
+.code-thread-said {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+/* A line or a command block is no wider than the header; a long command scrolls. */
+.code-thread-said > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.code-thread-said pre {
+  overflow-x: auto;
+}
+.code-script-output {
+  max-height: 12rem;
+  overflow: auto;
+}
+.code-thread-said:empty {
+  display: none;
+}
+.code-thread-said .code-git-line {
+  justify-content: flex-start;
+  text-align: start;
+}
+.code-thread-repositories {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.code-thread-repositories li {
+  display: flex;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 0.84rem;
+  min-width: 0;
+}
+.code-thread-repository {
+  font-weight: 600;
+  color: var(--matter-text-strong);
+  min-width: 0;
+  flex-shrink: 0;
+  max-width: none;
+  white-space: nowrap;
+}
+.code-thread-branch {
+  flex: 1 1 0;
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+  color: var(--matter-text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-thread-standing {
+  flex: none;
+  color: var(--matter-text-secondary);
+}
+.code-thread-scratch {
+  font-size: 0.84rem;
+  color: var(--matter-text-secondary);
+}
+.code-thread-add {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.code-thread-add-mark {
+  display: block;
+}
+.code-thread-add h2 {
+  margin: 0;
+  color: var(--matter-text-strong);
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.code-thread-add p {
+  margin: 0;
+}
+.code-thread-add-actions {
+  justify-content: flex-end;
+}
+/* The repository and the branch it starts from, one line while they fit. */
+.code-thread-add-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.code-setups {
+  flex: none;
+  max-height: 46%;
+  overflow-y: auto;
+}
+.code-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px clamp(14px, 3vw, 22px);
+  border-bottom: 1px solid var(--matter-border-subtle);
+  background: color-mix(in srgb, var(--matter-text) 3%, transparent);
+  font-size: 0.88rem;
+}
+.code-setup[data-state="failed"] {
+  box-shadow: inset 2px 0 0 var(--matter-danger);
+}
+.code-setup[data-state="untrusted"],
+.code-setup[data-state="invalid"] {
+  box-shadow: inset 2px 0 0 var(--matter-warn);
+}
+.code-setup h2 {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+/* One of several on a phone: its name, how it stands, and what opens it. */
+.code-setup:has(> h2 > .code-setup-line) {
+  padding-block: 0;
+}
+.code-setup:has(> h2 > .code-setup-line):not([data-folded]) {
+  padding-bottom: 12px;
+}
+.code-setup-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.code-setup-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--matter-text-secondary);
+  font-weight: 400;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-setup-chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+[aria-expanded="true"] > .code-setup-chevron {
+  rotate: 90deg;
+}
+.code-setup-line:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+.code-setup-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  counter-reset: code-step;
+}
+.code-setup-steps li {
+  counter-increment: code-step;
+  color: var(--matter-text-secondary);
+}
+.code-setup-steps li::before {
+  content: counter(code-step) " ";
+  font-variant-numeric: tabular-nums;
+}
+.code-setup-steps li[data-step="done"] {
+  color: var(--matter-text-secondary);
+}
+.code-setup-steps li[data-step="done"]::before {
+  content: "✓ ";
+  color: var(--matter-ok);
+}
+.code-setup-steps li[data-step="now"] {
+  color: var(--matter-text-strong);
+  font-weight: 600;
+}
+.code-setup-failed {
+  color: var(--matter-text-strong);
+}
+.code-setup-output {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+  color: var(--matter-text);
+  background: var(--matter-sunken);
+  border-radius: var(--matter-radius-small);
+}
+.code-chat {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.code-chat > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* Holds the conversation for its focus only: it draws nothing of its own. */
+.code-chat-root {
+  display: contents;
+}
+.code-chat-problem {
+  padding: 20px clamp(14px, 3vw, 22px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.code-sending {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+}
+.code-sending-text {
+  margin: 0;
+  max-height: 4.5em;
+  overflow: hidden;
+  white-space: pre-wrap;
+  color: var(--matter-text);
+}
+
+/* The terminal drawer under the chat: Terminal draws the terminal at its size. */
+.code-drawer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--matter-border-subtle);
+  background: var(--matter-window);
+}
+.code-drawer-edge {
+  flex: 0 0 auto;
+  height: 6px;
+  margin-top: -3px;
+  cursor: row-resize;
+  touch-action: none;
+}
+.code-drawer-edge:hover,
+.code-drawer-edge:focus-visible {
+  background: color-mix(in srgb, var(--matter-accent) 45%, transparent);
+  outline: none;
+}
+.code-drawer-head {
+  justify-content: space-between;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px clamp(10px, 2vw, 14px) 4px;
+  min-width: 0;
+}
+.code-drawer-title {
+  color: var(--matter-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+.code-drawer-terminal {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.code-drawer-terminal > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* On a phone's page on its side with its keyboard up, the message box in use
+   keeps the stage: under the header and the setups, Send would be cut. */
+@media (max-height: 240px) {
+  .code-stage:has(> .code-chat:focus-within) > :is(.code-thread-head, .code-setups) {
+    display: none;
+  }
+}
+/* On a page short of room for both (a phone's, its keyboard up), the terminal
+   in use keeps the stage: the message box would lie over its title. */
+@media (max-height: 560px) {
+  .code-stage:has(> .code-drawer:focus-within) > .code-chat {
+    visibility: hidden;
+  }
+}
+.code-drawer-state {
+  margin: 0;
+  padding: 12px clamp(10px, 2vw, 14px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--matter-text-secondary);
+}
+/* The panel beside a thread: its tabs, then the one shown, at the panel's height. */
+.code-right {
+  box-sizing: border-box;
+  /* The list lies over it on a narrow page, and leaves it only a strip: it
+     keeps the least a diff reads at, its start under the list. */
+  min-width: 320px;
+  margin-inline-start: min(0px, calc(100% - 320px));
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.code-right-tabs {
+  flex: 0 0 auto;
+  padding: 8px clamp(10px, 2vw, 16px) 0;
+}
+/* The panel's strip, as T3 Code's: small tabs in one row, the one shown in the
+   tint that marks where the person is everywhere in Code; a held item's tab
+   shows Remove on hover, focus or while shown; past the panel's width the
+   strip scrolls. */
+.code-panel-strip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.code-panel-scroll {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.code-panel-scroll::-webkit-scrollbar {
+  display: none;
+}
+.code-panel-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 0.85rem;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--matter-motion-quick) var(--matter-ease-move),
+    color var(--matter-motion-quick) var(--matter-ease-move);
+}
+.code-panel-tab:hover {
+  background: var(--matter-hover);
+  color: var(--matter-text-strong);
+}
+.code-panel-tab[aria-selected="true"] {
+  background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
+  color: var(--matter-text-strong);
+}
+.code-panel-tab:focus-visible,
+.code-panel-remove:focus-visible {
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
+}
+.code-panel-tab[data-add] {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+/* Held tabs give up width before the strip scrolls: each keeps a few letters. */
+.code-panel-held {
+  flex: 0 1 auto;
+  min-width: 64px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 160px;
+}
+.code-panel-held .code-panel-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+/* The tab shown keeps its words and its Remove; another shows Remove over
+   its end while pointed at or focused, so no room is kept empty. */
+.code-panel-held[data-selected] {
+  flex-shrink: 0;
+}
+.code-panel-held[data-selected] .code-panel-tab {
+  padding-right: 24px;
+}
+.code-panel-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-panel-remove {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+}
+.code-panel-remove svg {
+  width: 12px;
+  height: 12px;
+}
+.code-panel-held:hover .code-panel-remove,
+.code-panel-held:focus-within .code-panel-remove,
+.code-panel-held[data-selected] .code-panel-remove {
+  opacity: 1;
+}
+.code-panel-held:not([data-selected]) .code-panel-remove {
+  background: var(--matter-window);
+  box-shadow: -8px 0 8px var(--matter-window);
+}
+/* A Remove asked and not yet done: the tab waits, quieter, until it goes. */
+.code-panel-held[data-removing] {
+  opacity: 0.5;
+}
+.code-panel-remove:hover {
+  background: var(--matter-hover);
+  color: var(--matter-text-strong);
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-panel-tab {
+    transition: none;
+  }
+}
+.code-right-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.code-right-body[hidden] {
+  display: none;
+}
+.code-right-scrolls {
+  overflow-y: auto;
+}
+/* Under the strip, whatever tab is in front: changes asked and not done,
+   quietly; each that failed, in its own words, until put away. */
+.code-changes {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px clamp(10px, 2vw, 16px) 0;
+}
+.code-changes-going {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--matter-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-changes-failed {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 6px;
+}
+.code-changes-said {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.code-changes-what {
+  font-size: 0.8rem;
+  color: var(--matter-text-strong);
+}
+.code-panel-remove.code-changes-dismiss {
+  position: static;
+  opacity: 1;
+}
+/* A held item, its owner's box at the room left. */
+.code-held {
+  display: flex;
+  flex-direction: column;
+  padding: 10px clamp(10px, 2vw, 16px);
+}
+.code-held > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+/* A held video: the player in the room left, its file's name under it. */
+.code-video {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+.code-video-player {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-sunken);
+}
+.code-video-name {
+  color: var(--matter-text-secondary);
+  font-size: 0.84rem;
+  overflow-wrap: anywhere;
+}
+/* The place that adds beside the thread: a heading and its part, each. */
+.code-add {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 12px clamp(10px, 2vw, 16px) 16px;
+}
+.code-add-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.code-add-heading {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+.code-add-page {
+  display: flex;
+  gap: 6px;
+}
+.code-add-page > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.code-servers-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.code-servers-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-raised);
+}
+.code-servers-address {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--matter-font-mono);
+  font-size: 0.8rem;
+  color: var(--matter-text-strong);
+}
+.code-servers-where {
+  grid-column: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--matter-text-secondary);
+}
+.code-servers-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: 4px;
+}
+.code-servers-row > [role="alert"] {
+  grid-column: 1 / -1;
+}
+
+/* One toolbar width for each density; Git's changing words never move the breadcrumb. */
+.code-header-tools {
+  position: relative;
+  flex: none;
+}
+.code-header-actions {
+  flex-wrap: nowrap;
+}
+.code-header-more {
+  display: none;
+}
+[data-actions="menu"] .code-header-more {
+  display: inline-flex;
+}
+[data-actions="menu"] .code-header-actions {
+  display: none;
+}
+[data-actions="menu"] .code-header-actions[data-open] {
+  display: flex;
+  position: absolute;
+  z-index: 20;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  flex-direction: column;
+  align-items: stretch;
+  padding: 6px;
+  border: 1px solid var(--matter-border);
+  border-radius: var(--matter-radius-small);
+  background: var(--matter-raised);
+  min-width: 160px;
+  max-width: calc(100vw - 32px);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-text) 20%, transparent);
+}
+[data-actions="menu"] .code-header-actions .code-git-bar {
+  flex-direction: column;
+  align-items: stretch;
+}
+[data-actions="menu"] .code-header-actions .code-git {
+  align-items: stretch;
+}
+[data-actions="menu"] .code-header-actions .code-header-control {
+  width: 100%;
+}
+.code-thread-repositories > li > :last-child:has(.code-thread-add-mark) {
+  flex: none;
+}
+
+.code-start-address input {
+  font-size: 1rem;
+  height: 33px;
+}
+.code-start-address > button {
+  min-height: 33px;
+}
+/* A worktree: its thread's title on one line, then quietly where it is and
+   what settling does with it. */
+.code-worktree-row {
+  gap: 4px;
+  padding-block: 12px;
+}
+.code-worktree-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+h3.code-worktree-title > button.code-worktree-open {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+}
+h3.code-worktree-title > button.code-worktree-open:hover {
+  text-decoration: underline;
+}
+/* An action at the head's end, whatever comes before it. */
+button.code-head-end {
+  margin-inline-start: auto;
+}
+/* Each fact's dot is in the room before it. A line's first one has that room
+   outside the list's edge, where it is cut off. */
+p.code-worktree-facts {
+  --code-dot: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 2px;
+  margin-inline-start: calc(-1 * var(--code-dot));
+  clip-path: inset(0 0 0 var(--code-dot));
+  font-size: 0.82rem;
+  color: var(--matter-text-secondary);
+}
+.code-worktree-facts > span {
+  position: relative;
+  padding-inline-start: var(--code-dot);
+}
+.code-worktree-facts > span::before {
+  content: "·";
+  position: absolute;
+  inset-inline-start: 0;
+  width: var(--code-dot);
+  text-align: center;
+}
+.code-worktree-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+}
+
+[data-actions="menu"] .code-header-actions .code-header-label {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+/* Only after the actions are a menu, or rows of a compact page's sheet, can the
+   name wrap to the window itself. */
+[data-actions="menu"] .code-thread-repository,
+.code-thread-heading[data-compact] .code-thread-repository {
+  flex-shrink: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* T3's fixed search/compose head and one quiet utility row at the foot. */
+.code-sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+}
+/* The kit's quiet search draws the field; it takes the head's width. */
+.code-sidebar-search {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.code-sidebar-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+}
+.code-sidebar-icon {
+  flex: none;
+}
+/* Needs you: a filter of the list, its count beside it; pressed, it is lit. */
+.code-needs-you {
+  flex: none;
+  white-space: nowrap;
+}
+.code-needs-you[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
+  color: var(--matter-text);
+}
+.code-needs-you-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--matter-text-secondary);
+}
+.code-sidebar-icon[data-icon-only][aria-current="page"] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
+  color: var(--matter-text);
+}
+
+.code-icon {
+  width: 16px;
+  height: 16px;
+}
+.code-icon-small {
+  width: 12px;
+  height: 12px;
+}
+
+/* A thread that is gone: its line and its two ways on, on one centred axis. */
+.code-gone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.code-gone > .code-actions {
+  justify-content: center;
+}
+.code-gone > .code-gone-line {
+  padding-block-end: 0;
+}
+
+/* The header's scripts: Run <name> and its menu, named whole. */
+.code-scripts {
+  gap: 2px;
+}
+.code-scripts > .code-scripts-menu {
+  min-width: 12rem;
+  max-width: min(22rem, 90vw);
+  white-space: nowrap;
+}
+
+/* The repositories a new thread starts in: one or several, a count when
+   several; their shared start said once above them. */
+.code-repos {
+  min-width: 0;
+  max-width: min(22rem, 100%);
+}
+.code-repos-button {
+  max-width: 100%;
+}
+.code-repos > .code-repos-menu {
+  flex-direction: column;
+  text-align: start;
+  overflow: hidden;
+  max-height: min(420px, 60vh);
+  min-width: 16rem;
+  max-width: min(28rem, 90vw);
+}
+.code-repos-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* Over the names, where their own parts start. */
+.code-repos-prefix {
+  margin: 0;
+  padding: 6px 10px 2px 30px;
+  font-size: 12px;
+  color: var(--matter-text-faint);
+}
+.code-repos-name {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.code-repos-cloning {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--matter-text-faint);
+}
+
+/* From: the branch a new thread starts from, beside its repository. Its
+   word is quieter than the branch it names; a long name keeps the row. */
+.code-from {
+  min-width: 0;
+  max-width: min(22rem, 100%);
+}
+.code-from-button {
+  max-width: 100%;
+}
+.code-from-word {
+  flex: none;
+  color: var(--matter-text-secondary);
+}
+.code-from-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The search stays put; only the branches scroll under it. */
+.code-from > .code-from-menu {
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(360px, 50vh);
+  min-width: 14rem;
+  max-width: min(28rem, 90vw);
+}
+.code-from-search {
+  flex: none;
+  margin: 0 0 4px;
+}
+.code-from-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+.code-from-name {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.code-from-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-from-default {
+  flex: none;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--matter-text-faint);
+}
+.code-from-none {
+  margin: 4px 10px 6px;
+  font-size: 12px;
+  color: var(--matter-text-faint);
+}
+/* Origin's branches unread, with why, and reading them again. */
+.code-from-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.code-from-problem > :first-child {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+/* What floats over the window (`ui/floating.ts`): in the top layer, placed by
+   its anchor, so no scrolling or clipped part cuts it. */
+.code-float[popover],
+.code-pr-breakdown-card[popover],
+.code-pr-fresh-card[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  color: var(--matter-text);
+}

@@ -1,0 +1,8 @@
+{
+  "contract": "@matter/browser",
+  "version": "0.1.0",
+  "sha256": {
+    "browser.ts": "bf9cecacf38f4f13b022733e4ed9aeaca54d2441c31b3bbef35e4c7950a42094",
+    "errors.ts": "84a9e92f821e64be6cb9e31e382e73fe0f69d1d2674c9da67059ad79634963d7"
+  }
+}

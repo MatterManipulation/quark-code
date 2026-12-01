@@ -1,0 +1,37 @@
+{
+  "cli-triage[bot]": {
+    "permission": "read",
+    "user": {
+      "login": "cli-triage[bot]",
+      "id": 90000003
+    }
+  },
+  "copilot-pull-request-reviewer[bot]": {
+    "permission": "read",
+    "user": {
+      "login": "copilot-pull-request-reviewer[bot]",
+      "id": 90000001
+    }
+  },
+  "sam-example": {
+    "permission": "write",
+    "user": {
+      "login": "sam-example",
+      "id": 90000008
+    }
+  },
+  "Copilot": {
+    "permission": "read",
+    "user": {
+      "login": "Copilot",
+      "id": 90000001
+    }
+  },
+  "jordan-example": {
+    "permission": "write",
+    "user": {
+      "login": "jordan-example",
+      "id": 90000005
+    }
+  }
+}

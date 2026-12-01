@@ -1,0 +1,1 @@
+{"data":{"p0":{"pullRequest":{"additions":10,"deletions":0}},"p1":{"pullRequest":{"additions":1,"deletions":0}},"p2":{"pullRequest":null}},"errors":[{"type":"NOT_FOUND","path":["p2","pullRequest"],"locations":[{"line":1,"column":318}],"message":"Could not resolve to a PullRequest with the number of 999."}]}

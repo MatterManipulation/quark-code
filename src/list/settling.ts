@@ -1,0 +1,230 @@
+// A thread settled by hand: moved to Settled at once, its worktrees left
+// alone while its settle can be undone, then each settled by the domain's
+// rule (removed after teardown when Git takes it without force and it has no
+// commits on no branch, kept with its work otherwise). Memberships mark pending and kept worktrees so a
+// restart resumes pending settles and leaves restored worktrees alone.
+import { AGENT_STANDS_ON_PERSON } from "@matter/sdk";
+import { Poller } from "@matter/sdk/backend";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as Layer from "effect/Layer";
+import { Worktrees } from "../domain/worktrees/worktrees.ts";
+import { logged } from "../jobs.ts";
+import { Repositories } from "../repositories/repositories.ts";
+import { AgentWorking } from "../review/service.ts";
+import type { StoreFailed } from "../stored/failures.ts";
+import type { ThreadId } from "../stored/ids.ts";
+import { exists, Paths } from "../stored/paths.ts";
+import type { Membership, Thread } from "../stored/threads.ts";
+import { ThreadAgents } from "../threads/agents.ts";
+import { Copies } from "../threads/copies.ts";
+import { ProjectScripts } from "../threads/project-scripts.ts";
+import { ThreadNotFound } from "../threads/service.ts";
+import { Setups } from "../threads/setups.ts";
+import { Threads } from "../threads/threads.ts";
+import { worktreeOf } from "../threads/worktree.ts";
+import { SETTLE_UNDO_MS } from "./service.ts";
+
+/** Whether a worktree's settle is still to do. */
+const isPending = ({ worktree }: Pick<Membership, "worktree">) =>
+  worktree._tag === "present" && worktree.settling === "pending";
+
+/** How long a thread is quiet before it settles by itself. */
+export const QUIET_MS = 7 * 24 * 60 * 60 * 1000;
+/** How often Code looks for quiet threads. */
+const QUIET_CHECK = "1 hour";
+
+export class Settling extends Context.Service<
+  Settling,
+  {
+    readonly settle: (
+      id: ThreadId,
+    ) => Effect.Effect<void, ThreadNotFound | AgentWorking | StoreFailed>;
+    /** Settles the thread because every pull request it has merged: a
+     * worker agent doesn't hold it back, since its worktrees are settled
+     * only once the agent is quiet. One gone or settled already stays so. */
+    readonly settleMerged: (id: ThreadId) => Effect.Effect<void, StoreFailed>;
+    readonly unsettle: (id: ThreadId) => Effect.Effect<void, ThreadNotFound | StoreFailed>;
+    /** Runs `work` with the thread's pending settle stopped (a removal under
+     * way ends first); what is still pending after it goes on. */
+    readonly pausing: <A, E, R>(
+      id: ThreadId,
+      work: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E, R>;
+  }
+>()("@matter/code/Settling") {
+  static readonly layer = Layer.effect(
+    Settling,
+    Effect.gen(function* () {
+      const threads = yield* Threads;
+      const agents = yield* ThreadAgents;
+      const setups = yield* Setups;
+      const worktrees = yield* Worktrees;
+      const scripts = yield* ProjectScripts;
+      const repositories = yield* Repositories;
+      const paths = yield* Paths;
+      const copies = yield* Copies;
+      /** Whether a settled thread has a worktree its settle may still remove,
+       * its subagents' own among them. */
+      const pending = (thread: Thread) =>
+        Effect.map(
+          copies.of(thread.id),
+          (rows) =>
+            thread.place._tag === "settled" && [...thread.repositories, ...rows].some(isPending),
+        );
+      /** Each thread's settle still to do, until it is done or undone. */
+      const settles = yield* FiberMap.make<ThreadId>();
+
+      const working = (thread: Thread) =>
+        Effect.map(agents.state.get, (live) => {
+          const agent = live[thread.agentKey];
+          return agent?._tag === "open" && agent.running;
+        });
+
+      /** Settles the thread's worktrees once its undo time has passed, if
+       * it is still settled then and its agent hasn't taken up work. One
+       * whose setup runs stays pending. */
+      const settleWorktrees = (id: ThreadId) =>
+        Effect.gen(function* () {
+          const before = yield* threads.find(id);
+          if (before.place._tag !== "settled") return;
+          const now = yield* Clock.currentTimeMillis;
+          yield* Effect.sleep(Math.max(0, before.place.at + SETTLE_UNDO_MS - now));
+          // Read in its lane: what the thread is can't change under its removals.
+          yield* threads.lane(id)(
+            Effect.gen(function* () {
+              const thread = yield* threads.find(id);
+              if ((yield* pending(thread)) && !(yield* working(thread))) yield* settleIn(thread);
+            }),
+          );
+        }).pipe(logged("A settled thread's worktrees weren't settled"));
+
+      /** Each worktree of the thread there now, settled by the domain's rule. */
+      const settleIn = (thread: Thread) =>
+        Effect.gen(function* () {
+          const known = yield* repositories.all;
+          for (const membership of thread.repositories) {
+            const { worktree } = membership;
+            const repository = known.find((each) => each.id === membership.repositoryId);
+            if (worktree._tag !== "present" || !isPending(membership) || repository === undefined)
+              continue;
+            const there = worktreeOf(paths, thread, { ...membership, worktree }, repository);
+            // One gone missing has nothing to remove; opening the thread again makes it.
+            if (!(yield* exists(there.path))) continue;
+            yield* setups.alone(
+              membership.id,
+              worktrees
+                .settle(there, threads.worktreeRemoved(membership.id), scripts.stop(membership.id))
+                .pipe(
+                  Effect.tap((result) =>
+                    result.kind === "kept"
+                      ? threads.worktreeSettling(membership.id, "kept")
+                      : Effect.void,
+                  ),
+                ),
+            );
+          }
+          // Its subagents' own, each by the same rule; one it can't read stays
+          // as it is, and holds no other up.
+          for (const row of (yield* copies.of(thread.id)).filter(isPending)) {
+            const repository = known.find((each) => each.id === row.repositoryId);
+            if (repository !== undefined)
+              yield* copies
+                .alone([row], copies.settle(row, repository))
+                .pipe(
+                  Effect.asVoid,
+                  logged("A settled thread's subagent's worktree wasn't settled"),
+                );
+          }
+        });
+
+      const later = (id: ThreadId) =>
+        FiberMap.run(settles, id, settleWorktrees(id), { onlyIfMissing: true });
+
+      // A thread nothing happened in for seven days settles, idle, through the
+      // same settle and Undo as by hand. Work under way, or something waiting
+      // for the person, isn't quiet. Checked on Matter's pace, for every
+      // thread at once, while a window of Code's is on screen.
+      const settleQuiet = Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        // In its lane, as every settle: no message is on its way to it meanwhile.
+        for (const id of yield* threads.quietSince(now - QUIET_MS))
+          yield* threads.lane(id)(
+            Effect.gen(function* () {
+              // Quiet still, read in the lane: an act it waited behind is activity.
+              if (!(yield* threads.quietSince(now - QUIET_MS)).includes(id)) return;
+              const thread = yield* threads.find(id);
+              const agent = (yield* agents.state.get)[thread.agentKey];
+              if (
+                agent?._tag === "open" &&
+                (agent.running ||
+                  (agent.standing !== null && AGENT_STANDS_ON_PERSON.has(agent.standing)))
+              )
+                return;
+              if ((yield* threads.settle(id, now, "idle")) === "settled") yield* later(id);
+            }),
+          );
+      }).pipe(Effect.catchTag("THREAD_NOT_FOUND", () => Effect.void));
+      yield* Poller.every(QUIET_CHECK, settleQuiet).pipe(Effect.asVoid);
+
+      // Settles a stop cut short: each goes on from what its rows say.
+      yield* Effect.forEach(
+        yield* Effect.filter(yield* threads.all, pending),
+        (thread) => later(thread.id),
+        { discard: true },
+      );
+
+      return Settling.of({
+        // Every settle is an act on the thread: in its lane, so a message on
+        // its way to the agent (`ThreadAgents.send`) arrives first or not at all.
+        settle: (id) =>
+          threads.lane(id)(
+            Effect.gen(function* () {
+              const thread = yield* threads.find(id);
+              if (yield* working(thread)) return yield* new AgentWorking();
+              const settled = yield* threads.settle(id, yield* Clock.currentTimeMillis, "byHand");
+              if (settled === "gone") return yield* new ThreadNotFound();
+              if (settled === "settled") yield* later(id);
+            }),
+          ),
+        settleMerged: (id) =>
+          threads.lane(id)(
+            Effect.gen(function* () {
+              // Its worktrees wait for a quiet agent all the same (`settleWorktrees`).
+              const settled = yield* threads.settle(id, yield* Clock.currentTimeMillis, "merged");
+              if (settled === "settled") yield* later(id);
+            }),
+          ),
+        unsettle: Effect.fn(function* (id) {
+          // A removal under way ends first, so what it removed is known.
+          yield* FiberMap.remove(settles, id);
+          // Taken back while its Undo is offered, it goes back where it was.
+          const now = yield* Clock.currentTimeMillis;
+          if ((yield* threads.unsettle(id, now - SETTLE_UNDO_MS, now)) === "gone")
+            return yield* new ThreadNotFound();
+          // Moved back by hand: its seven quiet days start again.
+          yield* threads.touched({ thread: id }, yield* Clock.currentTimeMillis);
+          const thread = yield* threads.find(id);
+          // Listed by Matter again, as an unsettled thread's agent is.
+          yield* agents.open(thread);
+          for (const membership of thread.repositories)
+            if (membership.worktree._tag === "removed") yield* setups.start(thread.id, membership);
+        }),
+        pausing: (id, work) =>
+          FiberMap.remove(settles, id).pipe(
+            Effect.andThen(work),
+            Effect.ensuring(
+              threads.find(id).pipe(
+                Effect.flatMap((thread) =>
+                  Effect.flatMap(pending(thread), (left) => (left ? later(id) : Effect.void)),
+                ),
+                Effect.ignore,
+              ),
+            ),
+          ),
+      });
+    }),
+  );
+}

@@ -1,0 +1,2 @@
+error connecting to github.com
+check your internet connection or https://githubstatus.com

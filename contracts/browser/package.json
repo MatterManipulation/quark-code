@@ -1,0 +1,9 @@
+{
+  "name": "@matter/browser",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./browser": "./browser.ts"
+  },
+  "matterQuark": "browser"
+}

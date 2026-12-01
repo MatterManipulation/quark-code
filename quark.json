@@ -1,0 +1,77 @@
+{
+  "id": "code",
+  "title": "Code",
+  "version": "0.11.0",
+  "kit": "2026.11.30.14",
+  "platforms": ["macos", "linux", "windows"],
+  "description": "Give a coding task its own thread and review changes beside the conversation. Code keeps your repositories cloned and current for agents to read in place.",
+  "window": {
+    "width": 1180,
+    "height": 760
+  },
+  "permissions": [
+    {
+      "id": "repositories",
+      "title": "Change repositories and connections"
+    },
+    {
+      "id": "start-threads",
+      "title": "Start threads"
+    },
+    {
+      "id": "message-threads",
+      "title": "Message threads"
+    },
+    {
+      "id": "git",
+      "title": "Commit, push and open pull requests"
+    },
+    {
+      "id": "change-threads",
+      "title": "Change threads"
+    },
+    {
+      "id": "pull-requests",
+      "title": "Act on pull requests"
+    }
+  ],
+  "secrets": [
+    {
+      "prefix": "token:",
+      "title": "GitHub and Bitbucket tokens",
+      "description": "A token Code reads and opens pull requests with, one per host, sent only to that host. You type it when you connect the host in Code's Settings → Connections."
+    }
+  ],
+  "guides": [
+    {
+      "title": "Repositories",
+      "body": "Code keeps its own clone of each repository you add and fetches it in the background, so it stays current. Threads work in Code's copies, never in your checkout. Add one on Repositories by its Git address, by choosing or dropping its folder, or name a new, empty one. A folder's clone pushes back to that folder; add the host's address instead for pull requests. Fetch and Open folder are at the end of each row. Remove and Clone again show what only the clone holds (stashes, commits on no branch, its own files) before any of it goes; Clone again never discards a branch's own commits."
+    },
+    {
+      "title": "Start a thread",
+      "body": "Say what you want done and choose a repository, or none. The agent works on a branch in Code's own copy, so your checkout stays as it is. Also start on… gives the same task to other models, each in a thread of its own. An agent can move a thread to another engine, model or effort, as you can in its box; Fast mode stays yours. Its terminal, Files and dev server open beside the conversation in the thread's own folder. Run and Stop in the header share the worktree's trusted project scripts with agents. ⌘J shows or hides the terminal."
+    },
+    {
+      "title": "Review what it did",
+      "body": "Changes shows each file the agent changed. Ask about a line with +, undo a file or a few lines, and mark files viewed as you go. History puts the files back as they were at the end of any turn. A pull request's Guide is a tour of its change that an agent writes on demand: Write guide on its PR tab."
+    },
+    {
+      "title": "Ship it",
+      "body": "Commit, push, open a pull request, review it in its PR tab and merge it. Connect GitHub or Bitbucket in Settings → Connections. Pinned leads your list; a thread back from work comes to its top; Working, Snoozed and Settled fold at the bottom. Done means a finished turn you have not looked at; Waiting, an agent waiting on its own subagents or tasks; Mark unread in a thread's menu sets it again. Under the pointer a row offers Snooze and Settle; right-click it for the rest. Settle puts a thread away; merged pull requests or seven quiet days settle it too. Worktrees shows each thread's copy."
+    },
+    {
+      "title": "Connect a host",
+      "body": "Code Settings → Connections.\nGitHub: classic token with repo. Fine-grained tokens can't show checks.\nhttps://github.com/settings/tokens/new?scopes=repo&description=Matter+Code\nGitHub CLI: repo, read:org, gist.\nhttps://cli.github.com/manual/gh_auth_login\nBitbucket: Atlassian email, API token scopes User: Read, Workspaces: Read, Repositories: Read, Pull requests: Read, and Pull requests: Write.\nhttps://id.atlassian.com/manage-profile/security/api-tokens\nChoose Replace token in Connections to change it."
+    }
+  ],
+  "settingsPages": [
+    {
+      "id": "connections",
+      "title": "Connections"
+    },
+    {
+      "id": "guides",
+      "title": "Review guides"
+    }
+  ]
+}

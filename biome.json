@@ -1,0 +1,58 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
+  "files": {
+    "includes": [
+      "**",
+      "!node_modules",
+      "!.matter-build",
+      "!.matter",
+      "!dist",
+      "!**/*.svg",
+      "!test/domain/fixtures",
+      "!docs/**/*.html"
+    ]
+  },
+  "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
+  "javascript": { "formatter": { "quoteStyle": "double" } },
+  "markdown": { "formatter": { "enabled": false } },
+  "linter": {
+    "enabled": true,
+    "domains": { "react": "recommended" },
+    "rules": {
+      "preset": "recommended",
+      "a11y": {
+        "noLabelWithoutControl": {
+          "level": "error",
+          "options": {
+            "inputComponents": [
+              "RenameField",
+              "TextField",
+              "TextAreaField",
+              "RangeField",
+              "SearchField",
+              "MenuField"
+            ]
+          }
+        }
+      },
+      "correctness": {
+        "useExhaustiveDependencies": {
+          "level": "on",
+          "options": {
+            "reportUnnecessaryDependencies": false
+          }
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["test/**"],
+      "linter": { "rules": { "correctness": { "noComponentHookFactories": "off" } } }
+    },
+    {
+      "includes": ["ui/**"],
+      "plugins": ["./node_modules/@matter/sdk/lint/no-color-literals.js.grit"]
+    }
+  ]
+}

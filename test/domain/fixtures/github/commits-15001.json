@@ -1,0 +1,171 @@
+[
+  {
+    "sha": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+    "node_id": "C_kwDODKw3udoAKDdjOTgxOTM2ODgxYTllMjdkMGE0NjJkNWVlOTY3NTcwMWMxZGZkYmQ",
+    "commit": {
+      "author": {
+        "name": "sam-example",
+        "email": "90000008+sam-example@users.noreply.github.com",
+        "date": "2026-11-09T20:55:44Z"
+      },
+      "committer": {
+        "name": "sam-example",
+        "email": "90000008+sam-example@users.noreply.github.com",
+        "date": "2026-11-09T20:55:44Z"
+      },
+      "message": "Apply issue triage labels directly",
+      "tree": {
+        "sha": "b8e333bb65ec3cd5990f3034bf3b861f75c299d0",
+        "url": "https://api.github.com/repos/cli/cli/git/trees/b8e333bb65ec3cd5990f3034bf3b861f75c299d0"
+      },
+      "url": "https://api.github.com/repos/cli/cli/git/commits/7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+      "comment_count": 0,
+      "verification": {
+        "verified": false,
+        "reason": "unsigned",
+        "signature": null,
+        "payload": null,
+        "verified_at": null
+      }
+    },
+    "url": "https://api.github.com/repos/cli/cli/commits/7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+    "html_url": "https://github.com/cli/cli/commit/7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+    "comments_url": "https://api.github.com/repos/cli/cli/commits/7c981936881a9e27d0a462d5ee9675701c1dfdbd/comments",
+    "author": {
+      "login": "sam-example",
+      "id": 90000008,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA4",
+      "avatar_url": "https://avatars.example.invalid/sam-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/sam-example",
+      "html_url": "https://github.com/sam-example",
+      "followers_url": "https://api.github.com/users/sam-example/followers",
+      "following_url": "https://api.github.com/users/sam-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/sam-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/sam-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/sam-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/sam-example/orgs",
+      "repos_url": "https://api.github.com/users/sam-example/repos",
+      "events_url": "https://api.github.com/users/sam-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/sam-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "committer": {
+      "login": "sam-example",
+      "id": 90000008,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA4",
+      "avatar_url": "https://avatars.example.invalid/sam-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/sam-example",
+      "html_url": "https://github.com/sam-example",
+      "followers_url": "https://api.github.com/users/sam-example/followers",
+      "following_url": "https://api.github.com/users/sam-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/sam-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/sam-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/sam-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/sam-example/orgs",
+      "repos_url": "https://api.github.com/users/sam-example/repos",
+      "events_url": "https://api.github.com/users/sam-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/sam-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "parents": [
+      {
+        "sha": "736c68f674113337685e3eb1f908602a03b8f99b",
+        "url": "https://api.github.com/repos/cli/cli/commits/736c68f674113337685e3eb1f908602a03b8f99b",
+        "html_url": "https://github.com/cli/cli/commit/736c68f674113337685e3eb1f908602a03b8f99b"
+      }
+    ]
+  },
+  {
+    "sha": "ebec795004b5c21bff38ab524e971f4022bd618c",
+    "node_id": "C_kwDODKw3udoAKGViZWM3OTUwMDRiNWMyMWJmZjM4YWI1MjRlOTcxZjQwMjJiZDYxOGM",
+    "commit": {
+      "author": {
+        "name": "sam-example",
+        "email": "90000008+sam-example@users.noreply.github.com",
+        "date": "2026-11-10T14:31:31Z"
+      },
+      "committer": {
+        "name": "sam-example",
+        "email": "90000008+sam-example@users.noreply.github.com",
+        "date": "2026-11-10T14:31:31Z"
+      },
+      "message": "Merge trunk and fix triage review findings",
+      "tree": {
+        "sha": "36f1218d4c8d137ec17fdee879cf684039e9d185",
+        "url": "https://api.github.com/repos/cli/cli/git/trees/36f1218d4c8d137ec17fdee879cf684039e9d185"
+      },
+      "url": "https://api.github.com/repos/cli/cli/git/commits/ebec795004b5c21bff38ab524e971f4022bd618c",
+      "comment_count": 0,
+      "verification": {
+        "verified": false,
+        "reason": "unsigned",
+        "signature": null,
+        "payload": null,
+        "verified_at": null
+      }
+    },
+    "url": "https://api.github.com/repos/cli/cli/commits/ebec795004b5c21bff38ab524e971f4022bd618c",
+    "html_url": "https://github.com/cli/cli/commit/ebec795004b5c21bff38ab524e971f4022bd618c",
+    "comments_url": "https://api.github.com/repos/cli/cli/commits/ebec795004b5c21bff38ab524e971f4022bd618c/comments",
+    "author": {
+      "login": "sam-example",
+      "id": 90000008,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA4",
+      "avatar_url": "https://avatars.example.invalid/sam-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/sam-example",
+      "html_url": "https://github.com/sam-example",
+      "followers_url": "https://api.github.com/users/sam-example/followers",
+      "following_url": "https://api.github.com/users/sam-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/sam-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/sam-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/sam-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/sam-example/orgs",
+      "repos_url": "https://api.github.com/users/sam-example/repos",
+      "events_url": "https://api.github.com/users/sam-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/sam-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "committer": {
+      "login": "sam-example",
+      "id": 90000008,
+      "node_id": "MDQ6VXNlcjkwMDAwMDA4",
+      "avatar_url": "https://avatars.example.invalid/sam-example.png",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/sam-example",
+      "html_url": "https://github.com/sam-example",
+      "followers_url": "https://api.github.com/users/sam-example/followers",
+      "following_url": "https://api.github.com/users/sam-example/following{/other_user}",
+      "gists_url": "https://api.github.com/users/sam-example/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/sam-example/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/sam-example/subscriptions",
+      "organizations_url": "https://api.github.com/users/sam-example/orgs",
+      "repos_url": "https://api.github.com/users/sam-example/repos",
+      "events_url": "https://api.github.com/users/sam-example/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/sam-example/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": true
+    },
+    "parents": [
+      {
+        "sha": "7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+        "url": "https://api.github.com/repos/cli/cli/commits/7c981936881a9e27d0a462d5ee9675701c1dfdbd",
+        "html_url": "https://github.com/cli/cli/commit/7c981936881a9e27d0a462d5ee9675701c1dfdbd"
+      },
+      {
+        "sha": "18138654f3598ebe031ad7b661c903188f0f1dc9",
+        "url": "https://api.github.com/repos/cli/cli/commits/18138654f3598ebe031ad7b661c903188f0f1dc9",
+        "html_url": "https://github.com/cli/cli/commit/18138654f3598ebe031ad7b661c903188f0f1dc9"
+      }
+    ]
+  }
+]

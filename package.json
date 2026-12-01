@@ -1,0 +1,36 @@
+{
+  "name": "code",
+  "version": "0.9.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "Code: coding agents' threads in worktrees of Code's own clones of your Git repositories, for Matter.",
+  "scripts": {
+    "typecheck": "matter-quark check",
+    "test": "matter-quark test",
+    "check": "biome check .",
+    "validate": "npm run typecheck && npm test && npm run check"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=12",
+      "onFail": "error"
+    }
+  },
+  "dependencies": {
+    "@matter/browser": "file:./contracts/browser",
+    "@matter/terminal": "file:./contracts/terminal",
+    "better-sqlite3": "13.0.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6",
+    "@types/better-sqlite3": "9.6.0"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "fsevents": false,
+    "koffi": false,
+    "better-sqlite3": false
+  }
+}

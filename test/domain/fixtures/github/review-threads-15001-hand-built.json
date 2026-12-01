@@ -1,0 +1,79 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "totalCount": 2,
+          "nodes": [
+            {
+              "id": "PRRT_hand_built_1",
+              "isResolved": true,
+              "isOutdated": false,
+              "path": ".github/workflows/issue-triage.md",
+              "line": 111,
+              "diffSide": "RIGHT",
+              "comments": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDUom1A",
+                    "author": {
+                      "login": "Copilot",
+                      "databaseId": 90000001
+                    },
+                    "body": "\ud83d\uded1 Requirement: Gate labels on publication of the current decisions\n\nOn a full workflow rerun, the publisher returns successfully for an already-completed publication without comparing the current input hash, so this guard permits changed labels whose report was never published. A rerun choosing `invalid` after an original `bug` decision can therefore close the issue while leaving the old label reasoning in place. Verify that completed publications match the current input before allowing labels, or require an explicit publisher confirmation; update the generated lock file as well.",
+                    "createdAt": "2026-11-09T21:01:33Z",
+                    "url": "https://github.com/cli/cli/pull/15001#discussion_r4517930708"
+                  },
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDcsuEA",
+                    "author": {
+                      "login": "sam-example",
+                      "databaseId": 90000008
+                    },
+                    "body": "Fixed in [ebec795](https://github.com/cli/cli/commit/ebec795004b5c21bff38ab524e971f4022bd618c). Completed retries now verify the current input before returning a successful no-op.",
+                    "createdAt": "2026-11-10T14:53:22Z",
+                    "url": "https://github.com/cli/cli/pull/15001#discussion_r4526386704"
+                  }
+                ]
+              }
+            },
+            {
+              "id": "PRRT_hand_built_2",
+              "isResolved": false,
+              "isOutdated": true,
+              "path": ".github/scripts/issue-triage-report.cjs",
+              "line": null,
+              "diffSide": "RIGHT",
+              "comments": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDUonIw",
+                    "author": {
+                      "login": "Copilot",
+                      "databaseId": 90000001
+                    },
+                    "body": "\ud83d\uded1 Requirement: Preserve legitimate guidance about labeling commands\n\nA support answer such as \u201cUse `gh issue edit 23 --add-label bug` to apply labels to an existing issue\u201d now fails validation because it contains \u201capply labels.\u201d This rejects legitimate CLI guidance and blocks publication and any accompanying label updates. Narrow the restriction to narration of triage decisions and add a regression case allowing user-facing labeling instructions.",
+                    "createdAt": "2026-11-09T21:01:34Z",
+                    "url": "https://github.com/cli/cli/pull/15001#discussion_r4517930787"
+                  },
+                  {
+                    "id": "PRRC_kwDODKw3uc8AAAABDcst5A",
+                    "author": {
+                      "login": "sam-example",
+                      "databaseId": 90000008
+                    },
+                    "body": "Fixed in [ebec795](https://github.com/cli/cli/commit/ebec795004b5c21bff38ab524e971f4022bd618c). The check now targets triage narration without rejecting user-facing labeling instructions.",
+                    "createdAt": "2026-11-10T14:53:22Z",
+                    "url": "https://github.com/cli/cli/pull/15001#discussion_r4526386660"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

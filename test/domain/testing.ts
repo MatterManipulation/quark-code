@@ -1,0 +1,329 @@
+// What the tests share: real Git in temporary repositories, removed with the
+// test's scope, and `untrusted`: a `Trust` that trusts no repository, as each
+// is until the person trusts it. `replay`: an HTTP client that answers each address with a
+// recorded host answer (`fixtures/`) and keeps every request it was sent, so
+// a test reads what Code asked a host as well as what it made of the answer;
+// an address with no answer is a test bug, and dies naming it. `pace`:
+// Matter's `Poller` as it keeps its pace, on the test clock.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Poller } from "@matter/sdk/backend";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
+import { Caught } from "../../src/domain/coded.ts";
+import { Git } from "../../src/domain/git/git.ts";
+import { Http } from "../../src/domain/hosts/http.ts";
+import { Programs } from "../../src/domain/programs.ts";
+import { PORTS, Worktree } from "../../src/domain/thread.ts";
+import { Trust } from "../../src/domain/trust.ts";
+import { nodePrograms, ProgramNotStarted } from "./node-programs.ts";
+
+/** A `Trust` whose commands answer as `trusts` says, with every clone made
+ * from the address it names and its own settings trusted as `settings` says. */
+export const trustOf = (
+  trusts: Trust["Service"]["trusts"],
+  settings: () => boolean = () => false,
+) =>
+  Layer.succeed(
+    Trust,
+    Trust.of({
+      trusts,
+      madeFrom: () => Effect.succeed(true),
+      settings: () => Effect.sync(() => (settings() ? EVERY : NONE)),
+    }),
+  );
+
+const NONE: ReadonlySet<string> = new Set();
+/** Every setting there could be. */
+const EVERY: ReadonlySet<string> = new (class extends Set<string> {
+  override has() {
+    return true;
+  }
+})();
+
+/** No repository trusted: neither its commands nor its clone's own settings. */
+export const untrusted = trustOf(() => Effect.succeed(false));
+
+/** Every repository trusted, its clone's own settings too. */
+export const trusted = trustOf(
+  () => Effect.succeed(true),
+  () => true,
+);
+
+/** Git over real programs, checking each clone's own settings against
+ * `trust`. Fresh: a layer is built once for everything a test provides, so
+ * two of these would otherwise be one Git, on the first one's trust. */
+export const gitOver = (trust: Layer.Layer<Trust>) =>
+  Layer.fresh(Git.layer).pipe(Layer.provide(trust), Layer.provideMerge(nodePrograms));
+
+export const gitLayer = gitOver(untrusted);
+export const trustedGitLayer = gitOver(trusted);
+
+/** A folder of its own, removed when the scope ends. */
+export const tempDir = Effect.acquireRelease(
+  Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), "code-domain-")))),
+  (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+);
+
+export const IDENTITY = {
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
+
+/** Runs git as a test sets things up, outside the service under test. */
+/** The test's own hand in a repository: plain Git, never Code's, with no
+ * hook and nothing signed. */
+export const sh = (cwd: string, ...args: string[]) =>
+  Effect.sync(() =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      {
+        cwd,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, ...IDENTITY, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+      },
+    ),
+  );
+
+export const write = (root: string, files: Readonly<Record<string, string>>) =>
+  Effect.sync(() => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+  });
+
+/** A repository with one commit of `files` on `main`. */
+export const repo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
+  Effect.gen(function* () {
+    const dir = yield* tempDir;
+    yield* sh(dir, "init", "--quiet", "--initial-branch=main");
+    yield* sh(dir, "config", "user.name", "Test");
+    yield* sh(dir, "config", "user.email", "test@example.invalid");
+    yield* write(dir, files);
+    yield* sh(dir, "add", "--all");
+    yield* sh(dir, "commit", "--quiet", "-m", "first");
+    return dir;
+  });
+
+/** A clone of `origin` as Code keeps one: `origin/HEAD` names the default branch. */
+export const clone = (origin: string) =>
+  Effect.gen(function* () {
+    const dir = yield* tempDir;
+    yield* sh(dir, "clone", "--quiet", origin, "clone");
+    const at = join(dir, "clone");
+    yield* sh(at, "config", "user.name", "Test");
+    yield* sh(at, "config", "user.email", "test@example.invalid");
+    return at;
+  });
+
+/** Programs that also say when each one has started, for tests that move
+ * the clock while a real program runs. */
+export const signalledPrograms = Effect.gen(function* () {
+  const started = yield* Deferred.make<void>();
+  const real = yield* Effect.provide(Effect.service(Programs), nodePrograms);
+  const layer = Layer.succeed(
+    Programs,
+    Programs.of({
+      command: (file, args, options) =>
+        real
+          .command(file, args, options)
+          .pipe(
+            Effect.tap(() =>
+              args.at(-1) === "--version" ? Effect.void : Deferred.succeed(started, undefined),
+            ),
+          ),
+    }),
+  );
+  return { started, layer: Git.layer.pipe(Layer.provide(untrusted), Layer.provideMerge(layer)) };
+});
+
+/** A thread's worktree of `origin`, made with Git as Code would make it. */
+export const worktreeOf = (origin: string, folder: string, name = "app") =>
+  Effect.gen(function* () {
+    const at = yield* clone(origin);
+    const path = join(folder, name);
+    const base = (yield* sh(at, "rev-parse", "origin/main")).trim();
+    yield* sh(at, "worktree", "add", "--quiet", "-b", `code/${name}`, "--", path, base);
+    return new Worktree({
+      repositoryId: name,
+      repository: name,
+      clone: at,
+      path,
+      branch: `code/${name}`,
+      base,
+      start: null,
+      port: PORTS.from,
+    });
+  });
+
+/** The typed failure an exit ended in, for a test to read its fields. */
+export const failureOf = <A, E>(exit: Exit.Exit<A, E>) => {
+  const reason = Exit.isFailure(exit)
+    ? exit.cause.reasons.find((each) => each._tag === "Fail")
+    : undefined;
+  if (reason?._tag !== "Fail") throw new Error(`Expected a failure, got ${String(exit)}`);
+  return reason.error as E & { readonly _tag: string };
+};
+
+export interface Recorded {
+  readonly status?: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** A file under `fixtures/`, or the body itself. */
+  readonly file?: string;
+  readonly body?: string;
+  /** What the host waits for before it answers, so a test holds a request mid-way. */
+  readonly wait?: Effect.Effect<void>;
+  /** The answer to the next request of the same address, and on: a host
+   * that changed between two requests. Its last answers every one after. */
+  readonly after?: Recorded;
+}
+
+export interface Sent {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: unknown;
+}
+
+export const fixture = (file: string): string =>
+  readFileSync(join(import.meta.dirname, "fixtures", file), "utf8");
+
+/** A client answering `answers[method + " " + url]` (or `answers[url]` for a
+ * GET; `POST <url>#<name>` for a named GraphQL operation; `<url> <accept>`
+ * for an answer in another form), and the requests it was sent, in order. */
+export const replay = (answers: Readonly<Record<string, Recorded | string>>) => {
+  const sent: Sent[] = [];
+  const answeredBefore = new Map<Recorded | string, number>();
+  const layer = Layer.succeed(Http, {
+    send: (request, maxBytes, past = "fail") => {
+      const body = request.body === undefined ? undefined : JSON.parse(request.body);
+      sent.push({ method: request.method, url: request.url, headers: request.headers, body });
+      // A named GraphQL operation may have an answer of its own: `POST <url>#<name>`.
+      const operation = /^(?:query|mutation)\s+(\w+)/.exec(
+        typeof body?.query === "string" ? body.query : "",
+      )?.[1];
+      // A search may have an answer of its own: `POST <url>#<name> <q>`.
+      const q: unknown = body?.variables?.q;
+      // An answer in another form (a diff, a raw file) may have one of its own: `<url> <accept>`.
+      const accept = request.headers.accept;
+      const found =
+        (operation === undefined || typeof q !== "string"
+          ? undefined
+          : answers[`${request.method} ${request.url}#${operation} ${q}`]) ??
+        (accept === undefined
+          ? undefined
+          : answers[`${request.method} ${request.url} ${accept}`]) ??
+        (accept === undefined || request.method !== "GET"
+          ? undefined
+          : answers[`${request.url} ${accept}`]) ??
+        (operation === undefined
+          ? undefined
+          : answers[`${request.method} ${request.url}#${operation}`]) ??
+        answers[`${request.method} ${request.url}`] ??
+        (request.method === "GET" ? answers[request.url] : undefined);
+      if (found === undefined)
+        return Effect.die(new Error(`No recorded answer for ${request.method} ${request.url}`));
+      let answer: Recorded = typeof found === "string" ? { file: found } : found;
+      const asked = answeredBefore.get(found) ?? 0;
+      answeredBefore.set(found, asked + 1);
+      for (let turn = 0; turn < asked && answer.after !== undefined; turn += 1)
+        answer = answer.after;
+      const text = answer.file === undefined ? (answer.body ?? "") : fixture(answer.file);
+      // As the real client refuses an answer past the limit it was given, or cuts it there.
+      const over = Buffer.byteLength(text) > maxBytes;
+      if (over && past === "fail")
+        return Effect.fail(new Caught({ cause: new Error("The answer passed its limit") }));
+      const read = over ? Buffer.from(text).subarray(0, maxBytes).toString("utf8") : text;
+      return Effect.andThen(
+        answer.wait ?? Effect.void,
+        Effect.succeed({
+          status: answer.status ?? 200,
+          headers: answer.headers ?? {},
+          text: read,
+          ...(over ? { cut: true as const } : {}),
+        }),
+      );
+    },
+  });
+  return { layer, sent };
+};
+
+/** Matter's pace while no window shows, for a check that tells no one: it
+ * runs only when checked now. */
+export const paused = Layer.succeed(Poller, {
+  every: (_gap, check) => Effect.succeed(Effect.scoped(check)),
+});
+
+/** Matter's pace with nothing of the quark on screen: a pace that tells
+ * someone what changed (`tell`), or keeps shared work current (`unseen`),
+ * runs a check `gap` after each one ends; any other runs only when checked
+ * now. Never two checks at once. */
+export const offScreen = Layer.succeed(Poller, {
+  every: (gap, check, tell, unseen) =>
+    Effect.gen(function* () {
+      const one = yield* Semaphore.make(1);
+      let last: Exit.Exit<unknown, unknown> | undefined;
+      const run = one.withPermits(1)(
+        Effect.gen(function* () {
+          const now = yield* Effect.exit(Effect.scoped(check));
+          if (tell !== undefined) yield* tell(now as never, last as never);
+          last = now;
+          return yield* now;
+        }),
+      );
+      if (tell !== undefined || unseen === true)
+        yield* Effect.forkScoped(
+          Effect.forever(Effect.andThen(Effect.sleep(gap), Effect.exit(run))),
+        );
+      return run;
+    }),
+});
+
+/** Matter's pace as `Poller.every` keeps it: a check at once, then `gap`
+ * after each one ends, failed or not; checked now, it runs once more. */
+export const pace = Layer.succeed(Poller, {
+  every: (gap, check) =>
+    Effect.forkScoped(
+      Effect.forever(Effect.andThen(Effect.exit(Effect.scoped(check)), Effect.sleep(gap))),
+    ).pipe(Effect.as(Effect.scoped(check))),
+});
+
+/** Real Git, with the Windows command-line ceiling enforced on Linux too. */
+export const windowsGitLayer = Git.layer.pipe(
+  Layer.provide(untrusted),
+  Layer.provideMerge(
+    Layer.effect(
+      Programs,
+      Effect.gen(function* () {
+        const real = yield* Programs;
+        return Programs.of({
+          command: (file, args, options) =>
+            [file, ...args].reduce((size, arg) => size + arg.length + 3, 0) > 32767
+              ? Effect.fail(
+                  new ProgramNotStarted({
+                    command: file,
+                    cause: new Error("Windows command line exceeds 32767 characters"),
+                  }),
+                )
+              : real.command(file, args, options),
+        });
+      }),
+    ).pipe(Layer.provide(nodePrograms)),
+  ),
+);
