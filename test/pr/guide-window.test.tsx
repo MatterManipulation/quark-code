@@ -447,15 +447,17 @@ test("a test file's excerpt opens in Code with test files still hidden, the sett
   );
   await act(async () => button(code.element, "Open src/login.ts in your editor")?.click());
   // The file is found by its path's digest, which the page hashes on its own
-  // time and waits for: the file shows once both digests are there.
+  // time and waits for: the Code tab opens once it is there, and the file
+  // shows once both digests are. Until then the Guide, whose excerpt is the
+  // same file, is the tab shown.
   await vi.waitFor(async () => {
     await act(async () => {});
+    expect(code.places.at(-1)).toMatchObject({ prTab: "code" });
     const codeTab = [...code.element.querySelectorAll<HTMLElement>(".code-pr-body-tab")].find(
       (each) => !each.hidden,
     );
     expect(codeTab?.querySelector('[aria-label="src/login.ts"]')).not.toBeNull();
   });
-  expect(code.places.at(-1)).toMatchObject({ prTab: "code" });
 });
 
 test("reopening a pull request shows its detail and activity while its follow starts", async () => {
