@@ -1,5 +1,5 @@
 // The one owner of `chosen_repositories`: the repository each thread's
-// header and terminal drawer act on, where it has several, as the person left
+// details card and terminal drawer act on, where it has several, as the person left
 // it, and the windows' copy. Only one of the thread's own memberships is kept.
 import type { QuarkState } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
@@ -20,7 +20,7 @@ export class Chosen extends Context.Service<
     readonly state: QuarkState<typeof gitService.chosen>;
     /** The membership the person chose for the thread, if any. */
     readonly of: (thread: ThreadId) => Effect.Effect<MembershipId | undefined, StoreFailed>;
-    /** Keeps `membership` as the one the thread's header acts on. */
+    /** Keeps `membership` as the one the thread's details card has chosen. */
     readonly choose: (
       thread: ThreadId,
       membership: MembershipId,

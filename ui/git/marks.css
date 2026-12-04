@@ -1,0 +1,64 @@
+/* A repository's marks, as the details card and the Changes overview draw
+   them (`Mark.tsx`): a status dot, the setting-up ring, none, and the lines
+   added and removed. */
+.code-dot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.code-dot[data-tone="ok"] {
+  background: var(--matter-ok);
+}
+.code-dot[data-tone="warn"] {
+  background: var(--matter-warn);
+}
+.code-dot[data-tone="danger"] {
+  background: var(--matter-danger);
+}
+/* The setting-up mark: a ring that turns. */
+.code-turning {
+  flex: none;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--matter-text-secondary);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: code-turn 0.9s linear infinite;
+}
+.code-turning[data-still] {
+  animation-play-state: paused;
+}
+@keyframes code-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.code-mark-none {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--matter-text-faint);
+  opacity: 0.45;
+}
+.code-added {
+  color: var(--matter-ok);
+}
+.code-removed {
+  color: var(--matter-danger);
+}
+/* A card's arrival, as Matter's popovers come. */
+@keyframes code-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-turning {
+    animation: none;
+  }
+}

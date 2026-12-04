@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// The repository's scripts in the thread's header, as T3's project scripts:
-// Run the first, the others and Add action in its menu.
+// The repository's scripts in the thread's details card, as T3's project
+// scripts: Run the one run last (else the first), the others and Add action
+// in its menu.
 import { act } from "react";
 import { afterEach, expect, test } from "vitest";
 import type { Thread } from "../../src/stored/threads.ts";
-import { Header } from "../../ui/thread/Header.tsx";
 import { Scripts } from "../../ui/thread/Scripts.tsx";
 import { backend, button, drawn } from "./window-testing.tsx";
 
@@ -29,7 +29,7 @@ afterEach(async () => {
   gone = undefined;
 });
 
-test("the header runs the first script, offers the others and Add action, and stops a running one", async () => {
+test("the card runs the first script, offers the others and Add action, and stops a running one", async () => {
   const code = backend((member) =>
     member === "scripts"
       ? { ok: true, value: { trusted: true, names: ["Dev", "Test"] } }
@@ -71,9 +71,7 @@ test("a failed script shows its exit status and lets the person reveal its outpu
   await code.set("scriptRuns", {
     mweb00000001: { name: "Dev", running: false, code: 3, output: "port in use", failure: null },
   });
-  const window = await drawn(code.port, () => (
-    <Header thread={thread} actions={<Scripts thread={thread} />} />
-  ));
+  const window = await drawn(code.port, () => <Scripts thread={thread} />);
   gone = window.gone;
   const notice = window.element.querySelector('[role="status"]');
   expect(notice?.textContent).toContain("Dev failed (exit 3)");
@@ -102,7 +100,7 @@ test("Add action tells the person what to create when the worktree opens instead
   expect(window.element.textContent).toContain("Create .matter/code.json in this worktree.");
 });
 
-test("trusting the chosen repository enables its scripts in the open header", async () => {
+test("trusting the chosen repository enables its scripts in the open card", async () => {
   let trusted = false;
   const code = backend(() => ({ ok: true, value: { trusted, names: ["Dev"] } }));
   const repository = { id: "rweb00000001", trust: { _tag: "untrusted" } };
@@ -116,7 +114,7 @@ test("trusting the chosen repository enables its scripts in the open header", as
   expect(button(window.element, "Run Dev")?.disabled).toBe(false);
 });
 
-test("trusting repository settings makes the scripts available in the open header", async () => {
+test("trusting repository settings makes the scripts available in the open card", async () => {
   const repository = {
     id: "rweb00000001",
     trust: { _tag: "commands", hash: "same" },
@@ -165,6 +163,22 @@ test("away from the thread's computer, Add action isn't offered: its editor woul
   expect(button(window.element, "Run Dev")).toBeDefined();
   await act(async () => button(window.element, "Script actions")?.click());
   expect(
-    [...window.element.querySelectorAll('[role="menuitem"]')].map((each) => each.textContent),
+    // Matter's menu is drawn in the window's layer, over the page.
+    [...document.querySelectorAll('[role="menuitem"]')].map((each) => each.textContent),
   ).toEqual(["Run Test"]);
+});
+
+test("the script run last comes first, Run on the row, the others in its menu", async () => {
+  const code = backend(() => ({ ok: true, value: { trusted: true, names: ["Dev", "Test"] } }));
+  await code.set("scriptRuns", {
+    mweb00000001: { name: "Test", running: false, code: 0, output: "", failure: null },
+  });
+  const window = await drawn(code.port, () => <Scripts thread={thread} />);
+  gone = window.gone;
+  await act(async () => {});
+  expect(button(window.element, "Run Test")).toBeDefined();
+  expect(button(window.element, "Run Dev")).toBeUndefined();
+  await act(async () => button(window.element, "Script actions")?.click());
+  const items = [...document.querySelectorAll('[role="menuitem"]')].map((each) => each.textContent);
+  expect(items).toEqual(["Run Dev", "Add action"]);
 });

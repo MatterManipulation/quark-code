@@ -1,7 +1,8 @@
-// The repository a thread's header acts on, where the thread has several:
-// the one its menu names, as the person left it (kept by Code, so it stays
-// across windows and restarts), else the first whose worktree is there. The
-// Git button and Open in read it here, so both act on the same one. A choice
+// The repository a thread's details card acts on, where the thread has
+// several: the one chosen there, as the person left it (kept by Code, so it
+// stays across windows and restarts), else the first whose worktree is
+// there. The Git act, Open in, the scripts and the terminal read it here, so
+// all act on the same one. A choice
 // just made is drawn at once, before Code's copy comes back, and takes
 // Changes to that repository.
 import { useLive } from "@matter/sdk/window";
@@ -11,7 +12,7 @@ import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 
 const chosen = new Map<ThreadId, MembershipId>();
-/** A pick in the switcher: its repository, and an identity of its own, so
+/** A pick in the details card: its repository, and an identity of its own, so
  * picking the same repository again is a pick again. */
 export interface Pick {
   readonly membership: MembershipId;
@@ -25,7 +26,7 @@ const subscribe = (hear: () => void) => {
   return () => hearing.delete(hear);
 };
 
-/** The person chose `membership` for the thread's header: drawn at once,
+/** The person chose `membership` in the thread's details card: drawn at once,
  * while the caller keeps it with Code (`gitService.choose`). */
 export const choose = (thread: ThreadId, membership: MembershipId) => {
   chosen.set(thread, membership);
@@ -33,7 +34,7 @@ export const choose = (thread: ThreadId, membership: MembershipId) => {
   for (const hear of hearing) hear();
 };
 
-/** The memberships whose worktree is there, and the one the header acts on. */
+/** The memberships whose worktree is there, and the one the details card acts on. */
 export const chosenOf = <
   M extends { readonly id: string; readonly worktree: { readonly _tag: string } },
 >(

@@ -1,20 +1,16 @@
-// A thread on several repositories as its header, switcher and Changes
+// A thread on several repositories as its details card and Changes
 // overview say it: the names' shared start, the branch, each repository's
-// group and why, the pills and their counts, search, and the overview's sums.
+// group and why, and the overview's sums.
 import { describe, expect, test } from "vitest";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { ReadHead } from "../../src/domain/prs/model.ts";
 import {
   branchesOf,
   elapsed,
-  groupOfPill,
   type Known,
-  matches,
-  pillsOf,
   rowOf,
   sharedPrefix,
   splitName,
-  waitingLabel,
 } from "../../ui/git/switcher.ts";
 import { filesWords, foldWords, statOf } from "../../ui/review/stat.ts";
 
@@ -108,19 +104,19 @@ describe("A repository's row", () => {
   test("says what waits to be committed or pushed, counted", () => {
     expect(
       rowOf(known({ standing: { _tag: "changes", files: 3, unpushed: null } }), 0),
-    ).toMatchObject({ group: "waits", why: "3 files to commit", pill: "commit", mark: "warn" });
+    ).toMatchObject({ group: "waits", why: "3 files to commit", mark: "warn" });
     expect(rowOf(known({ standing: { _tag: "changes", files: 1, unpushed: null } }), 0).why).toBe(
       "1 file to commit",
     );
     expect(
       rowOf(known({ standing: { _tag: "unpushed", head: HEAD, branch: "code/x", commits: 2 } }), 0),
-    ).toMatchObject({ group: "waits", why: "2 commits to push", pill: "commit", waits: "push" });
+    ).toMatchObject({ group: "waits", why: "2 commits to push" });
     expect(
       rowOf(
         known({ standing: { _tag: "pushed", head: HEAD, branch: "code/x", host: "github.com" } }),
         0,
       ),
-    ).toMatchObject({ group: "waits", why: "Ready for a pull request", pill: null });
+    ).toMatchObject({ group: "waits", why: "Ready for a pull request" });
     expect(rowOf(known({}), 0)).toMatchObject({
       group: "nothing",
       why: "No changes yet",
@@ -140,7 +136,6 @@ describe("A repository's row", () => {
     expect(row).toMatchObject({
       group: "waits",
       mark: "danger",
-      pill: "failing",
       why: "Checks failing on #88",
       pr: { number: 88, tone: "danger" },
     });
@@ -163,7 +158,7 @@ describe("A repository's row", () => {
         known({ setup: { kind: "running", step: "setup" }, stepSince: 1_000, standing: undefined }),
         43_500,
       ),
-    ).toMatchObject({ group: "setup", mark: "working", pill: "setup", why: "Run setup · 42 s" });
+    ).toMatchObject({ group: "setup", mark: "working", why: "Run setup · 42 s" });
     expect(elapsed(5_000, 1_000)).toBe("0 s");
   });
 
@@ -175,7 +170,7 @@ describe("A repository's row", () => {
         }),
         0,
       ),
-    ).toMatchObject({ group: "waits", mark: "danger", why: "npm ci exited 1", pill: null });
+    ).toMatchObject({ group: "waits", mark: "danger", why: "npm ci exited 1" });
   });
 
   test("a status Git couldn't read says so in its why line", () => {
@@ -191,59 +186,6 @@ describe("A repository's row", () => {
       group: "nothing",
       why: "Reading…",
     });
-  });
-});
-
-describe("The header's pills", () => {
-  const row = (over: Partial<Known>) => rowOf(known(over), 0);
-  const changes = { _tag: "changes", files: 1, unpushed: null } as const;
-  const unpushed = { _tag: "unpushed", head: HEAD, branch: "code/x", commits: 1 } as const;
-  const running = { kind: "running", step: "fetch" } as const;
-
-  test("count failing, then to commit or push, then setting up, only above zero", () => {
-    const rows = [
-      row({ standing: changes }),
-      row({ standing: changes }),
-      row({ standing: unpushed }),
-      row({ setup: running }),
-      row({ kept, live: status([{ state: "failed" }]) }),
-      row({}),
-    ];
-    expect(pillsOf(rows).map((pill) => pill.label)).toEqual([
-      "1 failing",
-      "3 to commit or push",
-      "1 setting up",
-    ]);
-    expect(pillsOf([row({ standing: changes })]).map((pill) => pill.label)).toEqual([
-      "1 to commit",
-    ]);
-    expect(pillsOf([row({ standing: unpushed })]).map((pill) => pill.label)).toEqual(["1 to push"]);
-    expect(pillsOf([row({})])).toEqual([]);
-  });
-
-  test("stay three, whatever the count, and merge into one when narrow", () => {
-    const forty = Array.from({ length: 40 }, () => row({ standing: changes }));
-    const pills = pillsOf([...forty, row({ setup: running })]);
-    expect(pills.map((pill) => pill.label)).toEqual(["40 to commit", "1 setting up"]);
-    expect(waitingLabel(pills)).toBe("41 waiting");
-    expect(waitingLabel([])).toBeNull();
-  });
-
-  test("open the switcher on their group", () => {
-    expect(groupOfPill("failing")).toBe("waits");
-    expect(groupOfPill("commit")).toBe("waits");
-    expect(groupOfPill("setup")).toBe("setup");
-  });
-});
-
-describe("The switcher's search", () => {
-  test("matches the name's own part and the branch as typed", () => {
-    expect(matches("internal-api", "code/x", "inter")).toBe(true);
-    expect(matches("internal-api", "code/x", "API")).toBe(true);
-    expect(matches("internal-api", "feature/PROJ-1234", "proj")).toBe(true);
-    // The shared start every name has finds nothing apart.
-    expect(matches("internal-api", "code/x", "acmecloud")).toBe(false);
-    expect(matches("api", null, "  ")).toBe(true);
   });
 });
 

@@ -9,7 +9,7 @@ import { act } from "react";
 import { afterEach, expect, test } from "vitest";
 import type { Drawer } from "../../src/stored/terminals.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { TerminalDrawer, TerminalToggle } from "../../ui/thread/TerminalDrawer.tsx";
+import { TerminalDrawer, useTerminalToggle } from "../../ui/thread/TerminalDrawer.tsx";
 import { type Answer, backend, button, drawn, ref } from "./window-testing.tsx";
 
 const worktree = (port: number) => ({ _tag: "present", branch: "code/x", base: "abc", port });
@@ -28,6 +28,21 @@ afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
 });
+
+/** The title row's Terminal action, as a button of its own here: the
+ * details card's tests press the action itself. */
+function TerminalToggle({ thread }: { thread: Thread }) {
+  const terminal = useTerminalToggle(thread);
+  return (
+    <button
+      type="button"
+      aria-label="Terminal"
+      aria-pressed={terminal.open}
+      disabled={terminal.off}
+      onClick={terminal.toggle}
+    />
+  );
+}
 
 async function draw(port: TestWindowPort, frame = testFrame()) {
   const window = await drawn(port, () =>
@@ -81,7 +96,7 @@ test("the Terminal button opens the drawer, which draws the thread's terminal at
   expect(box?.textContent).toBe("terminal:term1");
   expect(box?.getAttribute("data-fill")).toBe("true");
   expect(element.querySelector<HTMLElement>("section")?.style.height).toBe("280px");
-  // The drawer has no repository menu of its own: the header's choice is its.
+  // The drawer has no repository menu of its own: the card's choice is its.
   expect(element.querySelector("section[aria-label='Terminal'] select")).toBeNull();
   await code.set("chosen", { [thread.id]: "mlib00000001" });
   expect(code.calls.filter(([member]) => member === "showTerminal")).toHaveLength(2);

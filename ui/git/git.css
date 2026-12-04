@@ -1,36 +1,23 @@
 /* The one Git button, its lines, and the commit and pull request dialogs. */
-.code-git-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
+/* The Git act in the details card: as wide as the card, its words under it. */
+.code-git-bar,
 .code-git {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: stretch;
   gap: 6px;
-  max-width: min(100%, 420px);
-}
-/* The act keeps one width, whatever its words. */
-.code-git button:first-child {
-  width: 100px;
-  white-space: nowrap;
-}
-/* A compact page has it in its title's sheet, not here. */
-.code-git-bar:has(> .code-git:empty) {
-  display: none;
+  min-width: 0;
 }
 .code-git-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px 8px;
   margin: 0;
   font-size: 0.82rem;
   color: var(--matter-text-secondary);
-  text-align: right;
+  text-align: start;
 }
 .code-git-line p {
   margin: 0;

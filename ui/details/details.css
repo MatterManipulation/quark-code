@@ -1,0 +1,308 @@
+/* The thread's details card (`ThreadDetails.tsx`): docked at the
+   conversation's top right, a popover under the title row's button, or a
+   sheet from the bottom on a compact page. 280 px wide, T3's 17.5rem. */
+/* A thread's stage is no container: the folded card is placed against the
+   window's glass, which a container in between would take its place as. */
+.code-stage:has(> .code-chat) {
+  container-type: normal;
+}
+.code-chat {
+  position: relative;
+}
+.code-details[data-mode="docked"] {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  right: 12px;
+  width: 280px;
+  max-height: calc(100% - 24px);
+  display: flex;
+}
+/* The conversation keeps T3's clearance from the docked card: the card's
+   width, its gap and 32 px. */
+.code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) {
+  padding-inline-end: calc(280px + 12px + 32px);
+}
+/* Folded and open: placed under its button, against the window's glass. */
+.code-details[data-mode="popover"] {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+}
+/* Closed, wherever it is, nothing of it is drawn: more specific than each
+   place's own display. */
+.code-details[data-mode][hidden] {
+  display: none;
+}
+/* Its caret points at the button. */
+.code-details[data-mode="popover"]::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: calc(var(--code-details-caret, 50%) - 5px);
+  width: 10px;
+  height: 10px;
+  rotate: 45deg;
+  border-top: 1px solid var(--matter-border);
+  border-left: 1px solid var(--matter-border);
+  background: var(--matter-raised);
+}
+.code-details-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px;
+  border: 1px solid var(--matter-border);
+  border-radius: var(--matter-radius);
+  background: var(--matter-raised);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  font-size: 0.84rem;
+  color: var(--matter-text);
+}
+.code-details[data-mode="popover"] .code-details-card {
+  animation: code-pop-in var(--matter-motion-arrive) var(--matter-ease-out);
+  transform-origin: top right;
+}
+.code-details-card:focus {
+  outline: none;
+}
+.code-details-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 4px;
+}
+.code-details-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+.code-details-section {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+}
+.code-details-section + .code-details-section,
+.code-details-foot {
+  border-top: 1px solid var(--matter-border-subtle);
+}
+.code-details-row,
+.code-details-short,
+.code-details-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 0 8px;
+}
+.code-details-sign {
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  width: 16px;
+  color: var(--matter-text-secondary);
+}
+.code-details-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+.code-details-press {
+  appearance: none;
+  border: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.code-details-press:hover:not(:disabled) {
+  color: var(--matter-text-strong);
+}
+.code-details-press:disabled {
+  cursor: default;
+  color: var(--matter-text-secondary);
+}
+.code-details-press:focus-visible,
+.code-details-link:focus-visible {
+  outline: 2px solid var(--matter-focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.code-details-strong {
+  font-weight: 600;
+  color: var(--matter-text-strong);
+}
+.code-details-mono {
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+}
+.code-details-quiet {
+  color: var(--matter-text-secondary);
+}
+.code-details-chevron,
+.code-details-end,
+.code-details-count {
+  flex: none;
+  margin-inline-start: auto;
+}
+.code-details-count {
+  color: var(--matter-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.code-details-count + .code-details-end {
+  margin-inline-start: 0;
+}
+.code-details-lines {
+  flex: none;
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+}
+/* The one Git act: the card's width, Matter's quiet fill. */
+.code-details-act {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 8px;
+}
+.code-git-act {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.code-git-act .code-details-git {
+  width: 100%;
+}
+.code-details-git .code-dot {
+  margin-inline-start: 6px;
+}
+.code-details-act pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* Of several, the chosen one is set apart; the others are one line each. */
+.code-details-chosen {
+  margin: 2px 0;
+  padding: 2px 0;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-small);
+  background: color-mix(in srgb, var(--matter-text) 3%, transparent);
+}
+.code-details-short-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+.code-details-short-branch {
+  font-family: var(--matter-font-mono);
+  font-size: 0.78rem;
+  color: var(--matter-text-secondary);
+}
+.code-details-more {
+  gap: 8px;
+  color: var(--matter-text-secondary);
+}
+.code-details-foot {
+  padding-block: 4px;
+}
+.code-details-link {
+  appearance: none;
+  border: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--matter-info, var(--matter-accent));
+  cursor: pointer;
+}
+.code-details-link:hover {
+  text-decoration: underline;
+}
+.code-details-said {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex-basis: 100%;
+  padding-inline-start: 24px;
+  font-size: 0.78rem;
+  color: var(--matter-text-secondary);
+}
+.code-details-said:empty {
+  display: none;
+}
+.code-script-output {
+  max-height: 12rem;
+  overflow: auto;
+}
+.code-details-row:has(> .code-details-said:not(:empty)),
+.code-details-row:has(> .code-details-problem) {
+  flex-wrap: wrap;
+}
+.code-details-problem {
+  flex-basis: 100%;
+}
+.code-details-note {
+  margin: 0;
+  padding: 4px 8px;
+}
+
+/* A compact page's sheet, over the thread from the bottom: a shade over the
+   rest, a grab handle, rows a thumb takes, and room for the home indicator. */
+.code-details[data-mode="sheet"] {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  width: auto;
+  height: auto;
+  background: color-mix(in srgb, var(--matter-shadow-color) 45%, transparent);
+}
+.code-details[data-mode="sheet"] .code-details-card {
+  max-height: 85%;
+  padding: 4px 12px max(16px, env(safe-area-inset-bottom));
+  border-bottom: none;
+  border-radius: var(--matter-radius-large, 18px) var(--matter-radius-large, 18px) 0 0;
+  font-size: 0.95rem;
+  animation: code-sheet-in var(--matter-motion-arrive) var(--matter-ease-out);
+}
+.code-details[data-mode="sheet"]
+  :is(.code-details-row, .code-details-short, .code-details-more, .code-details-git) {
+  min-height: 44px;
+}
+.code-details-grab {
+  flex: none;
+  width: 36px;
+  height: 5px;
+  margin: 6px auto 4px;
+  border-radius: 3px;
+  background: var(--matter-border);
+}
+@keyframes code-sheet-in {
+  from {
+    translate: 0 24px;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .code-details[data-mode] .code-details-card {
+    animation: none;
+  }
+}

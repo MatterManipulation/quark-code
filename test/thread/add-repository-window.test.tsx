@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Add repository in a thread's header: the cloned repositories the thread
+// Add repository in a thread's details card: the cloned repositories the thread
 // hasn't got, in Matter's own menu, and Add asks for the one picked.
 import { testWindowPort } from "@matter/testing";
 import { act, Suspense } from "react";

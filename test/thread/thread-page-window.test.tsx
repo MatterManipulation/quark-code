@@ -46,21 +46,17 @@ vi.mock("../../ui/Frame.tsx", async () => {
     ),
   };
 });
-vi.mock("../../ui/thread/Header.tsx", () => ({
-  Header: ({ actions }: { actions: ReactNode }) => <header>{actions}</header>,
-}));
+vi.mock("../../ui/details/ThreadDetails.tsx", () => ({ ThreadDetails: () => null }));
 vi.mock("../../ui/git/GitButton.tsx", () => ({ GitButton: () => null }));
 vi.mock("../../ui/thread/Scripts.tsx", () => ({
   Scripts: () => null,
   useScriptRunsArrived: () => {},
 }));
 vi.mock("../../ui/around/OpenIn.tsx", () => ({ OpenIn: () => null }));
-vi.mock("../../ui/thread/AddRepository.tsx", () => ({ AddRepository: () => null }));
 vi.mock("../../ui/thread/SetupPanel.tsx", () => ({ SetupPanel: () => null }));
 vi.mock("../../ui/thread/Chat.tsx", () => ({ Chat: () => null }));
 vi.mock("../../ui/thread/TerminalDrawer.tsx", () => ({
   TerminalDrawer: () => null,
-  TerminalToggle: () => null,
 }));
 vi.mock("../../ui/thread/panel-tabs.ts", () => ({ panelLabel: () => "Changes" }));
 vi.mock("../../ui/thread/RightPanel.tsx", async () => {

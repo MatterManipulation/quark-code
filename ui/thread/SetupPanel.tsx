@@ -75,7 +75,7 @@ function MembershipSetup({
   const trust = useCall(repositoriesService.trust);
   const unreached = useComputer()?.reached === false;
   const refused = useWaitsForTrust(thread.id, membership.repositoryId);
-  // Restore lives with the repository in the header, leaving the transcript clear.
+  // Restore lives with the repository in the details card, leaving the transcript clear.
   const shown = standing.kind !== "removed" && (needsLook(standing, notes) || refused);
   useLayoutEffect(() => {
     shows(membership.id, shown);

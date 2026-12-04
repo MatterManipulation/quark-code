@@ -1,9 +1,10 @@
 // The terminal drawer under a thread's chat: the thread's terminal, which
 // Terminal runs and draws as its own gluon, held here at the drawer's size.
-// The header's Terminal button (or its shortcut) opens and closes it; opening
-// it asks Code for the thread's terminal in the repository the header acts
-// on, which Code opens through Terminal the first time and shows again after. Without Terminal the drawer is there
-// and says what to do, until Terminal comes.
+// The title row's Terminal button (or its shortcut) opens and closes it;
+// opening it asks Code for the thread's terminal in the repository the
+// details card has chosen, which Code opens through Terminal the first time
+// and shows again after. Without Terminal the drawer is there and says what
+// to do, until Terminal comes.
 import type { GluonRef } from "@matter/sdk";
 import { useCall, useCommand, useComputer, useLive } from "@matter/sdk/window";
 import { Button, GluonBox, ProblemNotice, Tooltip, useEscapeToClose } from "@matter/ui";
@@ -18,7 +19,6 @@ import { ChromeIcon } from "../ChromeIcon.tsx";
 import { chosenOf } from "../git/chosen.ts";
 import { shortcutHint } from "../shortcut-hint.ts";
 import { DRAWER_STEP, drawerHeight } from "./drawer-height.ts";
-import { HeaderHint, Said, useHeaderMenu } from "./Header.tsx";
 
 /** What the drawer says while Terminal isn't there, by Matter's word on it. */
 export const missingWords = (availability: "connecting" | "unavailable") =>
@@ -30,9 +30,9 @@ export const missingWords = (availability: "connecting" | "unavailable") =>
 const useDrawer = (thread: Thread) =>
   useLive(drawerService.drawers, (drawers) => drawers[thread.id] ?? NEW_DRAWER);
 
-/** The header's button, and the shortcut, that open and close the drawer. */
-export function TerminalToggle({ thread }: { thread: Thread }) {
-  const inMenu = useHeaderMenu();
+/** The title row's Terminal action, and the shortcut, that open and close
+ * the drawer: none for a thread with no place to open it in. */
+export function useTerminalToggle(thread: Thread) {
   const drawer = useDrawer(thread);
   const set = useCall(drawerService.setDrawer);
   const unreached = useComputer()?.reached === false;
@@ -40,28 +40,13 @@ export function TerminalToggle({ thread }: { thread: Thread }) {
     if (!unreached) void set.run({ threadId: thread.id, open: !drawer.open });
   };
   useCommand(commands.toggleTerminal, toggle);
-  if (!hasPlace(thread)) return null;
-  return (
-    <>
-      <HeaderHint label={shortcutHint("Terminal", commands.toggleTerminal)}>
-        <Button
-          size="sm"
-          className="code-header-control"
-          icon={<ChromeIcon name="terminal" />}
-          aria-label="Terminal"
-          active={drawer.open}
-          aria-pressed={drawer.open}
-          disabled={unreached}
-          onClick={toggle}
-        >
-          {inMenu ? <span className="code-header-label">Terminal</span> : null}
-        </Button>
-      </HeaderHint>
-      <Said>
-        <ProblemNotice problem={set.problem} />
-      </Said>
-    </>
-  );
+  return {
+    offered: hasPlace(thread),
+    open: drawer.open,
+    off: unreached,
+    toggle,
+    problem: set.problem,
+  };
 }
 
 export function TerminalDrawer({ thread }: { thread: Thread }) {
@@ -113,7 +98,7 @@ export function TerminalDrawer({ thread }: { thread: Thread }) {
           />
         </Tooltip>
       </div>
-      {/* Drawn anew for another repository chosen in the header, once Code
+      {/* Drawn anew for another repository chosen in the details card, once Code
           keeps that choice: a terminal answered late for the one before is
           dropped with it. */}
       <Body key={keptChosen ?? ""} thread={thread} />

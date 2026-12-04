@@ -1,14 +1,13 @@
 // @vitest-environment jsdom
-// The Git act is the window's own lead act: said once, drawn in the header on
-// a computer, and in the title's sheet on a compact page, where what it
-// starts (a push, a dialog, a failure) is the page's still.
+// The Git act is the details card's one Git button, on a computer and on a
+// compact page alike, and what it starts (a push, a dialog, a failure) is
+// said under it.
 import { testClient, testFrame } from "@matter/testing";
 import { act } from "react";
 import { afterEach, expect, test } from "vitest";
 import type { Thread } from "../../src/stored/threads.ts";
 import { GitButton } from "../../ui/git/GitButton.tsx";
-import { Header } from "../../ui/thread/Header.tsx";
-import { type Answer, backend, button, drawn } from "../thread/window-testing.tsx";
+import { type Answer, backend, button, drawn, gitAct } from "../thread/window-testing.tsx";
 
 const HEAD = "a".repeat(40);
 const at = { threadId: "tthread00001", membershipId: "mweb00000001" };
@@ -64,53 +63,49 @@ async function page(
     await code.set(member, value);
   const frame = testFrame({ compact });
   const window = await drawn(code.port, () =>
-    frame.wrap(
-      <Header thread={thread} actions={<GitButton thread={thread} client={testClient()} />} />,
-    ),
+    frame.wrap(<GitButton thread={thread} client={testClient()} />),
   );
   gone = window.gone;
   return {
     ...code,
     ...window,
-    /** The row the sheet opens with. */
-    lead: () => frame.actions().lead,
+    frame,
+    /** The card's Git act. */
+    lead: () => gitAct(window.element),
     choose: (label: string) =>
       act(async () => {
-        const row = frame.actions().lead;
+        const row = gitAct(window.element);
         if (row?.label !== label) throw new Error(`No ${label}`);
-        row.onSelect();
+        row.press();
       }),
-    said: () => window.element.querySelector<HTMLElement>(".code-thread-said") as HTMLElement,
+    /** What the act says, under it. */
+    said: () => window.element.querySelector<HTMLElement>(".code-git-said") as HTMLElement,
     pushes: () => code.calls.filter(([member]) => member === "push").map(([, input]) => input),
   };
 }
 
-test("on a compact page the Git act is the sheet's row, and its second stays in the page's notice", async () => {
+test("on a compact page the Git act is the card's button, not the sheet's, its second under it", async () => {
   const code = await page(PART);
-  expect(code.lead()).toMatchObject({
-    label: "Commit",
-    disabled: false,
-    busy: false,
-    waiting: true,
-  });
-  expect(button(code.element, "Commit")).toBeUndefined();
+  expect(code.lead()).toMatchObject({ label: "Commit", disabled: false, busy: false });
+  expect(code.frame.actions().lead).toBeUndefined();
   expect(code.said().textContent).toBe("Commits on code/x aren’t pushed yet.Push");
   await act(async () => button(code.said(), "Push")?.click());
   expect(code.pushes()).toEqual([{ ...at, head: HEAD }]);
 });
 
-test("Commit chosen in the sheet opens its dialog over the page", async () => {
+test("Commit pressed opens its dialog over the page", async () => {
   const code = await page({ ...PART, unpushed: null });
   await code.choose("Commit");
   expect(code.element.querySelector('[role="dialog"]')).not.toBeNull();
 });
 
-test("on a computer it leads in the header, its second in the notice under it", async () => {
+test("on a computer it is one quiet button, never the window's filled lead, its second under it", async () => {
   const code = await page(PART, { compact: false });
-  const acts = [...code.element.querySelectorAll(".code-git button")];
+  const acts = [...code.element.querySelectorAll('fieldset[aria-label="Git"] button')];
   expect(acts.map((each) => [each.textContent, each.getAttribute("data-variant")])).toEqual([
-    ["Commit", "primary"],
+    ["Commit", null],
   ]);
+  expect(code.frame.actions().lead).toBeUndefined();
   expect(code.said().textContent).toBe("Commits on code/x aren’t pushed yet.Push");
 });
 
@@ -131,7 +126,7 @@ test("Push pressed keeps the focus while its words change", async () => {
   expect(document.activeElement).toBe(button(code.element, "Push"));
 });
 
-test("a row that is off says why, and while Git is first read that it is, never busy", async () => {
+test("an act that is off says why, and while Git is first read that it is, never busy", async () => {
   let read: (standing: unknown) => void = () => {};
   const code = await page(
     new Promise((resolve) => {
@@ -155,7 +150,7 @@ test("away, it is off without a reason: Matter's line says it", async () => {
   expect(code.lead()?.disabled).toBe(false);
 });
 
-test("a push goes on while its sheet is shut, and a hook's refusal is the page's to say", async () => {
+test("a push goes on while the card reads again, and a hook's refusal is said under it", async () => {
   let end: (answer: Answer) => void = () => {};
   const code = await page(UNPUSHED, {
     push: () =>

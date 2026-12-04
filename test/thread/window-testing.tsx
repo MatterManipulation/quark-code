@@ -304,3 +304,21 @@ export const ref = (kind: string, id: string): GluonRef => ({
   id,
   title: id,
 });
+
+/** The details card's one Git act, as the person reads it: its words, why
+ * it is off (or `true`), what it does, whether it is under way; `press`
+ * presses it. None where the card draws none. */
+export const gitAct = (element: HTMLElement) => {
+  const act = element.querySelector<HTMLButtonElement>('fieldset[aria-label="Git"] button');
+  if (act === null) return undefined;
+  const busy = act.getAttribute("aria-busy") === "true";
+  const off = !busy && act.getAttribute("aria-disabled") === "true";
+  const says = act.getAttribute("aria-description") ?? undefined;
+  return {
+    label: act.textContent ?? "",
+    disabled: off ? (says ?? true) : false,
+    detail: off ? undefined : says,
+    busy,
+    press: () => act.click(),
+  };
+};

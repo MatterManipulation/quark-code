@@ -4,8 +4,8 @@
 // window as it starts, hands the values one at a time, so the same reads were
 // begun again at each and reached Code together, past its limit on calls at
 // once. The shell waits for what it draws with, which Code always serves;
-// Changes, the switcher's list and Add each wait behind a boundary of their
-// own, so a value that stays away holds back only the part that draws it.
+// Changes, the details card's counts and Open in each wait behind a boundary
+// of their own, so a value that stays away holds back only the part that draws it.
 import { useLive, useSetting } from "@matter/sdk/window";
 import { type ReactNode, Suspense } from "react";
 import { drawerService } from "../../src/around/drawer-service.ts";
@@ -40,10 +40,15 @@ export function useShellArrived() {
   useLive(drawerService.drawers, arrived);
 }
 
-/** Waits for what the switcher's counts follow: what Changes leaves out. */
+/** Waits for what the details card's line counts follow: what Changes leaves out. */
 export function useCountsArrived() {
   useSetting(settings.diffWhitespace);
   useSetting(settings.diffHideTests);
+}
+
+/** Waits for the person's Editor, which Open in offers first. */
+export function useEditorArrived() {
+  useSetting(settings.editor);
 }
 
 /** Waits for what Changes draws with, beyond the shell's. */

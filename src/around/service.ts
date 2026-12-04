@@ -20,8 +20,8 @@ export class FolderGone extends CodedError<FolderGone>()("FOLDER_GONE", {
 }) {}
 
 export const OpenTargets = Schema.Struct({
-  /** What opens: the worktree the thread's header names (`membershipId`,
-   * the one its Git button is on), else the thread's folder, which holds
+  /** What opens: the worktree the thread's details card has chosen
+   * (`membershipId`, the one its Git act is on), else the thread's folder, which holds
    * each of its worktrees. */
   folder: Schema.String,
   /** The system's file manager, by its name. */
@@ -40,7 +40,7 @@ export const OpenTargets = Schema.Struct({
 });
 export type OpenTargets = typeof OpenTargets.Type;
 
-/** The thread, and the membership its header names, when its worktree is there. */
+/** The thread, and the membership its details card has chosen, when its worktree is there. */
 const thread = { threadId: ThreadId, membershipId: Schema.NullOr(MembershipId) };
 
 /** A line or column of a file, from 1. */

@@ -47,15 +47,17 @@ Read the thread's whole diff or choose a turn. View files stacked or side by sid
 
 ![The telemetry thread: Claude's answer that all 4 tests pass, the diff of src/ring.js beside it, and npm test passing 4 tests in the terminal drawer under the chat](screenshots/1-review-changes.png)
 
-The Git button in the header commits the files you select, using your hooks and signing. On a phone it is in the menu under the window's title and at the foot of Changes, beside how many files are viewed and arrows to the file before and after; on several repositories it is named for the one in view (**Commit matter**). A failed commit shows Git's answer with **Try again**. A failed push shows Git's command to run or copy.
+**Thread details**, the button in the window's title row, opens a card with what a thread works with: its computer and folder, **Open in** your editor, the repository's scripts, and each repository with its branch, its one Git button (**Commit**, **Push**, **Create PR** or **View PR**) and its **Changes**. With several repositories the chosen one is open in the card, the next two are a line each, and **Show more** lists the rest; choosing one moves Open in, the scripts, the Git button, Changes and the terminal to it. At its foot are what the thread's worktrees take on the disk and **Clean up**. On a wide window the card stays at the conversation's top right until you close it; with the panel open or a narrow window it opens under the button. On a phone it opens from the bottom, and the Git button is also at the foot of Changes, beside how many files are viewed and arrows to the file before and after; on several repositories it is named for the one in view (**Commit matter**).
+
+The Git button commits the files you select, using your hooks and signing. A failed commit shows Git's answer with **Try again**. A failed push shows Git's command to run or copy.
 
 ![Commit to telemetry on the branch code/fix-the-16-bit-sequence: the change to src/ring.js unfolded, test/ring.test.js ticked too, and the message Compare frame sequence numbers across the 16-bit wrap](screenshots/2-commit-review.png)
 
 ## Open files, a terminal or a preview
 
-From the thread's header, open its worktree in an editor, file manager, GitHub or Bitbucket. The editor, the file manager and a preview open on the thread's computer, so they are offered only when you are at it; elsewhere Open in lists the repository's pages. A path in a diff or an agent's answer opens at its line in your chosen editor. With no editor chosen, or when you aren't at the thread's computer, a path in an answer opens **Files** beside the chat. Close that panel when you are done.
+From the thread's details, open its worktree in an editor, file manager, GitHub or Bitbucket. The editor, the file manager and a preview open on the thread's computer, so they are offered only when you are at it; elsewhere Open in lists the repository's pages. A path in a diff or an agent's answer opens at its line in your chosen editor. With no editor chosen, or when you aren't at the thread's computer, a path in an answer opens **Files** beside the chat. Close that panel when you are done.
 
-With Terminal installed, the thread's shell is in a drawer under the chat. On macOS and Linux, a server an agent starts with `&` keeps running after Matter quits until you stop it.
+With Terminal installed, the thread's shell is in a drawer under the chat; **Terminal** in the title row shows or hides it. On macOS and Linux, a server an agent starts with `&` keeps running after Matter quits until you stop it.
 
 Code’s shortcuts work while you type in the message box. **⌘J** (**Ctrl+J** on Windows and Linux) shows or hides the thread’s terminal. In a terminal on Windows or Linux, Ctrl with a letter stays with the shell; use the Terminal button there. **⌘Z** (**Ctrl+Z** elsewhere) keeps undoing text while a field has focus.
 
@@ -149,7 +151,7 @@ Code merges exactly the commit the tab shows. GitHub refuses any other. On Bitbu
 
 Create PR keeps the commit its card opened with. If it changes while you decide, reopen the action. Delete also checks the worktree revision you reviewed.
 
-Once all of a thread's pull requests have merged, the thread settles. Its merged state remains in the header and the Settled row after the worktrees are removed, in one line; several merged pull requests are listed in the thread's **Pull requests** tab. Write in the thread again and its worktrees come back on their branches as the agent starts; **Restore worktrees** in the thread's menu brings them back without a message. One that can't come back says why beside Send, with **Try again**.
+Once all of a thread's pull requests have merged, the thread settles. Its merged state remains in the thread's details and the Settled row after the worktrees are removed, in one line; several merged pull requests are listed in the thread's **Pull requests** tab. Write in the thread again and its worktrees come back on their branches as the agent starts; **Restore worktrees** in the thread's menu brings them back without a message. One that can't come back says why beside Send, with **Try again**.
 
 ## Pull requests
 
@@ -180,7 +182,7 @@ After fetching, its clone’s files fast-forward to the remote’s default branc
 
 The shared lane takes one fetch or clone at a time and serves what someone waits on first: your Fetch, a thread starting and an agent’s Refresh go ahead of an agent’s list of repositories to add and the background’s fetches.
 
-A new worktree copies ignored files named in `.worktreeinclude`, such as a `.env`, from Code's clone. **Open folder** on the repository's row opens that clone. Repository commands and options go in `.matter/code.json`; set its `$schema` to Code's `schemas/code.json` for editor help. Its `scripts`, each a `name` and a `command`, run from the thread's header (on a phone, from the menu under the window's title, as **Open in** is): **Run <name>** for the first, the others in the menu beside it, once you trust the file as you do its setup. **Add action** there opens the worktree's `.matter/code.json` in your editor; a script you add runs once that change reaches the default branch and you trust it.
+A new worktree copies ignored files named in `.worktreeinclude`, such as a `.env`, from Code's clone. **Open folder** on the repository's row opens that clone. Repository commands and options go in `.matter/code.json`; set its `$schema` to Code's `schemas/code.json` for editor help. Its `scripts`, each a `name` and a `command`, run from the thread's details, as **Open in** does: **Run <name>** for the one run last (the first until then), the others in the menu beside it, once you trust the file as you do its setup. **Add action** there opens the worktree's `.matter/code.json` in your editor; a script you add runs once that change reaches the default branch and you trust it.
 
 Agents can **Refresh a repository** before reading its clone for a time-sensitive question. It joins the same lane as the window’s Fetch, asks no confirmation and needs no allowed action. Fetched or tried under a minute ago, it fetches nothing. **List Code’s repositories** shows when the fetch finished and where its files stood after it.
 
@@ -204,7 +206,7 @@ Repository settings and commands still need your trust. An agent's Remove or Clo
 
 ## Bring someone to the changes
 
-A thread's window shows a place: its panel, a file and line, a comparison, a turn or a commit, a dev server's page. Agents bring you there with Matter's window tool when asked. What you pick is the window's own; what you leave unpicked follows the thread, such as the newest turn. The header's repository and the terminal drawer are the thread's, the same in every window.
+A thread's window shows a place: its panel, a file and line, a comparison, a turn or a commit, a dev server's page. Agents bring you there with Matter's window tool when asked. What you pick is the window's own; what you leave unpicked follows the thread, such as the newest turn. The repository chosen in its details and the terminal drawer are the thread's, the same in every window; whether the details card stays open is the window's.
 
 ## What your agent can do
 

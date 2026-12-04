@@ -44,7 +44,7 @@ export const drawerService = defineService("terminal-drawer", {
     },
     errors: [ThreadNotFound, StoreFailed],
   },
-  /** The thread's terminal to draw, in the repository its header acts on:
+  /** The thread's terminal to draw, in the repository its details card has chosen:
    * the one Code holds for that worktree while Terminal has it, else a new
    * one there (the thread's folder when it has none), opened through
    * Terminal with its window left as it is. A terminal Code stops holding

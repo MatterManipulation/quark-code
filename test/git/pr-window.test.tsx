@@ -5,7 +5,6 @@ import { type PrStatus, prKey, ReadHead } from "../../src/domain/prs/model.ts";
 import { settings } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { GitButton } from "../../ui/git/GitButton.tsx";
-import { Header } from "../../ui/thread/Header.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
 const HEAD = ReadHead.make("a".repeat(40));
@@ -106,14 +105,14 @@ async function setup(
   const window = await drawn(code.port, () => {
     const [now, set] = useState(shownThread);
     setThread = set;
-    return <Header thread={now} actions={<GitButton thread={now} client={client as never} />} />;
+    return <GitButton thread={now} client={client as never} />;
   });
   gone = window.gone;
   /** Code's copy of the thread changes, as a read of Git keeps a branch. */
   const move = (next: Thread) => act(async () => setThread(next));
   return { ...code, ...window, opened, move };
 }
-/** What the host last said of every pull request, and of the one the header shows. */
+/** What the host last said of every pull request, and of the one the card shows. */
 const shown = async (
   code: { set: (member: string, value: unknown) => Promise<void> },
   all: Record<string, unknown>,
