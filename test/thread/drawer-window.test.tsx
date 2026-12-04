@@ -5,7 +5,7 @@
 // then (a new terminal where the old one was gone); a refusal offers Try again;
 // a terminal answered late is drawn only by the thread and worktree that asked.
 import { type TestWindowPort, testFrame } from "@matter/testing";
-import { act } from "react";
+import { act, useRef } from "react";
 import { afterEach, expect, test } from "vitest";
 import type { Drawer } from "../../src/stored/terminals.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -32,9 +32,11 @@ afterEach(async () => {
 /** The title row's Terminal action, as a button of its own here: the
  * details card's tests press the action itself. */
 function TerminalToggle({ thread }: { thread: Thread }) {
-  const terminal = useTerminalToggle(thread);
+  const own = useRef<HTMLButtonElement>(null);
+  const terminal = useTerminalToggle(thread, () => own.current);
   return (
     <button
+      ref={own}
       type="button"
       aria-label="Terminal"
       aria-pressed={terminal.open}
@@ -105,6 +107,25 @@ test("the Terminal button opens the drawer, which draws the thread's terminal at
   expect(code.calls.at(-1)).toEqual(["setDrawer", { threadId: thread.id, open: false }]);
 });
 
+// Closed from the title row while the focus is in the drawer (in its
+// terminal), the focus doesn't go with the drawer: it stays on Terminal.
+test("hiding the terminal with the title row's Terminal keeps the focus on that button", async () => {
+  const code = backend((member) =>
+    member === "showTerminal"
+      ? { ok: true, value: { gluon: ref("terminal", "term1") } }
+      : { ok: true },
+  );
+  await code.set("terminal", "connected");
+  await code.set("drawers", drawer(true));
+  const element = await draw(code.port);
+  button(element, "Hide the terminal")?.focus();
+  await act(async () => button(element, "Terminal")?.click());
+  expect(code.calls.at(-1)).toEqual(["setDrawer", { threadId: thread.id, open: false }]);
+  await code.set("drawers", drawer(false));
+  expect(element.querySelector("section")).toBeNull();
+  expect(document.activeElement).toBe(button(element, "Terminal"));
+});
+
 test("reopened, it draws the terminal Code answers then, a new one where the old was gone", async () => {
   let next = 1;
   const code = backend((member) =>
@@ -118,6 +139,8 @@ test("reopened, it draws the terminal Code answers then, a new one where the old
   expect(element.querySelector("output")?.textContent).toBe("terminal:term1");
   await act(async () => button(element, "Hide the terminal")?.click());
   expect(code.calls.at(-1)).toEqual(["setDrawer", { threadId: thread.id, open: false }]);
+  // The focus goes to the title row's Terminal, not lost with the drawer.
+  expect(document.activeElement).toBe(button(element, "Terminal"));
   await code.set("drawers", drawer(false));
   expect(element.querySelector("output")).toBeNull();
   await code.set("drawers", drawer(true));

@@ -26,10 +26,18 @@ import {
   type WindowActionList,
   WindowActions,
 } from "@matter/ui";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { commands } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
+import { titleButton } from "../thread/title-button.ts";
 import { DetailsCard } from "./DetailsCard.tsx";
 import { type Placement, placementOf, popoverPlace } from "./placement.ts";
 import { DetailsReveal } from "./reveal.ts";
@@ -66,15 +74,39 @@ function useKeptOpen() {
   return [open, keep] as const;
 }
 
-/** The title row's Thread details button, found from the card: the first
- * one up from it, so the window's own. Outside Matter's window (a test) the
- * action is drawn where `WindowActions` stands. */
-const buttonOf = (from: HTMLElement): HTMLElement | null => {
-  for (let at = from.parentElement; at !== null; at = at.parentElement) {
-    const found = at.querySelector<HTMLElement>('button[aria-label="Thread details"]');
-    if (found !== null) return found;
-  }
-  return null;
+/** The title row's Thread details button, found from the card. */
+const buttonOf = (from: HTMLElement) => titleButton(from, "Thread details");
+
+/** What had the focus as the sheet opened, outside it: on a compact page the
+ * title's trigger, which Matter gives the focus back to as its own sheet
+ * closes on Thread details. */
+const openerOf = (sheet: HTMLElement): HTMLElement | null => {
+  const focused = document.activeElement;
+  return focused instanceof HTMLElement && focused !== document.body && !sheet.contains(focused)
+    ? focused
+    : buttonOf(sheet);
+};
+
+/** What Tab may land on in the card. */
+const TAB_STOPS =
+  "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/** The sheet is modal: Tab and Shift+Tab go round inside it. */
+const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.key !== "Tab") return;
+  const stops = [...event.currentTarget.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(
+    (each) => each.closest("[hidden]") === null,
+  );
+  const first = stops[0];
+  const last = stops.at(-1);
+  if (first === undefined || last === undefined) return;
+  const at = document.activeElement;
+  const leaving = event.shiftKey
+    ? at === first || at === event.currentTarget
+    : at === last || !event.currentTarget.contains(at);
+  if (!leaving) return;
+  event.preventDefault();
+  (event.shiftKey ? last : first).focus();
 };
 
 /** Where the folded card goes: under its button, inside the window. Without
@@ -122,7 +154,7 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
   const button = useRef<HTMLElement | null>(null);
   const mode = compact ? "sheet" : placement === "docked" ? "docked" : "popover";
   const shown = placement === null && !compact ? false : mode === "docked" ? kept : floating;
-  const terminal = useTerminalToggle(thread);
+  const terminal = useTerminalToggle(thread, () => holder.current);
 
   // The conversation's box, as wide as the main area, decides docked or
   // folded, as it changes.
@@ -156,9 +188,9 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
     const inside = card.current;
     const stage = box?.parentElement;
     if (!box || !inside || !stage || mode === "docked" || !floating) return;
+    if (mode === "sheet") button.current = openerOf(box);
     const place = () => {
       if (mode === "popover") button.current = placePopover(box, stage, inside);
-      else button.current = buttonOf(box);
     };
     place();
     inside.focus({ preventScroll: true });
@@ -223,8 +255,14 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
           className="code-details-card"
           // A dialog while it floats, a region of the page while docked: the
           // same element, so nothing in it is drawn anew as it moves.
+          // Modal as a sheet, Tab goes round inside it.
           {...(asDialog
-            ? { role: "dialog", "aria-label": "Thread details", "aria-modal": mode === "sheet" }
+            ? {
+                role: "dialog",
+                "aria-label": "Thread details",
+                "aria-modal": mode === "sheet",
+                onKeyDown: mode === "sheet" ? keepTabIn : undefined,
+              }
             : { role: "complementary", "aria-label": "Thread details" })}
           tabIndex={-1}
         >

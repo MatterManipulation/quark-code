@@ -281,7 +281,7 @@ function ChangesRow({
       </span>
       <button
         type="button"
-        className="code-details-press code-details-words"
+        className="code-details-press code-details-words code-details-whole"
         onClick={() => {
           location.change?.({ panel: "changes", held: undefined });
           showEndPanel();
@@ -345,7 +345,7 @@ function ShortRow({
     <div className="code-details-short">
       <button
         type="button"
-        className="code-details-press code-details-short-name"
+        className="code-details-press code-details-short-name code-details-whole"
         disabled={!known.present || unreached}
         title={known.branch === null ? known.title : `${known.title} · ${known.branch}`}
         aria-description={row.why}
@@ -506,7 +506,7 @@ function WorktreesFoot({
         </span>
         <button
           type="button"
-          className="code-details-link"
+          className="code-details-link code-details-whole"
           onClick={() => void client.openSettings("storage")}
         >
           Clean up

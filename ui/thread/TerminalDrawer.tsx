@@ -19,6 +19,7 @@ import { ChromeIcon } from "../ChromeIcon.tsx";
 import { chosenOf } from "../git/chosen.ts";
 import { shortcutHint } from "../shortcut-hint.ts";
 import { DRAWER_STEP, drawerHeight } from "./drawer-height.ts";
+import { titleButton } from "./title-button.ts";
 
 /** What the drawer says while Terminal isn't there, by Matter's word on it. */
 export const missingWords = (availability: "connecting" | "unavailable") =>
@@ -31,15 +32,32 @@ const useDrawer = (thread: Thread) =>
   useLive(drawerService.drawers, (drawers) => drawers[thread.id] ?? NEW_DRAWER);
 
 /** The title row's Terminal action, and the shortcut, that open and close
- * the drawer: none for a thread with no place to open it in. */
-export function useTerminalToggle(thread: Thread) {
+ * the drawer: none for a thread with no place to open it in. Closed by
+ * either, the focus stays on the title row's Terminal, found from `from`'s
+ * element: it isn't lost with the drawer, nor with the terminal it held. */
+export function useTerminalToggle(thread: Thread, from: () => Element | null) {
   const drawer = useDrawer(thread);
   const set = useCall(drawerService.setDrawer);
   const unreached = useComputer()?.reached === false;
+  const closing = useRef(false);
   const toggle = () => {
-    if (!unreached) void set.run({ threadId: thread.id, open: !drawer.open });
+    if (unreached) return;
+    closing.current = drawer.open;
+    void set.run({ threadId: thread.id, open: !drawer.open });
   };
   useCommand(commands.toggleTerminal, toggle);
+  useEffect(() => {
+    if (drawer.open || !closing.current) return;
+    closing.current = false;
+    const focused = document.activeElement;
+    const lost =
+      focused === null ||
+      focused === document.body ||
+      !focused.isConnected ||
+      focused.closest(".code-drawer") !== null;
+    const at = from();
+    if (lost && at !== null) titleButton(at, "Terminal")?.focus();
+  }, [drawer.open, from]);
   return {
     offered: hasPlace(thread),
     open: drawer.open,
@@ -88,9 +106,7 @@ export function TerminalDrawer({ thread }: { thread: Thread }) {
             aria-label="Hide the terminal"
             icon={<ChromeIcon name="close" />}
             onClick={(event) => {
-              const toggle = event.currentTarget
-                .closest(".code-stage")
-                ?.querySelector<HTMLButtonElement>('button[aria-label="Terminal"]');
+              const toggle = titleButton(event.currentTarget, "Terminal");
               void set.run({ threadId: thread.id, open: false }).then((ran) => {
                 if (ran.ok) toggle?.focus();
               });

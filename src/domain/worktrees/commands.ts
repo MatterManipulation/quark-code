@@ -40,8 +40,8 @@ export const CommandsFile = Schema.Struct({
   submodules: Schema.optionalKey(Schema.Boolean),
   /** The worktree's dev server's page, which Open in offers. */
   preview: Schema.optionalKey(Preview),
-  /** Named commands the thread's header runs in a worktree on the person's
-   * click: T3's project scripts. */
+  /** Named commands the thread's details card runs in a worktree on the
+   * person's click: T3's project scripts. */
   scripts: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -267,7 +267,7 @@ export const trustRows = (commands: CommandsFile): { label: string; value: strin
     ? [{ label: "Your first message", value: "Waits until setup has ended" }]
     : []),
   ...(commands.scripts ?? []).map(({ name, command }) => ({
-    label: `Script ${name}, run from the thread's header, on a phone its title's menu`,
+    label: `Script ${name}, run from the thread's Thread details`,
     value: command,
   })),
   ...(commands.preview === undefined

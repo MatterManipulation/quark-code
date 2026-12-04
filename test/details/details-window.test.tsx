@@ -6,6 +6,8 @@
 // with the focus back on the button; with several repositories the chosen
 // one open, the next two short and Show N more; the title row's Terminal
 // toggling the drawer; and on a compact page a sheet from the bottom.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { testClient, testFrame } from "@matter/testing";
 import type { MenuAction } from "@matter/ui";
 import { act } from "react";
@@ -323,6 +325,105 @@ test("fifteen repositories: the chosen one open, the next two short, and Show 12
     { threadId: code.thread.id, membershipId: "mrepo0000003" },
   ]);
   expect(card.textContent).toContain("code/b3");
+});
+
+test("the compact sheet keeps Tab inside it, and Escape gives the focus back to the title's trigger", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  // Matter's title trigger, which has the focus back as its own sheet closes
+  // on Thread details.
+  const pill = document.createElement("button");
+  pill.textContent = "More for Restore the workspace";
+  document.body.append(pill);
+  pill.focus();
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  const sheet = code.shown() as HTMLElement;
+  expect(document.activeElement).toBe(sheet);
+  const stops = [...sheet.querySelectorAll<HTMLElement>("button:not([disabled])")];
+  const first = stops[0] as HTMLElement;
+  const last = stops.at(-1) as HTMLElement;
+  const tab = (shiftKey: boolean) =>
+    act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }),
+      );
+    });
+  // From the last stop Tab goes round to the first, and back with Shift+Tab.
+  last.focus();
+  await tab(false);
+  expect(document.activeElement).toBe(first);
+  await tab(true);
+  expect(document.activeElement).toBe(last);
+  // From the card itself, Shift+Tab stays in it too.
+  sheet.focus();
+  await tab(true);
+  expect(document.activeElement).toBe(last);
+  await key("Escape");
+  expect(code.shown()).toBeNull();
+  expect(document.activeElement).toBe(pill);
+  pill.remove();
+});
+
+test("on the compact sheet Changes, another repository and Clean up are pressed anywhere on their 44 px row", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ count: 15, frame });
+  const styles = document.createElement("style");
+  styles.textContent = readFileSync(
+    resolve(import.meta.dirname, "../../ui/details/details.css"),
+    "utf8",
+  );
+  document.head.append(styles);
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  const sheet = code.shown() as HTMLElement;
+  const presses = [
+    button(sheet, "Changes"),
+    sheet.querySelector<HTMLElement>("button[title]"),
+    button(sheet, "Clean up"),
+  ];
+  for (const press of presses) {
+    const row = press?.closest<HTMLElement>(".code-details-row, .code-details-short");
+    expect(getComputedStyle(row as HTMLElement).minHeight).toBe("44px");
+    expect(getComputedStyle(row as HTMLElement).position).toBe("relative");
+    // The press's box reaches over its whole row.
+    const over = getComputedStyle(press as HTMLElement, "::after");
+    expect([over.position, over.top, over.right, over.bottom, over.left]).toEqual([
+      "absolute",
+      "0px",
+      "0px",
+      "0px",
+      "0px",
+    ]);
+  }
+  styles.remove();
+});
+
+// On a phone the card is away while the person is in Changes: a script that
+// fails there opens it, so what failed is seen.
+test("on a compact page a script that ends failed opens the sheet, which says so", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  expect(code.shown()).toBeNull();
+  const membershipId = code.thread.repositories[0]?.id ?? "";
+  const run = { name: "tests", output: "", failure: null };
+  await code.set("scriptRuns", { [membershipId]: { ...run, running: true, code: null } });
+  expect(code.shown()).toBeNull();
+  await code.set("scriptRuns", {
+    [membershipId]: { ...run, running: false, code: 3, output: "port in use" },
+  });
+  const sheet = code.shown() as HTMLElement;
+  expect(code.card().dataset.mode).toBe("sheet");
+  expect(sheet.textContent).toContain("tests failed (exit 3)");
+  // One that ends well leaves the card where it was.
+  await press(button(sheet, "Close thread details"));
+  await code.set("scriptRuns", { [membershipId]: { ...run, running: true, code: null } });
+  await code.set("scriptRuns", { [membershipId]: { ...run, running: false, code: 0 } });
+  expect(code.shown()).toBeNull();
 });
 
 test("the title row's Terminal toggles the thread's drawer, pressed while it is open", async () => {

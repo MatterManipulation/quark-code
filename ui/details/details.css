@@ -223,6 +223,22 @@
 .code-details-foot {
   padding-block: 4px;
 }
+/* Changes, another repository and Clean up are pressed anywhere on their
+   row, as tall as the row is (44 px on a compact page): the press reaches
+   over the row's edges. A row's own other buttons stay over it. */
+.code-details-row,
+.code-details-short {
+  position: relative;
+}
+.code-details-whole::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.code-details-short > button:not(.code-details-whole) {
+  position: relative;
+  z-index: 1;
+}
 .code-details-link {
   appearance: none;
   border: none;

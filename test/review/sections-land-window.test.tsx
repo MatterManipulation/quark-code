@@ -5,6 +5,7 @@
 import { act } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Comparison } from "../../src/domain/diffs/shapes.ts";
+import { choose } from "../../ui/git/chosen.ts";
 import { ReviewPanel } from "../../ui/review/ReviewPanel.tsx";
 import { backend, drawn } from "../thread/window-testing.tsx";
 
@@ -129,6 +130,83 @@ test("each repository's changes land in its place, a few reads at a time", async
   expect(progress()).toBeUndefined();
   for (let n = 0; n < COUNT; n++)
     expect(sectionOf(n)?.textContent).toContain(`changed-in-rrepo000000${n}.ts`);
+});
+
+// Picked in the details card before Changes has read it, a repository is gone
+// to once its section is there, not lost while the first ones land.
+test("a repository picked while Changes still reads it is gone to once its section is drawn", async () => {
+  const waiting = new Map<string, () => void>();
+  const code = backend((member, input) => {
+    if (member === "thread") {
+      const { membershipId } = input as { membershipId: string };
+      const comparison = new Comparison({
+        repository: memberships.find((each) => each.id === membershipId)?.repositoryId ?? "",
+        from: "a".repeat(40),
+        to: "b".repeat(40),
+      });
+      return new Promise((resolve) =>
+        waiting.set(membershipId, () =>
+          resolve({ ok: true, value: [{ membershipId, shown: { _tag: "compared", comparison } }] }),
+        ),
+      );
+    }
+    if (member === "files")
+      return {
+        ok: true,
+        value: {
+          files: [
+            {
+              path: "changed.ts",
+              from: null,
+              status: "added",
+              kind: "text",
+              additions: 1,
+              deletions: 0,
+              pair: "a>b",
+              test: false,
+            },
+          ],
+          next: null,
+        },
+      };
+    return { ok: true, value: [] };
+  });
+  for (const [member, value] of Object.entries({
+    diffLayout: "stacked",
+    diffWrap: true,
+    diffWhitespace: false,
+    diffHideTests: false,
+    diffColors: "red-green",
+    agents: {},
+    checked: {},
+    chosen: {},
+    repositories: memberships.map((each, n) => ({ id: each.repositoryId, title: `service-${n}` })),
+  }))
+    await code.set(member, value);
+  const scrolled: (string | null)[] = [];
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    scrolled.push(this.getAttribute("data-section"));
+  });
+  const window = await drawn(code.port, () => (
+    <ReviewPanel
+      thread={{ id: "tthread00001", agentKey: "key1", repositories: memberships } as never}
+    />
+  ));
+  gone = window.gone;
+  const target = memberships[4]?.id ?? "";
+  await act(async () => choose("tthread00001" as never, target as never));
+  // The first ones land: the pick waits for its own.
+  for (const each of memberships.slice(0, 4)) await act(async () => waiting.get(each.id)?.());
+  await act(async () => {});
+  expect(scrolled).toEqual([]);
+  // Its section is drawn: Changes goes to it, once.
+  await act(async () => waiting.get(target)?.());
+  await act(async () => waiting.get(memberships[5]?.id ?? "")?.());
+  await act(async () => {});
+  expect(scrolled).toEqual([`code-section-${target}`]);
+  scroll.mockRestore();
 });
 
 /** The panel on `memberships`, each repository's read held until the test

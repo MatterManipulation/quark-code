@@ -15,7 +15,7 @@ import {
   Tooltip,
   useActionMenu,
 } from "@matter/ui";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { openInService } from "../../src/around/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -23,6 +23,7 @@ import { threadsService } from "../../src/threads/service.ts";
 import { COMMANDS_PATH, scriptAct } from "../acts/head.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
+import { useDetailsReveal } from "../details/reveal.ts";
 import { useChosen } from "../git/chosen.ts";
 import { useReadAgainAt } from "../review/reading.ts";
 
@@ -90,17 +91,39 @@ function ScriptsOf({
       });
   };
   const running = run?.running === true;
+  const failed =
+    run !== undefined && !run.running && (run.failure !== null || (run.code ?? 0) !== 0);
+  const refused = start.problem ?? stop.problem;
+  // A run that ends failed, or a refused Run or Stop, is said in this row:
+  // the card comes to show it, over Changes on a phone too. A run seen
+  // running, or asked for here, is watched to its end.
+  const reveal = useDetailsReveal();
+  const watched = useRef(false);
+  const runScript = (name: string) => {
+    watched.current = true;
+    void start.run({ membershipId, name });
+  };
+  useEffect(() => {
+    if (running) watched.current = true;
+    else if (watched.current && run !== undefined) {
+      watched.current = false;
+      if (failed) reveal();
+    }
+  }, [run, running, failed, reveal]);
+  useEffect(() => {
+    if (refused !== null && refused !== undefined) reveal();
+  }, [refused, reveal]);
   const act = scriptAct({ first, trusted, run, away: unreached });
   const press = () => {
     if (first === undefined) return addAction();
     if (running) return void stop.run({ membershipId });
-    void start.run({ membershipId, name: first });
+    runScript(first);
   };
   const others: MenuAction[] = [
     ...rest.map((name) => ({
       label: `Run ${name}`,
       disabled: !trusted || running,
-      onSelect: () => void start.run({ membershipId, name }),
+      onSelect: () => runScript(name),
     })),
     ...(here ? [{ label: "Add action", disabled: false, onSelect: addAction }] : []),
   ];
