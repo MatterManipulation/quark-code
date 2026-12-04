@@ -339,7 +339,7 @@ describe("Delete now on a copy a settle kept", () => {
 describe("A settled thread's copies that are there", () => {
   const listed = (quark: Code) =>
     Effect.map(quark.call(threadsService.worktrees), (rows) =>
-      rows.filter(({ subagent }) => subagent === true),
+      rows.filter(({ subagent }) => subagent !== undefined),
     );
   const only = (quark: Code, copy: string) =>
     Effect.map(listed(quark), (rows) => {
@@ -364,13 +364,13 @@ describe("A settled thread's copies that are there", () => {
     });
 
   it.effect(
-    "one a message made again is listed, clean, and removed; an active thread's isn't",
+    "one a message made again is listed, clean, and removed; an active thread's has no Delete now",
     () =>
       Effect.gen(function* () {
         const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
         const { id } = yield* startedThread(quark, repository.id);
         const { copy } = yield* copyIn(quark, id);
-        assert.lengthOf(yield* listed(quark), 0);
+        assert.deepInclude(yield* only(quark, copy), { kept: false, subagent: "Row icons" });
         const refused = yield* Effect.flip(
           quark.call(threadsService.removeKeptWorktree, {
             membershipId: rowOf(quark, copy).id as never,

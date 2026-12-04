@@ -31,7 +31,9 @@ no contract of Code's own), and Matter's hook `Copies`. Each service owns one th
 | `PullRequests` (`prs/prs.ts`) | `pull_requests`: the pull request Code made or took for each membership |
 | the git service (`git/`) | The one button: where a branch stands, the commit dialog, push, Create PR, over the domain's `Commits` and `Pushes` |
 | `Points` (`review/points.ts`) | A point at each turn's start and end, the points that couldn't be taken, and a thread's turns |
-| `Settling` (`list/settling.ts`) | A thread settled by hand or after seven quiet days: its worktrees settled once its Undo has passed |
+| `Settling` (`list/settling.ts`) | A thread settled by hand or after seven quiet days: its worktrees settled once its Undo has passed; its hourly check runs cleanup too |
+| `Cleanup` (`list/cleanup.ts`) | Settings → Storage: the person's rules, the last run, and one run at a time over every worktree |
+| `Listed` (`threads/listed.ts`) | The Worktrees list's worktrees, and the one removal of one changes and all (`removeListed`), Delete now's and cleanup's |
 | `Search` (`list/search.ts`) | Threads found by title, branch and repository, and by what was said, from an index of the agents' journals |
 | `OpenIn` (`around/open-in.ts`) | The editors on this computer: finding them (macOS, Linux, Windows), and opening a folder, or a file at a line, in one |
 | `Drawers` (`around/drawers.ts`) | Each thread's terminal drawer, and the terminal Terminal opened for it |
@@ -114,6 +116,8 @@ The React window keeps its promise event handlers.
 | A pull request's review guide, with the head it was written at | SQLite, `pull_request_guides`, by repository and number (`guides/kept.ts`) | One per pull request; gone with its repository |
 | A review guide's run (writing, failed with why) and which agent writes it | Memory, `guides/guides.ts` | T3's: a restart forgets a run; its checkout is cleared at the next start |
 | The person's settings for guides: the writer's engine and model, their instructions | `guide-settings.json` (`State.stored`) | One for every repository; their page comes later |
+| The person's cleanup rules | `storage.json` (`State.stored`, version 1) | Merged subagents' worktrees go (on), worktrees settling kept go N days after settling (off), and what keeps one then (uncommitted changes, or edited tracked files) |
+| What the last cleanup run did | Memory, `threads.cleanupReport` | Each worktree a rule took and how it ended (the first 200), the counts and what it freed; a restart forgets it, and the run at start says it again |
 
 `store.db` holds what grows with use and what must change together. Its
 tables are in `stored/repositories.ts`, `stored/threads.ts`, `stored/prs.ts`,
@@ -227,11 +231,27 @@ Windows' 260.
   takes the folder an engine runs in. Settling looks at copies last, after a
   quiet agent (Matter lists a working subagent as its thread's agent working)
   and in the copy's turn. Delete thread lists each, with the files beside its
-  worktrees, and compares them as it does the thread's. An active
-  thread's copies are drawn in no list; a settled thread's that are there are
-  on Worktrees, whatever settling has made of them, each with Delete now. A kill between Git's add and the row leaves
+  worktrees, and compares them as it does the thread's. Every copy
+  that is there is on Worktrees: an active thread's without Delete now, a
+  settled thread's, whatever settling has made of them, with it. A kill between Git's add and the row leaves
   that copy `FOLDER_TAKEN` until its folder is moved by hand. The branches of
   a deleted thread's copies stay in the clone, as the thread's own do.
+- Cleanup (Settings → Storage, T3's storage cleanup with two rules: settling
+  does T3's others) runs in Settling's hourly check on Matter's pace, without
+  `unseen` (no agent reads what it does), once at start, and on Clean up now
+  or `clean_up_worktrees`, one run at a time. A copy of an active thread goes
+  by the settle rule once its HEAD is in its thread's own worktree's HEAD and
+  the thread has been quiet an hour with its agent listed and at rest (Matter
+  lists a working subagent as its agent working); it isn't marked kept, so
+  the thread's settle still looks at it; its branch is written as Git has it
+  first, as settling does, and a settle or teardown command that fails is a
+  failure in the report. The agent's run goes by the rules its card showed
+  (`sweep` takes them). A copy squash-merged, or merged only
+  into another copy, isn't in that HEAD and waits for its thread to settle. A
+  kept worktree goes through Delete now's own step (`removeListed`) with the
+  revision read just before; a running script or setup keeps it. Whether the
+  thread's terminal drawer is open isn't looked at: Drawers sits above
+  Settling in the graph, and a settled thread's drawer is rarely open.
 - Git settings, hooks and commands have separate trust boundaries. Clone
   settings are denied by default outside the plain configurations Git
   creates. Trust covers exact settings and hook bytes. Only the person's

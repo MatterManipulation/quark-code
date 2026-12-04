@@ -23,6 +23,7 @@ import {
   StartBranchMissing,
   TeardownFailed,
 } from "../domain/worktrees/failures.ts";
+import { CleanupReport, StorageRules } from "../list/cleanup-rules.ts";
 import { PageStale } from "../list/page-error.ts";
 import { gitFailures, RepositoryNotFound } from "../repositories/service.ts";
 import { StoreFailed } from "../stored/failures.ts";
@@ -253,8 +254,11 @@ export const WorktreeRow = Schema.Struct({
   branch: Schema.String,
   /** Its thread is settled and it is still there: kept, with Delete now. */
   kept: Schema.Boolean,
-  /** A subagent's own: listed only once its thread is settled. */
-  subagent: Schema.optionalKey(Schema.Literal(true)),
+  /** A subagent's own: the subagent's name. */
+  subagent: Schema.optionalKey(Schema.String),
+  /** What cleanup will do with it, by the person's rules; none when no rule
+   * takes it. */
+  cleanup: Schema.NullOr(Schema.String),
   facts: Schema.Union([
     Schema.TaggedStruct("read", {
       changed: Schema.Int,
@@ -608,6 +612,26 @@ export const threadsService = defineService("threads", {
     input: { ...membership, revision: Schema.String },
     errors: deleteWorktreeFailures,
     timeout: "1 hour",
+  },
+  /** The person's cleanup rules (Settings → Storage). */
+  storageRules: StorageRules,
+  setStorageRules: { input: { rules: StorageRules }, errors: [] },
+  /** What the last cleanup run did; none before the first. */
+  cleanupReport: Schema.NullOr(CleanupReport),
+  /** Clean up now, the person's press: one run with their rules. */
+  cleanUpNow: { output: CleanupReport, errors: [StoreFailed], timeout: "1 hour" },
+  cleanUpWorktrees: {
+    output: CleanupReport,
+    errors: [StoreFailed],
+    permission: "change-threads",
+    timeout: "1 hour",
+    tool: {
+      title: "Clean up worktrees",
+      description:
+        "Runs Code's storage cleanup now with the person's rules, after approval. Answers what it removed, kept or failed to remove, and the space freed.",
+      asks: true,
+      destructive: true,
+    },
   },
   /** Delete now: removes a kept worktree, changes and all, if it is still
    * as the list showed it (`WORKTREE_CHANGED` otherwise), after its

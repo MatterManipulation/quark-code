@@ -4,12 +4,13 @@
 // commits on no branch, kept with its work otherwise). Memberships mark pending and kept worktrees so a
 // restart resumes pending settles and leaves restored worktrees alone.
 import { AGENT_STANDS_ON_PERSON } from "@matter/sdk";
-import { Poller } from "@matter/sdk/backend";
+import { Poller, Quark } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import { asIs } from "../allowed.ts";
 import { Worktrees } from "../domain/worktrees/worktrees.ts";
 import { logged } from "../jobs.ts";
 import { Repositories } from "../repositories/repositories.ts";
@@ -25,6 +26,7 @@ import { ThreadNotFound } from "../threads/service.ts";
 import { Setups } from "../threads/setups.ts";
 import { Threads } from "../threads/threads.ts";
 import { worktreeOf } from "../threads/worktree.ts";
+import { Cleanup } from "./cleanup.ts";
 import { SETTLE_UNDO_MS } from "./service.ts";
 
 /** Whether a worktree's settle is still to do. */
@@ -33,7 +35,7 @@ const isPending = ({ worktree }: Pick<Membership, "worktree">) =>
 
 /** How long a thread is quiet before it settles by itself. */
 export const QUIET_MS = 7 * 24 * 60 * 60 * 1000;
-/** How often Code looks for quiet threads. */
+/** How often Code looks for quiet threads and cleans up. */
 const QUIET_CHECK = "1 hour";
 
 export class Settling extends Context.Service<
@@ -66,6 +68,8 @@ export class Settling extends Context.Service<
       const repositories = yield* Repositories;
       const paths = yield* Paths;
       const copies = yield* Copies;
+      const cleanup = yield* Cleanup;
+      const quark = yield* Quark;
       /** Whether a settled thread has a worktree its settle may still remove,
        * its subagents' own among them. */
       const pending = (thread: Thread) =>
@@ -167,7 +171,15 @@ export class Settling extends Context.Service<
             }),
           );
       }).pipe(Effect.catchTag("THREAD_NOT_FOUND", () => Effect.void));
-      yield* Poller.every(QUIET_CHECK, settleQuiet).pipe(Effect.asVoid);
+      // Cleanup runs in the same check, on the same pace: its rules wait on
+      // time (an hour of quiet, days settled), which no event says. Once at
+      // start too, so the last run is known after a restart.
+      const check = settleQuiet.pipe(
+        Effect.andThen(cleanup.rules.get),
+        Effect.flatMap((rules) => cleanup.sweep("automatic", rules, asIs)),
+      );
+      const checkNow = yield* Poller.every(QUIET_CHECK, check);
+      yield* quark.background(checkNow.pipe(logged("Code's hourly check didn't finish")));
 
       // Settles a stop cut short: each goes on from what its rows say.
       yield* Effect.forEach(

@@ -37,6 +37,7 @@ import { Guides } from "./guides/guides.ts";
 import { guidesHandlers } from "./guides/handlers.ts";
 import { KeptGuides } from "./guides/kept.ts";
 import { guidesService } from "./guides/service.ts";
+import { Cleanup } from "./list/cleanup.ts";
 import { ThreadGluon, threadGluonHandlers } from "./list/gluons.ts";
 import { threadListHandlers } from "./list/handlers.ts";
 import { Search } from "./list/search.ts";
@@ -70,6 +71,7 @@ import { Copies } from "./threads/copies.ts";
 import { copiesHandlers } from "./threads/copies-handlers.ts";
 import { FirstMessages } from "./threads/first-message.ts";
 import { threadsHandlers } from "./threads/handlers.ts";
+import { Listed } from "./threads/listed.ts";
 import { ProjectScripts } from "./threads/project-scripts.ts";
 import { RestoreOnTurn } from "./threads/returns.ts";
 import { threadsService } from "./threads/service.ts";
@@ -113,6 +115,9 @@ const threadsAndPrs = Layer.mergeAll(
       Chosen.layer,
     ),
   ),
+  // Settling's hourly check runs cleanup, which removes as Delete now does.
+  Layer.provideMerge(Cleanup.layer),
+  Layer.provideMerge(Listed.layer),
   // Search reads in each turn as it ends.
   Layer.provideMerge(Turns.layer),
   Layer.provideMerge(Layer.mergeAll(Starts.layer, WatchReads.layer)),

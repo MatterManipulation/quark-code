@@ -1078,6 +1078,35 @@ const ELSEWHERE: readonly Other[] = [
       }),
   },
   {
+    tool: "cleanUpWorktrees",
+    asks: threadsService.cleanUpWorktrees.spec.tool?.asks,
+    ready: (code) =>
+      Effect.gen(function* () {
+        const { id, membership } = yield* startedThread(code.quark, code.repository.id);
+        const path = folderOf(code.quark, id, membership);
+        yield* write(path, { "work.txt": "keep" });
+        yield* settledWorktrees(code.quark, id);
+        yield* code.quark.call(threadsService.setStorageRules, {
+          rules: { mergedCopies: true, keptAfterDays: 0, keepWhen: "tracked" },
+        });
+        return {
+          call: code.quark.agent.call(threadsService.cleanUpWorktrees),
+          state: Effect.sync(() => [
+            existsSync(path),
+            readFileSync(join(path, "work.txt"), "utf8"),
+          ]),
+          card: {
+            title: "Clean up worktrees now?",
+            rows: [],
+            summary:
+              "Removes subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch, and worktrees settling kept, unless they have edited tracked files or commits on no branch. Branches and thread history stay.",
+            danger: true,
+            confirmLabel: "Clean up now",
+          },
+        };
+      }),
+  },
+  {
     tool: "markReviewed",
     asks: reviewAgentService.markReviewed.spec.tool?.asks,
     ready: (code) =>
@@ -1180,6 +1209,7 @@ describe("Code's tools that declare asks", () => {
     "add",
     "add_to_thread",
     "approve_pull_request_workflows",
+    "clean_up_worktrees",
     "clone_repository_again",
     "connect_host",
     "continue_after_turn",

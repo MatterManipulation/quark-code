@@ -162,9 +162,12 @@ export interface WorktreeFacts {
 
 export type Settled =
   | { readonly kind: "removed" }
+  | { readonly kind: "kept"; readonly why: "changes"; readonly facts: WorktreeFacts }
   | {
       readonly kind: "kept";
-      readonly why: "changes" | "teardown failed" | "settle failed";
+      readonly why: "teardown failed" | "settle failed";
+      /** The end of what the failed command printed. */
+      readonly said: string;
       readonly facts: WorktreeFacts;
     };
 
@@ -1135,13 +1138,25 @@ export class Worktrees extends Context.Service<
         Effect.gen(function* () {
           // The repository's settle command runs in every worktree of a
           // settling thread, kept or not; one that fails keeps it.
-          if (!(yield* runNamed(worktree, "settle")).ok)
-            return { kind: "kept", why: "settle failed", facts: yield* facts(worktree) } as const;
+          const settleRan = yield* runNamed(worktree, "settle");
+          if (!settleRan.ok)
+            return {
+              kind: "kept",
+              why: "settle failed",
+              said: settleRan.said,
+              facts: yield* facts(worktree),
+            } as const;
           const before = yield* facts(worktree);
           if (before.settling === "keeps")
             return { kind: "kept", why: "changes", facts: before } as const;
-          if (!(yield* tearDown(worktree)).ok)
-            return { kind: "kept", why: "teardown failed", facts: yield* facts(worktree) } as const;
+          const torn = yield* tearDown(worktree);
+          if (!torn.ok)
+            return {
+              kind: "kept",
+              why: "teardown failed",
+              said: torn.said,
+              facts: yield* facts(worktree),
+            } as const;
           // Git decides: what the teardown left changed keeps the worktree, as
           // does a commit it left loose, which Git doesn't look for. Git
           // refusing for another reason (a lock, submodules) is its own failure.

@@ -193,6 +193,42 @@
   color: var(--matter-text-secondary);
   font: 12px / 1.45 var(--matter-font);
 }
+/* Settings → Storage: the last run's line, its details, and the line under the rules. */
+.code-cleanup-last,
+.code-cleanup-hint {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--matter-text-secondary);
+  font: 12px / 1.45 var(--matter-font);
+}
+.code-cleanup-hint {
+  padding-block: 0;
+}
+.code-cleanup-details {
+  padding: 0 14px 10px;
+  font: 12px / 1.45 var(--matter-font);
+}
+.code-cleanup-details summary {
+  cursor: pointer;
+  color: var(--matter-text-secondary);
+}
+.code-cleanup-details ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.code-cleanup-details li {
+  display: grid;
+  gap: 1px;
+}
+.code-cleanup-what {
+  overflow-wrap: anywhere;
+}
+.code-cleanup-why {
+  color: var(--matter-text-secondary);
+}
 .code-connection-note {
   display: flex;
   flex-direction: column;

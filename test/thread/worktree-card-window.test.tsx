@@ -18,6 +18,7 @@ test("Delete now hands the displayed revision to Matter before a refreshed row a
     branch: "code/x",
     title: "Fix login",
     kept: true,
+    cleanup: null,
     facts: {
       _tag: "read",
       revision: "reviewed",

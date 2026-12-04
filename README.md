@@ -107,7 +107,9 @@ Settling or snoozing the thread you're in opens the next one.
 
 A thread settles when you settle it, when all of its pull requests merge, or after seven quiet days. Its clean worktrees are removed. Worktrees with changes, or with commits on no branch, stay on **Worktrees**, where each row names its thread and what would be lost. Disk use shows from 1 GB.
 
-A subagent that works in a worktree of its own starts from what its starter has committed, on a branch beside the thread's. Code makes that worktree before the subagent's message, with the repository's setup, and makes it again when it has gone. It is settled by the thread's rule. Once the thread is settled, one still there is on **Worktrees** too, with **Delete now**.
+A subagent that works in a worktree of its own starts from what its starter has committed, on a branch beside the thread's. Code makes that worktree before the subagent's message, with the repository's setup, and makes it again when it has gone. It is on **Worktrees** too. Once its branch is merged into the thread's and the thread has been quiet for an hour, Code removes it if it has no uncommitted changes; the branch stays, and a new message makes it again. Once the thread is settled, one still there has **Delete now**.
+
+**Settings → Storage** turns that cleanup off or on, can also remove worktrees settling kept some days after their thread settled (off at first), and says what the last cleanup removed and kept, with **Clean up now**. It runs every hour while Code is on screen. Branches and thread history are always kept.
 
 **Delete** removes the thread and its worktrees, its subagents' among them, each listed on its card. It is unavailable while any chosen thread works. Its branches stay in Code's clone.
 
@@ -213,7 +215,7 @@ A thread's window shows a place: its panel, a file and line, a comparison, a tur
 - Start a thread, from the default branch or another of origin's, wait once for its result, read its conversation, message it or stop its turn. An unavailable engine choice refuses the whole start before any thread is created. A message's approval line shows what will be sent, with the full text under Details.
 - Find, rename, pin, snooze and settle threads, or bring them back.
 - Move a thread to another engine, or change its model or effort, as you can in its box, when you allow it to change Code's threads. Fast mode stays yours.
-- Read setup output and dev servers, run setup again, and inspect or delete kept worktrees.
+- Read setup output and dev servers, run setup again, inspect or delete kept worktrees, and run your Storage cleanup now.
 - Read a thread's Git state, commit chosen files, update from origin and push, when you allow it to commit, push and open pull requests.
 - Read a thread's state and diff, or continue work in an existing thread.
 - Reply on a line conversation in its own thread with agent actions off. Replying to another thread needs permission to message Code's threads.
@@ -223,7 +225,7 @@ A thread's window shows a place: its panel, a file and line, a comparison, a tur
 - Read a pull request's diff and review it with comments on its lines; approving and requesting changes always wait for your yes on Matter's card. Mark its files viewed only when you ask, on Matter's card.
 - Ask to merge; you always confirm the pull request, commit, method and freshly read checks on Matter's card.
 
-Deleting a thread or kept worktree asks you on Matter’s card, with the current losses. Work that changed while you decide stays where it is.
+Deleting a thread or kept worktree asks you on Matter’s card, with the current losses, and so does a cleanup an agent runs. Work that changed while you decide stays where it is.
 
 ## Agents: review and history
 

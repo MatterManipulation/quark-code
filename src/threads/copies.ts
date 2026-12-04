@@ -23,6 +23,7 @@ import type { BranchInvalid, PortsExhausted } from "../domain/worktrees/failures
 import {
   type RemovalFailure,
   type Removed,
+  type Settled,
   type Taken,
   type WorktreeFailure,
   Worktrees,
@@ -145,6 +146,10 @@ const toldLine = (title: string, { branch, base, uncommitted }: Taken) =>
       : ` (${uncommitted} uncommitted ${uncommitted === 1 ? "file" : "files"} stayed out)`
   }. Take it: git merge ${branch}`;
 
+/** What its starter is told of a copy once merged: cleanup may remove its
+ * worktree then (the person's Storage rules). */
+const MERGED_GOES = "Its worktree may go once merged into yours; its branch stays.";
+
 /** A setup command as it is named: the one of one line and bounded, whole,
  * since a subagent runs what it reads; another is named by its place. */
 const COMMAND_MAX = 300;
@@ -222,11 +227,14 @@ export class Copies extends Context.Service<
     /** Every thread's copies' worktrees, as `of` reads one's. */
     readonly all: Effect.Effect<readonly CopyWorktree[], StoreFailed>;
     /** Settles a worktree of a copy by the domain's rule, as a thread's own
-     * is: one it keeps is marked kept. What is at its path must be it. */
+     * is, its branch written as Git has it first: one it keeps is marked kept
+     * unless `mark` is false (cleanup, while its thread isn't settled). What
+     * is at its path must be it. None for one gone missing. */
     readonly settle: (
       row: CopyWorktree,
       repository: Repository,
-    ) => Effect.Effect<void, WorktreeFailure | RemovalFailure | StoreFailed>;
+      mark?: boolean,
+    ) => Effect.Effect<Settled | undefined, WorktreeFailure | RemovalFailure | StoreFailed>;
     /** Whether what is at a worktree's path is it, its branch there or gone. */
     readonly holds: (worktree: Worktree) => Effect.Effect<boolean, GitFailure>;
     /** The worktree went: its branch stays, its port is another's to take. */
@@ -404,9 +412,12 @@ export class Copies extends Context.Service<
           folder,
           label: labelOf(planned.map((each) => each.taken.branch)),
           told: cut(
-            planned
-              .map(({ source, taken: branch }) => toldLine(source.repository.title, branch))
-              .join("\n"),
+            [
+              ...planned.map(({ source, taken: branch }) =>
+                toldLine(source.repository.title, branch),
+              ),
+              MERGED_GOES,
+            ].join("\n"),
             TOLD_MAX,
           ),
         };
@@ -550,12 +561,14 @@ export class Copies extends Context.Service<
       const settle = Effect.fn("Copies.settle")(function* (
         row: CopyWorktree,
         repository: Repository,
+        mark = true,
       ) {
         const worktree = copyWorktreeOf(paths, row, repository);
         // One gone missing has nothing to remove; its next turn makes it.
-        if (worktree === undefined || !(yield* follows(row, worktree))) return;
-        const { kind } = yield* worktrees.settle(worktree, removed(row.id));
-        if (kind === "kept") yield* store.write((db) => db.run(kept, row.id));
+        if (worktree === undefined || !(yield* follows(row, worktree))) return undefined;
+        const settled = yield* worktrees.settle(worktree, removed(row.id));
+        if (settled.kind === "kept" && mark) yield* store.write((db) => db.run(kept, row.id));
+        return settled;
       });
 
       const alone = <A, E, R>(

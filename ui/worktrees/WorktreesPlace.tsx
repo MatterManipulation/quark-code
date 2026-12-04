@@ -1,12 +1,14 @@
-// The Worktrees list: every worktree Code has on disk, with where its folder
-// stands now (Active, or Kept after settling) and its changes, read from Git
-// as the list opens; what settling does is its details, on hover. One its
-// thread's settling kept can be deleted now, by what was shown.
-import { useCall, useNavigate, useRead } from "@matter/sdk/window";
+// The Worktrees list: every worktree Code has on disk, subagents' own among
+// them, with where its folder stands now (Active, or Kept after settling) and
+// its changes, read from Git as the list opens; what settling and cleanup do
+// is its details, on hover. One its thread's settling kept can be deleted
+// now, by what was shown.
+import { type PlaceProps, useCall, useNavigate, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, TextField, Tooltip } from "@matter/ui";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { threadsService, type WorktreeRow } from "../../src/threads/service.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
+import { ClientContext } from "../client.ts";
 import { Frame } from "../Frame.tsx";
 import type { views } from "../views.ts";
 import { deletable, matchingWorktrees, settlingWords, sizeWords, statusWords } from "./words.ts";
@@ -47,13 +49,16 @@ export function Row({
             <span className="code-worktree-branch" title={row.branch}>
               {row.branch}
             </span>
+            {row.subagent !== undefined && <span>Subagent · {row.subagent}</span>}
             {facts._tag === "read" && (
-              <span title={settlingWords(row.kept, facts)}>{statusWords(row.kept, facts)}</span>
+              <span title={[settlingWords(row.kept, facts), row.cleanup].filter(Boolean).join(" ")}>
+                {statusWords(row.kept, facts)}
+              </span>
             )}
             <Size row={row} />
           </p>
         </div>
-        {facts._tag === "read" && deletable(row.kept, facts, row.subagent) && (
+        {facts._tag === "read" && deletable(row.kept, facts, row.subagent !== undefined) && (
           <div className="code-actions">
             <Button
               size="sm"
@@ -86,8 +91,11 @@ export function Row({
 /** How many worktrees the list holds before it offers a search. */
 const SEARCHED_FROM = 6;
 
-export function WorktreesPlace() {
+/** Matter hands a place its client; a test's window gives it by context. */
+export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktrees">> = {}) {
   const navigate = useNavigate<typeof views>();
+  const fromContext = useContext(ClientContext);
+  const client = props.client ?? fromContext;
   const list = useRead(threadsService.worktrees);
   const [query, setQuery] = useState("");
   const rows = list.kind === "ready" ? list.value : "last" in list ? list.last : undefined;
@@ -108,10 +116,17 @@ export function WorktreesPlace() {
             onChange={(event) => setQuery(event.target.value)}
           />
         )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="code-head-end"
+          onClick={() => void client?.openSettings("storage")}
+        >
+          Cleanup settings
+        </Button>
         <Tooltip label="Refresh">
           <Button
             variant="ghost"
-            className="code-head-end"
             icon={<ChromeIcon name="refresh" />}
             aria-label="Refresh"
             busy={list.kind === "loading"}
@@ -120,7 +135,7 @@ export function WorktreesPlace() {
         </Tooltip>
       </header>
       <p className="code-hint">
-        The folder each thread works in. A clean one goes when its thread settles.
+        The folder each thread and subagent works in. A clean one goes when its thread settles.
       </p>
       {list.kind === "failed" && <ProblemNotice problem={list.problem} />}
       {rows === undefined ? (
