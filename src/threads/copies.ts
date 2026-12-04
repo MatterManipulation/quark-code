@@ -23,6 +23,7 @@ import type { BranchInvalid, PortsExhausted } from "../domain/worktrees/failures
 import {
   type RemovalFailure,
   type Removed,
+  type Settled,
   type Taken,
   type WorktreeFailure,
   Worktrees,
@@ -226,11 +227,14 @@ export class Copies extends Context.Service<
     /** Every thread's copies' worktrees, as `of` reads one's. */
     readonly all: Effect.Effect<readonly CopyWorktree[], StoreFailed>;
     /** Settles a worktree of a copy by the domain's rule, as a thread's own
-     * is: one it keeps is marked kept. What is at its path must be it. */
+     * is, its branch written as Git has it first: one it keeps is marked kept
+     * unless `mark` is false (cleanup, while its thread isn't settled). What
+     * is at its path must be it. None for one gone missing. */
     readonly settle: (
       row: CopyWorktree,
       repository: Repository,
-    ) => Effect.Effect<void, WorktreeFailure | RemovalFailure | StoreFailed>;
+      mark?: boolean,
+    ) => Effect.Effect<Settled | undefined, WorktreeFailure | RemovalFailure | StoreFailed>;
     /** Whether what is at a worktree's path is it, its branch there or gone. */
     readonly holds: (worktree: Worktree) => Effect.Effect<boolean, GitFailure>;
     /** The worktree went: its branch stays, its port is another's to take. */
@@ -557,12 +561,14 @@ export class Copies extends Context.Service<
       const settle = Effect.fn("Copies.settle")(function* (
         row: CopyWorktree,
         repository: Repository,
+        mark = true,
       ) {
         const worktree = copyWorktreeOf(paths, row, repository);
         // One gone missing has nothing to remove; its next turn makes it.
-        if (worktree === undefined || !(yield* follows(row, worktree))) return;
-        const { kind } = yield* worktrees.settle(worktree, removed(row.id));
-        if (kind === "kept") yield* store.write((db) => db.run(kept, row.id));
+        if (worktree === undefined || !(yield* follows(row, worktree))) return undefined;
+        const settled = yield* worktrees.settle(worktree, removed(row.id));
+        if (settled.kind === "kept" && mark) yield* store.write((db) => db.run(kept, row.id));
+        return settled;
       });
 
       const alone = <A, E, R>(

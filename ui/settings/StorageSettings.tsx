@@ -13,6 +13,7 @@ import {
   Switch,
   useNow,
 } from "@matter/ui";
+import { useEffect, useState } from "react";
 import type { StorageRules } from "../../src/list/cleanup-rules.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { bytesWords } from "../worktrees/words.ts";
@@ -76,21 +77,30 @@ function LastRun() {
 }
 
 export function Storage() {
-  const rules = useLive(threadsService.storageRules);
-  const set = useCall(threadsService.setStorageRules);
-  const save = (next: StorageRules) => void set.run({ rules: next });
+  const saved = useLive(threadsService.storageRules);
+  // A change not saved yet is what the next change goes on from, so two
+  // quick changes both land; each save is the whole rules, and the last wins.
+  const [unsaved, setUnsaved] = useState<StorageRules | null>(null);
+  useEffect(() => setUnsaved(null), [saved]);
+  const rules = unsaved ?? saved;
+  const set = useCall(threadsService.setStorageRules, { latest: true });
+  const save = (change: Partial<StorageRules>) => {
+    const next = { ...rules, ...change };
+    setUnsaved(next);
+    void set.run({ rules: next });
+  };
   return (
     <>
       <SettingsCard>
         <SettingRow
           name="Delete merged subagent worktrees"
-          description="Once merged into its thread's branch and quiet for an hour. A new message makes it again."
+          description="Once merged into its thread's branch, with the thread quiet an hour and no uncommitted changes or commits on no branch. A new message makes it again."
           {...(set.problem === undefined ? {} : { note: set.problem.message })}
         >
           <Switch
             label="Delete merged subagent worktrees"
             checked={rules.mergedCopies}
-            onChange={(on) => save({ ...rules, mergedCopies: on })}
+            onChange={(on) => save({ mergedCopies: on })}
           />
         </SettingRow>
         <SettingRow
@@ -102,7 +112,7 @@ export function Storage() {
             label="Delete kept worktrees"
             value={dayChoiceOf(rules.keptAfterDays)}
             options={DAY_CHOICES}
-            onChange={(choice) => save({ ...rules, keptAfterDays: daysOf(choice) })}
+            onChange={(choice) => save({ keptAfterDays: daysOf(choice) })}
           />
         </SettingRow>
         <SettingRow name="Keep a worktree with" description={keepWords(rules.keepWhen)}>
@@ -112,13 +122,12 @@ export function Storage() {
             disabled={rules.keptAfterDays === null}
             value={rules.keepWhen}
             options={KEEP_CHOICES}
-            onChange={(keepWhen) => save({ ...rules, keepWhen })}
+            onChange={(keepWhen) => save({ keepWhen })}
           />
         </SettingRow>
       </SettingsCard>
       <p className="code-cleanup-hint">
-        Settling removes a thread's clean worktrees, and Delete thread removes all of them. Branches
-        and thread history are kept.
+        Cleanup keeps every branch and every thread's conversation.
       </p>
       <LastRun />
     </>

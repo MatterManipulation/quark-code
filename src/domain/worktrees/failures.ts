@@ -106,6 +106,16 @@ export class TeardownFailed extends CodedError<TeardownFailed>()("TEARDOWN_FAILE
   guidance: "Fix what it says, then try again.",
 }) {}
 
+export class SettleFailed extends CodedError<SettleFailed>()("SETTLE_FAILED", {
+  /** `said`: the end of what the settle command printed. */
+  fields: { path: Schema.String, said: Schema.String },
+  message: ({ said }) =>
+    said === ""
+      ? "The repository's settle command failed, so the worktree wasn't removed."
+      : `The repository's settle command failed, so the worktree wasn't removed. It said: ${said}`,
+  guidance: "Fix what it says, then clean up again.",
+}) {}
+
 export class FactsChanged extends CodedError<FactsChanged>()("WORKTREE_CHANGED", {
   fields: { path: Schema.String },
   message: "The worktree changed since you looked; nothing was deleted.",

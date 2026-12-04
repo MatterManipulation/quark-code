@@ -1099,7 +1099,7 @@ const ELSEWHERE: readonly Other[] = [
             title: "Clean up worktrees now?",
             rows: [],
             summary:
-              "Removes subagents' worktrees merged into their thread's branch, and worktrees settling kept, unless they have edited tracked files. Branches and thread history stay.",
+              "Removes subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch, and worktrees settling kept, unless they have edited tracked files. Branches and thread history stay.",
             danger: true,
             confirmLabel: "Clean up now",
           },

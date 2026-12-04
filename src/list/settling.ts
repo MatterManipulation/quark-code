@@ -174,7 +174,10 @@ export class Settling extends Context.Service<
       // Cleanup runs in the same check, on the same pace: its rules wait on
       // time (an hour of quiet, days settled), which no event says. Once at
       // start too, so the last run is known after a restart.
-      const check = settleQuiet.pipe(Effect.andThen(cleanup.sweep("automatic", asIs)));
+      const check = settleQuiet.pipe(
+        Effect.andThen(cleanup.rules.get),
+        Effect.flatMap((rules) => cleanup.sweep("automatic", rules, asIs)),
+      );
       const checkNow = yield* Poller.every(QUIET_CHECK, check);
       yield* quark.background(checkNow.pipe(logged("Code's hourly check didn't finish")));
 

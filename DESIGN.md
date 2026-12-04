@@ -243,7 +243,10 @@ Windows' 260.
   by the settle rule once its HEAD is in its thread's own worktree's HEAD and
   the thread has been quiet an hour with its agent listed and at rest (Matter
   lists a working subagent as its agent working); it isn't marked kept, so
-  the thread's settle still looks at it. A copy squash-merged, or merged only
+  the thread's settle still looks at it; its branch is written as Git has it
+  first, as settling does, and a settle or teardown command that fails is a
+  failure in the report. The agent's run goes by the rules its card showed
+  (`sweep` takes them). A copy squash-merged, or merged only
   into another copy, isn't in that HEAD and waits for its thread to settle. A
   kept worktree goes through Delete now's own step (`removeListed`) with the
   revision read just before; a running script or setup keeps it. Whether the

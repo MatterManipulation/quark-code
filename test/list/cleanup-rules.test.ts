@@ -66,7 +66,9 @@ describe("The kept worktrees rule", () => {
 describe("What the Worktrees list says cleanup will do", () => {
   it("names the merged rule for an active thread's copy, and only while it is on", () => {
     const copy = { activeCopy: true, keptSince: null };
-    expect(cleanupWords(DEFAULT_RULES, copy, clean, 0)).toContain("once merged");
+    expect(cleanupWords(DEFAULT_RULES, copy, clean, 0)).toBe(
+      "Cleanup removes it once merged into its thread's branch, with the thread quiet an hour and no uncommitted changes or commits on no branch.",
+    );
     expect(cleanupWords({ ...DEFAULT_RULES, mergedCopies: false }, copy, clean, 0)).toBeNull();
   });
 
@@ -123,7 +125,7 @@ describe("What the person reads", () => {
 
   it("tells the agent's card what a run removes", () => {
     expect(rulesWords(DEFAULT_RULES)).toBe(
-      "Removes subagents' worktrees merged into their thread's branch. Branches and thread history stay.",
+      "Removes subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch. Branches and thread history stay.",
     );
     expect(rulesWords(kept)).toBe(
       "Removes worktrees settling kept 7 days after their thread settled, unless they have uncommitted changes. Branches and thread history stay.",

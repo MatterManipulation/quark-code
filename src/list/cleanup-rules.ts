@@ -98,7 +98,9 @@ export const rulesWords = (rules: StorageRules): string => {
       ? ""
       : `worktrees settling kept${days === 0 ? "" : ` ${days} ${days === 1 ? "day" : "days"} after their thread settled`}, unless they have ${rules.keepWhen === "uncommitted" ? "uncommitted changes" : "edited tracked files"}`;
   const parts = [
-    rules.mergedCopies ? "subagents' worktrees merged into their thread's branch" : "",
+    rules.mergedCopies
+      ? "subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch"
+      : "",
     kept,
   ].filter(Boolean);
   return `Removes ${parts.join(", and ")}. Branches and thread history stay.`;
@@ -157,7 +159,7 @@ export const cleanupWords = (
 ): string | null => {
   if (item.activeCopy)
     return rules.mergedCopies
-      ? "Cleanup removes it once merged into its thread's branch and the thread is quiet for an hour."
+      ? "Cleanup removes it once merged into its thread's branch, with the thread quiet an hour and no uncommitted changes or commits on no branch."
       : null;
   if (item.keptSince === null || rules.keptAfterDays === null) return null;
   if (facts !== null && keptBy(rules.keepWhen, facts) !== null) return null;

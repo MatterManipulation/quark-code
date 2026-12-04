@@ -9,6 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { type CleanupReport, COPY_QUIET_MS } from "../../src/list/cleanup-rules.ts";
+import { repositoriesService } from "../../src/repositories/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { copyFolder, copyIn, opened, rowOf } from "../copies-testing.ts";
 import { offScreen, write } from "../domain/testing.ts";
@@ -208,6 +209,90 @@ describe("The kept worktrees rule", () => {
       const loose = yield* quark.call(threadsService.cleanUpNow);
       assert.strictEqual(entryOf(loose, "code/go").why, "Kept: commits on no branch.");
       assert.isTrue(existsSync(join(path, "loose.txt")));
+    }),
+  );
+});
+
+describe("A cleanup's own run", () => {
+  it.effect("goes by the rules the agent's card showed, not ones changed while it was open", () =>
+    Effect.gen(function* () {
+      let during: Effect.Effect<unknown> = Effect.void;
+      const { quark, repository } = yield* withRepository(
+        {},
+        {
+          permissions: { "change-threads": true },
+          answer: () =>
+            Effect.as(
+              Effect.suspend(() => during),
+              "confirmed",
+            ),
+        },
+        { poller: offScreen },
+      );
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      const path = folderOf(quark, id, membership);
+      yield* write(path, { "notes.txt": "new\n" });
+      yield* settledWorktrees(quark, id);
+      // On the card: merged subagents' worktrees only. Kept ones are turned
+      // on while it waits.
+      during = Effect.orDie(
+        quark.call(threadsService.setStorageRules, {
+          rules: { mergedCopies: true, keptAfterDays: 0, keepWhen: "tracked" },
+        }),
+      );
+      const shown = yield* quark.agent.call(threadsService.cleanUpWorktrees);
+      assert.include(String(quark.asked.at(-1)?.input.summary), "subagents' worktrees merged");
+      assert.notInclude(String(quark.asked.at(-1)?.input.summary), "settling kept");
+      assert.deepStrictEqual(shown.entries, []);
+      assert.isTrue(existsSync(path));
+      // The rules now on take it at the next run.
+      const next = yield* quark.call(threadsService.cleanUpNow);
+      assert.strictEqual(entryOf(next, "code/go").outcome, "removed");
+    }),
+  );
+
+  it.effect("makes a merged copy again on the branch its subagent moved to", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository({}, {}, { poller: offScreen });
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      const { copy } = yield* copyIn(quark, id, "Mover");
+      const folder = copyFolder(quark, copy);
+      git(folder, "switch", "--quiet", "-c", "its-own");
+      yield* commit(folder, { "done.txt": "done\n" });
+      git(folderOf(quark, id, membership), "merge", "--quiet", "--no-edit", "its-own");
+      yield* atRest(quark, (yield* threadOf(quark, id)).agentKey);
+      yield* TestClock.adjust(COPY_QUIET_MS);
+      const report = yield* quark.call(threadsService.cleanUpNow);
+      assert.strictEqual(report.counts.removed, 1);
+      assert.deepInclude(rowOf(quark, copy), { worktree: "removed", branch: "its-own" });
+      yield* opened(quark, copy);
+      assert.isTrue(existsSync(join(folder, "done.txt")));
+    }),
+  );
+
+  it.effect("reports a failed teardown as failed, in its words", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository(
+        {
+          ".matter/code.json": JSON.stringify({
+            teardown: `node -e "console.log('port still held'); process.exit(3)"`,
+          }),
+        },
+        { answer: () => "confirmed" },
+        { poller: offScreen },
+      );
+      yield* quark.call(repositoriesService.trust, { id: repository.id });
+      const { id } = yield* startedThread(quark, repository.id);
+      const { copy } = yield* copyIn(quark, id, "Helper");
+      yield* atRest(quark, (yield* threadOf(quark, id)).agentKey);
+      yield* TestClock.adjust(COPY_QUIET_MS);
+      const report = yield* quark.call(threadsService.cleanUpNow);
+      assert.deepStrictEqual(report.counts, { removed: 0, kept: 0, failed: 1 });
+      const failed = entryOf(report, rowOf(quark, copy).branch);
+      assert.strictEqual(failed.outcome, "failed");
+      assert.include(failed.why, "The repository's teardown failed");
+      assert.include(failed.why, "port still held");
+      assert.isTrue(existsSync(copyFolder(quark, copy)));
     }),
   );
 });

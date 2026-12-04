@@ -536,8 +536,10 @@ export const threadsHandlers = Effect.gen(function* () {
       storageRules: cleanup.rules,
       setStorageRules: ({ rules }) => cleanup.rules.set(rules).pipe(Effect.orDie),
       cleanupReport: cleanup.report,
-      cleanUpNow: () => cleanup.sweep("manual", asIs),
-      // With no rule on, nothing can go: the run only says so.
+      cleanUpNow: () =>
+        Effect.flatMap(cleanup.rules.get, (rules) => cleanup.sweep("manual", rules, asIs)),
+      // The run goes by the rules its card showed, whatever the page says
+      // since. With no rule on, nothing can go: the run only says so.
       cleanUpWorktrees: Effect.fn(function* () {
         const rules = yield* cleanup.rules.get;
         if (anyRule(rules))
@@ -547,7 +549,7 @@ export const threadsHandlers = Effect.gen(function* () {
             danger: true,
             confirmLabel: "Clean up now",
           });
-        return yield* cleanup.sweep("manual", whenAllowed(quark, "change-threads", true));
+        return yield* cleanup.sweep("manual", rules, whenAllowed(quark, "change-threads", true));
       }),
     },
     {

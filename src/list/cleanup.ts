@@ -15,8 +15,9 @@ import * as Semaphore from "effect/Semaphore";
 import type { Guard } from "../allowed.ts";
 import { Git } from "../domain/git/git.ts";
 import type { Worktree } from "../domain/thread.ts";
-import { FolderTaken } from "../domain/worktrees/failures.ts";
+import { FolderTaken, SettleFailed, TeardownFailed } from "../domain/worktrees/failures.ts";
 import { Worktrees } from "../domain/worktrees/worktrees.ts";
+import { Repositories } from "../repositories/repositories.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import { exists, Paths } from "../stored/paths.ts";
 import { ThreadAgents } from "../threads/agents.ts";
@@ -49,11 +50,13 @@ export class Cleanup extends Context.Service<
     readonly rules: QuarkState<typeof threadsService.storageRules, StateWriteFailed>;
     /** What the last run did; none before the first. */
     readonly report: QuarkState<typeof threadsService.cleanupReport>;
-    /** One run over every worktree, after any run under way: what it did,
-     * kept as the last report. A worktree that fails is in it, and holds no
-     * other up. `guard` comes before each removal. */
+    /** One run over every worktree by `rules`, after any run under way: what
+     * it did, kept as the last report. A worktree that fails is in it, and
+     * holds no other up. `guard` comes before each removal. The caller reads
+     * the rules, so a card's run goes by the rules its card showed. */
     readonly sweep: (
       trigger: CleanupReport["trigger"],
+      rules: StorageRules,
       guard: Guard,
     ) => Effect.Effect<CleanupReport, StoreFailed>;
   }
@@ -74,6 +77,7 @@ export class Cleanup extends Context.Service<
       const copies = yield* Copies;
       const worktrees = yield* Worktrees;
       const paths = yield* Paths;
+      const repositories = yield* Repositories;
       const git = yield* Git;
       const one = yield* Semaphore.make(1);
 
@@ -145,26 +149,28 @@ export class Cleanup extends Context.Service<
               if (row?.worktree._tag !== "present") return "changed" as const;
               if (!(yield* copies.holds(item.worktree)))
                 return yield* new FolderTaken({ path: item.worktree.path });
+              const repository = (yield* repositories.all).find(
+                (each) => each.id === row.repositoryId,
+              );
+              if (repository === undefined) return "changed" as const;
+              // Its branch written as Git has it first, as settling does, so
+              // a message after makes it again where the subagent left it.
               const settled = yield* copies.alone(
                 [row],
-                guard(worktrees.settle(item.worktree, copies.removed(row.id))),
+                guard(copies.settle(row, repository, false)),
               );
-              return Option.isNone(settled) ? ("settingUp" as const) : settled.value.kind;
+              return Option.isNone(settled) ? ("settingUp" as const) : settled.value;
             }),
           );
-          return done === "removed"
-            ? entryOf(item, "removed", WHY.merged, bytes)
-            : done === "changed"
-              ? undefined
-              : entryOf(
-                  item,
-                  "kept",
-                  done === "working"
-                    ? WHY.working
-                    : done === "settingUp"
-                      ? WHY.settingUp
-                      : WHY.changes,
-                );
+          if (done === undefined || done === "changed") return undefined;
+          if (done === "working" || done === "settingUp")
+            return entryOf(item, "kept", done === "working" ? WHY.working : WHY.settingUp);
+          if (done.kind === "removed") return entryOf(item, "removed", WHY.merged, bytes);
+          // A command of the repository's that failed is a failure, not work kept.
+          if (done.why === "changes") return entryOf(item, "kept", WHY.changes);
+          return yield* done.why === "settle failed"
+            ? new SettleFailed({ path: item.worktree.path, said: done.said })
+            : new TeardownFailed({ path: item.worktree.path, said: done.said });
         });
 
       /** Rule B: a worktree settling kept, changes and all unless the
@@ -214,11 +220,10 @@ export class Cleanup extends Context.Service<
 
       // The hourly check comes here every time: only what a rule takes now
       // is looked at on disk and in Git.
-      const sweep = (trigger: CleanupReport["trigger"], guard: Guard) =>
+      const sweep = (trigger: CleanupReport["trigger"], chosen: StorageRules, guard: Guard) =>
         one.withPermits(1)(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
-            const chosen = yield* rules.get;
             const there = anyRule(chosen)
               ? (yield* listed.rows).filter((item) => dueBy(item, chosen, now) !== null)
               : [];

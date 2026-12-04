@@ -32,8 +32,8 @@ const report: CleanupReport = {
   bytesFreed: 3.1 * 1024 ** 3,
 };
 
-async function show() {
-  const source = backend(() => ({ ok: true }));
+async function show(answer: Parameters<typeof backend>[0] = () => ({ ok: true })) {
+  const source = backend(answer);
   await source.set("storageRules", DEFAULT_RULES);
   await source.set("cleanupReport", null);
   const view = await drawn(source.port, () => <Storage />);
@@ -72,4 +72,24 @@ test("the last run is one line, its details are a step away, and Clean up now ru
   expect(details?.open).toBe(false);
   expect(details?.textContent).toContain("Add totals · Atlas · code/icons · Subagent · Row icons");
   expect(details?.textContent).toContain("Merged into its thread's branch. 3.1 GB");
+});
+
+test("two quick changes both land: the second save carries the first", async () => {
+  // The first save is still on its way when the second change is made.
+  const view = await show((member) =>
+    member === "setStorageRules" ? new Promise(() => {}) : { ok: true },
+  );
+  await act(async () => control(view.element, "Delete kept worktrees").click());
+  const next = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[role="menuitemradio"], [role="menuitem"], [role="option"]',
+    ),
+  ].find((each) => each.textContent?.includes("At the next cleanup"));
+  await act(async () => next?.click());
+  await act(async () => control(view.element, "Delete merged subagent worktrees").click());
+  const saves = view.calls.filter(([member]) => member === "setStorageRules");
+  expect(saves.at(-1)).toEqual([
+    "setStorageRules",
+    { rules: { ...DEFAULT_RULES, keptAfterDays: 0, mergedCopies: false } },
+  ]);
 });

@@ -34,7 +34,7 @@ export const KEEP_CHOICES: readonly { readonly value: KeepWhen; readonly label: 
 
 export const keepWords = (keepWhen: KeepWhen) =>
   keepWhen === "uncommitted"
-    ? "Keeps worktrees with edits or new files."
+    ? "Keeps worktrees with edits or new files Git doesn't ignore. Ignored files go with the folder."
     : "Keeps worktrees with edits. New and ignored files go.";
 
 /** The Last run line. */
