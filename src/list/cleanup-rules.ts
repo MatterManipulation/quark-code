@@ -96,7 +96,7 @@ export const rulesWords = (rules: StorageRules): string => {
   const kept =
     days === null
       ? ""
-      : `worktrees settling kept${days === 0 ? "" : ` ${days} ${days === 1 ? "day" : "days"} after their thread settled`}, unless they have ${rules.keepWhen === "uncommitted" ? "uncommitted changes" : "edited tracked files"}`;
+      : `worktrees settling kept${days === 0 ? "" : ` ${days} ${days === 1 ? "day" : "days"} after their thread settled`}, unless they have ${rules.keepWhen === "uncommitted" ? "uncommitted changes" : "edited tracked files"} or commits on no branch`;
   const parts = [
     rules.mergedCopies
       ? "subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch"

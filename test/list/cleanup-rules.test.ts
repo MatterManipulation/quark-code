@@ -128,7 +128,7 @@ describe("What the person reads", () => {
       "Removes subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch. Branches and thread history stay.",
     );
     expect(rulesWords(kept)).toBe(
-      "Removes worktrees settling kept 7 days after their thread settled, unless they have uncommitted changes. Branches and thread history stay.",
+      "Removes worktrees settling kept 7 days after their thread settled, unless they have uncommitted changes or commits on no branch. Branches and thread history stay.",
     );
   });
 });
