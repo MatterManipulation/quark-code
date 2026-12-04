@@ -35,10 +35,10 @@ import { type Placement, placementOf, popoverPlace } from "./placement.ts";
 import { DetailsReveal } from "./reveal.ts";
 import "./details.css";
 
-/** The title row's signs. Matter's `squareMenu` and `panelBottom` are on
- * their way into its icons; until then these stand in, one place each. */
-export const DETAILS_ICON = "sliders";
-export const TERMINAL_ICON = "splitHorizontal";
+/** The title row's signs, T3's: a menu in a square for the card, a panel at
+ * the bottom for the terminal drawer. */
+export const DETAILS_ICON = "squareMenu";
+export const TERMINAL_ICON = "panelBottom";
 
 /** The person's choice of the docked card, as the shelves keep theirs. */
 const KEPT = "code:thread-details:open";
