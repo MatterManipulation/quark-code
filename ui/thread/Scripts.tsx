@@ -24,7 +24,9 @@ import { COMMANDS_PATH, scriptAct } from "../acts/head.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
 import { useDetailsReveal } from "../details/reveal.ts";
+import { useActLink } from "../git/act-link.ts";
 import { useChosen } from "../git/chosen.ts";
+import { Said } from "../git/said.tsx";
 import { useReadAgainAt } from "../review/reading.ts";
 
 /** What the scripts' part waits for before it reads anything: the runs' state. */
@@ -94,9 +96,11 @@ function ScriptsOf({
   const failed =
     run !== undefined && !run.running && (run.failure !== null || (run.code ?? 0) !== 0);
   const refused = start.problem ?? stop.problem;
-  // A run that ends failed, or a refused Run or Stop, is said in this row:
-  // the card comes to show it, over Changes on a phone too. A run seen
-  // running, or asked for here, is watched to its end.
+  // A run that ends failed, or a refused Run or Stop, is said in this row,
+  // and the card comes to show it; on a phone while Changes covers the
+  // thread, it is said in Changes' foot instead, as the Git act's words are.
+  // A run seen running, or asked for here, is watched to its end.
+  const covered = useActLink("slot") !== null;
   const reveal = useDetailsReveal();
   const watched = useRef(false);
   const runScript = (name: string) => {
@@ -107,12 +111,15 @@ function ScriptsOf({
     if (running) watched.current = true;
     else if (watched.current && run !== undefined) {
       watched.current = false;
-      if (failed) reveal();
+      if (failed && !covered) reveal();
     }
-  }, [run, running, failed, reveal]);
+  }, [run, running, failed, covered, reveal]);
+  const seenRefusal = useRef(refused);
   useEffect(() => {
-    if (refused !== null && refused !== undefined) reveal();
-  }, [refused, reveal]);
+    if (refused === null || refused === undefined || refused === seenRefusal.current) return;
+    seenRefusal.current = refused;
+    if (!covered) reveal();
+  }, [refused, covered, reveal]);
   const act = scriptAct({ first, trusted, run, away: unreached });
   const press = () => {
     if (first === undefined) return addAction();
@@ -190,7 +197,7 @@ function ScriptsOf({
           <ActionMenu menu={menu} label="Script actions" groups={[others]} />
         </>
       )}
-      {said}
+      <Said>{said}</Said>
     </div>
   );
 }

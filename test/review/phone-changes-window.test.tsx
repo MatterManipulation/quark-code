@@ -7,9 +7,11 @@ import { testClient, testFrame } from "@matter/testing";
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Comparison } from "../../src/domain/diffs/shapes.ts";
+import { DetailsReveal } from "../../ui/details/reveal.ts";
 import { ActLink, makeActLink } from "../../ui/git/act-link.ts";
 import { GitButton } from "../../ui/git/GitButton.tsx";
 import { ReviewPanel } from "../../ui/review/ReviewPanel.tsx";
+import { Scripts } from "../../ui/thread/Scripts.tsx";
 import { type Answer, backend, button, drawn, gitAct } from "../thread/window-testing.tsx";
 
 vi.mock("@matter/ui", async (original) => ({
@@ -59,6 +61,8 @@ async function page({
   titles = memberships.map(({ folder }) => folder),
   standing = (_membership: string): unknown => CHANGED,
   push = async (): Promise<Answer> => ({ ok: true, value: { commit: HEAD, branch: "code/x" } }),
+  scripts = false,
+  reveal = () => {},
 } = {}) {
   const code = backend(async (member, input) => {
     const { membershipId = "" } = (input ?? {}) as { membershipId?: string };
@@ -80,6 +84,8 @@ async function page({
         return push();
       case "discoverPrs":
         return { ok: true, value: {} };
+      case "scripts":
+        return { ok: true, value: { trusted: true, names: ["tests"] } };
       default:
         return { ok: true, value: [] };
     }
@@ -96,6 +102,8 @@ async function page({
     stillWaiting: [],
     prStatuses: {},
     watches: {},
+    chosen: {},
+    scriptRuns: {},
     repositories: memberships.map(({ repositoryId }, n) => ({
       id: repositoryId,
       title: titles[n],
@@ -120,12 +128,15 @@ async function page({
       setFront = set;
       return (
         <ActLink.Provider value={link}>
-          {frame.wrap(
-            <>
-              <GitButton thread={thread} client={testClient()} />
-              <ReviewPanel thread={thread} front={front} />
-            </>,
-          )}
+          <DetailsReveal.Provider value={reveal}>
+            {frame.wrap(
+              <>
+                <GitButton thread={thread} client={testClient()} />
+                {scripts && <Scripts thread={thread} />}
+                <ReviewPanel thread={thread} front={front} />
+              </>,
+            )}
+          </DetailsReveal.Provider>
         </ActLink.Provider>
       );
       // A phone is at no thread's computer.
@@ -235,6 +246,33 @@ test("with Changes put away, what it says is the card's again", async () => {
   expect(said()?.textContent).toContain("Git didn't push.");
   await front(false);
   expect(cardSaid()?.textContent).toContain("Git didn't push.");
+});
+
+// The details card can't come over Changes on a phone (Changes covers the
+// thread, which is out of reach under it): what failed is said in Changes'
+// foot, where the person is, and the card stays where it is.
+test("with Changes open on a phone a failed script and a refused push are said in Changes, the card left closed", async () => {
+  const revealed: string[] = [];
+  const { lead, said, set, front, element } = await page({
+    standing: () => UNPUSHED,
+    push: async () => refusal("GIT_REFUSED"),
+    scripts: true,
+    reveal: () => revealed.push("card"),
+  });
+  const run = { name: "tests", output: "", failure: null };
+  await set("scriptRuns", { mrepo0000000: { ...run, running: true, code: null } });
+  await set("scriptRuns", {
+    mrepo0000000: { ...run, running: false, code: 3, output: "port in use" },
+  });
+  expect(said()?.textContent).toContain("tests failed (exit 3)");
+  await act(async () => lead()?.click());
+  await act(async () => {});
+  expect(said()?.textContent).toContain("Git didn't push.");
+  expect(revealed).toEqual([]);
+  // Changes put away, both are said in the card again, which isn't opened for them.
+  await front(false);
+  expect(element.querySelector(".code-scripts")?.textContent).toContain("tests failed (exit 3)");
+  expect(revealed).toEqual([]);
 });
 
 test("with several repositories it is named for the one in view, and acts on it", async () => {

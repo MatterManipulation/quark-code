@@ -405,18 +405,20 @@ Windows' 260.
   on, and places it by T3's rule (`placement.ts`): docked at the main area's
   top right, the conversation padded clear of it, while 640 px and T3's
   clearance fit beside it (a main area of 1012 px); otherwise folded, a
-  popover in the top layer under the title row's button, inside the window,
-  scrolling past its room, closed by Escape or a press outside with the
-  focus back on the button; on a compact page a sheet from the bottom. The
-  docked card's open or closed is the window's choice; a popover or sheet
-  opens only when asked.
+  popover fixed against the window's glass under the title row's button,
+  inside the window, scrolling past its room, closed by Escape or a press
+  outside with the focus back on the button; on a compact page a sheet
+  from the bottom. The docked card's open or closed is the window's choice;
+  a popover or sheet opens when asked, or by itself when a Git act or a
+  script fails, unless Changes covers the page.
 - On a compact page (`useCompact`) the list is drawn its own way
   (`ui/list/phone.css`, a row's two lines in `Row.tsx`), and so is Changes
   (`ui/review/phone.css`). The list's search and New thread, and Changes' count,
   arrows and Git act (`ui/review/ChangesDock.tsx`), are docks. Changes covers
   the page, so `ui/git/act-link.ts` carries the Git act to Changes' dock, what
-  the act says to Changes, and the repository in view, the one the Git act
-  acts on, back.
+  the act and a script say to Changes (`ui/git/said.tsx`), and the repository
+  in view, the one the Git act acts on, back. A quark can't put Matter's end
+  panel away, so a failure there is said in Changes rather than in the card.
 - `ui/review/` and `ui/diff/` draw local reviews. `src/files/` and
   `ui/files/` serve a scratch thread's Files. `src/around/` owns Open in,
   the terminal drawer, dev servers and held items.
