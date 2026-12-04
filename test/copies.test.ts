@@ -86,7 +86,7 @@ describe("Planning a subagent's copy", () => {
       assert.strictEqual(plan.label, "code/row-icons");
       assert.strictEqual(
         plan.told,
-        `${repository.title} on code/row-icons from ${head.slice(0, 9)} (2 uncommitted files stayed out). Take it: git merge code/row-icons`,
+        `${repository.title} on code/row-icons from ${head.slice(0, 9)} (2 uncommitted files stayed out). Take it: git merge code/row-icons\nIts worktree may go once merged into yours; its branch stays.`,
       );
       assert.strictEqual(plan.folder, join(quark.dataDir, "s", plan.copy));
       assert.deepStrictEqual(readdirSync(plan.folder), []);

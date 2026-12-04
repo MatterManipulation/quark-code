@@ -5,9 +5,8 @@ import { count, looseWords } from "../../src/threads/worktree-words.ts";
 
 const UNITS = ["bytes", "KB", "MB", "GB", "TB"] as const;
 
-/** Below 1 GiB, disk use adds no useful decision to a worktree's row. */
-export const sizeWords = (bytes: number, complete = true): string | null => {
-  if (bytes < 1024 ** 3) return null;
+/** Disk use in the largest unit it fills: "3.1 GB", "640 MB". */
+export const bytesWords = (bytes: number): string => {
   let value = bytes;
   let unit = 0;
   while (value >= 1024 && unit < UNITS.length - 1) {
@@ -15,8 +14,12 @@ export const sizeWords = (bytes: number, complete = true): string | null => {
     unit += 1;
   }
   const number = unit === 0 || value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
-  return `${complete ? "" : "over "}${number} ${UNITS[unit]}`;
+  return `${number} ${UNITS[unit]}`;
 };
+
+/** Below 1 GiB, disk use adds no useful decision to a worktree's row. */
+export const sizeWords = (bytes: number, complete = true): string | null =>
+  bytes < 1024 ** 3 ? null : `${complete ? "" : "over "}${bytesWords(bytes)}`;
 
 interface Counts {
   readonly changed: number;
@@ -64,8 +67,8 @@ export const settlingWords = (kept: boolean, facts: Counts): string =>
         ? "Settling removes the folder and its ignored files; the branch stays."
         : "Settling removes the folder; the branch stays.";
 
-/** Delete now is for a folder its thread's settling kept, and for any a
- * settled thread's subagent has there, which nothing else lists. */
+/** Delete now is for a folder its thread's settling kept, and for any of a
+ * settled thread's subagents' worktrees still there. */
 export const deletable = (kept: boolean, facts: Counts, subagent = false): boolean =>
   kept && (subagent || facts.settling === "keeps");
 

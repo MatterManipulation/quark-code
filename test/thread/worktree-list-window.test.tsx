@@ -19,6 +19,7 @@ const row = {
   title: "Add totals",
   branch: "code/add-totals",
   kept: false,
+  cleanup: null,
   facts: {
     _tag: "read",
     changed: 1,
@@ -104,7 +105,8 @@ test("a clean folder made again in a settled thread reads Active, with no Delete
   expect(button(drawing.element, "Delete now")).toBeUndefined();
 });
 
-test("the Worktrees page says its name in a heading", async () => {
+/** The Worktrees page with no worktrees, `client` as Matter hands it. */
+const emptyPage = async (client?: Parameters<typeof drawn>[2]) => {
   const code = backend((member) => ({ ok: true, value: member === "worktrees" ? [] : null }));
   for (const [member, value] of Object.entries({
     repositories: [],
@@ -117,8 +119,24 @@ test("the Worktrees page says its name in a heading", async () => {
     deleted: [],
   }))
     await code.set(member, value);
-  const drawing = await drawn(code.port, () => <WorktreesPlace />);
+  const drawing = await drawn(code.port, () => <WorktreesPlace />, client);
   gone = drawing.gone;
+  return drawing;
+};
+
+test("Cleanup settings opens Code's Storage settings", async () => {
+  const opened: unknown[] = [];
+  const drawing = await emptyPage({
+    openSettings: async (page) => {
+      opened.push(page);
+    },
+  });
+  await act(async () => button(drawing.element, "Cleanup settings")?.click());
+  expect(opened).toEqual(["storage"]);
+});
+
+test("the Worktrees page says its name in a heading", async () => {
+  const drawing = await emptyPage();
   await act(async () => {});
   expect(
     [...drawing.element.querySelectorAll("main :is(h1, h2)")].map((each) => each.textContent),

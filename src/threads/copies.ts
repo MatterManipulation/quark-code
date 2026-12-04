@@ -145,6 +145,10 @@ const toldLine = (title: string, { branch, base, uncommitted }: Taken) =>
       : ` (${uncommitted} uncommitted ${uncommitted === 1 ? "file" : "files"} stayed out)`
   }. Take it: git merge ${branch}`;
 
+/** What its starter is told of a copy once merged: cleanup may remove its
+ * worktree then (the person's Storage rules). */
+const MERGED_GOES = "Its worktree may go once merged into yours; its branch stays.";
+
 /** A setup command as it is named: the one of one line and bounded, whole,
  * since a subagent runs what it reads; another is named by its place. */
 const COMMAND_MAX = 300;
@@ -404,9 +408,12 @@ export class Copies extends Context.Service<
           folder,
           label: labelOf(planned.map((each) => each.taken.branch)),
           told: cut(
-            planned
-              .map(({ source, taken: branch }) => toldLine(source.repository.title, branch))
-              .join("\n"),
+            [
+              ...planned.map(({ source, taken: branch }) =>
+                toldLine(source.repository.title, branch),
+              ),
+              MERGED_GOES,
+            ].join("\n"),
             TOLD_MAX,
           ),
         };

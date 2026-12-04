@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Settings → Storage** cleans up worktrees. A subagent's worktree goes once its branch is merged into its thread's and the thread has been quiet for an hour, if it has no uncommitted changes (on at first); its branch stays, and a new message makes it again. Worktrees that settling kept can go some days after their thread settled (off at first), keeping those with uncommitted changes or, if you choose, only edited tracked files. Cleanup runs every hour while Code is on screen; the page shows what the last run removed, kept and freed, and **Clean up now**. Agents run it with `clean_up_worktrees`, on your card. **Worktrees** and `list_worktrees` now list an active thread's subagent worktrees too, and say what cleanup will do with each. Your rules are kept in `storage.json`; nothing else stored changes.
+
 - Code installs on a Matter without Terminal or Browser: it carries their contracts, and its terminal drawer and its servers' pages in Browser work once those are installed, without installing Code again.
 
 - Code's allowed actions say what it may do, without "Let agents": **Change repositories and connections**, **Start threads**, **Message threads**, **Commit, push and open pull requests**, **Change threads** and **Act on pull requests**. An action you set stays as it was.

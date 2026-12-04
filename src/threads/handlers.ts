@@ -4,17 +4,17 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { asIs, type Guard, whenAllowed } from "../allowed.ts";
 import { Git } from "../domain/git/git.ts";
-import type { Worktree } from "../domain/thread.ts";
 import { defaultBranch } from "../domain/worktrees/commands.ts";
-import { FactsChanged, FolderTaken, StartBranchKept } from "../domain/worktrees/failures.ts";
+import { FactsChanged, StartBranchKept } from "../domain/worktrees/failures.ts";
 import { chosenStart } from "../domain/worktrees/start.ts";
 import { Worktrees } from "../domain/worktrees/worktrees.ts";
 import { failureAt } from "../failure.ts";
 import { logged } from "../jobs.ts";
+import { Cleanup } from "../list/cleanup.ts";
+import { anyRule, cleanupWords, rulesWords, type StorageRules } from "../list/cleanup-rules.ts";
 import { cursorOf, digestOf, startOf } from "../list/pages.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { atRest } from "../review/restoring.ts";
-import type { CopyWorktree } from "../stored/copies.ts";
 import {
   type MembershipId,
   newMembershipId,
@@ -25,9 +25,9 @@ import { exists, Paths, somethingAt } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
 import type { Membership, Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "./agents.ts";
-import { Copies } from "./copies.ts";
 import { enginesFor } from "./engines.ts";
 import { FirstMessages } from "./first-message.ts";
+import { deletable, Listed, type Present, settlingOf } from "./listed.ts";
 import { ProjectScripts } from "./project-scripts.ts";
 import {
   FirstMessageNotSent,
@@ -45,7 +45,6 @@ import {
   WorktreeNotKept,
   type WorktreeRow,
 } from "./service.ts";
-
 import { Setups, setupReady } from "./setups.ts";
 import { Starts } from "./starts.ts";
 import { Threads } from "./threads.ts";
@@ -55,7 +54,6 @@ import {
   threadForDescription,
   toolThread,
 } from "./tool-thread.ts";
-import { copyWorktreeOf, worktreeOf } from "./worktree.ts";
 import { worktreeFolder } from "./worktree-folder.ts";
 import { deletionWords } from "./worktree-words.ts";
 
@@ -64,30 +62,12 @@ const FACTS_AT_ONCE = 4;
 /** How many agents Code opens at once as it starts. */
 const OPENING_AT_ONCE = 4;
 
-/** A worktree its row says is there: a membership's, or a subagent's own. */
-interface Present {
-  readonly thread: Thread;
-  readonly membership: Pick<Membership, "id" | "worktree">;
-  readonly worktree: Worktree;
-  /** The subagent's row, where it is its own. */
-  readonly copy?: CopyWorktree;
-}
-
 /** Whether a thread's held first message has nothing to wait for: no
  * repository, or every worktree there with its setup ended well. */
 export const waitsForNothing = (thread: Thread): boolean =>
   thread.held !== null &&
   thread.held.failure === null &&
   thread.repositories.every((membership) => setupReady(membership));
-
-/** A worktree settling kept, or, of a settled thread, any its subagents have:
- * they are listed nowhere else. */
-const deletable = ({ thread, membership: { worktree }, copy }: Present) =>
-  worktree._tag === "present" &&
-  (copy === undefined ? worktree.settling === "kept" : thread.place._tag === "settled");
-
-const settlingOf = ({ membership: { worktree } }: Present) =>
-  worktree._tag === "present" ? worktree.settling : undefined;
 
 const scriptMembershipOf = (thread: Thread, repositoryId: RepositoryId | undefined) =>
   repositoryId === undefined
@@ -107,26 +87,20 @@ export const threadsHandlers = Effect.gen(function* () {
   const setups = yield* Setups;
   const messages = yield* FirstMessages;
   const worktrees = yield* Worktrees;
-  const copies = yield* Copies;
   const matterAgents = yield* Agents;
   const quark = yield* Quark;
   const starts = yield* Starts;
   const git = yield* Git;
   const scripts = yield* ProjectScripts;
+  const listed = yield* Listed;
+  const cleanup = yield* Cleanup;
 
-  /** What Git says of a worktree. A subagent's is checked to be it first. */
-  const factsOf = ({ worktree, copy }: Present) =>
-    Effect.gen(function* () {
-      if (copy !== undefined && !(yield* copies.holds(worktree)))
-        return yield* new FolderTaken({ path: worktree.path });
-      return yield* worktrees.facts(worktree);
-    });
-
-  /** A row of the Worktrees list: what Git says of a worktree now. One Git
-   * can't read keeps its row, with why. */
-  const rowOf = (item: Present) => {
+  /** A row of the Worktrees list: what Git says of a worktree now, and what
+   * cleanup will do with it. One Git can't read keeps its row, with why. */
+  const rowOf = (item: Present, rules: StorageRules, now: number) => {
     const { thread, membership, worktree, copy } = item;
-    return factsOf(item).pipe(
+    const settledAt = thread.place._tag === "settled" ? thread.place.at : null;
+    return listed.factsOf(item).pipe(
       Effect.map(({ changed, untracked, loose, ignored, settling, revision }) => ({
         _tag: "read" as const,
         changed,
@@ -150,67 +124,31 @@ export const threadsHandlers = Effect.gen(function* () {
           repository: worktree.repository,
           branch: worktree.branch,
           kept: deletable(item),
-          ...(copy === undefined ? {} : { subagent: true as const }),
+          ...(copy === undefined ? {} : { subagent: copy.name }),
+          cleanup: cleanupWords(
+            rules,
+            {
+              activeCopy: copy !== undefined && settledAt === null,
+              keptSince: settlingOf(item) === "kept" ? settledAt : null,
+            },
+            facts._tag === "read" ? facts : null,
+            now,
+          ),
           facts,
         }),
       ),
     );
   };
 
-  /** A membership's worktree, when its row says it is there. */
-  const presentOf = (
-    thread: Thread,
-    membership: Membership,
-    repository: Repository | undefined,
-  ): Present[] =>
-    membership.worktree._tag === "present" && repository !== undefined
-      ? [
-          {
-            thread,
-            membership,
-            worktree: worktreeOf(
-              paths,
-              thread,
-              { ...membership, worktree: membership.worktree },
-              repository,
-            ),
-          },
-        ]
-      : [];
-
-  /** The worktree of one membership, if its row says it is there. */
-  const present = (id: MembershipId) =>
+  /** The rows of these worktrees, with the rules as they are now. */
+  const rowsOf = (there: readonly Present[]) =>
     Effect.gen(function* () {
-      const { thread, membership } = yield* threads.membership(id);
-      const repository = (yield* repositories.all).find(
-        (each) => each.id === membership.repositoryId,
-      );
-      return presentOf(thread, membership, repository)[0];
+      const rules = yield* cleanup.rules.get;
+      const now = yield* Clock.currentTimeMillis;
+      return yield* Effect.forEach(there, (item) => rowOf(item, rules, now), {
+        concurrency: FACTS_AT_ONCE,
+      });
     });
-
-  /** The subagents' own worktrees that are there in settled threads, whatever
-   * settling has made of them: the person's to look at and delete, as a
-   * thread's own kept ones are. An active thread's are listed nowhere. */
-  const settledCopies = Effect.gen(function* () {
-    const [rows, all, known] = yield* Effect.all([copies.all, threads.all, repositories.all]);
-    return rows.flatMap((copy): Present[] => {
-      const thread = all.find((each) => each.id === copy.threadId);
-      const repository = known.find((each) => each.id === copy.repositoryId);
-      const worktree =
-        repository === undefined ? undefined : copyWorktreeOf(paths, copy, repository);
-      return thread?.place._tag !== "settled" || worktree === undefined
-        ? []
-        : [{ thread, membership: copy, worktree, copy }];
-    });
-  });
-
-  /** A worktree of the list, by its row's id. */
-  const listedAs = (id: MembershipId) =>
-    present(id).pipe(
-      Effect.catchTag("MEMBERSHIP_NOT_FOUND", () =>
-        Effect.map(settledCopies, (all) => all.find((each) => each.membership.id === id)),
-      ),
-    );
 
   const scriptMembership = Effect.fn(function* (
     input: typeof threadsService.runProjectScript.input.Type,
@@ -227,7 +165,7 @@ export const threadsHandlers = Effect.gen(function* () {
     const { thread } = yield* threads.membership(membershipId);
     yield* threads.lane(thread.id)(
       Effect.gen(function* () {
-        const found = yield* present(membershipId);
+        const found = yield* listed.present(membershipId);
         if (found === undefined) return yield* new WorktreeGone();
         yield* scripts.start(membershipId, found.worktree, name, guard);
       }),
@@ -362,23 +300,6 @@ export const threadsHandlers = Effect.gen(function* () {
     return membership;
   });
 
-  const inventory = Effect.gen(function* () {
-    const [all, known] = yield* Effect.all([threads.all, repositories.all]);
-    const byId = new Map(known.map((each) => [each.id, each]));
-    const there = yield* Effect.filter(
-      [
-        ...all.flatMap((thread) =>
-          thread.repositories.flatMap((membership) =>
-            presentOf(thread, membership, byId.get(membership.repositoryId)),
-          ),
-        ),
-        ...(yield* settledCopies),
-      ],
-      ({ worktree }) => exists(worktree.path),
-    );
-    return there;
-  });
-
   const runSetup = Effect.fn(function* (
     { membershipId }: { membershipId: MembershipId },
     guard: Guard,
@@ -446,11 +367,11 @@ export const threadsHandlers = Effect.gen(function* () {
     },
     guard: Guard,
   ) {
-    const found = yield* listedAs(membershipId);
+    const found = yield* listed.listedAs(membershipId);
     if (found === undefined || !deletable(found)) return yield* new WorktreeNotKept();
     if ((yield* setups.state.get)[membershipId] !== undefined) return yield* new SetupRunning();
     yield* atRest(found.thread).pipe(Effect.provideService(ThreadAgents, agents));
-    const facts = yield* factsOf(found);
+    const facts = yield* listed.factsOf(found);
     if (facts.revision !== revision) return yield* new FactsChanged({ path: found.worktree.path });
     yield* Person.confirm({
       title: `Delete ${found.worktree.repository}'s worktree?`,
@@ -462,37 +383,7 @@ export const threadsHandlers = Effect.gen(function* () {
       danger: true,
       confirmLabel: "Delete now",
     });
-    const deleted = yield* threads.lane(found.thread.id)(
-      Effect.gen(function* () {
-        const current = yield* threads.find(found.thread.id);
-        const now = yield* listedAs(membershipId);
-        if (
-          now === undefined ||
-          !deletable(now) ||
-          // A message since took a copy back from its settle.
-          (settlingOf(found) !== undefined && settlingOf(now) === undefined) ||
-          current.agentKey !== found.thread.agentKey
-        )
-          return yield* new ThreadChanged();
-        yield* atRest(current).pipe(Effect.provideService(ThreadAgents, agents));
-        if (now.copy !== undefined && !(yield* copies.holds(found.worktree)))
-          return yield* new FolderTaken({ path: found.worktree.path });
-        const remove = guard(
-          worktrees.deleteNow(
-            found.worktree,
-            revision,
-            now.copy === undefined
-              ? threads.worktreeRemoved(membershipId)
-              : copies.removed(membershipId),
-            guard(Effect.void),
-            guard(scripts.stop(membershipId)),
-          ),
-        );
-        return yield* now.copy === undefined
-          ? setups.alone(membershipId, remove)
-          : copies.alone([now.copy], remove);
-      }),
-    );
+    const deleted = yield* listed.removeListed(found, revision, guard);
     if (Option.isNone(deleted)) return yield* new SetupRunning();
     yield* attachThreads(threads, [found.thread.id]);
   });
@@ -575,7 +466,7 @@ export const threadsHandlers = Effect.gen(function* () {
       }),
       runSetup: (input) => runSetup(input, whenAllowed(quark, "change-threads", false)),
       scripts: Effect.fn(function* ({ membershipId }) {
-        const found = yield* present(membershipId);
+        const found = yield* listed.present(membershipId);
         if (found === undefined) return yield* new WorktreeGone();
         return yield* worktrees.scripts(found.worktree);
       }),
@@ -604,20 +495,22 @@ export const threadsHandlers = Effect.gen(function* () {
       sendNow: (input) => sendNow(input, whenAllowed(quark, "start-threads", true)),
       sendHeld: (input) => sendNow(input, whenAllowed(quark, "start-threads", false)),
       engines: () => enginesFor(matterAgents),
-      worktrees: () =>
-        Effect.flatMap(inventory, (there) =>
-          Effect.forEach(there, rowOf, { concurrency: FACTS_AT_ONCE }),
-        ),
+      worktrees: () => Effect.flatMap(listed.inventory, rowsOf),
       listWorktrees: Effect.fn(function* ({ cursor }) {
-        const there = yield* inventory;
+        const there = yield* listed.inventory;
         const of = digestOf(there.map(({ membership }) => membership.id));
         const start = yield* startOf(cursor, of, there.length);
         const end = Math.min(start + 10, there.length);
+        const rules = yield* cleanup.rules.get;
+        const now = yield* Clock.currentTimeMillis;
         const rows = yield* Effect.forEach(
           there.slice(start, end),
           (item) =>
             Effect.gen(function* () {
-              return { ...(yield* rowOf(item)), size: yield* worktrees.size(item.worktree) };
+              return {
+                ...(yield* rowOf(item, rules, now)),
+                size: yield* worktrees.size(item.worktree),
+              };
             }),
           { concurrency: FACTS_AT_ONCE },
         );
@@ -632,7 +525,7 @@ export const threadsHandlers = Effect.gen(function* () {
         };
       }),
       worktreeSize: Effect.fn(function* ({ membershipId }) {
-        const found = yield* listedAs(membershipId);
+        const found = yield* listed.listedAs(membershipId);
         // A row can say present of a folder that went missing since.
         if (found === undefined || !(yield* exists(found.worktree.path))) return null;
         return yield* worktrees.size(found.worktree);
@@ -640,6 +533,22 @@ export const threadsHandlers = Effect.gen(function* () {
       deleteWorktree: (input) => deleteWorktree(input, whenAllowed(quark, "change-threads", true)),
       removeKeptWorktree: (input) =>
         deleteWorktree(input, whenAllowed(quark, "change-threads", false)),
+      storageRules: cleanup.rules,
+      setStorageRules: ({ rules }) => cleanup.rules.set(rules).pipe(Effect.orDie),
+      cleanupReport: cleanup.report,
+      cleanUpNow: () => cleanup.sweep("manual", asIs),
+      // With no rule on, nothing can go: the run only says so.
+      cleanUpWorktrees: Effect.fn(function* () {
+        const rules = yield* cleanup.rules.get;
+        if (anyRule(rules))
+          yield* Person.confirm({
+            title: "Clean up worktrees now?",
+            summary: rulesWords(rules),
+            danger: true,
+            confirmLabel: "Clean up now",
+          });
+        return yield* cleanup.sweep("manual", whenAllowed(quark, "change-threads", true));
+      }),
     },
     {
       describe: {

@@ -366,7 +366,7 @@ describe("Code's tools as an agent first meets them", () => {
           Buffer.byteLength(JSON.stringify({}));
         assert.isAtMost(bytes, 56 * 1024, "Code's Matter operation catalog in bytes");
         // submit_pull_request_guide is offered to Code's own agents alone.
-        assert.lengthOf(tools, 73);
+        assert.lengthOf(tools, 74);
         for (const tool of tools) {
           const description = tool.description ?? "";
           assert.isAtMost(Buffer.byteLength(description, "utf8"), 240, tool.name);
