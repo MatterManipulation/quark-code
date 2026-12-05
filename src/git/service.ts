@@ -286,10 +286,10 @@ export const gitService = defineService("git", {
   /** Each kept pull request as its host last answered, by its key
    * (`prKey`): one snapshot, read on Code's one pull request lane. */
   prStatuses: Schema.Record(Schema.String, PrLive),
-  /** The repository each thread's header acts on, as the person left it;
+  /** The repository each thread's details card has chosen, as the person left it;
    * a thread not in it acts on its first whose worktree is there. */
   chosen: ChosenRepositories,
-  /** Keeps the membership as the one the thread's header acts on. */
+  /** Keeps the membership as the one the thread's details card has chosen. */
   choose: { input: at, errors: [MembershipNotFound, StoreFailed] },
   /** Each watching thread's Watch PR: on, or paused after three wakes with
    * nothing from the person. A thread not in it isn't watched. */

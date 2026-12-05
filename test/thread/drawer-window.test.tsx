@@ -5,11 +5,11 @@
 // then (a new terminal where the old one was gone); a refusal offers Try again;
 // a terminal answered late is drawn only by the thread and worktree that asked.
 import { type TestWindowPort, testFrame } from "@matter/testing";
-import { act } from "react";
+import { act, useRef } from "react";
 import { afterEach, expect, test } from "vitest";
 import type { Drawer } from "../../src/stored/terminals.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { TerminalDrawer, TerminalToggle } from "../../ui/thread/TerminalDrawer.tsx";
+import { TerminalDrawer, useTerminalToggle } from "../../ui/thread/TerminalDrawer.tsx";
 import { type Answer, backend, button, drawn, ref } from "./window-testing.tsx";
 
 const worktree = (port: number) => ({ _tag: "present", branch: "code/x", base: "abc", port });
@@ -28,6 +28,23 @@ afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
 });
+
+/** The title row's Terminal action, as a button of its own here: the
+ * details card's tests press the action itself. */
+function TerminalToggle({ thread }: { thread: Thread }) {
+  const own = useRef<HTMLButtonElement>(null);
+  const terminal = useTerminalToggle(thread, () => own.current);
+  return (
+    <button
+      ref={own}
+      type="button"
+      aria-label="Terminal"
+      aria-pressed={terminal.open}
+      disabled={terminal.off}
+      onClick={terminal.toggle}
+    />
+  );
+}
 
 async function draw(port: TestWindowPort, frame = testFrame()) {
   const window = await drawn(port, () =>
@@ -81,13 +98,32 @@ test("the Terminal button opens the drawer, which draws the thread's terminal at
   expect(box?.textContent).toBe("terminal:term1");
   expect(box?.getAttribute("data-fill")).toBe("true");
   expect(element.querySelector<HTMLElement>("section")?.style.height).toBe("280px");
-  // The drawer has no repository menu of its own: the header's choice is its.
+  // The drawer has no repository menu of its own: the card's choice is its.
   expect(element.querySelector("section[aria-label='Terminal'] select")).toBeNull();
   await code.set("chosen", { [thread.id]: "mlib00000001" });
   expect(code.calls.filter(([member]) => member === "showTerminal")).toHaveLength(2);
   // The button closes it again.
   await act(async () => button(element, "Terminal")?.click());
   expect(code.calls.at(-1)).toEqual(["setDrawer", { threadId: thread.id, open: false }]);
+});
+
+// Closed from the title row while the focus is in the drawer (in its
+// terminal), the focus doesn't go with the drawer: it stays on Terminal.
+test("hiding the terminal with the title row's Terminal keeps the focus on that button", async () => {
+  const code = backend((member) =>
+    member === "showTerminal"
+      ? { ok: true, value: { gluon: ref("terminal", "term1") } }
+      : { ok: true },
+  );
+  await code.set("terminal", "connected");
+  await code.set("drawers", drawer(true));
+  const element = await draw(code.port);
+  button(element, "Hide the terminal")?.focus();
+  await act(async () => button(element, "Terminal")?.click());
+  expect(code.calls.at(-1)).toEqual(["setDrawer", { threadId: thread.id, open: false }]);
+  await code.set("drawers", drawer(false));
+  expect(element.querySelector("section")).toBeNull();
+  expect(document.activeElement).toBe(button(element, "Terminal"));
 });
 
 test("reopened, it draws the terminal Code answers then, a new one where the old was gone", async () => {
@@ -103,6 +139,8 @@ test("reopened, it draws the terminal Code answers then, a new one where the old
   expect(element.querySelector("output")?.textContent).toBe("terminal:term1");
   await act(async () => button(element, "Hide the terminal")?.click());
   expect(code.calls.at(-1)).toEqual(["setDrawer", { threadId: thread.id, open: false }]);
+  // The focus goes to the title row's Terminal, not lost with the drawer.
+  expect(document.activeElement).toBe(button(element, "Terminal"));
   await code.set("drawers", drawer(false));
   expect(element.querySelector("output")).toBeNull();
   await code.set("drawers", drawer(true));

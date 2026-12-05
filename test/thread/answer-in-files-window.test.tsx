@@ -56,11 +56,10 @@ vi.mock("@matter/ui", async (original) => ({
 }));
 vi.mock("../../ui/list/ThreadList.tsx", () => ({ ThreadList: () => null }));
 vi.mock("../../ui/ThreadShortcuts.tsx", () => ({ ThreadShortcuts: () => null }));
-vi.mock("../../ui/thread/Header.tsx", () => ({ Header: () => null }));
+vi.mock("../../ui/details/ThreadDetails.tsx", () => ({ ThreadDetails: () => null }));
 vi.mock("../../ui/thread/SetupPanel.tsx", () => ({ SetupPanel: () => null }));
 vi.mock("../../ui/thread/TerminalDrawer.tsx", () => ({
   TerminalDrawer: () => null,
-  TerminalToggle: () => null,
 }));
 vi.mock("../../ui/review/ReviewPanel.tsx", () => ({ ReviewPanel: () => <p>The changes</p> }));
 vi.mock("../../ui/thread/AddBeside.tsx", () => ({ AddBeside: () => null }));

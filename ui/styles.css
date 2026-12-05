@@ -488,104 +488,14 @@
 .code-stage p {
   margin: 0;
 }
-.code-thread-head {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px clamp(14px, 3vw, 22px);
-  border-bottom: 1px solid var(--matter-border-subtle);
-}
-.code-thread-heading {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-/* The header's buttons keep their own height when the Git button's lines
-   (what it did, a failure) grow its column. */
-.code-thread-heading .code-actions {
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-/* What the header's actions say, in one place and one alignment. */
-.code-thread-said {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-/* A line or a command block is no wider than the header; a long command scrolls. */
-.code-thread-said > * {
-  min-width: 0;
-  max-width: 100%;
-}
-.code-thread-said pre {
-  overflow-x: auto;
-}
 .code-script-output {
   max-height: 12rem;
   overflow: auto;
-}
-.code-thread-said:empty {
-  display: none;
-}
-.code-thread-said .code-git-line {
-  justify-content: flex-start;
-  text-align: start;
-}
-.code-thread-repositories {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 0;
-  min-width: 0;
-}
-.code-thread-repositories li {
-  display: flex;
-  align-items: center;
-  gap: 2px 8px;
-  font-size: 0.84rem;
-  min-width: 0;
-}
-.code-thread-repository {
-  font-weight: 600;
-  color: var(--matter-text-strong);
-  min-width: 0;
-  flex-shrink: 0;
-  max-width: none;
-  white-space: nowrap;
-}
-.code-thread-branch {
-  flex: 1 1 0;
-  font-family: var(--matter-font-mono);
-  font-size: 0.78rem;
-  color: var(--matter-text-secondary);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-thread-standing {
-  flex: none;
-  color: var(--matter-text-secondary);
-}
-.code-thread-scratch {
-  font-size: 0.84rem;
-  color: var(--matter-text-secondary);
 }
 .code-thread-add {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-.code-thread-add-mark {
-  display: block;
 }
 .code-thread-add h2 {
   margin: 0;
@@ -803,9 +713,9 @@
   min-height: 0;
 }
 /* On a phone's page on its side with its keyboard up, the message box in use
-   keeps the stage: under the header and the setups, Send would be cut. */
+   keeps the stage: under the setups, Send would be cut. */
 @media (max-height: 240px) {
-  .code-stage:has(> .code-chat:focus-within) > :is(.code-thread-head, .code-setups) {
+  .code-stage:has(> .code-chat:focus-within) > .code-setups {
     display: none;
   }
 }
@@ -1117,53 +1027,6 @@
   grid-column: 1 / -1;
 }
 
-/* One toolbar width for each density; Git's changing words never move the breadcrumb. */
-.code-header-tools {
-  position: relative;
-  flex: none;
-}
-.code-header-actions {
-  flex-wrap: nowrap;
-}
-.code-header-more {
-  display: none;
-}
-[data-actions="menu"] .code-header-more {
-  display: inline-flex;
-}
-[data-actions="menu"] .code-header-actions {
-  display: none;
-}
-[data-actions="menu"] .code-header-actions[data-open] {
-  display: flex;
-  position: absolute;
-  z-index: 20;
-  inset-inline-end: 0;
-  top: calc(100% + 4px);
-  flex-direction: column;
-  align-items: stretch;
-  padding: 6px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius-small);
-  background: var(--matter-raised);
-  min-width: 160px;
-  max-width: calc(100vw - 32px);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-text) 20%, transparent);
-}
-[data-actions="menu"] .code-header-actions .code-git-bar {
-  flex-direction: column;
-  align-items: stretch;
-}
-[data-actions="menu"] .code-header-actions .code-git {
-  align-items: stretch;
-}
-[data-actions="menu"] .code-header-actions .code-header-control {
-  width: 100%;
-}
-.code-thread-repositories > li > :last-child:has(.code-thread-add-mark) {
-  flex: none;
-}
-
 .code-start-address input {
   font-size: 1rem;
   height: 33px;
@@ -1234,22 +1097,6 @@ p.code-worktree-facts {
   font-size: 0.78rem;
 }
 
-[data-actions="menu"] .code-header-actions .code-header-label {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-
-/* Only after the actions are a menu, or rows of a compact page's sheet, can the
-   name wrap to the window itself. */
-[data-actions="menu"] .code-thread-repository,
-.code-thread-heading[data-compact] .code-thread-repository {
-  flex-shrink: 1;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
 /* T3's fixed search/compose head and one quiet utility row at the foot. */
 .code-sidebar-head {
   display: flex;
@@ -1311,16 +1158,6 @@ p.code-worktree-facts {
 }
 .code-gone > .code-gone-line {
   padding-block-end: 0;
-}
-
-/* The header's scripts: Run <name> and its menu, named whole. */
-.code-scripts {
-  gap: 2px;
-}
-.code-scripts > .code-scripts-menu {
-  min-width: 12rem;
-  max-width: min(22rem, 90vw);
-  white-space: nowrap;
 }
 
 /* The repositories a new thread starts in: one or several, a count when

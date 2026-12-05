@@ -99,7 +99,7 @@ The React window keeps its promise event handlers.
 | The Pull requests page's list | Memory, `PrLists` (`prs/lists.ts`) | Each host's pages of each shown list as last read, kept on the lane for 30 s, and agents' continuations behind their handles (the last 256); nothing stored, so a window opened after a restart waits for its first read |
 | Viewed marks on a Bitbucket pull request's files | SQLite, `pr_viewed` (`prs/viewed-marks.ts`), by repository, pull request number, viewer and path | The revision each file was ticked at; gone with its repository. Bitbucket keeps no reader's marks. GitHub's marks are GitHub's own |
 | A review being written: its line comments and summary | The window's memory (`ui/pr/review-store.ts`) | T3's `pullRequestReviewStore`: gone with a reload, as Code keeps no draft |
-| Where a branch stands (the button's label), with the files to commit or the commits to push | Git | Read on arrival, focus, turn edges and after actions; as its agent ends a tool call that may change files, a setup or script of Code's ends, and every 30 seconds while shown (`git.localChanges`); never stored. As in T3 Code, nothing watches a worktree. With several repositories the header reads every one in one call (`git.standings`, each repository's standing or failure) at arrival, turn edges and as its switcher opens, so each stored branch follows its worktree |
+| Where a branch stands (the button's label), with the files to commit or the commits to push | Git | Read on arrival, focus, turn edges and after actions; as its agent ends a tool call that may change files, a setup or script of Code's ends, and every 30 seconds while shown (`git.localChanges`); never stored. As in T3 Code, nothing watches a worktree. With several repositories the details card reads every one in one call (`git.standings`, each repository's standing or failure) at arrival, turn edges, as it shows again and on Show more, so each stored branch follows its worktree |
 | A thread's checkpoints | The refs, `refs/code/checkpoints/<thread>/<n>` in each clone | Each point is a private commit per repository, its subject saying why it was taken and which repositories it holds. Nothing else stores a point |
 | A point that couldn't be taken | SQLite, `missed_points`, by thread | Its turn's start or end, and why (a `Failure`), for as long as the thread |
 | Conversations on lines | SQLite, `line_threads` and `line_messages`, by thread (`review/lines.ts`) | Where each is (repository, file, its pair of sides, side and lines), the lines as they were, when the person resolved it, and its messages in order with who wrote each, each once. Whether one is outdated is read from the files each time |
@@ -107,7 +107,8 @@ The React window keeps its promise event handlers.
 | What an agent is doing | Matter | Matter's one list of the agents this run opened (`Agents.statuses`), read live (`agents`, by agent key), never stored |
 | A setup under way (with when its step began), a clone's progress, a check under way, a commit or push Git is still on | Memory | Live states, empty at start |
 | When a thread's turn started, and an end the person hasn't looked at | Memory, `thread-list.turns` | From Matter's list (`Agents.statuses`); a restart forgets it |
-| A thread's terminal drawer | SQLite, `thread_terminals`, by thread (`around/drawers.ts`) | Open or not, its height, and the id Terminal answered for its terminal with the worktree it was opened in (the drawer's repository is the header's choice). Terminal keeps the terminal; deleting the thread lets go of it |
+| A thread's terminal drawer | SQLite, `thread_terminals`, by thread (`around/drawers.ts`) | Open or not, its height, and the id Terminal answered for its terminal with the worktree it was opened in (the drawer's repository is the one chosen in the details card). Terminal keeps the terminal; deleting the thread lets go of it |
+| Whether the docked details card is open | The window, `localStorage` `code:thread-details:open` (`ui/details/ThreadDetails.tsx`) | The person's choice for every thread, as the shelves keep theirs; open at first. A folded popover or a compact page's sheet opens only when asked and is never kept |
 | Whether Terminal is there | Memory, `terminal-drawer.terminal` | Matter's live availability of Terminal's contract, followed as it changes |
 | What a thread holds beside it | SQLite, `thread_holds`, by thread and `heldKey` (`around/holds.ts`) | Each item's `GluonRef` as it was received, or a video file's absolute path (`{ video }`, its key `video:<path>`), in the order held; the latest show is an event of the run (`shown`), never stored. Its owner keeps the item, and a video's file stays where it is; deleting the thread lets go of it |
 | A shown thread's dev servers | Memory, `servers.servers`, per thread a window reads it for | Each worktree whose port answered at the latest look, with its port and address; gone when no window reads it |
@@ -387,19 +388,37 @@ Windows' 260.
   state. `ui/thread/location-shape.ts` owns saved thread view locations.
 - `ui/acts/` holds the rules of a thread's acts, each once: `place.ts` what
   is offered where the thread is, why one waits, its verb and sign;
-  `head.ts` the Git button's and the scripts' words, waits and failures.
-  Each place that draws an act asks them. The Git act is the window's lead
-  (`WindowActions`, in `GitButton.tsx`). `use-place-calls.ts` makes the
+  `head.ts` the Git act's and the scripts' words, waits and failures.
+  Each place that draws an act asks them. `use-place-calls.ts` makes the
   calls of the row and the shortcuts.
+- A thread has no bar of its own across its top. `ui/details/` is its
+  details card, T3's without Automations, Usage and Agents: the computer and
+  its folder, Open in (`ui/around/OpenIn.tsx`), the scripts
+  (`ui/thread/Scripts.tsx`), the chosen repository with its branch, the one
+  Git act (`ui/git/GitButton.tsx`) and Changes, the next two repositories in
+  short rows and Show N more (`repository-rows.ts`), and the worktrees' size
+  with Clean up. Choosing a repository there is the thread's choice
+  (`ui/git/chosen.ts`). `ThreadDetails.tsx` owns the view's one
+  `WindowActions`: Thread details and Terminal in the title row, rows of the
+  title's sheet on a compact page, with no lead and no `more`. It draws one
+  card element, hidden while closed, so the Git act's dialogs and pushes go
+  on, and places it by T3's rule (`placement.ts`): docked at the main area's
+  top right, the conversation padded clear of it, while 640 px and T3's
+  clearance fit beside it (a main area of 1012 px); otherwise folded, a
+  popover fixed against the window's glass under the title row's button,
+  inside the window, scrolling past its room, closed by Escape or a press
+  outside with the focus back on the button; on a compact page a sheet
+  from the bottom. The docked card's open or closed is the window's choice;
+  a popover or sheet opens when asked, or by itself when a Git act or a
+  script fails, unless Changes covers the page.
 - On a compact page (`useCompact`) the list is drawn its own way
   (`ui/list/phone.css`, a row's two lines in `Row.tsx`), and so is Changes
   (`ui/review/phone.css`). The list's search and New thread, and Changes' count,
-  arrows and Git act (`ui/review/ChangesDock.tsx`), are docks. Scripts and
-  Open in are rows of the window's sheet, beside the one Git act
-  (`ui/git/GitButton.tsx`): a window's acts are said once, so they come to it
-  through `ui/git/act-link.ts`. Changes covers the header, so the same link
-  carries the Git act to Changes' dock, what the acts say to Changes, and the
-  repository in view, the one the Git act acts on, back.
+  arrows and Git act (`ui/review/ChangesDock.tsx`), are docks. Changes covers
+  the page, so `ui/git/act-link.ts` carries the Git act to Changes' dock, what
+  the act and a script say to Changes (`ui/git/said.tsx`), and the repository
+  in view, the one the Git act acts on, back. A quark can't put Matter's end
+  panel away, so a failure there is said in Changes rather than in the card.
 - `ui/review/` and `ui/diff/` draw local reviews. `src/files/` and
   `ui/files/` serve a scratch thread's Files. `src/around/` owns Open in,
   the terminal drawer, dev servers and held items.

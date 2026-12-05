@@ -1,8 +1,8 @@
-// A repository's state mark, as the header's switcher and pills and the
+// A repository's state mark, as the details card and the
 // Changes overview draw it, and its lines added and removed.
 import { useWindowInSight } from "@matter/ui";
 import type { Mark } from "./switcher.ts";
-import "../thread/many.css";
+import "./marks.css";
 
 /** A mark that turns while a setup runs: still while the window is out of
  * sight and under reduced motion. */
@@ -19,7 +19,7 @@ export function Dot({ tone }: { tone: "ok" | "warn" | "danger" }) {
 
 export function MarkOf({ mark }: { mark: Mark }) {
   if (mark === "working") return <Turning />;
-  if (mark === null) return <span className="code-switcher-mark-none" aria-hidden="true" />;
+  if (mark === null) return <span className="code-mark-none" aria-hidden="true" />;
   return <Dot tone={mark} />;
 }
 

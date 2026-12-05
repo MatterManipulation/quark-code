@@ -1,54 +1,68 @@
-// Open in, in a thread's header: the editors found on this computer when the
-// menu opens, the system's file manager, each repository's page on its host,
-// and the worktree's preview page where its trusted code.json names one. What
-// opens is the worktree the header names (the Git button's), else the
-// thread's folder. The editors, the file manager and the preview open on the
-// thread's computer's own screen, so they are offered only to the person at
-// it (`useHere`); elsewhere Open in lists the repositories' pages alone, and
-// isn't drawn without one. On a compact page it is a row of the window's sheet.
+// Open in, a row of the thread's details card, as T3's Open in picker: the
+// person's Editor (Code's setting) where it is found, else the first editor
+// found on this computer, is the row's own press ("Open in VS Code"), and its
+// menu lists every editor found when it opens, the system's
+// file manager, each repository's page on its host, and the worktree's
+// preview page where its trusted code.json names one. What opens is the
+// worktree the card has chosen, else the thread's folder. The editors, the
+// file manager and the preview open on the thread's computer's own screen, so
+// they are offered only to the person at it (`useHere`); elsewhere Open in
+// lists the repositories' pages alone, and isn't drawn without one.
 import { problemOf } from "@matter/sdk";
 import type { QuarkClient } from "@matter/sdk/window";
-import { useCall, useCommand, useComputer, useHere, useLive, useRead } from "@matter/sdk/window";
+import {
+  useCall,
+  useCommand,
+  useComputer,
+  useHere,
+  useLive,
+  useRead,
+  useSetting,
+} from "@matter/sdk/window";
 import {
   ActionMenu,
   Button,
+  Icon,
   type MenuAction,
   ProblemNotice,
+  Tooltip,
   useActionMenu,
-  useCompact,
 } from "@matter/ui";
 import * as Option from "effect/Option";
 import { useState } from "react";
 import { openInService } from "../../src/around/service.ts";
 import { hostRepoOf } from "../../src/domain/hosts/repo.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
-import { commands } from "../../src/service.ts";
+import { commands, settings } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { hasPlace } from "../acts/place.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
-import { useSheetRows } from "../git/act-link.ts";
+import { useDetailsReveal } from "../details/reveal.ts";
 import { useChosen } from "../git/chosen.ts";
 import { shortcutHint } from "../shortcut-hint.ts";
-import { HeaderHint, Said, useHeaderMenu, useHeaderReveal } from "../thread/Header.tsx";
 import "./open-in.css";
 
 /** How the last try went, when it failed. */
 type Problem = { readonly message: string; readonly guidance?: string };
 
-export function OpenIn({ thread, client }: { thread: Thread; client: QuarkClient }) {
-  const inMenu = useHeaderMenu();
-  const reveal = useHeaderReveal();
+export function OpenIn({
+  thread,
+  client,
+  shown,
+}: {
+  thread: Thread;
+  client: QuarkClient;
+  /** The card is on screen: its editors are looked for. */
+  shown: boolean;
+}) {
+  const reveal = useDetailsReveal();
   const menu = useActionMenu();
   const here = useHere();
   const unreached = useComputer()?.reached === false;
-  const compact = useCompact();
-  // The sheet's row has unfolded once.
-  const [unfolded, setUnfolded] = useState(false);
-  // Its keys press its button, as the keyboard does: the menu opens on its first app.
+  // Its keys open the card and its menu, as the keyboard does.
   useCommand(commands.openIn, () => {
-    if (compact) return;
     reveal();
-    if (!menu.open) menu.button.ref.current?.click();
+    if (!menu.open) requestAnimationFrame(() => menu.button.ref.current?.click());
   });
   // A repository on one of the hosts has a page there, which opens anywhere.
   const paged = useLive(repositoriesService.repositories, (rows) =>
@@ -61,102 +75,102 @@ export function OpenIn({ thread, client }: { thread: Thread; client: QuarkClient
   );
   const threadId = thread.id;
   const membershipId = useChosen(thread).membership?.id ?? null;
-  // Looked for each time it opens: an app installed meanwhile is offered.
+  // Not at its computer, only a repository's page opens from here.
+  const offered = hasPlace(thread) && (here || paged);
+  // Looked for while the card shows, and again each time the menu opens:
+  // an app installed meanwhile is offered.
   const found = useRead(
     openInService.targets,
-    menu.open || unfolded ? { threadId, membershipId } : undefined,
+    offered && (shown || menu.open) ? { threadId, membershipId } : undefined,
   );
   const open = useCall(openInService.openInEditor);
+  const [editor] = useSetting(settings.editor);
   const [problem, setProblem] = useState<Problem>();
   /** Shows how a try went: its problem, or none once one worked. */
   const tried = (attempt: Promise<unknown>) => {
     setProblem(undefined);
     attempt.catch((error: unknown) => setProblem(problemOf(error)));
   };
+  const ready = found.kind === "ready" ? found.value : undefined;
+  const editors = ready === undefined || !here ? [] : ready.editors;
+  const inEditor = (editor: { readonly id: string }) =>
+    void open.run({ threadId, membershipId, editor: editor.id }).then((ran) => {
+      setProblem(ran.ok || ran.problem === undefined ? undefined : ran.problem);
+    });
   const entries: MenuAction[] =
     found.kind === "failed"
       ? [{ label: found.problem.message, disabled: true, onSelect: () => {} }]
-      : found.kind !== "ready"
+      : ready === undefined
         ? [{ label: "Looking for apps…", disabled: true, onSelect: () => {} }]
         : [
-            ...(here ? found.value.editors : []).map((editor) => ({
-              label: editor.name,
-              onSelect: () =>
-                void open.run({ threadId, membershipId, editor: editor.id }).then((ran) => {
-                  setProblem(ran.ok || ran.problem === undefined ? undefined : ran.problem);
-                }),
-            })),
+            ...editors.map((editor) => ({ label: editor.name, onSelect: () => inEditor(editor) })),
             ...(here
-              ? [
-                  {
-                    label: found.value.files,
-                    onSelect: () => tried(client.openPath(found.value.folder)),
-                  },
-                ]
+              ? [{ label: ready.files, onSelect: () => tried(client.openPath(ready.folder)) }]
               : []),
-            ...found.value.pages.map((page) => ({
-              label:
-                found.value.pages.length > 1 ? `${page.repository} on ${page.host}` : page.host,
+            ...ready.pages.map((page) => ({
+              label: ready.pages.length > 1 ? `${page.repository} on ${page.host}` : page.host,
               onSelect: () => tried(client.openExternal(page.url)),
             })),
-            ...(found.value.preview === null || !here
+            ...(ready.preview === null || !here
               ? []
               : [
                   {
                     label: "Preview",
-                    onSelect: () => tried(client.openExternal(found.value.preview ?? "")),
+                    onSelect: () => tried(client.openExternal(ready.preview ?? "")),
                   },
                 ]),
           ];
-  // Not at its computer, only a repository's page opens from here.
-  const offered = hasPlace(thread) && (here || paged);
-  useSheetRows(
-    "openIn",
-    compact && offered
-      ? [
-          {
-            kind: "submenu",
-            label: "Open in",
-            icon: "ownWindow",
-            disabled: unreached,
-            groups: [entries],
-            onOpen: () => {
-              setUnfolded(true);
-              found.again();
-            },
-          },
-        ]
-      : undefined,
-  );
   if (!offered) return null;
-  if (compact)
-    return (
-      <Said>
-        <ProblemNotice problem={problem} />
-      </Said>
-    );
+  // The row's own press: the first editor, else the first place there is.
+  const first = editors.find((each) => each.id === editor) ?? editors[0];
+  const page = ready?.pages[0];
+  const own =
+    first !== undefined
+      ? { words: `Open in ${first.name}`, press: () => inEditor(first) }
+      : page !== undefined && !here
+        ? { words: `Open on ${page.host}`, press: () => tried(client.openExternal(page.url)) }
+        : null;
   return (
-    <div className="code-open-in">
-      <HeaderHint label={shortcutHint("Open in", commands.openIn)}>
+    <div className="code-details-row code-open-in">
+      <span className="code-details-sign">
+        <ChromeIcon name="open" />
+      </span>
+      {own === null ? (
+        <span className="code-details-words code-details-quiet">
+          {found.kind === "failed"
+            ? "Open in"
+            : ready === undefined
+              ? "Looking for apps…"
+              : "Open in"}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="code-details-press code-details-words"
+          disabled={unreached || open.busy}
+          onClick={own.press}
+        >
+          {own.words}
+        </button>
+      )}
+      <Tooltip label={shortcutHint("Open in", commands.openIn)}>
         <Button
           {...menu.button}
-          size="sm"
-          className="code-header-control"
-          icon={<ChromeIcon name="open" />}
+          size="xs"
+          variant="ghost"
+          className="code-details-chevron"
+          icon={<Icon name="chevronDown" />}
           active={menu.open}
           aria-label="Open in"
-          busy={open.busy}
           disabled={unreached}
           onClick={(event) => {
             if (!menu.open) found.again();
             menu.button.onClick(event);
           }}
-        >
-          {inMenu ? <span className="code-header-label">Open in</span> : null}
-        </Button>
-      </HeaderHint>
+        />
+      </Tooltip>
       <ActionMenu menu={menu} label="Open in" groups={[entries]} />
-      <ProblemNotice problem={problem} className="code-open-in-problem" />
+      <ProblemNotice problem={problem} className="code-details-problem" />
     </div>
   );
 }

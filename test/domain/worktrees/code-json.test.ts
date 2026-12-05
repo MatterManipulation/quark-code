@@ -67,7 +67,7 @@ describe(".matter/code.json", () => {
       },
       { label: "Your first message", value: "Waits until setup has ended" },
       {
-        label: "Script Dev, run from the thread's header, on a phone its title's menu",
+        label: "Script Dev, run from the thread's Thread details",
         value: "npm run dev",
       },
       {

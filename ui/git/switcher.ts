@@ -1,7 +1,7 @@
-// A thread on several repositories as its header and switcher say it,
-// tested without a window: the names' shared prefix, the branch once or a
-// count, each repository's row (its group, mark and one line of why), the
-// header's pills and the switcher's search. Nothing here is read or kept:
+// A thread on several repositories as its details card and the thread list
+// say it, tested without a window: the names' shared prefix, the branch once
+// or a count, and each repository's row (its group, mark and one line of
+// why). Nothing here is read or kept:
 // it is drawn from Git's standing, the setup and the pull request as the
 // window already has them.
 import { prKey } from "../../src/domain/prs/model.ts";
@@ -68,9 +68,6 @@ export const GROUPS: readonly { readonly group: Group; readonly label: string }[
   { group: "nothing", label: "All clear" },
 ];
 
-/** The header's three counts, in their order. */
-export type PillKind = "failing" | "commit" | "setup";
-
 /** What the window knows of one repository of the thread. */
 export interface Known {
   readonly id: string;
@@ -100,10 +97,6 @@ export interface Row {
   readonly mark: Mark;
   /** One line of why, in plain words. */
   readonly why: string;
-  /** The pill it counts in, if any. */
-  readonly pill: PillKind | null;
-  /** Of the commit-or-push pill: which of the two. */
-  readonly waits?: "commit" | "push";
   /** Its pull request's number and its checks' dot. */
   readonly pr: { readonly number: number; readonly tone: "ok" | "warn" | "danger" | null } | null;
 }
@@ -136,25 +129,23 @@ export const rowOf = (known: Known, now: number): Row => {
       ...base,
       group: "setup",
       mark: "working",
-      pill: "setup",
       why:
         known.stepSince === undefined
           ? `${STEP_TITLES[setup.step]}`
           : `${STEP_TITLES[setup.step]} · ${elapsed(known.stepSince, now)}`,
     };
   if (setup.kind === "failed")
-    return { ...base, group: "waits", mark: "danger", pill: null, why: setup.reason };
+    return { ...base, group: "waits", mark: "danger", why: setup.reason };
   if (setup.kind === "removed")
-    return { ...base, group: "nothing", mark: null, pill: null, why: standingWords(setup) };
+    return { ...base, group: "nothing", mark: null, why: standingWords(setup) };
   if (setup.kind !== "ready")
-    return { ...base, group: "waits", mark: "warn", pill: null, why: standingWords(setup) };
+    return { ...base, group: "waits", mark: "warn", why: standingWords(setup) };
   // The latest read failed: that is the word, over any standing kept from before.
   if (known.unread !== undefined)
     return {
       ...base,
       group: "waits",
       mark: "warn",
-      pill: null,
       why: `Couldn’t read Git: ${known.unread}`,
     };
   // Its host couldn't say whether a pushed branch has a pull request: never
@@ -164,7 +155,6 @@ export const rowOf = (known: Known, now: number): Row => {
       ...base,
       group: "waits",
       mark: "warn",
-      pill: null,
       why: `Couldn’t look for its pull request: ${known.notLooked}`,
     };
   const open = kept !== undefined && kept.mergedAt === null;
@@ -173,18 +163,14 @@ export const rowOf = (known: Known, now: number): Row => {
       ...base,
       group: "waits",
       mark: "danger",
-      pill: "failing",
       why: `Checks failing on #${kept.ref.number}`,
     };
-  if (standing === undefined)
-    return { ...base, group: "nothing", mark: null, pill: null, why: "Reading…" };
+  if (standing === undefined) return { ...base, group: "nothing", mark: null, why: "Reading…" };
   if (standing._tag === "changes")
     return {
       ...base,
       group: "waits",
       mark: "warn",
-      pill: "commit",
-      waits: "commit",
       why: `${plural(standing.files, "file", "files")} to commit`,
     };
   if (standing._tag === "unpushed")
@@ -192,12 +178,10 @@ export const rowOf = (known: Known, now: number): Row => {
       ...base,
       group: "waits",
       mark: "warn",
-      pill: "commit",
-      waits: "push",
       why: `${plural(standing.commits, "commit", "commits")} to push`,
     };
   if (standing._tag === "diverged")
-    return { ...base, group: "waits", mark: "warn", pill: null, why: "Diverged from origin" };
+    return { ...base, group: "waits", mark: "warn", why: "Diverged from origin" };
   if (pr !== null && (standing._tag === "pr" || standing._tag === "nothing")) {
     const { words } = pr;
     const asks =
@@ -209,7 +193,6 @@ export const rowOf = (known: Known, now: number): Row => {
       ...base,
       group: asks ? "waits" : "nothing",
       mark: asks ? (words.tone === "danger" ? "danger" : "warn") : null,
-      pill: null,
       why:
         words.word === "Changes requested"
           ? `Changes requested on #${kept?.ref.number}`
@@ -219,57 +202,11 @@ export const rowOf = (known: Known, now: number): Row => {
   switch (standing._tag) {
     case "pushed":
       return standing.host === null
-        ? { ...base, group: "nothing", mark: null, pill: null, why: "Pushed" }
-        : { ...base, group: "waits", mark: "warn", pill: null, why: "Ready for a pull request" };
+        ? { ...base, group: "nothing", mark: null, why: "Pushed" }
+        : { ...base, group: "waits", mark: "warn", why: "Ready for a pull request" };
     case "detached":
-      return { ...base, group: "nothing", mark: null, pill: null, why: "On no branch" };
+      return { ...base, group: "nothing", mark: null, why: "On no branch" };
     default:
-      return { ...base, group: "nothing", mark: null, pill: null, why: "No changes yet" };
+      return { ...base, group: "nothing", mark: null, why: "No changes yet" };
   }
-};
-
-/** A pill of the header's: how many repositories, in words. */
-export interface Pill {
-  readonly kind: PillKind;
-  readonly count: number;
-  readonly label: string;
-}
-
-/** The header's pills: only counts above zero, failing first, then to
- * commit or push, then setting up. */
-export const pillsOf = (rows: readonly Row[]): readonly Pill[] => {
-  const of = (kind: PillKind) => rows.filter((row) => row.pill === kind);
-  const failing = of("failing").length;
-  const waiting = of("commit");
-  const commits = waiting.filter((row) => row.waits === "commit").length;
-  const setup = of("setup").length;
-  const pills: Pill[] = [
-    { kind: "failing", count: failing, label: `${failing} failing` },
-    {
-      kind: "commit",
-      count: waiting.length,
-      label: `${waiting.length} ${
-        commits === waiting.length ? "to commit" : commits === 0 ? "to push" : "to commit or push"
-      }`,
-    },
-    { kind: "setup", count: setup, label: `${setup} setting up` },
-  ];
-  return pills.filter((pill) => pill.count > 0);
-};
-
-/** The pills as one, for a narrow header. */
-export const waitingLabel = (pills: readonly Pill[]): string | null => {
-  const count = pills.reduce((sum, pill) => sum + pill.count, 0);
-  return count === 0 ? null : `${count} waiting`;
-};
-
-/** The group a pill opens the switcher on. */
-export const groupOfPill = (kind: PillKind): Group => (kind === "setup" ? "setup" : "waits");
-
-/** Whether a repository is found by what was typed: its own part of the
- * name, or its branch, holding the letters in order as typed. */
-export const matches = (own: string, branch: string | null, typed: string): boolean => {
-  const query = typed.trim().toLowerCase();
-  if (query === "") return true;
-  return own.toLowerCase().includes(query) || (branch ?? "").toLowerCase().includes(query);
 };

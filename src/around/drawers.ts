@@ -1,7 +1,7 @@
 // The one owner of `thread_terminals`: each thread's terminal drawer as the
 // person left it, and the terminal Terminal opened for it. A terminal is
 // opened only on the person's ask to show it (`show`), in the worktree of the
-// repository the thread's header acts on (`Chosen`), and Code keeps its id
+// repository the thread's details card has chosen (`Chosen`), and Code keeps its id
 // with that worktree: shown again while Terminal has it, opened anew once
 // Matter says it is gone. Back on a worktree whose terminal it held earlier
 // this run, Code shows that one again; it never ends a terminal, which stays
@@ -141,7 +141,7 @@ export class Drawers extends Context.Service<
           ),
         );
 
-      /** The worktree the drawer is in, as the header's: the chosen one while
+      /** The worktree the drawer is in, as the details card's: the chosen one while
        * it is there, else the first that is; null for a thread with none. */
       const worktreeOf = (thread: Thread) =>
         Effect.gen(function* () {

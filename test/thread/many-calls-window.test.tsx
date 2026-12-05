@@ -24,6 +24,9 @@ globalThis.IntersectionObserver ??= class {
 } as unknown as typeof IntersectionObserver;
 Element.prototype.scrollIntoView ??= () => {};
 
+/** The details card's Git act, drawn once the card has what it reads. */
+const GIT_ACT = 'fieldset[aria-label="Git"]';
+
 /** Matter's limit on one quark's calls at once. */
 const LIMIT = 64;
 
@@ -86,6 +89,7 @@ const LIVE: readonly (readonly [string, unknown, unknown?])[] = [
     diffWhitespace: false,
     diffHideTests: false,
     diffColors: "red-green",
+    editor: "none",
   }).map(([key, value]) => [key, value] as const),
   ["localChanges", 0, { threadId: thread.id }],
   ["servers", { looked: true, servers: [] }, { threadId: thread.id }],
@@ -127,7 +131,7 @@ test("a thread on thirteen repositories opens with a handful of calls at once", 
   const { window, active, by } = await drawThread(run);
   try {
     await act(async () => {});
-    // One read of where every repository's branch stands; the Git button
+    // One read of where every repository's branch stands; the Git act
     // reads its chosen one, and looks once for its pull request on arrival.
     expect(by("standings")).toBe(1);
     expect(by("standing")).toBeLessThanOrEqual(2);
@@ -169,7 +173,7 @@ test("the page asks the same as its live values arrive one by one, as Matter sta
 
 test("a value that stays away holds back only the part that draws it", async () => {
   // Browser's and Terminal's availability and a panel's setting stay away:
-  // the header, its Git button and the conversation draw and read once, and
+  // the details card, its Git act and the conversation draw and read once, and
   // the thread's agent is opened all the same.
   const run = hang();
   const away = new Set(["browser", "terminal", "diffColors"]);
@@ -178,11 +182,11 @@ test("a value that stays away holds back only the part that draws it", async () 
   // React's act waits for every part to draw, so the page is looked at
   // while it still waits, and the values come only at the end.
   const drawing = drawThread(run);
-  for (let n = 0; n < 50 && document.querySelector(".code-switcher") === null; n++)
+  for (let n = 0; n < 50 && document.querySelector(GIT_ACT) === null; n++)
     await new Promise((resolve) => setTimeout(resolve, 20));
   const counted = (member: string) => run.calls.filter((each) => each.member === member).length;
   try {
-    expect(document.querySelector(".code-switcher")).not.toBeNull();
+    expect(document.querySelector(GIT_ACT)).not.toBeNull();
     expect(counted("open")).toBe(1);
     expect(counted("standings")).toBe(1);
     expect(counted("standing")).toBeLessThanOrEqual(2);
@@ -195,8 +199,8 @@ test("a value that stays away holds back only the part that draws it", async () 
 });
 
 test("Changes' own settings hold back Changes alone: the strip draws, and an item the agent shows comes forward", async () => {
-  // Matter's settings for Changes come last, or not at all: the header with
-  // its switcher, the panel's strip and its watch for items shown draw
+  // Matter's settings for Changes come last, or not at all: the details card
+  // with its Git act, the panel's strip and its watch for items shown draw
   // without them.
   const run = hang();
   const away = new Set(["diffLayout", "diffWrap", "diffColors", "diffWhitespace", "diffHideTests"]);
@@ -209,7 +213,7 @@ test("Changes' own settings hold back Changes alone: the strip draws, and an ite
   for (let n = 0; n < 50 && document.querySelector('[role="tablist"]') === null; n++)
     await new Promise((resolve) => setTimeout(resolve, 20));
   try {
-    expect(document.querySelector(".code-switcher")).not.toBeNull();
+    expect(document.querySelector(GIT_ACT)).not.toBeNull();
     expect(document.querySelector('[role="tablist"]')).not.toBeNull();
     // The agent opens a page beside the thread while Changes still waits.
     const page = ref("tab", "b1");

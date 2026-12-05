@@ -135,17 +135,21 @@ export function Sections({
   );
   const isViewed = (repository: string, file: DiffFile) => viewed.has(viewedKey(repository, file));
   const countSlot = useContext(ChangedCountSlot);
-  // A repository picked in the header's switcher: its section comes to the
-  // top once Changes is in front and has drawn it. Until then the pick waits:
-  // made while Files or a held item was in front, or Changes put away, it is
-  // taken as Changes shows. The focus stays where it was picked.
+  // A repository picked in the details card: its section comes to the top
+  // once Changes is in front and has drawn it. Until then the pick waits:
+  // made while Files or a held item was in front, Changes put away, or its
+  // repository still being read, it is taken as its section shows, or once
+  // read with none. The focus stays where it was picked.
   const sectionsRef = useRef<HTMLDivElement>(null);
   const picked = usePicked(thread.id);
   const pickedListed =
     picked !== undefined && listed.some((each) => each.membership.id === picked.membership);
+  const pickedShown = shown.find((each) => each.membership.id === picked?.membership);
+  const pickedReading = !pickedListed && pickedShown !== undefined && unread(pickedShown.section);
   useEffect(() => {
     const root = sectionsRef.current;
-    if (picked === undefined || root === null || root.closest("[hidden]") !== null) return;
+    if (picked === undefined || pickedReading || root === null) return;
+    if (root.closest("[hidden]") !== null) return;
     if (pickedListed) jumpTo(root, picked.membership, false);
     takePick(thread.id, picked);
   });

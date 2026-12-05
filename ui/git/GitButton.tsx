@@ -1,8 +1,8 @@
-// A thread's one Git act, its window's lead: in the header on a computer, in
-// the title's sheet on a compact page. Its label is read from Git when the
-// thread opens, when the agent's turn ends and after each of its own actions,
-// never stored.
-// With several repositories it acts on the one the header's switcher names
+// A thread's one Git act, in its details card under the chosen repository's
+// branch, and in Changes' dock on a compact page. Its label is read from Git
+// when the thread opens, when the agent's turn ends and after each of its own
+// actions, never stored.
+// With several repositories it acts on the one the card has chosen
 // (`chosen.ts`), and on that one alone. What it did
 // stays as a plain line until its next action; what refused it stays in its
 // place with the failure's words and its one next step.
@@ -10,10 +10,11 @@ import type { QuarkClient } from "@matter/sdk/window";
 import { useCall, useCommand, useComputer, useLive, useRead } from "@matter/sdk/window";
 import {
   Button,
+  Icon,
   ProblemNotice,
+  Tooltip,
   useCompact,
   useSidebar,
-  WindowActions,
   type WindowLead,
 } from "@matter/ui";
 import {
@@ -36,22 +37,24 @@ import type { Membership, Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { type GitFailure, gitAct, gitFailures } from "../acts/head.ts";
 import { isWorking } from "../acts/place.ts";
+import { useDetailsReveal } from "../details/reveal.ts";
 import { isMerged } from "../list/thread-list-state.ts";
 import { middleCut } from "../middle.tsx";
 import { prOnScreen } from "../pr/logic.ts";
 import { useReadAgainAt, useThreadMoves } from "../review/reading.ts";
-import { Said } from "../thread/Header.tsx";
 import { useThreadLocation } from "../thread/location.tsx";
 import { useRefusedForTrust } from "../thread/trust-wait.ts";
 import { ActLink, useActLink } from "./act-link.ts";
-import { asksTrust, faceOf, lookupWords, prOnBranchNow, withKeptPr } from "./button.ts";
+import { asksTrust, faceOf, lookupWords, prOnBranchNow, prWordsOf, withKeptPr } from "./button.ts";
 import { CommitDialog } from "./CommitDialog.tsx";
 import { useChosen } from "./chosen.ts";
 import { GitCommand } from "./GitCommand.tsx";
+import { Dot } from "./Mark.tsx";
 import { Merged } from "./Merged.tsx";
 import { useConversationOf } from "./owner.ts";
 import { PrDialog } from "./PrDialog.tsx";
 import { Running } from "./Running.tsx";
+import { Said } from "./said.tsx";
 import { sharedPrefix, splitName } from "./switcher.ts";
 import "./git.css";
 
@@ -100,12 +103,41 @@ function Failed({
   );
 }
 
-/** The window's acts, said once: the Git act, and on a compact page the
- * header's others, which are rows of its sheet. */
-function Acts({ lead }: { lead?: WindowLead }) {
-  const scripts = useActLink("scripts");
-  const openIn = useActLink("openIn");
-  return <WindowActions {...(lead ? { lead } : {})} more={[[...scripts, ...openIn]]} />;
+/** The Git act as the card draws it: as wide as the card, in Matter's quiet
+ * fill, never the window's accent, so it is no louder than the card. Why it
+ * is off, or what it does, is its tooltip; a pull request's checks are the
+ * dot after its words. */
+function GitAction({
+  lead,
+  checks,
+}: {
+  lead: WindowLead & { readonly icon?: string | undefined };
+  /** Its pull request's checks: their tone and their words. */
+  checks: { readonly tone: "ok" | "warn" | "danger" | null; readonly word: string } | null;
+}) {
+  const why = typeof lead.disabled === "string" ? lead.disabled : undefined;
+  const off = lead.disabled !== undefined && lead.disabled !== false;
+  const says = why ?? lead.detail ?? checks?.word;
+  const button = (
+    <Button
+      size="sm"
+      fill
+      className="code-details-git"
+      aria-description={says}
+      aria-disabled={off || undefined}
+      busy={lead.busy}
+      icon={lead.icon === undefined ? undefined : <Icon name={lead.icon as never} />}
+      onClick={off ? undefined : lead.onSelect}
+    >
+      {lead.label}
+      {checks?.tone != null && <Dot tone={checks.tone} />}
+    </Button>
+  );
+  return (
+    <fieldset aria-label="Git" className="code-git-act">
+      {says === undefined ? button : <Tooltip label={says}>{button}</Tooltip>}
+    </fieldset>
+  );
 }
 
 /** How long an act holds its repository as the one acted on: to its end
@@ -195,6 +227,7 @@ function OnRepository({
   const { again } = standing;
   const { showEndPanel } = useSidebar();
   const covered = useActLink("slot") !== null;
+  const reveal = useDetailsReveal();
   // Refused for the person's trust: the thread's banner says it, not this.
   const readRefused = useRefusedForTrust(
     thread.id,
@@ -292,6 +325,8 @@ function OnRepository({
   const acted = (said: string | null, failed: Failure | null) => {
     setOutcome(said);
     setFailure(failed);
+    // What refused it is said in the details card: the card comes to show it.
+    if (failed !== null && !covered) reveal();
     again();
   };
   // As soon as the look keeps a pull request for this branch, it is the button's.
@@ -407,51 +442,53 @@ function OnRepository({
 
   return (
     <div className="code-git">
-      <Acts lead={lead} />
-      <Said>
-        {face?.hint && now?._tag !== "nothing" && <p className="code-git-line">{face.hint}</p>}
-        {face?.also != null && (
-          // A commit of part of the work, with the rest still changed: its
-          // commits can go now, Commit staying the button's act.
-          <div className="code-git-line">
-            <p>
-              {face.also.action === "push"
-                ? `Commits on ${face.also.branch} aren’t pushed yet.`
-                : face.also.branch}
+      <GitAction lead={lead} checks={kept === undefined ? null : prWordsOf(kept, live)} />
+      <div className="code-git-said">
+        <Said>
+          {face?.hint && now?._tag !== "nothing" && <p className="code-git-line">{face.hint}</p>}
+          {face?.also != null && (
+            // A commit of part of the work, with the rest still changed: its
+            // commits can go now, Commit staying the button's act.
+            <div className="code-git-line">
+              <p>
+                {face.also.action === "push"
+                  ? `Commits on ${face.also.branch} aren’t pushed yet.`
+                  : face.also.branch}
+              </p>
+              <Button
+                size="sm"
+                busy={pushing !== null}
+                disabled={unreached}
+                onClick={() => {
+                  setOutcome(null);
+                  setFailure(null);
+                  if (face.also?.action === "push") setPushing(face.also.head);
+                  else if (face.also?.action === "createPr")
+                    setDialog({ kind: "pr", head: face.also.head });
+                }}
+              >
+                {face.also.action === "push" ? "Push" : "Create PR"}
+              </Button>
+            </div>
+          )}
+          {saidOf("look")}
+          {saidOf("read")}
+          {outcome !== null && (
+            <p className="code-git-line" role="status">
+              {outcome}
             </p>
-            <Button
-              size="sm"
-              busy={pushing !== null}
-              disabled={unreached}
-              onClick={() => {
-                setOutcome(null);
-                setFailure(null);
-                if (face.also?.action === "push") setPushing(face.also.head);
-                else if (face.also?.action === "createPr")
-                  setDialog({ kind: "pr", head: face.also.head });
-              }}
-            >
-              {face.also.action === "push" ? "Push" : "Create PR"}
-            </Button>
-          </div>
-        )}
-        {saidOf("look")}
-        {saidOf("read")}
-        {outcome !== null && (
-          <p className="code-git-line" role="status">
-            {outcome}
-          </p>
-        )}
-        {saidOf("act")}
-        {pushing !== null && waiting && (
-          <div className="code-git-line">
-            <p>{STILL_WAITING}</p>
-            <Button size="sm" onClick={() => setPushing(null)}>
-              Cancel
-            </Button>
-          </div>
-        )}
-      </Said>
+          )}
+          {saidOf("act")}
+          {pushing !== null && waiting && (
+            <div className="code-git-line">
+              <p>{STILL_WAITING}</p>
+              <Button size="sm" onClick={() => setPushing(null)}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </Said>
+      </div>
       {pushing !== null && (
         <Running
           method={gitService.push}
@@ -508,7 +545,7 @@ export function GitButton({ thread }: { thread: Thread; client: QuarkClient }) {
     ),
   );
   // The one in view in Changes, held there while its act runs or failed, so
-  // a scroll ends and hides nothing; else the one the header's switcher names.
+  // a scroll ends and hides nothing; else the one the card has chosen.
   const [held, setHeld] = useState<{ readonly id: MembershipId; readonly hold: Hold } | null>(null);
   const link = useContext(ActLink);
   const hold = useCallback(
@@ -531,16 +568,8 @@ export function GitButton({ thread }: { thread: Thread; client: QuarkClient }) {
     compact && thread.repositories.length > 1
       ? splitName(titles[at] ?? "", sharedPrefix(titles)).own
       : null;
-  if (isMerged(thread))
-    return (
-      <>
-        <Acts />
-        <Said at="pr">
-          <Merged thread={thread} />
-        </Said>
-      </>
-    );
-  if (membership === undefined) return <Acts />;
+  if (isMerged(thread)) return <Merged thread={thread} />;
+  if (membership === undefined) return null;
   return (
     <div className="code-git-bar">
       <OnRepository

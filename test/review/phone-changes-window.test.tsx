@@ -7,11 +7,12 @@ import { testClient, testFrame } from "@matter/testing";
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Comparison } from "../../src/domain/diffs/shapes.ts";
+import { DetailsReveal } from "../../ui/details/reveal.ts";
 import { ActLink, makeActLink } from "../../ui/git/act-link.ts";
 import { GitButton } from "../../ui/git/GitButton.tsx";
 import { ReviewPanel } from "../../ui/review/ReviewPanel.tsx";
-import { Header } from "../../ui/thread/Header.tsx";
-import { type Answer, backend, button, drawn } from "../thread/window-testing.tsx";
+import { Scripts } from "../../ui/thread/Scripts.tsx";
+import { type Answer, backend, button, drawn, gitAct } from "../thread/window-testing.tsx";
 
 vi.mock("@matter/ui", async (original) => ({
   ...(await original<typeof import("@matter/ui")>()),
@@ -60,6 +61,8 @@ async function page({
   titles = memberships.map(({ folder }) => folder),
   standing = (_membership: string): unknown => CHANGED,
   push = async (): Promise<Answer> => ({ ok: true, value: { commit: HEAD, branch: "code/x" } }),
+  scripts = false,
+  reveal = () => {},
 } = {}) {
   const code = backend(async (member, input) => {
     const { membershipId = "" } = (input ?? {}) as { membershipId?: string };
@@ -81,6 +84,8 @@ async function page({
         return push();
       case "discoverPrs":
         return { ok: true, value: {} };
+      case "scripts":
+        return { ok: true, value: { trusted: true, names: ["tests"] } };
       default:
         return { ok: true, value: [] };
     }
@@ -97,6 +102,8 @@ async function page({
     stillWaiting: [],
     prStatuses: {},
     watches: {},
+    chosen: {},
+    scriptRuns: {},
     repositories: memberships.map(({ repositoryId }, n) => ({
       id: repositoryId,
       title: titles[n],
@@ -121,15 +128,15 @@ async function page({
       setFront = set;
       return (
         <ActLink.Provider value={link}>
-          {frame.wrap(
-            <>
-              <Header
-                thread={thread}
-                actions={<GitButton thread={thread} client={testClient()} />}
-              />
-              <ReviewPanel thread={thread} front={front} />
-            </>,
-          )}
+          <DetailsReveal.Provider value={reveal}>
+            {frame.wrap(
+              <>
+                <GitButton thread={thread} client={testClient()} />
+                {scripts && <Scripts thread={thread} />}
+                <ReviewPanel thread={thread} front={front} />
+              </>,
+            )}
+          </DetailsReveal.Provider>
         </ActLink.Provider>
       );
       // A phone is at no thread's computer.
@@ -148,9 +155,11 @@ async function page({
     dock,
     lead: () => dock()?.querySelector<HTMLElement>(".matter-dock-lead button") ?? null,
     press: (name: string) => act(async () => button(element, name)?.click()),
-    sheet: () => frame.actions().lead?.label,
+    /** The Git act in the details card. */
+    card: () => gitAct(element)?.label,
     said: () => element.querySelector<HTMLElement>(".code-act-said"),
-    header: () => element.querySelector<HTMLElement>(".code-thread-said"),
+    /** What the act says in the details card. */
+    cardSaid: () => element.querySelector<HTMLElement>(".code-git-said"),
     body: () => element.querySelector<HTMLElement>(".code-review-body") as HTMLElement,
     front: (on: boolean) => act(async () => setFront(on)),
     pushes: () => code.calls.filter(([name]) => name === "push").map(([, input]) => input),
@@ -167,14 +176,16 @@ async function page({
   };
 }
 
-test("the header's Git act is the dock's too, in words, and opens its dialog", async () => {
-  const { dock, lead, sheet, element, acts } = await page();
+test("the card's Git act is the dock's too, in words, and opens its dialog", async () => {
+  const { dock, lead, card, element, acts } = await page();
   expect(dock()?.textContent).toBe("0 of 2 viewedCommit");
-  // It waits for the person in both, which lights the title's dot.
-  for (const each of [acts().lead, acts().dock]) expect(each).toMatchObject({ waiting: true });
+  // It waits for the person in the dock, which lights the title's dot; the
+  // window has no lead of its own.
+  expect(acts().dock).toMatchObject({ waiting: true });
+  expect(acts().lead).toBeUndefined();
   expect(lead()?.querySelector("svg")).toBeNull();
-  // One act: the sheet's is the same.
-  expect(sheet()).toBe("Commit");
+  // One act: the card's is the same.
+  expect(card()).toBe("Commit");
   await act(async () => lead()?.click());
   expect(element.querySelector('[role="dialog"]')).not.toBeNull();
 });
@@ -189,7 +200,7 @@ test("off, it says why over the dock; with no file to go to the act is there alo
 
 test("a push is busy in the dock, and what refused it is said in Changes, where the person is", async () => {
   let end: (answer: Answer) => void = () => {};
-  const { lead, said, header, pushes } = await page({
+  const { lead, said, cardSaid, pushes } = await page({
     standing: () => UNPUSHED,
     push: () =>
       new Promise((done) => {
@@ -205,7 +216,7 @@ test("a push is busy in the dock, and what refused it is said in Changes, where 
   expect(said()?.textContent).toContain("Git didn't push.");
   expect(said()?.textContent).toContain("pre-push: two tests fail");
   expect(said()?.textContent).toContain("git push origin");
-  expect(header()?.textContent).toBe("");
+  expect(cardSaid()?.textContent).toBe("");
   expect(pushes()).toHaveLength(1);
 });
 
@@ -225,8 +236,8 @@ test.each(["REPOSITORY_UNTRUSTED", "GIT_SETTINGS_UNTRUSTED"])(
   },
 );
 
-test("with Changes put away, what it says is the header's again", async () => {
-  const { lead, said, header, front } = await page({
+test("with Changes put away, what it says is the card's again", async () => {
+  const { lead, said, cardSaid, front } = await page({
     standing: () => UNPUSHED,
     push: async () => refusal("GIT_REFUSED"),
   });
@@ -234,16 +245,43 @@ test("with Changes put away, what it says is the header's again", async () => {
   await act(async () => {});
   expect(said()?.textContent).toContain("Git didn't push.");
   await front(false);
-  expect(header()?.textContent).toContain("Git didn't push.");
+  expect(cardSaid()?.textContent).toContain("Git didn't push.");
+});
+
+// The details card can't come over Changes on a phone (Changes covers the
+// thread, which is out of reach under it): what failed is said in Changes'
+// foot, where the person is, and the card stays where it is.
+test("with Changes open on a phone a failed script and a refused push are said in Changes, the card left closed", async () => {
+  const revealed: string[] = [];
+  const { lead, said, set, front, element } = await page({
+    standing: () => UNPUSHED,
+    push: async () => refusal("GIT_REFUSED"),
+    scripts: true,
+    reveal: () => revealed.push("card"),
+  });
+  const run = { name: "tests", output: "", failure: null };
+  await set("scriptRuns", { mrepo0000000: { ...run, running: true, code: null } });
+  await set("scriptRuns", {
+    mrepo0000000: { ...run, running: false, code: 3, output: "port in use" },
+  });
+  expect(said()?.textContent).toContain("tests failed (exit 3)");
+  await act(async () => lead()?.click());
+  await act(async () => {});
+  expect(said()?.textContent).toContain("Git didn't push.");
+  expect(revealed).toEqual([]);
+  // Changes put away, both are said in the card again, which isn't opened for them.
+  await front(false);
+  expect(element.querySelector(".code-scripts")?.textContent).toContain("tests failed (exit 3)");
+  expect(revealed).toEqual([]);
 });
 
 test("with several repositories it is named for the one in view, and acts on it", async () => {
-  const { lead, sheet, view, pushes, dock } = await page({
+  const { lead, card, view, pushes, dock } = await page({
     repositories: 2,
     standing: (id) => (id === "mrepo0000001" ? UNPUSHED : CHANGED),
   });
   expect(dock()?.textContent).toBe("0 of 4 viewedCommit matter");
-  expect(sheet()).toBe("Commit matter");
+  expect(card()).toBe("Commit matter");
   await view(1);
   await act(async () => {});
   expect(lead()?.textContent).toBe("Push quarks");
@@ -253,19 +291,19 @@ test("with several repositories it is named for the one in view, and acts on it"
   ]);
 });
 
-test("a long repository name gives way in the dock, its end kept, and is whole in the sheet", async () => {
-  const { lead, sheet } = await page({
+test("a long repository name gives way in the dock, its end kept, and is whole in the card", async () => {
+  const { lead, card } = await page({
     repositories: 2,
     titles: ["harbour-lights-and-tide-tables", "quarks"],
   });
   expect(lead()?.textContent).toBe("Commit …tide-tables");
   expect(lead()?.getAttribute("aria-description")).toBe("Commit harbour-lights-and-tide-tables");
-  expect(sheet()).toBe("Commit harbour-lights-and-tide-tables");
+  expect(card()).toBe("Commit harbour-lights-and-tide-tables");
 });
 
 test("a push goes on while the view moves to another repository, and Changes is put away", async () => {
   let end: (answer: Answer) => void = () => {};
-  const { lead, view, front, pushes, calls, sheet } = await page({
+  const { lead, view, front, pushes, calls, card } = await page({
     repositories: 2,
     standing: () => UNPUSHED,
     push: () =>
@@ -280,11 +318,11 @@ test("a push goes on while the view moves to another repository, and Changes is 
   await view(0);
   expect(lead()?.textContent).toBe("Pushing…");
   await front(false);
-  expect(sheet()).toBe("Pushing…");
+  expect(card()).toBe("Pushing…");
   await act(async () => end({ ok: true, value: { commit: HEAD, branch: "code/x" } }));
   await act(async () => {});
-  // Ended, the thread's own is back: the header's chosen one, the first.
-  expect(sheet()).toBe("Push matter");
+  // Ended, the thread's own is back: the card's chosen one, the first.
+  expect(card()).toBe("Push matter");
   expect(pushes()).toHaveLength(1);
   expect(calls.filter(([name]) => name === "push")).toHaveLength(1);
 });
@@ -370,14 +408,14 @@ test("few files have no tree to go to, and several repositories each name theirs
 });
 
 test("on a computer Changes and the Git act are as they were", async () => {
-  const { element, dock, body, said, sheet } = await page({
+  const { element, dock, body, said, card } = await page({
     compact: false,
     repositories: 2,
     paths: Array.from({ length: 8 }, (_, n) => `area/f${n}.ts`),
   });
   expect(dock()).toBeNull();
   expect(said()).toBeNull();
-  expect(sheet()).toBe("Commit");
+  expect(card()).toBe("Commit");
   expect(body().querySelector(".code-review-bar")).toBeNull();
   expect(element.querySelectorAll('[role="tree"]')).toHaveLength(2);
   expect(element.querySelector('[role="tree"]')?.closest("[hidden]")).toBeNull();

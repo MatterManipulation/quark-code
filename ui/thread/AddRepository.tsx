@@ -1,4 +1,5 @@
-// Add a repository to a thread: a second one, or a scratch thread's first.
+// Add a repository to a thread, from its details card: a second one, or a
+// scratch thread's first.
 // It gets a branch, a worktree and a PORT of its own, from the branch on
 // origin the person picks (the default until then).
 import { useCall, useComputer, useLive } from "@matter/sdk/window";
@@ -13,7 +14,9 @@ import { isCloned } from "../repositories/repository-state.ts";
 import { FromBranch, FromProblem } from "../start/FromBranch.tsx";
 import { goneWords, useStartBranch } from "../start/start-branch.ts";
 
-export function AddRepository({ thread }: { thread: Thread }) {
+/** Add repository in the thread's details card: its glyph at the end of a
+ * row, or `wide`, the card's one act where the thread has none yet. */
+export function AddRepository({ thread, wide = false }: { thread: Thread; wide?: boolean }) {
   const [open, setOpen] = useState<"no" | "yes" | "closed">("no");
   // Its computer isn't reached now: nothing can be added there.
   const unreached = useComputer()?.reached === false;
@@ -22,14 +25,19 @@ export function AddRepository({ thread }: { thread: Thread }) {
   return (
     <Tooltip label="Add a repository with its own worktree">
       <Button
-        size="sm"
-        icon={<ChromeIcon name="plus" className="code-thread-add-mark" />}
+        size={wide ? "sm" : "xs"}
+        variant={wide ? undefined : "ghost"}
+        fill={wide}
+        className={wide ? undefined : "code-details-end"}
+        icon={<ChromeIcon name="plus" />}
         aria-label="Add repository"
         disabled={unreached}
         // Back where the person was when the form they opened from it closes.
         autoFocus={open === "closed"}
         onClick={() => setOpen("yes")}
-      />
+      >
+        {wide ? "Add repository" : undefined}
+      </Button>
     </Tooltip>
   );
 }

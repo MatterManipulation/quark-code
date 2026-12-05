@@ -1,6 +1,6 @@
-// A thread's page, put together from its parts, one file each: the header,
-// its worktrees' setup while there is something to watch or do, and Matter's
-// conversation for its agent. The page is its thread's: drawn anew for
+// A thread's page, put together from its parts, one file each: its details
+// card with the title row's actions, its worktrees' setup while there is
+// something to watch or do, and Matter's conversation for its agent. The page is its thread's: drawn anew for
 // another thread, so nothing on it holds the thread before's state or a call
 // still running for it.
 import type { PlaceProps } from "@matter/sdk/window";
@@ -20,29 +20,25 @@ import { threadListService } from "../../src/list/service.ts";
 import { statusOf } from "../../src/list/status.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { OpenIn } from "../around/OpenIn.tsx";
 import { ClientContext } from "../client.ts";
+import { ThreadDetails } from "../details/ThreadDetails.tsx";
 import { Frame, Framed } from "../Frame.tsx";
 import type { ShownFile } from "../files/FilesPanel.tsx";
 import { ActLink, makeActLink } from "../git/act-link.ts";
 import { prOnBranchNow } from "../git/button.ts";
-import { GitButton } from "../git/GitButton.tsx";
 import { answerOf, threadReads, useForgetDeletedThreads, useKeptValue } from "../kept-reads.ts";
 import { sectionsOf, shownOf } from "../list/thread-list-state.ts";
 import type { views } from "../views.ts";
-import { AddRepository } from "./AddRepository.tsx";
 import { Part, useShellArrived } from "./arrived.tsx";
 import { Chat, type ShowFile } from "./Chat.tsx";
 import { DeletedHere } from "./deleted-here.ts";
 import { fileAcross } from "./file-across.ts";
-import { Header } from "./Header.tsx";
 import { HoldChangesContext, useHoldChangesOf } from "./hold-changes.tsx";
 import { type LocationChange, ThreadLocation } from "./location.tsx";
 import { type PanelTab, panelLabel } from "./panel-tabs.ts";
 import { RightPanel } from "./RightPanel.tsx";
-import { Scripts, useScriptRunsArrived } from "./Scripts.tsx";
 import { SetupPanel } from "./SetupPanel.tsx";
-import { TerminalDrawer, TerminalToggle } from "./TerminalDrawer.tsx";
+import { TerminalDrawer } from "./TerminalDrawer.tsx";
 
 export function ThreadPlace(props: PlaceProps<typeof views, "thread">) {
   // Each thread's page is its own, and IDs are each computer's: a window
@@ -240,23 +236,9 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
                 <ProblemNotice
                   problem={remove.problem?.code === "DECLINED" ? undefined : remove.problem}
                 />
-                <Header
-                  thread={thread}
-                  addRepository={<AddRepository thread={thread} />}
-                  actions={
-                    <>
-                      {/* Its own part: a run's state still to come holds back nothing else. */}
-                      <Part waits={useScriptRunsArrived}>
-                        <Scripts thread={thread} />
-                      </Part>
-                      <GitButton thread={thread} client={client} />
-                      <OpenIn thread={thread} client={client} />
-                      <TerminalToggle thread={thread} />
-                    </>
-                  }
-                />
                 <SetupPanel thread={thread} />
                 <div className="code-chat">
+                  <ThreadDetails thread={thread} client={client} />
                   <Chat
                     thread={thread}
                     client={client}

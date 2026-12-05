@@ -32,7 +32,7 @@ The standards are `node_modules/@matter/sdk/.kit/docs/building-quarks.md`. Befor
 - T3 Code has many good ideas: copy as much of it as you can, line by line where it is that good. T3's answer is the default. Where you depart from it, say why in a line.
 - Do exactly what was decided. A feature no one decided waits until it is.
 - Design as the person using it: what they want to see first and do next is where their eye and hand already are.
-- A person is overwhelmed by too much at once; an agent isn't. The window shows what the next action needs, as a summary, with every detail one step away (a hover, a menu, a tab, the switcher). The tools give agents the whole picture.
+- A person is overwhelmed by too much at once; an agent isn't. The window shows what the next action needs, as a summary, with every detail one step away (a hover, a menu, a tab, the details card). The tools give agents the whole picture.
 - `main` is what people install, and pushing it publishes. Work on a branch.
 - A spec goes in the pull request of the code it describes. No pull request holds only a spec.
 - A change in behaviour gets another agent's review before it merges. Fix what a person or an agent would plausibly hit, or what crosses a security boundary; the rest is one line in your report. Weigh each finding before taking it: reviews lean to rare edges.
