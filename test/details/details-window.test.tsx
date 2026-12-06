@@ -2,7 +2,7 @@
 // The thread's details card as a window draws it: docked at the
 // conversation's top right with room for the conversation beside it, else
 // folded behind the title row's Thread details button as a popover that
-// floats in the window's middle, scrolls, and closes on Escape or a press outside
+// stays inside the window, scrolls, and closes on Escape or a press outside
 // with the focus back on the button; with several repositories the chosen
 // one open, the next two short and Show N more; the title row's Terminal
 // toggling the drawer; and on a compact page a sheet from the bottom.
@@ -195,48 +195,25 @@ test("Thread details closes and opens the docked card, and the window remembers 
   expect(again.shown()).not.toBeNull();
 });
 
-test("folded, the button opens it in the middle of the window, under its title row, and keeps it there", async () => {
+test("folded, the button opens a popover inside the window, under it, scrolling past its room", async () => {
   room = { width: 820, height: 600 };
   const code = await page();
-  let window_ = { left: 0, top: 0, right: 820, bottom: 600 };
   const stage = code.element.querySelector<HTMLElement>(".code-chat") as HTMLElement;
   stage.getBoundingClientRect = () =>
-    ({
-      ...window_,
-      width: window_.right - window_.left,
-      height: window_.bottom - window_.top,
-    }) as DOMRect;
+    ({ left: 0, top: 0, right: 820, bottom: 600, width: 820, height: 600 }) as DOMRect;
   code.details().getBoundingClientRect = () =>
     ({ left: 790, top: 8, right: 816, bottom: 34, width: 26, height: 26 }) as DOMRect;
-  vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return this.classList.contains("code-details-card") ? 300 : 0;
-  });
   await press(code.details());
   const box = code.shown();
   expect(box?.getAttribute("role")).toBe("dialog");
-  const at = () => ({
-    left: Number.parseFloat(code.card().style.left),
-    top: Number.parseFloat(code.card().style.top),
-    width: Number.parseFloat(code.card().style.width),
-  });
-  // In the middle across, and in the middle of the room under the title row.
-  expect(at()).toEqual({
-    left: (820 - 280) / 2,
-    top: 34 + 12 + (600 - 34 - 24 - 300) / 2,
-    width: 280,
-  });
-  // As tall as that room at most; past that the card scrolls.
-  expect(box?.style.maxHeight).toBe(`${600 - 34 - 24}px`);
-  // The window grows: it is in the middle again.
-  window_ = { left: 0, top: 0, right: 1000, bottom: 800 };
-  await code.resize({ width: 1000, height: 800 });
-  expect(at()).toEqual({
-    left: (1000 - 280) / 2,
-    top: 34 + 12 + (800 - 34 - 24 - 300) / 2,
-    width: 280,
-  });
+  const left = Number.parseFloat(code.card().style.left);
+  const width = Number.parseFloat(code.card().style.width);
+  // Shifted left from under the button to stay inside the window.
+  expect(left + width).toBeLessThanOrEqual(820 - 12);
+  expect(left).toBeGreaterThanOrEqual(12);
+  expect(code.card().style.top).toBe("40px");
+  // As tall as the room under it; past that the card scrolls.
+  expect(box?.style.maxHeight).toBe(`${600 - 40 - 12}px`);
   // Where it takes the focus is the top layer's, which jsdom has none of:
   // the dev run shows it.
 });

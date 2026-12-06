@@ -1,10 +1,9 @@
 // Where the thread's details card is, as T3 Code places its thread details
 // card (apps/web/src/components/chat/threadDetailsCardLayout.ts and
 // chatCanvasLayout.ts, MIT, © T3 Tools Inc.): docked at the conversation's
-// top right while the conversation keeps at least 640 px beside it and its
-// clearance, else folded behind the title row's button, floating in the
-// window's middle when opened (Alex, 2026-12-06: T3 hangs it under the
-// button; in a narrow window that left it at the top right corner). Pure,
+// right (in the middle of its height, `details.css`; T3's sits at the top)
+// while the conversation keeps at least 640 px beside it and its clearance,
+// else hidden, folded behind the title row's button as a popover. Pure,
 // so the rule is tested at its boundary without a window.
 
 /** The card's width: T3's `--thread-details-panel-width`, 17.5rem. */
@@ -19,6 +18,8 @@ export const LANE_PADDING = 48;
 export const MIN_CHAT_WIDTH = 640;
 /** Shorter than this, a docked card would show too little: it folds. */
 export const MIN_CARD_HEIGHT = 160;
+/** Room between the title row's button and the popover under it. */
+const POPOVER_OFFSET = 6;
 
 export type Placement = "docked" | "folded";
 
@@ -44,28 +45,31 @@ interface Box {
   readonly bottom: number;
 }
 
-/** The folded card floating in the middle of `bounds` (the window), under
- * its title row (`top`, the row's foot): as wide as the card, or the window
- * less its gaps, and as tall as its words (`height`) or the room it has, past
- * which it scrolls. Placed again as the window or the card changes size, it
- * stays in the middle. */
-export const centredPlace = ({
+/** The folded card under its button, its right edge at the button's (T3's
+ * `align="end"`), shifted left or right to stay inside `bounds` (the
+ * window), as tall as the room under it allows: past that it scrolls. The
+ * caret points at the button's middle. */
+export const popoverPlace = ({
+  anchor,
   bounds,
-  top = bounds.top,
   width = CARD_WIDTH,
-  height,
 }: {
+  readonly anchor: Box;
   readonly bounds: Box;
-  readonly top?: number;
   readonly width?: number;
-  readonly height: number;
 }) => {
-  const fits = Math.max(0, Math.min(width, bounds.right - bounds.left - CARD_GAP * 2));
-  const maxHeight = Math.max(0, bounds.bottom - top - CARD_GAP * 2);
+  const fits = Math.min(width, bounds.right - bounds.left - CARD_GAP * 2);
+  const left = Math.max(
+    bounds.left + CARD_GAP,
+    Math.min(anchor.right - fits, bounds.right - CARD_GAP - fits),
+  );
+  const top = anchor.bottom + POPOVER_OFFSET;
+  const middle = (anchor.left + anchor.right) / 2;
   return {
-    left: bounds.left + (bounds.right - bounds.left - fits) / 2,
-    top: top + CARD_GAP + (maxHeight - Math.min(height, maxHeight)) / 2,
+    left,
+    top,
     width: fits,
-    maxHeight,
+    maxHeight: Math.max(0, bounds.bottom - top - CARD_GAP),
+    caret: Math.max(CARD_GAP, Math.min(middle - left, fits - CARD_GAP)),
   };
 };

@@ -403,11 +403,12 @@ Windows' 260.
   title's sheet on a compact page, with no lead and no `more`. It draws one
   card element, hidden while closed, so the Git act's dialogs and pushes go
   on, and places it by T3's rule (`placement.ts`): docked at the main area's
-  top right, the conversation padded clear of it (its transcript reaching
-  under the clearance, so it scrolls at the window's edge), while 640 px and
-  T3's clearance fit beside it (a main area of 1012 px); otherwise folded, a
-  popover fixed against the window's glass in the middle of the window under
-  its title row, scrolling past its room, closed by Escape or a press
+  right, in the middle of its height (T3's sits at the top), the
+  conversation padded clear of it (its transcript reaching under the
+  clearance, so it scrolls at the window's edge), while 640 px and T3's
+  clearance fit beside it (a main area of 1012 px); otherwise hidden, folded:
+  a popover fixed against the window's glass under the title row's button,
+  inside the window, scrolling past its room, closed by Escape or a press
   outside with the focus back on the button; on a compact page a sheet
   from the bottom. The docked card's open or closed is the window's choice;
   a popover or sheet opens when asked, or by itself when a Git act or a

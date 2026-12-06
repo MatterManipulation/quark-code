@@ -1,14 +1,14 @@
 // Where the thread's details card goes, by T3's rule: docked while the main
 // area leaves the conversation 640 px beside it with T3's clearance and
-// padding, folded otherwise; folded, a popover floating in the window's
-// middle under its title row that scrolls past the room it has.
+// padding, folded otherwise; folded, a popover under its button that stays
+// inside the window and scrolls past the room it has.
 import { expect, test } from "vitest";
 import {
   CARD_WIDTH,
-  centredPlace,
   DOCKS_FROM,
   MIN_CARD_HEIGHT,
   placementOf,
+  popoverPlace,
 } from "../../ui/details/placement.ts";
 
 test("the card docks from 1012 px of main area, the conversation's 640 beside it", () => {
@@ -28,24 +28,35 @@ test("a main area too short for the card's least height folds it", () => {
   expect(placementOf({ width: 1400, height: least - 1 })).toBe("folded");
 });
 
-test("folded, it floats in the middle of the window, under its title row", () => {
-  const place = centredPlace({
-    bounds: { left: 100, top: 50, right: 1200, bottom: 950 },
-    top: 90,
-    height: 300,
+test("folded, it opens under its button, its right edge at the button's", () => {
+  const place = popoverPlace({
+    anchor: { left: 600, right: 632, top: 8, bottom: 40 },
+    bounds: { left: 0, top: 0, right: 1100, bottom: 900 },
   });
-  expect(place).toMatchObject({ left: 100 + (1100 - CARD_WIDTH) / 2, width: CARD_WIDTH });
-  // The room under the title row, its gaps aside, with the card in its middle.
-  expect(place.maxHeight).toBe(950 - 90 - 24);
-  expect(place.top).toBe(90 + 12 + (836 - 300) / 2);
+  expect(place).toMatchObject({ left: 632 - CARD_WIDTH, top: 46, width: CARD_WIDTH });
+  expect(place.maxHeight).toBe(900 - 46 - 12);
+  // Its caret points at the button's middle.
+  expect(place.left + place.caret).toBe(616);
 });
 
-test("taller than its room it scrolls from the room's top; narrower than the card, it takes the window", () => {
-  const tall = centredPlace({ bounds: { left: 0, top: 0, right: 820, bottom: 600 }, height: 2000 });
-  expect(tall).toMatchObject({ top: 12, maxHeight: 600 - 24, left: (820 - CARD_WIDTH) / 2 });
-  const narrow = centredPlace({
+test("near the window's edge it shifts to stay inside, and a short window makes it scroll", () => {
+  const right = popoverPlace({
+    anchor: { left: 805, right: 819, top: 8, bottom: 40 },
+    bounds: { left: 0, top: 0, right: 820, bottom: 600 },
+  });
+  expect(right.left + right.width).toBeLessThanOrEqual(820 - 12);
+  expect(right.left).toBe(820 - 12 - CARD_WIDTH);
+  expect(right.caret).toBeLessThanOrEqual(right.width - 12);
+  const left = popoverPlace({
+    anchor: { left: 110, right: 140, top: 8, bottom: 40 },
+    bounds: { left: 100, top: 0, right: 900, bottom: 300 },
+  });
+  expect(left.left).toBe(112);
+  expect(left.maxHeight).toBe(300 - 46 - 12);
+  // A window narrower than the card: the card takes its width, inside it.
+  const narrow = popoverPlace({
+    anchor: { left: 200, right: 230, top: 8, bottom: 40 },
     bounds: { left: 0, top: 0, right: 250, bottom: 600 },
-    height: 100,
   });
   expect(narrow).toMatchObject({ left: 12, width: 250 - 24 });
 });

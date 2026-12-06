@@ -1,6 +1,7 @@
 /* The thread's details card (`ThreadDetails.tsx`): docked at the
-   conversation's top right, a popover under the title row's button, or a
-   sheet from the bottom on a compact page. 280 px wide, T3's 17.5rem. */
+   conversation's right, in the middle of its height, a popover under the
+   title row's button, or a sheet from the bottom on a compact page. 280 px
+   wide, T3's 17.5rem. */
 /* A thread's stage is no container: the folded card is placed against the
    window's glass, which a container in between would take its place as. */
 .code-stage:has(> .code-chat) {
@@ -9,10 +10,14 @@
 .code-chat {
   position: relative;
 }
+/* Docked, it rests at the right in the middle of the window's height,
+   however tall its words or the window are (Alex, 2026-12-06: T3 puts it at
+   the top), never nearer an edge than its gap. */
 .code-details[data-mode="docked"] {
   position: absolute;
   z-index: 5;
-  top: 12px;
+  top: 50%;
+  translate: 0 -50%;
   right: 12px;
   width: 280px;
   max-height: calc(100% - 24px);
@@ -30,7 +35,7 @@
   margin-inline-end: calc(-1 * var(--code-details-clear));
   padding-inline-end: calc(var(--conversation-gutter) + var(--code-details-clear));
 }
-/* Folded and open: floating in the window's middle, against its glass. */
+/* Folded and open: placed under its button, against the window's glass. */
 .code-details[data-mode="popover"] {
   position: fixed;
   z-index: 30;
@@ -40,6 +45,19 @@
    place's own display. */
 .code-details[data-mode][hidden] {
   display: none;
+}
+/* Its caret points at the button. */
+.code-details[data-mode="popover"]::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: calc(var(--code-details-caret, 50%) - 5px);
+  width: 10px;
+  height: 10px;
+  rotate: 45deg;
+  border-top: 1px solid var(--matter-border);
+  border-left: 1px solid var(--matter-border);
+  background: var(--matter-raised);
 }
 .code-details-card {
   box-sizing: border-box;
@@ -59,7 +77,7 @@
 }
 .code-details[data-mode="popover"] .code-details-card {
   animation: code-pop-in var(--matter-motion-arrive) var(--matter-ease-out);
-  transform-origin: center;
+  transform-origin: top right;
 }
 .code-details-card:focus {
   outline: none;
