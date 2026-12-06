@@ -1,8 +1,8 @@
 // The thread's details card and the title row's two actions, Thread details
 // and Terminal (`WindowActions`, the thread view's one). Where the card is
 // goes by T3's rule (`placement.ts`): open and with room for the
-// conversation beside it, it is docked at the conversation's top right, under
-// the title row; without that room (the right panel open, a narrow window) it
+// conversation beside it, it is docked at the conversation's right, in the
+// middle of its height; without that room (the right panel open, a narrow window) it
 // is folded, and Thread details opens it as a popover under that button,
 // inside the window, scrolling past the room it has; Escape and a press
 // outside close it, the focus back on the button. Folded, it is placed

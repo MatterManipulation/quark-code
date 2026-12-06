@@ -20,7 +20,13 @@ const linux = Effect.gen(function* () {
   const settings = new Map<string, unknown>();
   const outside: Outside = {
     settings,
-    desktop: { platform: "linux", env: { PATH: bin, DISPLAY: ":1" }, home },
+    desktop: {
+      platform: "linux",
+      env: { PATH: bin, DISPLAY: ":1" },
+      home,
+      user: "me",
+      hostname: "box",
+    },
     programs: (file, args) => {
       if (file !== "systemd-run") return undefined;
       if (args[0] === "--version") return { stdout: "systemd 255 (test)\n", code: 0 };
@@ -237,6 +243,8 @@ describe("Windows' editors", () => {
             platform: "win32",
             env: { LOCALAPPDATA: local, ProgramFiles: programFiles },
             home: root,
+            user: "me",
+            hostname: "box",
           },
           programs: (file, args) => {
             if (file !== "reg") return undefined;

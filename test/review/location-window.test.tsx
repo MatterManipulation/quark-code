@@ -3,6 +3,8 @@ import { testFrame } from "@matter/testing";
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Comparison } from "../../src/domain/diffs/shapes.ts";
+import type { Thread } from "../../src/stored/threads.ts";
+import { RemoteFiles } from "../../ui/around/remote.tsx";
 import { RepositoryFiles } from "../../ui/review/Files.tsx";
 import { FileReadPanel } from "../../ui/review/file-admission.tsx";
 import { ReviewPanel } from "../../ui/review/ReviewPanel.tsx";
@@ -45,6 +47,7 @@ let gone: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await gone?.();
   gone = undefined;
+  vi.restoreAllMocks();
 });
 
 // Fails if a default is written into the window's params: "This turn" would
@@ -279,7 +282,7 @@ test("a jump to a line lands in the window that asked, though another draws the 
   vi.mocked(HTMLElement.prototype.scrollIntoView).mockReset();
 });
 
-test("a file's open in the editor is offered only to the person at the thread's computer", async () => {
+test("a file's open in the editor: the editor there at the thread's computer, else a link to one here, never on a phone", async () => {
   const file = {
     path: "a.txt",
     from: null,
@@ -297,31 +300,60 @@ test("a file's open in the editor is offered only to the person at the thread's 
         ? { files: [file], next: null }
         : member === "file"
           ? { kind: "text", hunks: [] }
-          : [],
+          : member === "targets"
+            ? {
+                folder: "/home/alex/t/tthread00001",
+                files: "File manager",
+                editors: [],
+                pages: [],
+                preview: null,
+                reached: { host: "spark-f2d3.tail1234.ts.net", user: "alex" },
+              }
+            : [],
   }));
+  await code.set("editor", "cursor");
+  const thread = {
+    id: "tthread00001",
+    repositories: [{ id: membership, repositoryId: repository, folder: "harbor" }],
+  } as unknown as Thread;
+  const opened: string[] = [];
+  const client = { openExternal: async (url: string) => void opened.push(url) } as never;
   const params: ThreadParams = { id: "tthread00001", panel: "changes", repository };
   const files = () => (
-    <ThreadLocation.Provider value={{ params }}>
-      <FileReadPanel>
-        <RepositoryFiles
-          threadId={params.id}
-          membershipId={membership}
-          comparison={new Comparison({ repository, from: "a".repeat(40), to: "b".repeat(40) })}
-          view={view}
-          nothing="No changes"
-        />
-      </FileReadPanel>
-    </ThreadLocation.Provider>
+    <RemoteFiles thread={thread} client={client}>
+      <ThreadLocation.Provider value={{ params }}>
+        <FileReadPanel>
+          <RepositoryFiles
+            threadId={params.id}
+            membershipId={membership}
+            comparison={new Comparison({ repository, from: "a".repeat(40), to: "b".repeat(40) })}
+            view={view}
+            nothing="No changes"
+          />
+        </FileReadPanel>
+      </ThreadLocation.Provider>
+    </RemoteFiles>
   );
   const editor = (element: HTMLElement) =>
     element.querySelector("button[aria-label='Open a.txt in your editor']");
   const at = await drawn(code.port, files);
   expect(editor(at.element)).not.toBeNull();
   await at.gone();
-  // The thread's computer's window, looked at from another.
+  // The thread's computer's window, looked at from another: the person's
+  // editor here, by its link to the worktree's file over SSH.
   const away = await drawn(code.port, files, {}, false);
-  gone = away.gone;
-  expect(editor(away.element)).toBeNull();
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  await act(async () => (editor(away.element) as HTMLButtonElement | null)?.click());
+  expect(opened).toEqual([
+    "cursor://vscode-remote/ssh-remote+alex%40spark-f2d3.tail1234.ts.net/home/alex/t/tthread00001/harbor/a.txt:1:1",
+  ]);
+  await away.gone();
+  // A phone has no editor to take a link.
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15)");
+  const phone = await drawn(code.port, files, {}, false);
+  gone = phone.gone;
+  for (let i = 0; i < 3; i++) await act(async () => {});
+  expect(editor(phone.element)).toBeNull();
 });
 
 // A pick writes the window's place, which shows the line: the box keeps the

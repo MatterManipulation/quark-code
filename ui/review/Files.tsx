@@ -1,6 +1,7 @@
 // One repository's changed files in a view: a tree of them, and the files
 // themselves in pages, each read as it nears the view. The tree covers every
 // page shown, and picking a file in it takes the view to that file.
+import { problemOf } from "@matter/sdk";
 import { useCall, useHere, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
 import {
@@ -19,6 +20,7 @@ import { viewedKey } from "../../src/domain/diffs/review.ts";
 import type { Comparison, DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { QUOTED_LINES, reviewService } from "../../src/review/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../../src/stored/ids.ts";
+import { useRemoteFile } from "../around/remote.tsx";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
 import { diffRows, type Picked, picked } from "../diff/diff-rows.ts";
@@ -396,14 +398,29 @@ function ChangedFile({
   const client = useContext(ClientContext);
   const opening = useCall(openInService.openFile);
   const here = useHere();
+  const remote = useRemoteFile();
+  const [remoteProblem, setRemoteProblem] = useState<{
+    readonly message: string;
+    readonly guidance?: string;
+  }>();
   /** Opens the file as it is in the worktree now, at its first changed line:
-   * in the editor chosen in Code's settings, else in the system's app. */
-  const openFile = (line: number | undefined) =>
+   * in the editor chosen in Code's settings, else in the system's app. Away
+   * from the thread's computer, in an editor on the person's own, over SSH,
+   * at the file's start (`remote.tsx`). */
+  const openFile = (line: number | undefined) => {
+    if (remote !== undefined) {
+      setRemoteProblem(undefined);
+      void remote(file.path, membershipId).catch((error: unknown) =>
+        setRemoteProblem(problemOf(error)),
+      );
+      return;
+    }
     void opening
       .run({ threadId, membershipId, path: file.path, ...(line === undefined ? {} : { line }) })
       .then((ran) => {
         if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
       });
+  };
   const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
   const [chosen, setPicked] = useState<Picked | null>(null);
   const conversations = useLineThreads();
@@ -482,15 +499,15 @@ function ChangedFile({
       notice={
         <>
           <ProblemNotice problem={shownProblem(restore.problem)} />
-          <ProblemNotice problem={opening.problem} />
+          <ProblemNotice problem={opening.problem ?? remoteProblem} />
           {missingLine && (
             <p className="code-hint">Line {params.line} is not on this comparison's new side.</p>
           )}
         </>
       }
-      // A file the change deleted isn't there to open; the editor opens on
-      // the thread's computer's screen, so only for the person at it.
-      openFile={file.status === "deleted" || !here ? undefined : openFile}
+      // A file the change deleted isn't there to open; away from the
+      // thread's computer, it opens only by a link to an editor here.
+      openFile={file.status === "deleted" || (!here && remote === undefined) ? undefined : openFile}
       actions={
         <>
           <ViewedBox

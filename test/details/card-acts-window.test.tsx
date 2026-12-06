@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The details card's acts: the Git act says its words under it, never in
-// its button; away from the thread's computer every act on it is off; and
+// its button; while the thread's computer isn't reached every act on it is
+// off; away from it, Open in offers editors that open over SSH here; and
 // the setup banner says nothing past its truth: once the repository is
 // trusted, a setup that hasn't run offers Run setup, not a review already
 // done.
@@ -41,6 +42,7 @@ afterEach(async () => {
   await gone?.();
   gone = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -291,51 +293,109 @@ test("while the thread's computer isn't reached, Commit and the card's other act
   expect(acts()[2]).toBe("Commit: on");
 });
 
-test("away from the thread's computer, Open in offers only its repositories' pages", async () => {
+/** Open in's menu items, as the person reads them. */
+const menuItems = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map(
+    (item) => item.textContent,
+  );
+
+/** Open in drawn away from the thread's computer, whose Code says it is
+ * reached at `reached`, with the window's own `openExternal`. */
+async function openInAway(reached: unknown) {
   const code = backend(() => ({
     ok: true,
     value: {
-      folder: "/project",
+      folder: "/home/alex/t/tthread",
       files: "File manager",
-      editors: [{ id: "vscode", name: "Visual Studio Code" }],
+      editors: [{ id: "sublime", name: "Sublime Text" }],
       pages: [{ repository: "harbor", host: "GitHub", url: "https://github.com/acme/harbor" }],
       preview: "http://localhost:4173",
+      reached,
     },
   }));
   await states(code);
+  await code.set("editor", "none");
+  const opened: string[] = [];
   const thread = threadWith(done);
   // A window of the Tower's, looked at from another computer.
   const window = await drawn(
     code.port,
-    () => <OpenIn thread={thread} client={{} as never} shown />,
+    () => (
+      <OpenIn
+        thread={thread}
+        client={{ openExternal: async (url: string) => void opened.push(url) } as never}
+        shown
+      />
+    ),
     {},
     false,
   );
   gone = window.gone;
-  // A repository with no page on a host: nothing opens from here.
-  expect(button(window.element, "Open in")).toBeUndefined();
-  for (const [url, offered] of [
-    ["/home/t/web", false],
-    ["https://git.example.com/acme/harbor.git", false],
-    ["git@github.com:acme/harbor.git", true],
-  ] as const) {
-    await code.set("repositories", [
-      {
-        id: "rweb00000001",
-        title: "web",
-        source: { _tag: "remote", url },
-        trust: { _tag: "untrusted" },
-      },
-    ]);
-    expect(button(window.element, "Open in") !== undefined).toBe(offered);
-  }
+  return { code, window, opened };
+}
+
+test("away from the thread's computer, Open in offers the editors with a link, then the pages", async () => {
+  const { window, opened } = await openInAway({ host: "spark-f2d3.tail1234.ts.net", user: "alex" });
+  // VS Code, T3's fallback, is the row's own press.
+  const own = [...window.element.querySelectorAll("button")].find((each) =>
+    each.textContent?.startsWith("Open in "),
+  );
+  expect(own?.textContent).toBe("Open in Visual Studio Code");
+  await act(async () => own?.click());
+  expect(opened).toEqual([
+    "vscode://vscode-remote/ssh-remote+alex%40spark-f2d3.tail1234.ts.net/home/alex/t/tthread?windowId=_blank",
+  ]);
   await act(async () => button(window.element, "Open in")?.click());
   await act(async () => {});
-  expect(
-    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].map(
-      (item) => item.textContent,
-    ),
-  ).toEqual(["GitHub"]);
+  // Never the editors found on the thread's computer, its file manager or its preview.
+  expect(menuItems()).toEqual([
+    "Visual Studio Code",
+    "Visual Studio Code - Insiders",
+    "Cursor",
+    "Zed",
+    "IntelliJ IDEA",
+    "WebStorm",
+    "PyCharm",
+    "GoLand",
+    "Rider",
+    "CLion",
+    "RubyMine",
+    "PhpStorm",
+    "GitHub",
+    "Opens over SSH. Needs your key on here",
+  ]);
+  const zed = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+    (item) => item.textContent === "Zed",
+  );
+  await act(async () => zed?.click());
+  expect(opened.at(-1)).toBe("zed://ssh/alex@spark-f2d3.tail1234.ts.net/home/alex/t/tthread");
+});
+
+test("away, a computer that says no name offers no editor, and a phone only the pages", async () => {
+  const unnamed = await openInAway(null);
+  await act(async () => button(unnamed.window.element, "Open in")?.click());
+  await act(async () => {});
+  expect(menuItems()).toEqual(["GitHub", "No SSH route to here"]);
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  await unnamed.window.gone();
+  gone = undefined;
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0)",
+  );
+  const phone = await openInAway({ host: "spark-f2d3.tail1234.ts.net", user: "alex" });
+  // A repository with no page on a host: nothing opens from a phone.
+  expect(button(phone.window.element, "Open in")).toBeUndefined();
+  await phone.code.set("repositories", [
+    {
+      id: "rweb00000001",
+      title: "web",
+      source: { _tag: "remote", url: "git@github.com:acme/harbor.git" },
+      trust: { _tag: "untrusted" },
+    },
+  ]);
+  await act(async () => button(phone.window.element, "Open in")?.click());
+  await act(async () => {});
+  expect(menuItems()).toEqual(["GitHub"]);
 });
 
 test("a successful Git outcome expires after ten seconds", async () => {

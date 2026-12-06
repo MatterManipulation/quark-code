@@ -3,6 +3,7 @@
 // as one, anything else said for what it is), at a line when a path in the
 // agent's answer named one. Read again when the panel opens and when a turn
 // of the thread's agent ends; nothing polls.
+import { problemOf } from "@matter/sdk";
 import { useCall, useHere, useLive, useRead } from "@matter/sdk/window";
 import { Button, Icon, ListState, ProblemNotice, Switch, Tooltip, useSidebar } from "@matter/ui";
 import { useContext, useEffect, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import { filesService } from "../../src/files/service.ts";
 import { threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { useRemoteFile } from "../around/remote.tsx";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
 import { highlight, languageOf } from "../diff/highlight.ts";
@@ -203,13 +205,29 @@ function Folder({
 }
 
 /** Opens the file in the editor chosen in Code's settings, else in the
- * system's app: the same open a diff's path makes. */
+ * system's app: the same open a diff's path makes. Away from the thread's
+ * computer, in an editor on the person's own, over SSH (`remote.tsx`). */
 function OpenFile({ thread, path }: { thread: Thread; path: string }) {
   const client = useContext(ClientContext);
   const opening = useCall(openInService.openFile);
   // The editor opens on the thread's computer's screen: only for the person at it.
   const here = useHere();
-  if (!here) return null;
+  const remote = useRemoteFile();
+  const [problem, setProblem] = useState<{
+    readonly message: string;
+    readonly guidance?: string;
+  }>();
+  if (!here && remote === undefined) return null;
+  const press = () => {
+    if (remote !== undefined) {
+      setProblem(undefined);
+      void remote(path, null).catch((error: unknown) => setProblem(problemOf(error)));
+      return;
+    }
+    void opening.run({ threadId: thread.id, membershipId: null, path }).then((ran) => {
+      if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
+    });
+  };
   return (
     <>
       <Tooltip label="Open in editor">
@@ -219,14 +237,10 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
           icon={<ChromeIcon name="open" />}
           busy={opening.busy}
           aria-label={`Open ${path} in your editor`}
-          onClick={() =>
-            void opening.run({ threadId: thread.id, membershipId: null, path }).then((ran) => {
-              if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
-            })
-          }
+          onClick={press}
         />
       </Tooltip>
-      <ProblemNotice problem={opening.problem} />
+      <ProblemNotice problem={opening.problem ?? problem} />
     </>
   );
 }

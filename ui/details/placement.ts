@@ -1,8 +1,9 @@
 // Where the thread's details card is, as T3 Code places its thread details
 // card (apps/web/src/components/chat/threadDetailsCardLayout.ts and
 // chatCanvasLayout.ts, MIT, © T3 Tools Inc.): docked at the conversation's
-// top right while the conversation keeps at least 640 px beside it and its
-// clearance, else folded behind the title row's button as a popover. Pure,
+// right (in the middle of its height, `details.css`; T3's sits at the top)
+// while the conversation keeps at least 640 px beside it and its clearance,
+// else hidden, folded behind the title row's button as a popover. Pure,
 // so the rule is tested at its boundary without a window.
 
 /** The card's width: T3's `--thread-details-panel-width`, 17.5rem. */

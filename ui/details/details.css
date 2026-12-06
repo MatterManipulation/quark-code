@@ -1,6 +1,7 @@
 /* The thread's details card (`ThreadDetails.tsx`): docked at the
-   conversation's top right, a popover under the title row's button, or a
-   sheet from the bottom on a compact page. 280 px wide, T3's 17.5rem. */
+   conversation's right, in the middle of its height, a popover under the
+   title row's button, or a sheet from the bottom on a compact page. 280 px
+   wide, T3's 17.5rem. */
 /* A thread's stage is no container: the folded card is placed against the
    window's glass, which a container in between would take its place as. */
 .code-stage:has(> .code-chat) {
@@ -9,19 +10,30 @@
 .code-chat {
   position: relative;
 }
+/* Docked, it rests at the right in the middle of the window's height,
+   however tall its words or the window are (Alex, 2026-12-06: T3 puts it at
+   the top), never nearer an edge than its gap. */
 .code-details[data-mode="docked"] {
   position: absolute;
   z-index: 5;
-  top: 12px;
+  top: 50%;
+  translate: 0 -50%;
   right: 12px;
   width: 280px;
   max-height: calc(100% - 24px);
   display: flex;
 }
 /* The conversation keeps T3's clearance from the docked card: the card's
-   width, its gap and 32 px. */
+   width, its gap and 32 px. Its scroller still reaches the window's edge,
+   as T3's does: the transcript reaches under the clearance and pads its
+   words clear of it, so they and the message box stay where they were. */
 .code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) {
-  padding-inline-end: calc(280px + 12px + 32px);
+  --code-details-clear: calc(280px + 12px + 32px);
+  padding-inline-end: var(--code-details-clear);
+}
+.code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) .conversation-transcript {
+  margin-inline-end: calc(-1 * var(--code-details-clear));
+  padding-inline-end: calc(var(--conversation-gutter) + var(--code-details-clear));
 }
 /* Folded and open: placed under its button, against the window's glass. */
 .code-details[data-mode="popover"] {

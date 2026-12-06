@@ -19,6 +19,14 @@ export class FolderGone extends CodedError<FolderGone>()("FOLDER_GONE", {
   guidance: "Open the thread and restore its worktree, then try again.",
 }) {}
 
+/** Where an editor on another computer reaches the thread's computer over
+ * SSH: its name on the network, and the account there. */
+export const Reached = Schema.Struct({
+  host: Schema.String,
+  user: Schema.optionalKey(Schema.String),
+});
+export type Reached = typeof Reached.Type;
+
 export const OpenTargets = Schema.Struct({
   /** What opens: the worktree the thread's details card has chosen
    * (`membershipId`, the one its Git act is on), else the thread's folder, which holds
@@ -37,6 +45,9 @@ export const OpenTargets = Schema.Struct({
    * `.matter/code.json` gives it (`preview`, its PORT filled in); none
    * untrusted, unnamed or not said. */
   preview: Schema.NullOr(Schema.String),
+  /** Where an editor on the person's own computer reaches this one, for a
+   * person who isn't at it: none where this computer has no name to give. */
+  reached: Schema.NullOr(Reached),
 });
 export type OpenTargets = typeof OpenTargets.Type;
 

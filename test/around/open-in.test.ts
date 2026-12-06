@@ -46,6 +46,8 @@ const linux = (release: number, code = 0) =>
           DISPLAY: ":1",
         },
         home,
+        user: "me",
+        hostname: "box.lan",
       },
       programs: (file, args) => {
         if (file !== "systemd-run") return undefined;
@@ -83,6 +85,50 @@ describe("Open in", () => {
         [zed, folderOf(quark, id, membership)],
         ["/opt/sublime_text/sublime_text", folderOf(quark, id, membership)],
       ]);
+    }),
+  );
+
+  it.effect("says where another computer's editor reaches it: its tailnet name, else .local", () =>
+    Effect.gen(function* () {
+      const { outside } = yield* linux(255);
+      const { quark, repository } = yield* withRepository({}, {}, outside);
+      const { id } = yield* startedThread(quark, repository.id);
+      const at = { threadId: id, membershipId: null };
+      // No Tailscale here: its host name's first label, under .local.
+      const local = yield* quark.call(openInService.targets, at);
+      assert.deepStrictEqual(local.reached, { host: "box.local", user: "me" });
+    }),
+  );
+
+  it.effect("names it by its tailnet name while Tailscale runs", () =>
+    Effect.gen(function* () {
+      const { outside } = yield* linux(255);
+      const bin = outside.desktop?.env.PATH ?? "";
+      writeFileSync(join(bin, "tailscale"), "#!/bin/sh\n");
+      chmodSync(join(bin, "tailscale"), 0o755);
+      const asked: (readonly string[])[] = [];
+      const withTailscale: Outside = {
+        ...outside,
+        programs: (file, args) => {
+          if (file !== join(bin, "tailscale")) return outside.programs?.(file, args);
+          asked.push(args);
+          return {
+            stdout: JSON.stringify({
+              BackendState: "Running",
+              Self: { DNSName: "spark-f2d3.tail1234.ts.net." },
+            }),
+            code: 0,
+          };
+        },
+      };
+      const { quark, repository } = yield* withRepository({}, {}, withTailscale);
+      const { id } = yield* startedThread(quark, repository.id);
+      const targets = yield* quark.call(openInService.targets, {
+        threadId: id,
+        membershipId: null,
+      });
+      assert.deepStrictEqual(targets.reached, { host: "spark-f2d3.tail1234.ts.net", user: "me" });
+      assert.deepStrictEqual(asked, [["status", "--json"]]);
     }),
   );
 
