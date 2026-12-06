@@ -174,13 +174,14 @@ export const openInHandlers = Effect.gen(function* () {
       targets: Effect.fn(function* ({ threadId, membershipId }) {
         const { thread, folder } = yield* found(threadId, membershipId);
         const known = yield* repositories.all;
-        const [editors, pages, preview] = yield* Effect.all([
+        const [editors, pages, preview, reached] = yield* Effect.all([
           openIn.editors,
           Effect.forEach(thread.repositories, (membership) => {
             const repository = known.find((each) => each.id === membership.repositoryId);
             return repository === undefined ? Effect.succeed([]) : page(membership, repository);
           }),
           previewOf(thread, membershipId),
+          openIn.reached,
         ]);
         return {
           folder,
@@ -188,6 +189,7 @@ export const openInHandlers = Effect.gen(function* () {
           editors: editors.map(({ id, name }) => ({ id, name })),
           pages: pages.flat(),
           preview,
+          reached,
         } satisfies OpenTargets;
       }),
       openInEditor: Effect.fn(function* ({ threadId, membershipId, editor, path, line, column }) {

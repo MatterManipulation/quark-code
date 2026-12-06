@@ -19,11 +19,18 @@
   display: flex;
 }
 /* The conversation keeps T3's clearance from the docked card: the card's
-   width, its gap and 32 px. */
+   width, its gap and 32 px. Its scroller still reaches the window's edge,
+   as T3's does: the transcript reaches under the clearance and pads its
+   words clear of it, so they and the message box stay where they were. */
 .code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) {
-  padding-inline-end: calc(280px + 12px + 32px);
+  --code-details-clear: calc(280px + 12px + 32px);
+  padding-inline-end: var(--code-details-clear);
 }
-/* Folded and open: placed under its button, against the window's glass. */
+.code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) .conversation-transcript {
+  margin-inline-end: calc(-1 * var(--code-details-clear));
+  padding-inline-end: calc(var(--conversation-gutter) + var(--code-details-clear));
+}
+/* Folded and open: floating in the window's middle, against its glass. */
 .code-details[data-mode="popover"] {
   position: fixed;
   z-index: 30;
@@ -33,19 +40,6 @@
    place's own display. */
 .code-details[data-mode][hidden] {
   display: none;
-}
-/* Its caret points at the button. */
-.code-details[data-mode="popover"]::before {
-  content: "";
-  position: absolute;
-  top: -5px;
-  left: calc(var(--code-details-caret, 50%) - 5px);
-  width: 10px;
-  height: 10px;
-  rotate: 45deg;
-  border-top: 1px solid var(--matter-border);
-  border-left: 1px solid var(--matter-border);
-  background: var(--matter-raised);
 }
 .code-details-card {
   box-sizing: border-box;
@@ -65,7 +59,7 @@
 }
 .code-details[data-mode="popover"] .code-details-card {
   animation: code-pop-in var(--matter-motion-arrive) var(--matter-ease-out);
-  transform-origin: top right;
+  transform-origin: center;
 }
 .code-details-card:focus {
   outline: none;

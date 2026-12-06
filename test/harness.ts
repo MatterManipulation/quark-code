@@ -124,7 +124,13 @@ const NO_TERMINAL: (typeof terminal.v1)["Service"] = {
 };
 
 /** A computer with no apps to look for: no system Open in knows. */
-const NO_DESKTOP: (typeof Desktop)["Service"] = { platform: "aix", env: {}, home: "/" };
+const NO_DESKTOP: (typeof Desktop)["Service"] = {
+  platform: "aix",
+  env: {},
+  home: "/",
+  user: "",
+  hostname: "",
+};
 
 const encoder = new TextEncoder();
 

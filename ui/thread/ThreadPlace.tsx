@@ -20,6 +20,7 @@ import { threadListService } from "../../src/list/service.ts";
 import { statusOf } from "../../src/list/status.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import { threadsService } from "../../src/threads/service.ts";
+import { RemoteFiles } from "../around/remote.tsx";
 import { ClientContext } from "../client.ts";
 import { ThreadDetails } from "../details/ThreadDetails.tsx";
 import { Frame, Framed } from "../Frame.tsx";
@@ -216,43 +217,45 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
         }}
       >
         <ClientContext.Provider value={client}>
-          <ActLink.Provider value={acts}>
-            <HoldChangesContext.Provider value={changes}>
-              <Frame
-                at={{ thread }}
-                navigate={navigate}
-                review={
-                  <RightPanel
-                    thread={thread}
-                    held={held}
-                    tab={tab}
-                    pick={show}
-                    forward={show}
-                    shown={shown}
+          <RemoteFiles thread={thread} client={client}>
+            <ActLink.Provider value={acts}>
+              <HoldChangesContext.Provider value={changes}>
+                <Frame
+                  at={{ thread }}
+                  navigate={navigate}
+                  review={
+                    <RightPanel
+                      thread={thread}
+                      held={held}
+                      tab={tab}
+                      pick={show}
+                      forward={show}
+                      shown={shown}
+                    />
+                  }
+                  reviewLabel={panelLabel(thread, held, tab, prNumbers)}
+                >
+                  <ProblemNotice
+                    problem={remove.problem?.code === "DECLINED" ? undefined : remove.problem}
                   />
-                }
-                reviewLabel={panelLabel(thread, held, tab, prNumbers)}
-              >
-                <ProblemNotice
-                  problem={remove.problem?.code === "DECLINED" ? undefined : remove.problem}
-                />
-                <SetupPanel thread={thread} />
-                <div className="code-chat">
-                  <ThreadDetails thread={thread} client={client} />
-                  <Chat
-                    thread={thread}
-                    client={client}
-                    opening={open}
-                    reopen={() => void run({ threadId: thread.id })}
-                    showFile={showFile}
-                  />
-                </div>
-                <Part>
-                  <TerminalDrawer thread={thread} />
-                </Part>
-              </Frame>
-            </HoldChangesContext.Provider>
-          </ActLink.Provider>
+                  <SetupPanel thread={thread} />
+                  <div className="code-chat">
+                    <ThreadDetails thread={thread} client={client} />
+                    <Chat
+                      thread={thread}
+                      client={client}
+                      opening={open}
+                      reopen={() => void run({ threadId: thread.id })}
+                      showFile={showFile}
+                    />
+                  </div>
+                  <Part>
+                    <TerminalDrawer thread={thread} />
+                  </Part>
+                </Frame>
+              </HoldChangesContext.Provider>
+            </ActLink.Provider>
+          </RemoteFiles>
         </ClientContext.Provider>
       </DeletedHere.Provider>
     </ThreadLocation.Provider>

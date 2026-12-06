@@ -3,11 +3,11 @@
 // goes by T3's rule (`placement.ts`): open and with room for the
 // conversation beside it, it is docked at the conversation's top right, under
 // the title row; without that room (the right panel open, a narrow window) it
-// is folded, and Thread details opens it as a popover under that button,
-// inside the window, scrolling past the room it has; Escape and a press
+// is folded, and Thread details opens it as a popover floating in the
+// window's middle, scrolling past the room it has; Escape and a press
 // outside close it, the focus back on the button. Folded, it is placed
 // `fixed` against Matter's window glass, which is its containing block: it
-// moves with the window, stays inside it, and Matter's menus and dialogs,
+// moves with the window, stays in its middle, and Matter's menus and dialogs,
 // drawn over the window's pages, still come over it. On a compact page it is a
 // sheet from the bottom over the thread. Open or closed docked is the
 // person's choice, remembered for every thread as the shelves are; a popover
@@ -39,7 +39,7 @@ import type { Thread } from "../../src/stored/threads.ts";
 import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
 import { titleButton } from "../thread/title-button.ts";
 import { DetailsCard } from "./DetailsCard.tsx";
-import { type Placement, placementOf, popoverPlace } from "./placement.ts";
+import { centredPlace, type Placement, placementOf } from "./placement.ts";
 import { DetailsReveal } from "./reveal.ts";
 import "./details.css";
 
@@ -109,21 +109,15 @@ const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
   (event.shiftKey ? last : first).focus();
 };
 
-/** Where the folded card goes: under its button, inside the window. Without
- * a button to find, under the main area's top right corner. Its left and top
- * are against its containing block, the window's glass, wherever that is. */
-const placePopover = (holder: HTMLElement, stage: HTMLElement, card: HTMLElement) => {
+/** Where the folded card goes: in the middle of the window, under its title
+ * row, as tall as its words or the room there. Without a button to find, in
+ * the middle of the page. Its left and top are against its containing block,
+ * the window's glass, wherever that is. */
+const placePopover = (holder: HTMLElement, card: HTMLElement) => {
   const button = buttonOf(holder);
-  const main = stage.getBoundingClientRect();
   holder.style.left = "0px";
   holder.style.top = "0px";
   const origin = holder.getBoundingClientRect();
-  const anchor = button?.getBoundingClientRect() ?? {
-    left: main.right - 12,
-    right: main.right - 12,
-    top: main.top,
-    bottom: main.top,
-  };
   // The window is the nearest box holding both the button and the card.
   let window_: HTMLElement | null = button === null ? null : holder.parentElement;
   while (window_ !== null && button !== null && !window_.contains(button))
@@ -134,11 +128,13 @@ const placePopover = (holder: HTMLElement, stage: HTMLElement, card: HTMLElement
     right: document.documentElement.clientWidth || globalThis.innerWidth,
     bottom: document.documentElement.clientHeight || globalThis.innerHeight,
   };
-  const place = popoverPlace({ anchor, bounds });
+  // Its words' whole height, whatever room it was given before.
+  const height = card.scrollHeight + card.offsetHeight - card.clientHeight;
+  const top = button?.getBoundingClientRect().bottom;
+  const place = centredPlace({ bounds, ...(top === undefined ? {} : { top }), height });
   holder.style.left = `${place.left - origin.left}px`;
   holder.style.top = `${place.top - origin.top}px`;
   holder.style.width = `${place.width}px`;
-  holder.style.setProperty("--code-details-caret", `${place.caret}px`);
   card.style.maxHeight = `${place.maxHeight}px`;
   return button;
 };
@@ -181,8 +177,8 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
   // its button; the focus goes back to the button.
   usePopover([card, button], mode !== "docked" && floating, close, close);
 
-  // Folded and open: under its button, kept there as the window resizes;
-  // the focus goes to it.
+  // Folded and open: in the window's middle, kept there as the window or
+  // its words change size; the focus goes to it.
   useLayoutEffect(() => {
     const box = holder.current;
     const inside = card.current;
@@ -190,12 +186,13 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
     if (!box || !inside || !stage || mode === "docked" || !floating) return;
     if (mode === "sheet") button.current = openerOf(box);
     const place = () => {
-      if (mode === "popover") button.current = placePopover(box, stage, inside);
+      if (mode === "popover") button.current = placePopover(box, inside);
     };
     place();
     inside.focus({ preventScroll: true });
     const observer = new ResizeObserver(place);
     observer.observe(stage);
+    observer.observe(inside);
     globalThis.addEventListener("resize", place);
     return () => {
       observer.disconnect();

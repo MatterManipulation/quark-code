@@ -49,7 +49,7 @@ no contract of Code's own), and Matter's hook `Copies`. Each service owns one th
 
 What reaches outside Code is the quark's `provide` layer and nothing else: the
 programs it starts (`Programs`, on Matter's `Processes`), the hosts' HTTP, and
-the computer Open in looks for apps on (`Desktop`). A test stands in for those
+the computer Open in looks for apps on and names itself by (`Desktop`). A test stands in for those
 three and for Matter's own services, and runs everything else as it is.
 
 Work that goes on after the call that asked for it (a clone, a connection's
@@ -403,10 +403,11 @@ Windows' 260.
   title's sheet on a compact page, with no lead and no `more`. It draws one
   card element, hidden while closed, so the Git act's dialogs and pushes go
   on, and places it by T3's rule (`placement.ts`): docked at the main area's
-  top right, the conversation padded clear of it, while 640 px and T3's
-  clearance fit beside it (a main area of 1012 px); otherwise folded, a
-  popover fixed against the window's glass under the title row's button,
-  inside the window, scrolling past its room, closed by Escape or a press
+  top right, the conversation padded clear of it (its transcript reaching
+  under the clearance, so it scrolls at the window's edge), while 640 px and
+  T3's clearance fit beside it (a main area of 1012 px); otherwise folded, a
+  popover fixed against the window's glass in the middle of the window under
+  its title row, scrolling past its room, closed by Escape or a press
   outside with the focus back on the button; on a compact page a sheet
   from the bottom. The docked card's open or closed is the window's choice;
   a popover or sheet opens when asked, or by itself when a Git act or a
@@ -421,6 +422,12 @@ Windows' 260.
   panel away, so a failure there is said in Changes rather than in the card.
 - `ui/review/` and `ui/diff/` draw local reviews. `src/files/` and
   `ui/files/` serve a scratch thread's Files. `src/around/` owns Open in,
-  the terminal drawer, dev servers and held items.
+  the terminal drawer, dev servers and held items. Away from the thread's
+  computer, Open in and a file's open in Files and Changes build T3's links
+  to an editor on the person's own computer over SSH
+  (`src/around/remote-links.ts`, `ui/around/remote.tsx`), at the name the
+  thread's computer says (`OpenTargets.reached`: its tailnet name while
+  Tailscale runs, else its `.local` name, and its account), opened where the
+  window is by Matter's `openExternal`.
 - Agent workflows are under `skills/code/`. `docs/not-done.md` records
   deferred work.

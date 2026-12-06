@@ -26,10 +26,13 @@ import {
   systemdRelease,
   type Target,
 } from "./editors.ts";
-import { AppUnavailable, OpenFailed, OpenUnavailable } from "./service.ts";
+import { localNameOf, tailnetNameOf } from "./remote-links.ts";
+import { AppUnavailable, OpenFailed, OpenUnavailable, type Reached } from "./service.ts";
 
 /** How long a look or a launch may take; past it, it is ended. */
 const LOOK = "10 seconds";
+/** Tailscale's own program in its Mac app, for a Mac with none on the PATH. */
+const MAC_TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 /** What of a launcher's words a failure keeps. */
 const SAID = 2_000;
 
@@ -61,13 +64,17 @@ export class OpenIn extends Context.Service<
       id: string,
       target: Target,
     ) => Effect.Effect<void, AppUnavailable | OpenUnavailable | OpenFailed>;
+    /** Where an editor on another computer reaches this one over SSH, as T3
+     * Code's server says it (`RemoteOpenTargets`): its tailnet name while
+     * Tailscale runs, else its `.local` name, and the account Code runs as. */
+    readonly reached: Effect.Effect<Reached | null>;
   }
 >()("@matter/code/OpenIn") {
   static readonly layer = Layer.effect(
     OpenIn,
     Effect.gen(function* () {
       const programs = yield* Programs;
-      const { platform, env, home } = yield* Desktop;
+      const { platform, env, home, user, hostname } = yield* Desktop;
 
       /** Runs a program to its end within `LOOK`: what it printed and its
        * exit code, or none when it didn't start or end in time. */
@@ -265,7 +272,28 @@ export class OpenIn extends Context.Service<
           return launch;
         });
 
+      /** Tailscale's program, as Matter finds it (`tailscaleProgram`): by its
+       * name on the PATH; on a Mac with none there, its app's own. */
+      const tailscale = () => {
+        const name = platform === "win32" ? "tailscale.exe" : "tailscale";
+        const onPath = (env.PATH ?? "")
+          .split(delimiter)
+          .filter(Boolean)
+          .map((dir) => join(dir, name))
+          .find((file) => existsSync(file));
+        return (
+          onPath ?? (platform === "darwin" && existsSync(MAC_TAILSCALE) ? MAC_TAILSCALE : null)
+        );
+      };
+
       return OpenIn.of({
+        reached: Effect.gen(function* () {
+          const program = tailscale();
+          const tailnet =
+            program === null ? null : tailnetNameOf(yield* printed(program, ["status", "--json"]));
+          const host = tailnet ?? localNameOf(hostname);
+          return host === null ? null : { host, ...(user === "" ? {} : { user }) };
+        }),
         files: FILES[platform] ?? "File manager",
         editors: Effect.map(found, (all) => all.map((each) => each.editor)),
         open: Effect.fn(function* (id, target) {
