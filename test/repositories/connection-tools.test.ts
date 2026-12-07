@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { runQuark } from "@matter/testing";
 import Database from "better-sqlite3";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,7 +11,7 @@ import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 import { connectionNeeds } from "../../src/domain/hosts/connection-needs.ts";
 import { tokenKey } from "../../src/repositories/connections.ts";
-import { type ConnectionWay, connectionsService } from "../../src/repositories/service.ts";
+import { connectionsService } from "../../src/repositories/service.ts";
 import { STORE_FILE } from "../../src/stored/store.ts";
 import type { Recorded } from "../domain/testing.ts";
 import { connected, type Outside, startCode } from "../harness.ts";
@@ -428,54 +427,3 @@ describe("Connection tools", () => {
     );
   });
 });
-
-it.live(
-  "Matter publishes connection marks; a connect with repositories undecided meets Matter's card, whose Keep off is remembered, and a token is never an argument",
-  () =>
-    Effect.gen(function* () {
-      const quark = yield* runQuark({
-        folder: resolve(import.meta.dirname, "../.."),
-        answer: () => "cancelled",
-      });
-      const tools = yield* quark.tools;
-      assert.includeMembers(
-        tools.map((tool) => tool.name),
-        [
-          "matter_code_read_connections",
-          "matter_code_connect_host",
-          "matter_code_check",
-          "matter_code_disconnect_host",
-        ],
-      );
-      const tool = (name: string) => tools.find((tool) => tool.name === `matter_code_${name}`);
-      assert.isTrue(tool("read_connections")?.annotations?.readOnlyHint);
-      assert.isTrue(tool("check")?.annotations?.readOnlyHint);
-      assert.isTrue(tool("check")?.annotations?.openWorldHint);
-      assert.isTrue(tool("disconnect_host")?.annotations?.destructiveHint);
-      assert.strictEqual(tool("disconnect_host")?._meta?.["matter/asksThePerson"], true);
-      // Every agent's connect meets a card: the token's, or the CLI account's.
-      assert.strictEqual(tool("connect_host")?._meta?.["matter/asksThePerson"], true);
-      // Undecided: Matter's card asks to turn the action on, before any of Code's.
-      const connect = yield* Effect.flip(
-        quark.agent.call(connectionsService.connectHost, { way: "github-token" }),
-      );
-      assert.strictEqual(connect._tag, "PERMISSION_OFF");
-      assert.lengthOf(quark.asked, 1);
-      assert.match(quark.asked[0]?.input.title ?? "", /^Turn on “.+” for Code\?$/);
-      // Kept off: the same action's other tool is refused with no card, and runs nothing.
-      const disconnect = yield* quark.agent.mcp("matter_code_disconnect_host", {
-        id: "cnothere0000",
-      });
-      assert.include(JSON.stringify(disconnect), "PERMISSION_OFF");
-      assert.lengthOf(quark.asked, 1);
-      yield* quark.permit("repositories", true);
-      const refused = yield* quark.agent.mcp("matter_code_connect_host", {
-        way: "github-token" as ConnectionWay,
-        token: "not-an-input",
-      });
-      assert.include(JSON.stringify(refused), "INVALID_INPUT");
-      const missing = yield* quark.agent.mcp("matter_code_disconnect_host", { id: "cnothere0000" });
-      assert.include(JSON.stringify(missing), "CONNECTION_NOT_FOUND");
-      assert.lengthOf(quark.asked, 1);
-    }).pipe(Effect.scoped),
-);

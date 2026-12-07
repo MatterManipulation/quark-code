@@ -4,10 +4,13 @@
 // makes a removed worktree again on its branch.
 import { existsSync } from "node:fs";
 import { assert, describe, it } from "@effect/vitest";
+import { Poller } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { SETTLE_UNDO_MS, threadListService } from "../../src/list/service.ts";
@@ -33,6 +36,21 @@ import {
 } from "../threads-testing.ts";
 
 const UNDO = `${SETTLE_UNDO_MS} millis` as const;
+
+/** Runs only hourly pollers so advancing TestClock by 7 days doesn't spin
+ * 140,000+ sub-minute background ticks (local-changes, servers, sync). */
+const hourlyOnly = Layer.succeed(Poller, {
+  every: (gap, check) => {
+    const run = Effect.scoped(check);
+    const ms = Duration.toMillis(Duration.fromInputUnsafe(gap));
+    if (ms >= 60 * 60 * 1000) {
+      return Effect.forkScoped(
+        Effect.forever(Effect.andThen(Effect.sleep(gap), Effect.exit(run))),
+      ).pipe(Effect.as(run));
+    }
+    return Effect.succeed(run);
+  },
+});
 
 /** Waits until the thread's membership's worktree is removed. */
 const removed = (quark: Code, id: ThreadId, index = 0) =>
@@ -267,7 +285,7 @@ describe("A settled thread shown", () => {
 describe("A thread quiet for seven days", () => {
   it.effect("settles by itself, idle, with Undo, and its clean worktree goes as by hand", () =>
     Effect.gen(function* () {
-      const { quark, repository, turn } = yield* withRepository();
+      const { quark, repository, turn } = yield* withRepository({}, {}, { poller: hourlyOnly });
       const quiet = yield* startedThread(quark, repository.id, "Quiet one");
       const busy = yield* startedThread(quark, repository.id, "Busy one");
       const { agentKey } = yield* threadOf(quark, busy.id);
@@ -298,6 +316,7 @@ describe("A thread quiet for seven days", () => {
       let gate: Deferred.Deferred<void> | undefined;
       const reached = yield* Deferred.make<void>();
       const { quark, repository } = yield* withGitHub({
+        poller: hourlyOnly,
         gitWaits: (args) =>
           args[0] === "commit" && gate !== undefined
             ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate))
@@ -329,7 +348,7 @@ describe("A thread quiet for seven days", () => {
 
   it.effect("moved back by hand starts its seven days again", () =>
     Effect.gen(function* () {
-      const { quark } = yield* withCode();
+      const { quark } = yield* withCode({}, { poller: hourlyOnly });
       const id = yield* start(quark, null, "Quiet");
       const settledOf = (threads: readonly Thread[], which: ThreadId) => {
         const place = threads.find((each) => each.id === which)?.place;

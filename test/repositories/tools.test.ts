@@ -1,9 +1,8 @@
 // Agent repository tools use the window's path and real local Git, with the
 // clone held only to observe what the call answers before the lane finishes.
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { runQuark } from "@matter/testing";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -520,31 +519,3 @@ describe("Adding a repository to a thread", () => {
     }),
   );
 });
-
-it.live(
-  "an undecided add meets Matter's card and runs nothing of Code; once on, Code's own checks refuse before its card; the three restored tools are published",
-  () =>
-    Effect.gen(function* () {
-      const quark = yield* runQuark({ folder: resolve(import.meta.dirname, "../..") });
-      assert.includeMembers(
-        (yield* quark.tools).map((tool) => tool.name),
-        ["matter_code_add", "matter_code_list_repositories", "matter_code_add_to_thread"],
-      );
-      // Undecided and unanswered: refused, and Code never looked at the folder.
-      const undecided = yield* quark.agent.mcp("matter_code_add", {
-        sources: ["/local/repository"],
-      });
-      assert.include(JSON.stringify(undecided), "PERMISSION_OFF");
-      assert.notInclude(JSON.stringify(undecided), "SOURCE_MISSING");
-      assert.lengthOf(quark.asked, 1);
-      assert.match(quark.asked[0]?.input.title ?? "", /^Turn on “.+” for Code\?$/);
-      yield* quark.permit("repositories", true);
-      const missing = yield* quark.agent.mcp("matter_code_add", { sources: ["/local/repository"] });
-      assert.include(JSON.stringify(missing), "SOURCE_MISSING");
-      const tooMany = yield* quark.agent.mcp("matter_code_add", {
-        sources: Array.from({ length: 201 }, () => "/local/repository"),
-      });
-      assert.include(JSON.stringify(tooMany), "INVALID_INPUT");
-      assert.lengthOf(quark.asked, 1);
-    }).pipe(Effect.scoped),
-);

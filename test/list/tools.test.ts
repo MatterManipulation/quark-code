@@ -461,34 +461,36 @@ describe("Code's tools as an agent first meets them", () => {
         assert.include(field("start_thread", "repositoryId"), "null");
         assert.include(field("start_thread", "targets"), "engine");
         assert.include(field("reply_on_line", "lineThread"), "comment");
+        // Unread/seen state is the person's alone; core thread/repo/connection tools are published.
+        const names = tools.map((tool) => tool.name);
+        assert.isFalse(names.some((name) => /unread|seen/.test(name)));
+        assert.includeMembers(names, [
+          "list_threads",
+          "read_thread",
+          "start_thread",
+          "read_thread_diff",
+          "send_to_thread",
+          "add",
+          "list_repositories",
+          "add_to_thread",
+          "create_repository",
+          "remove_repository",
+          "read_connections",
+          "connect_host",
+        ]);
+        // Actions default to off: calling start_thread or send_to_thread is refused with PERMISSION_OFF.
+        const refused = yield* quark.agent.mcp("matter_code_start_thread", {
+          repositoryId: null,
+          message: "Write notes",
+        });
+        assert.include(JSON.stringify(refused), "PERMISSION_OFF");
+        const messaged = yield* quark.agent.mcp("matter_code_send_to_thread", {
+          threadId: "t00000000000",
+          text: "Hello",
+        });
+        assert.include(JSON.stringify(messaged), "PERMISSION_OFF");
+        const listed = yield* quark.agent.mcp("matter_code_list_threads", {});
+        assert.notInclude(JSON.stringify(listed), "Write notes");
       }).pipe(Effect.scoped),
-  );
-});
-
-describe("Starting a thread for an agent, as Matter runs Code", () => {
-  it.live("is refused while the person hasn't allowed it, and the tools carry Code's names", () =>
-    Effect.gen(function* () {
-      const quark = yield* runQuark({ folder: resolve(import.meta.dirname, "../..") });
-      const names = (yield* quark.tools).map((tool) => tool.name);
-      assert.includeMembers(names, [
-        "matter_code_list_threads",
-        "matter_code_read_thread",
-        "matter_code_start_thread",
-        "matter_code_read_thread_diff",
-        "matter_code_send_to_thread",
-      ]);
-      const refused = yield* quark.agent.mcp("matter_code_start_thread", {
-        repositoryId: null,
-        message: "Write notes",
-      });
-      assert.include(JSON.stringify(refused), "PERMISSION_OFF");
-      const messaged = yield* quark.agent.mcp("matter_code_send_to_thread", {
-        threadId: "t00000000000",
-        text: "Hello",
-      });
-      assert.include(JSON.stringify(messaged), "PERMISSION_OFF");
-      const listed = yield* quark.agent.mcp("matter_code_list_threads", {});
-      assert.notInclude(JSON.stringify(listed), "Write notes");
-    }).pipe(Effect.scoped),
   );
 });

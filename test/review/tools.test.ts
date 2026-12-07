@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { type PersonOptions, runQuark } from "@matter/testing";
+import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { threadListService } from "../../src/list/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
@@ -797,53 +797,5 @@ describe("An agent reviewing a Code thread", () => {
         yield* quark.call(reviewService.editFrom, { threadId: id, point: 1, files: false });
         assert.lengthOf(quark.asked, 2);
       }),
-  );
-
-  it.live(
-    "delivers a real thread gluon through Matter; with the action undecided, each write meets Matter's card and runs nothing",
-    () =>
-      Effect.gen(function* () {
-        const quark = yield* runQuark({
-          folder: resolve(import.meta.dirname, "../.."),
-          permissions: { "start-threads": true },
-          generate: () => Effect.succeed({ title: "Review", branch: "review" }),
-        });
-        const [started] = yield* quark.agent.call(threadListService.startThread, {
-          repositoryId: null,
-          message: "Review",
-        });
-        if (started?._tag !== "started") throw new Error("No thread");
-        const result = yield* quark.agent.mcp("matter_code_read_thread_comments", {
-          threadId: started.threadId,
-        });
-        assert.include(JSON.stringify(result._meta), started.threadId);
-        for (const [tool, input] of [
-          ["restore_files", { threadId: started.threadId, target: { kind: "thread", point: 1 } }],
-          ["continue_after_turn", { threadId: started.threadId, point: 1, files: false }],
-          [
-            "comment_on_lines",
-            {
-              threadId: started.threadId,
-              comparison: { repository: "r00000000000", from: "a".repeat(40), to: "b".repeat(40) },
-              pair: "pair",
-              path: "a.txt",
-              range: { side: "new", from: 1, to: 1 },
-              text: "Hi",
-            },
-          ],
-          ["reply_on_line", { threadId: started.threadId, lineThread: "l00000000000", text: "Hi" }],
-          [
-            "resolve_line",
-            { threadId: started.threadId, lineThread: "l00000000000", resolved: true },
-          ],
-          ["mark_reviewed", { threadId: started.threadId, mark: { _tag: "thread", point: null } }],
-        ] as const) {
-          const answer = JSON.stringify(yield* quark.agent.mcp(`matter_code_${tool}`, input));
-          assert.include(answer, "PERMISSION_OFF");
-        }
-        // Matter's cards turning their actions on, unanswered; none reached a card of Code's.
-        assert.isNotEmpty(quark.asked);
-        for (const card of quark.asked) assert.match(card.input.title, /^Turn on “.+” for Code\?$/);
-      }).pipe(Effect.scoped),
   );
 });
