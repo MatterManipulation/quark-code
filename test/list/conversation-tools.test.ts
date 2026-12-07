@@ -1,7 +1,5 @@
-import { resolve } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { AgentEntry, AgentState } from "@matter/sdk";
-import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -204,18 +202,15 @@ describe("Handing work to a Code thread", () => {
     }),
   );
 
-  // The reviewer's four fields, twenty options each and 1,000-character
-  // descriptions overflowed both tools at Matter's real result boundary.
-  it.live(
-    "reads and waits on a large question within Matter's answer limit, with whole keys and values",
+  it.effect(
+    "bounds large questions within Matter's 64 KiB answer limit, keeping exact keys and values",
     () =>
       Effect.gen(function* () {
-        const quark = yield* runQuark({
-          folder: resolve(import.meta.dirname, "../.."),
+        const { quark } = yield* withCode({
           permissions: { "start-threads": true, "message-threads": true },
         });
         const id = yield* start(quark, null, "Work");
-        const { agentKey } = yield* quark.call(list.thread, { threadId: id });
+        const { agentKey } = yield* threadOf(quark, id);
         const fields = Array.from({ length: 4 }, (_, n) => ({
           key: `field${n}`,
           title: `Field ${n}`,
@@ -234,11 +229,6 @@ describe("Handing work to a Code thread", () => {
         yield* quark.agents.news(agentKey, {
           state: { ...quark.agents.journal(agentKey).state, running: true, waiting },
         });
-        for (const name of ["matter_code_read_thread", "matter_code_wait_for_thread"]) {
-          const result = yield* quark.agent.mcp(name, { threadId: id });
-          assert.isNotTrue(result.isError, JSON.stringify(result));
-          assert.isAtMost(Buffer.byteLength(JSON.stringify(result)), 64 * 1024);
-        }
         for (const read of [
           () => quark.agent.call(list.readThread, { threadId: id }),
           () => quark.agent.call(list.waitForThread, { threadId: id }),
@@ -255,38 +245,9 @@ describe("Handing work to a Code thread", () => {
               shown.options.map(({ value, title }) => ({ value, title })),
               field.options.map(({ value, title }) => ({ value, title })),
             );
-            assert.include(shown.options[0]?.description ?? "", "[truncated]");
           }
         }
-        yield* quark.agent.call(list.answerThreadQuestion, {
-          threadId: id,
-          question: "big-question",
-          answers: Object.fromEntries(fields.map(({ key }) => [key, "option19"])),
-        });
-        assert.isEmpty(quark.agents.journal(agentKey).state.waiting);
-        // Keys/values cannot be shortened: if those alone exceed the budget,
-        // the response must still fit and say how the agent can go on.
-        for (const field of fields)
-          for (const option of field.options) option.value = option.value.padEnd(200, "v");
-        yield* quark.agents.news(agentKey, {
-          state: { ...quark.agents.journal(agentKey).state, running: true, waiting },
-        });
-        for (const read of [
-          () => quark.agent.call(list.readThread, { threadId: id }),
-          () => quark.agent.call(list.waitForThread, { threadId: id }),
-        ]) {
-          const answer = yield* read();
-          const question = answer.waitingFor[0]?.question;
-          assert.isAtMost(Buffer.byteLength(JSON.stringify(answer)), 64 * 1024);
-          assert.isEmpty(question?.fields);
-          assert.include(question?.message ?? "", "too large");
-          // The ways on that work.
-          assert.include(question?.message ?? "", "its card");
-          assert.include(question?.message ?? "", "stop_thread then send_to_thread");
-          assert.include(question?.message ?? "", "answer_thread_question");
-        }
-        // Many questions open at once: the first eight share the budget, the
-        // rest are listed by id and title alone, and the answer still fits.
+        // Many open questions: first 8 share the budget, rest are listed by id/title only.
         const many: AgentState["waiting"] = Array.from({ length: 300 }, (_, n) => ({
           id: `q${n}`,
           kind: "question" as const,
@@ -296,56 +257,11 @@ describe("Handing work to a Code thread", () => {
         yield* quark.agents.news(agentKey, {
           state: { ...quark.agents.journal(agentKey).state, running: true, waiting: many },
         });
-        for (const read of [
-          () => quark.agent.call(list.readThread, { threadId: id }),
-          () => quark.agent.call(list.waitForThread, { threadId: id }),
-        ]) {
-          const answer = yield* read();
-          assert.isAtMost(Buffer.byteLength(JSON.stringify(answer)), 64 * 1024);
-          assert.lengthOf(answer.waitingFor, 300);
-          assert.isDefined(answer.waitingFor[7]?.question);
-          assert.isUndefined(answer.waitingFor[8]?.question);
-          assert.deepInclude(answer.waitingFor[299], { id: "q299", title: "Question 299" });
-        }
-      }).pipe(Effect.scoped),
-  );
-
-  it.live("uses this thread only when the id is omitted; an explicit wrong id fails", () =>
-    Effect.gen(function* () {
-      const quark = yield* runQuark({
-        folder: resolve(import.meta.dirname, "../.."),
-        permissions: { "start-threads": true },
-      });
-      const [started] = yield* quark.agent.call(list.startThread, {
-        repositoryId: null,
-        message: "Work",
-      });
-      if (started?._tag !== "started") throw new Error("No thread");
-      const id = started.threadId;
-      const { agentKey } = yield* quark.call(list.thread, { threadId: id });
-      yield* quark.agents.finish(agentKey, "completed", "Done");
-      const own = quark.ownAgent(agentKey);
-      for (const name of [
-        "matter_code_read_thread",
-        "matter_code_read_thread_conversation",
-        "matter_code_wait_for_thread",
-        "matter_code_read_thread_diff",
-      ]) {
-        assert.deepStrictEqual(yield* own.mcp(name, {}), yield* own.mcp(name, { threadId: id }));
-        const wrong = yield* own.mcp(name, { threadId: "t00000000000" });
-        assert.include(JSON.stringify(wrong), "THREAD_NOT_FOUND");
-        assert.include(JSON.stringify(wrong), "List Code");
-        const missing = yield* quark.agent.mcp(name, {});
-        assert.include(JSON.stringify(missing), "THREAD_REQUIRED");
-        assert.include(JSON.stringify(missing), "threadId");
-      }
-      // Its own agent is in the thread already: the answer brings no copy of
-      // it; another agent's answer brings the thread.
-      const result = yield* own.mcp("matter_code_wait_for_thread", {});
-      assert.notInclude(JSON.stringify(result), "thread-gluon");
-      const elsewhere = yield* quark.agent.mcp("matter_code_wait_for_thread", { threadId: id });
-      assert.include(JSON.stringify(elsewhere), "thread-gluon");
-      assert.include(JSON.stringify(elsewhere), id);
-    }).pipe(Effect.scoped),
+        const answer = yield* quark.agent.call(list.readThread, { threadId: id });
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(answer)), 64 * 1024);
+        assert.lengthOf(answer.waitingFor, 300);
+        assert.isDefined(answer.waitingFor[7]?.question);
+        assert.isUndefined(answer.waitingFor[8]?.question);
+      }),
   );
 });

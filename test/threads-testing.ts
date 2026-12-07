@@ -2,6 +2,8 @@
 // rows as the window reads them, a setup waited to its end, and Code's
 // database read, or changed while Code is stopped.
 import { execFileSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GenerateUnavailable } from "@matter/sdk";
 import type { PersonOptions } from "@matter/testing";
@@ -29,12 +31,48 @@ export const commit = (cwd: string, files: Readonly<Record<string, string>>, mes
     git(cwd, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", message);
   });
 
+const ORIGIN_TEMPLATE_KEY = Symbol.for("@matter/code/test/defaultOriginTemplate");
+const originTemplates = globalThis as { [ORIGIN_TEMPLATE_KEY]?: string };
+
+/** Builds one default single-commit Git template per worker and copies it for
+ * default `originRepo()` calls (all copies share the same initial commit SHA
+ * and are mutated independently). */
+function getDefaultOriginTemplate(): string {
+  if (originTemplates[ORIGIN_TEMPLATE_KEY] !== undefined) {
+    return originTemplates[ORIGIN_TEMPLATE_KEY];
+  }
+  const dir = mkdtempSync(join(tmpdir(), "code-origin-tpl-"));
+  try {
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: dir });
+    writeFileSync(join(dir, "README.md"), "hello\n");
+    execFileSync("git", ["add", "--all"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
+      { cwd: dir },
+    );
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+  process.once("exit", () => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+  originTemplates[ORIGIN_TEMPLATE_KEY] = dir;
+  return dir;
+}
+
 /** A repository with one commit of `files` on `main`, made with Git outside
  * Code. Never through the domain's Git layer: provided to a test, it would be
  * the one Code builds too, over real programs, past the harness's. */
 export const originRepo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
   Effect.gen(function* () {
     const dir = yield* tempDir;
+    const keys = Object.keys(files);
+    if (keys.length === 1 && files["README.md"] === "hello\n") {
+      cpSync(getDefaultOriginTemplate(), dir, { recursive: true });
+      return dir;
+    }
     git(dir, "init", "--quiet", "--initial-branch=main");
     yield* commit(dir, files, "first");
     return dir;

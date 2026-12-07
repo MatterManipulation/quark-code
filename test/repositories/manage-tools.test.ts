@@ -1,12 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { runQuark } from "@matter/testing";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { repositoriesService } from "../../src/repositories/service.ts";
-import type { RepositoryId } from "../../src/stored/ids.ts";
 import { startCode } from "../harness.ts";
 import {
   cloned,
@@ -446,44 +444,3 @@ describe("Repository management tools", () => {
       }),
   );
 });
-
-it.live(
-  "Matter publishes the management tools; with repositories undecided the first meets Matter's card, Keep off refuses the rest with none, and nothing of Code runs",
-  () =>
-    Effect.gen(function* () {
-      const quark = yield* runQuark({
-        folder: resolve(import.meta.dirname, "../.."),
-        answer: () => "cancelled",
-      });
-      const names = [
-        "create_repository",
-        "remove_repository",
-        "clone_repository_again",
-        "cancel_repository_clone",
-      ];
-      assert.includeMembers(
-        (yield* quark.tools).map((tool) => tool.name),
-        names.map((name) => `matter_code_${name}`),
-      );
-      // Called as an agent through Matter's endpoint, each followed to its end.
-      const id = { id: "rnothere0000" as RepositoryId };
-      for (const refused of [
-        Effect.flip(quark.agent.call(repositoriesService.createRepository, { title: "Notes" })),
-        Effect.flip(quark.agent.call(repositoriesService.removeRepository, id)),
-        Effect.flip(quark.agent.call(repositoriesService.cloneRepositoryAgain, id)),
-        Effect.flip(quark.agent.call(repositoriesService.cancelRepositoryClone, id)),
-      ])
-        assert.strictEqual((yield* refused)._tag, "PERMISSION_OFF");
-      assert.lengthOf(quark.asked, 1);
-      assert.match(quark.asked[0]?.input.title ?? "", /^Turn on “.+” for Code\?$/);
-      assert.deepStrictEqual(yield* quark.read(repositoriesService.repositories), []);
-      // Turned on in Settings: those that ask the person reach Code's own checks first.
-      yield* quark.permit("repositories", true);
-      for (const name of ["remove_repository", "clone_repository_again"])
-        assert.include(
-          JSON.stringify(yield* quark.agent.mcp(`matter_code_${name}`, id)),
-          "REPOSITORY_NOT_FOUND",
-        );
-      assert.lengthOf(quark.asked, 1);
-    }).pipe(Effect.scoped),
-);

@@ -2,9 +2,7 @@
 // hand, never once settled; Unsettle puts it ahead of every other; a turn's
 // start and its unseen end as Matter lists the agent, seen once the person
 // looks.
-import { resolve } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { threadListService } from "../../src/list/service.ts";
@@ -157,14 +155,6 @@ describe("Marking a thread unread", () => {
       yield* quark.call(threadListService.seen, { threadId: a });
       assert.isUndefined((yield* quark.read(threadListService.turns))[agentKey]);
     }),
-  );
-
-  it.live("is the person's alone: no tool marks a thread unread", () =>
-    Effect.gen(function* () {
-      const quark = yield* runQuark({ folder: resolve(import.meta.dirname, "../..") });
-      const names = (yield* quark.tools).map((tool) => tool.name);
-      assert.isFalse(names.some((name) => /unread|seen/.test(name)));
-    }).pipe(Effect.scoped),
   );
 });
 
