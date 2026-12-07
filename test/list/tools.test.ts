@@ -350,7 +350,10 @@ describe("Code's tools as an agent first meets them", () => {
     "each says what it is for in two sentences and 240 bytes, its fields' meaning on the fields",
     () =>
       Effect.gen(function* () {
-        const quark = yield* runQuark({ folder: resolve(import.meta.dirname, "../..") });
+        const quark = yield* runQuark({
+          folder: resolve(import.meta.dirname, "../.."),
+          generate: () => Effect.succeed({ title: "Review", branch: "review" }),
+        });
         // The hosted kit has no Matter tools. Its tools/list and the live
         // matter_quark_operations share toolDefinition (testing/dist/index.mjs).
         // The catalog keeps every field, shortens the name and wraps the array.
@@ -477,8 +480,13 @@ describe("Code's tools as an agent first meets them", () => {
           "remove_repository",
           "read_connections",
           "connect_host",
+          "disconnect_host",
         ]);
-        // Actions default to off: calling start_thread or send_to_thread is refused with PERMISSION_OFF.
+        const toolOf = (name: string) => tools.find((tool) => tool.name === name);
+        assert.strictEqual(toolOf("connect_host")?._meta?.["matter/asksThePerson"], true);
+        assert.strictEqual(toolOf("disconnect_host")?._meta?.["matter/asksThePerson"], true);
+        assert.isTrue(toolOf("disconnect_host")?.annotations?.destructiveHint);
+        // Actions default to off: calling thread, repository, or review writes is refused with PERMISSION_OFF.
         const refused = yield* quark.agent.mcp("matter_code_start_thread", {
           repositoryId: null,
           message: "Write notes",
@@ -489,6 +497,36 @@ describe("Code's tools as an agent first meets them", () => {
           text: "Hello",
         });
         assert.include(JSON.stringify(messaged), "PERMISSION_OFF");
+        const added = yield* quark.agent.mcp("matter_code_add", {
+          sources: ["/local/repository"],
+        });
+        assert.include(JSON.stringify(added), "PERMISSION_OFF");
+        assert.notInclude(JSON.stringify(added), "SOURCE_MISSING");
+        const restored = yield* quark.agent.mcp("matter_code_restore_files", {
+          threadId: "t00000000000",
+          target: { kind: "thread", point: 1 },
+        });
+        assert.include(JSON.stringify(restored), "PERMISSION_OFF");
+        assert.isNotEmpty(quark.asked);
+        for (const card of quark.asked) assert.match(card.input.title, /^Turn on “.+” for Code\?$/);
+        // A token is never accepted as a connect_host tool argument even once repositories is permitted.
+        yield* quark.permit("repositories", true);
+        const tokenArg = yield* quark.agent.mcp("matter_code_connect_host", {
+          way: "github-token",
+          token: "not-an-input",
+        });
+        assert.include(JSON.stringify(tokenArg), "INVALID_INPUT");
+        // Real endpoint gluon delivery on a read tool.
+        yield* quark.permit("start-threads", true);
+        const [started] = yield* quark.agent.call(threadListService.startThread, {
+          repositoryId: null,
+          message: "Gluon check",
+        });
+        if (started?._tag !== "started") throw new Error("No thread");
+        const comments = yield* quark.agent.mcp("matter_code_read_thread_comments", {
+          threadId: started.threadId,
+        });
+        assert.include(JSON.stringify(comments._meta), started.threadId);
         const listed = yield* quark.agent.mcp("matter_code_list_threads", {});
         assert.notInclude(JSON.stringify(listed), "Write notes");
       }).pipe(Effect.scoped),

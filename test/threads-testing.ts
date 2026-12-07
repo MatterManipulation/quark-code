@@ -2,7 +2,7 @@
 // rows as the window reads them, a setup waited to its end, and Code's
 // database read, or changed while Code is stopped.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GenerateUnavailable } from "@matter/sdk";
@@ -31,24 +31,34 @@ export const commit = (cwd: string, files: Readonly<Record<string, string>>, mes
     git(cwd, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", message);
   });
 
-let defaultOriginTemplate: string | undefined;
+const ORIGIN_TEMPLATE_KEY = Symbol.for("@matter/code/test/defaultOriginTemplate");
+const originTemplates = globalThis as { [ORIGIN_TEMPLATE_KEY]?: string };
+
+/** Builds one default single-commit Git template per worker and copies it for
+ * default `originRepo()` calls (all copies share the same initial commit SHA
+ * and are mutated independently). */
 function getDefaultOriginTemplate(): string {
-  if (defaultOriginTemplate !== undefined) return defaultOriginTemplate;
+  if (originTemplates[ORIGIN_TEMPLATE_KEY] !== undefined) {
+    return originTemplates[ORIGIN_TEMPLATE_KEY];
+  }
   const dir = mkdtempSync(join(tmpdir(), "code-origin-tpl-"));
-  execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: dir });
-  execFileSync("node", ["-e", 'require("node:fs").writeFileSync("README.md", "hello\\n")'], {
-    cwd: dir,
-  });
-  execFileSync("git", ["add", "--all"], { cwd: dir });
-  execFileSync(
-    "git",
-    ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
-    { cwd: dir },
-  );
+  try {
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: dir });
+    writeFileSync(join(dir, "README.md"), "hello\n");
+    execFileSync("git", ["add", "--all"], { cwd: dir });
+    execFileSync(
+      "git",
+      ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
+      { cwd: dir },
+    );
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
   process.once("exit", () => {
     rmSync(dir, { recursive: true, force: true });
   });
-  defaultOriginTemplate = dir;
+  originTemplates[ORIGIN_TEMPLATE_KEY] = dir;
   return dir;
 }
 

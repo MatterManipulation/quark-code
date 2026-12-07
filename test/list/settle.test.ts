@@ -37,8 +37,8 @@ import {
 
 const UNDO = `${SETTLE_UNDO_MS} millis` as const;
 
-/** Runs only hourly pollers so advancing TestClock by 7 days doesn't spin
- * 140,000+ sub-minute background ticks (local-changes, servers, sync). */
+/** Runs only hourly pollers (skipping sub-hourly local-changes, servers, and
+ * sync pollers) so advancing TestClock by 7 days doesn't spin 140,000+ ticks. */
 const hourlyOnly = Layer.succeed(Poller, {
   every: (gap, check) => {
     const run = Effect.scoped(check);

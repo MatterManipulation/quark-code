@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { AgentEntry } from "@matter/sdk";
+import type { AgentEntry, AgentState } from "@matter/sdk";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -200,5 +200,68 @@ describe("Handing work to a Code thread", () => {
       assert.strictEqual(failure._tag, "CONVERSATION_MESSAGE_TOO_LARGE");
       assert.include(failure.guidance ?? "", "conversation");
     }),
+  );
+
+  it.effect(
+    "bounds large questions within Matter's 64 KiB answer limit, keeping exact keys and values",
+    () =>
+      Effect.gen(function* () {
+        const { quark } = yield* withCode({
+          permissions: { "start-threads": true, "message-threads": true },
+        });
+        const id = yield* start(quark, null, "Work");
+        const { agentKey } = yield* threadOf(quark, id);
+        const fields = Array.from({ length: 4 }, (_, n) => ({
+          key: `field${n}`,
+          title: `Field ${n}`,
+          kind: "choice" as const,
+          required: true,
+          description: "f".repeat(1_000),
+          options: Array.from({ length: 20 }, (_, m) => ({
+            value: `option${m}`,
+            title: `Option ${m}`,
+            description: "d".repeat(1_000),
+          })),
+        }));
+        const waiting: AgentState["waiting"] = [
+          { id: "big-question", kind: "question", title: "Choose", question: { fields } },
+        ];
+        yield* quark.agents.news(agentKey, {
+          state: { ...quark.agents.journal(agentKey).state, running: true, waiting },
+        });
+        for (const read of [
+          () => quark.agent.call(list.readThread, { threadId: id }),
+          () => quark.agent.call(list.waitForThread, { threadId: id }),
+        ]) {
+          const answer = yield* read();
+          const question = answer.waitingFor[0]?.question;
+          assert.isAtMost(Buffer.byteLength(JSON.stringify(question)), 16 * 1024);
+          assert.lengthOf(question?.fields ?? [], fields.length);
+          for (const [n, field] of fields.entries()) {
+            const shown = question?.fields[n] as typeof field;
+            assert.deepInclude(shown, { key: field.key, kind: field.kind, title: field.title });
+            assert.include(shown.description, "[truncated]");
+            assert.deepStrictEqual(
+              shown.options.map(({ value, title }) => ({ value, title })),
+              field.options.map(({ value, title }) => ({ value, title })),
+            );
+          }
+        }
+        // Many open questions: first 8 share the budget, rest are listed by id/title only.
+        const many: AgentState["waiting"] = Array.from({ length: 300 }, (_, n) => ({
+          id: `q${n}`,
+          kind: "question" as const,
+          title: `Question ${n}`,
+          question: { fields },
+        }));
+        yield* quark.agents.news(agentKey, {
+          state: { ...quark.agents.journal(agentKey).state, running: true, waiting: many },
+        });
+        const answer = yield* quark.agent.call(list.readThread, { threadId: id });
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(answer)), 64 * 1024);
+        assert.lengthOf(answer.waitingFor, 300);
+        assert.isDefined(answer.waitingFor[7]?.question);
+        assert.isUndefined(answer.waitingFor[8]?.question);
+      }),
   );
 });

@@ -414,7 +414,7 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
   );
   // startQuark deliberately has no main for attached parts. Keep its domain
   // tests on the real handlers, recording the parts here; runQuark verifies
-  // the actual endpoint's gluon delivery in review/tools.test.ts.
+  // the actual endpoint's gluon delivery in list/tools.test.ts.
   const attached: unknown[] = [];
   const testingDefinition = {
     ...definition,
