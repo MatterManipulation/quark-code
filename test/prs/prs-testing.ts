@@ -1,12 +1,13 @@
 // What the pull request tests share: Code with a thread whose pull request
 // 15001 it made on GitHub, and Matter's pace moved on until a read lands.
+import { execFileSync } from "node:child_process";
 import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { prKey } from "../../src/domain/prs/model.ts";
 import { gitService } from "../../src/git/service.ts";
 import { fixture, write } from "../domain/testing.ts";
-import { looked, openPulls, PULLS, threadIn, withGitHub } from "../git/git-testing.ts";
+import { openPulls, PULLS, threadIn, withGitHub } from "../git/git-testing.ts";
 import type { Outside } from "../harness.ts";
 
 export const REF = {
@@ -30,15 +31,38 @@ export const withPr = (
     return yield* withPrOn(yield* withGitHub({ ...outside, answers }, person));
   });
 
+/** Commits and pushes `files` in `worktree` via plain Git so PR test setup
+ * skips the 50+ Git subprocesses of `looked` + `gitService.commit` + `push`
+ * (which `test/git/` tests directly). */
+const commitAndPush = (
+  worktree: string,
+  gitConfig: string,
+  files: Readonly<Record<string, string>>,
+  message: string,
+) =>
+  Effect.gen(function* () {
+    yield* write(worktree, files);
+    const run = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd: worktree,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+      }).trim();
+    run("add", "--all");
+    run("commit", "--quiet", "-m", message);
+    const commit = run("rev-parse", "HEAD");
+    const branch = run("symbolic-ref", "--short", "HEAD");
+    run("push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+    return { commit, branch };
+  });
+
 /** In Code as `code` started it, a thread whose pull request Code made. */
 export const withPrOn = <C extends Effect.Success<ReturnType<typeof withGitHub>>>(code: C) =>
   Effect.gen(function* () {
     const { quark, repository } = code;
     const { at, worktree } = yield* threadIn(quark, repository.id);
-    yield* write(worktree, { "a.txt": "two\n" });
-    const { shown } = yield* looked(quark, at);
-    const { commit } = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
-    yield* quark.call(gitService.push, { ...at, head: commit });
+    const { commit } = yield* commitAndPush(worktree, code.gitConfig, { "a.txt": "two\n" }, "Fix it");
     yield* quark.call(gitService.createPr, {
       ...at,
       head: commit,
@@ -104,11 +128,12 @@ export const anotherPr = <C extends Effect.Success<ReturnType<typeof withGitHub>
   Effect.gen(function* () {
     const { quark, repository } = code;
     const { at, worktree } = yield* threadIn(quark, repository.id);
-    yield* write(worktree, { [`pr-${number}.txt`]: `${number}\n` });
-    const { shown, look } = yield* looked(quark, at);
-    const { commit } = yield* quark.call(gitService.commit, { ...at, shown, message: "More" });
-    yield* quark.call(gitService.push, { ...at, head: commit });
-    const branch = look.branch ?? "";
+    const { commit, branch } = yield* commitAndPush(
+      worktree,
+      code.gitConfig,
+      { [`pr-${number}.txt`]: `${number}\n` },
+      "More",
+    );
     const pull = JSON.parse(fixture("github/pull-15001.json"));
     const body = JSON.stringify({
       ...pull,

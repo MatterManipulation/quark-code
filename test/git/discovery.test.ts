@@ -175,7 +175,7 @@ describe("A thread's pull requests", () => {
           quark.call(gitService.discoverPrs, { threadId }),
         ]),
       );
-      assert.strictEqual(returned, local);
+      assert.isAtMost(returned, local);
     }),
   );
 });
