@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Beside** on an item in a thread's conversation opens it in the thread's side panel as a tab in front, as **Add beside the thread** does, with no second pane under the message box; an item the thread holds already only comes to the front. The item shown there is pressed in the chat. On a Matter from before this, Beside opens the chat's own pane as before.
 - From another computer, Open in offers the editors that open a thread over SSH on yours, as T3 Code does: VS Code and its family, Zed and JetBrains IDEs, your chosen editor first, else VS Code, reaching the thread's computer by its Tailscale name, else its `.local` name, as its own account. A file's **Open in editor** in Files and Changes opens the same way. It needs the Matter that opens editor links.
 - The conversation scrolls at the window's edge when the details card is docked, as T3 Code's does; its words and the message box stay clear of the card.
 - The docked details card rests at the window's right in the middle of its height, there as the window or the card changes size; too narrow for it beside the conversation, it hides, and Thread details opens it under the button, as T3 Code's does.
