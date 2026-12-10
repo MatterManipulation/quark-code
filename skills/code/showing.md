@@ -1,6 +1,6 @@
 # Show something beside a thread
 
-A Code thread holds live items beside its conversation: a page of Browser's, a terminal, a device, a project, any quark's gluon, or a video file. The person sees the one in front at the panel's size, the others a press apart. Each stays its own quark's: holding grants nothing, and letting go closes nothing.
+A Code thread holds live items beside its conversation: a page of Browser's, a terminal, a device, a project, any quark's gluon, or a video file. The person sees the one in front at the panel's size, the others a press apart, and adds their own with + or with Beside on an item in the thread's conversation. Each stays its own quark's: holding grants nothing, and letting go closes nothing.
 
 ## Show one
 

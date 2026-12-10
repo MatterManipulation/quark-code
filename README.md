@@ -63,7 +63,7 @@ Code’s shortcuts work while you type in the message box. **⌘J** (**Ctrl+J** 
 
 ## Keep pages and devices beside a thread
 
-The panel beside the chat holds what you want to watch while the agent works: a page, a terminal, a phone, anything a quark offers. Press **+** to open a page by its address (`localhost:4173` or a web address), open a worktree's dev server, or add any quark's item with Add from a quark. Each one gets a tab next to Changes and Files; **Remove** takes it off the thread and leaves it open in its own quark. Without Browser, a page opens in your browser.
+The panel beside the chat holds what you want to watch while the agent works: a page, a terminal, a phone, anything a quark offers. Press **+** to open a page by its address (`localhost:4173` or a web address), open a worktree's dev server, or add any quark's item with Add from a quark. **Beside** on an item in the chat opens it there too. Each one gets a tab next to Changes and Files; **Remove** takes it off the thread and leaves it open in its own quark. Without Browser, a page opens in your browser.
 
 ![The mission-control thread beside the page its worktree serves at localhost:4321/vehicles: Stage II S2-04 on Stand B, Stage I S1-07 in Hangar 2 and the sounding rocket SR-12 on Pad 1](screenshots/3-page-beside.png)
 

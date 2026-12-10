@@ -5,6 +5,7 @@
 // page's body and panel are its thread's, drawn anew for another thread, so
 // nothing in them holds the thread before's state or a call still running
 // for it.
+import type { GluonRef } from "@matter/sdk";
 import type { Navigate, PlaceProps, QuarkClient } from "@matter/sdk/window";
 import {
   useCall,
@@ -15,7 +16,16 @@ import {
   useWindowName,
 } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
 import { threadListService } from "../../src/list/service.ts";
@@ -165,6 +175,9 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     setAsked((before) => before + 1);
     change({ panel: "files", file: path, line });
   };
+  // The panel's hold, for Beside in the conversation: the panel's changes
+  // are its thread's, ending with it.
+  const panelHold = useRef<(gluon: GluonRef) => void>(undefined);
   // One for the window: each part says what it says through it while drawn.
   const [acts] = useState(makeActLink);
   const { run } = open;
@@ -204,6 +217,7 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
                       key={key}
                       thread={thread}
                       client={client}
+                      hold={panelHold}
                       held={held}
                       tab={tab}
                       pick={show}
@@ -231,6 +245,12 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
                         opening={open}
                         reopen={() => void run({ threadId: thread.id })}
                         showFile={showFile}
+                        panel={{
+                          held,
+                          tab,
+                          pick: show,
+                          hold: (gluon) => panelHold.current?.(gluon),
+                        }}
                       />
                     </div>
                     <Part>
@@ -262,12 +282,21 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
 function ThreadPanel({
   thread,
   client,
+  hold,
   ...panel
-}: { thread: Thread; client: QuarkClient } & Omit<
-  Parameters<typeof RightPanel>[0],
-  "thread" | "forward"
->) {
+}: {
+  thread: Thread;
+  client: QuarkClient;
+  /** Where the conversation's Beside reaches this panel's hold. */
+  hold: RefObject<((gluon: GluonRef) => void) | undefined>;
+} & Omit<Parameters<typeof RightPanel>[0], "thread" | "forward">) {
   const changes = useHoldChangesOf(thread.id, client);
+  useLayoutEffect(() => {
+    hold.current = changes.hold;
+    return () => {
+      hold.current = undefined;
+    };
+  });
   return (
     <HoldChangesContext.Provider value={changes}>
       <RightPanel thread={thread} forward={panel.pick} {...panel} />
