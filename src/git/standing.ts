@@ -3,6 +3,8 @@
 // for unborn or ambiguous states), then HEAD against origin's branch by its
 // name. Nothing here asks a host. The branch it reads is what the thread's
 // row keeps (the handler writes it).
+import { lstatSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import { type Captured, capture, unfinishedAt } from "../domain/checkpoints/capture.ts";
 import { OperationUnfinished } from "../domain/checkpoints/failures.ts";
@@ -12,14 +14,35 @@ import { Git, text } from "../domain/git/git.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { startRef } from "../domain/worktrees/start.ts";
 
+/** Fast local `.git` directory lookup for a worktree root; returns `null` when
+ * `GIT_DIR` is overridden or `.git` isn't a plain dir / `gitdir:` file so the
+ * caller falls back to `git rev-parse --absolute-git-dir`. */
+const localGitDir = (path: string): string | null => {
+  if (process.env.GIT_DIR !== undefined) return null;
+  try {
+    const dotGit = join(path, ".git");
+    const stat = lstatSync(dotGit);
+    if (stat.isDirectory()) return dotGit;
+    if (!stat.isFile() || stat.size > 4096) return null;
+    const line = readFileSync(dotGit, "utf8").split(/\r?\n/, 1)[0] ?? "";
+    if (!line.startsWith("gitdir:")) return null;
+    const target = line.slice("gitdir:".length).trim();
+    if (target.length === 0) return null;
+    const resolved = resolve(path, target);
+    return lstatSync(resolved).isDirectory() ? resolved : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Where HEAD stands against origin's branch of its name: nothing ahead of
  * the branch the worktree started from, ahead of origin's branch (or none
  * there), there, or behind commits of origin's own. */
-const against = (worktree: Worktree, head: string, branch: string) =>
+const against = (worktree: Worktree, head: string, branch: string, knownStart?: string) =>
   Effect.gen(function* () {
     const git = yield* Git;
     const call = { cwd: worktree.path, repository: worktree.repositoryId };
-    const start = yield* startRef(worktree, worktree.path);
+    const start = knownStart ?? (yield* startRef(worktree, worktree.path));
     const ahead = yield* git.read(
       ["rev-list", "--count", "--end-of-options", `${start}..${head}`],
       call,
@@ -70,13 +93,14 @@ const withChanges = (
   head: string,
   branch: string | null,
   files: number,
+  knownStart?: string,
 ) =>
   Effect.gen(function* () {
     // Changes to commit, and commits of part of the work that wait to go:
     // Push is offered beside Commit.
     if (local || branch === null)
       return { _tag: "changes", branch, unpushed: null, files } as const;
-    const stands = yield* against(worktree, head, branch);
+    const stands = yield* against(worktree, head, branch, knownStart);
     return {
       _tag: "changes",
       branch,
@@ -88,7 +112,7 @@ const withChanges = (
     } as const;
   });
 
-const look = (worktree: Worktree, local: boolean, now: Captured) =>
+const look = (worktree: Worktree, local: boolean, now: Captured, knownStart?: string) =>
   Effect.gen(function* () {
     const git = yield* Git;
     const call = { cwd: worktree.path, repository: worktree.repositoryId };
@@ -107,11 +131,11 @@ const look = (worktree: Worktree, local: boolean, now: Captured) =>
     )).trim();
     if (now.tree !== headTree) {
       const files = yield* changedCount(worktree, headTree, now.tree);
-      return yield* withChanges(worktree, local, now.head, now.branch, files);
+      return yield* withChanges(worktree, local, now.head, now.branch, files, knownStart);
     }
     if (local) return { _tag: "local" } as const;
     if (now.branch === null) return { _tag: "detached" } as const;
-    return yield* against(worktree, now.head, now.branch);
+    return yield* against(worktree, now.head, now.branch, knownStart);
   });
 
 /**
@@ -174,12 +198,20 @@ export const readStanding = (worktree: Worktree, local: boolean) =>
     git.listingOnce(
       Effect.gen(function* () {
         const call = { cwd: worktree.path, repository: worktree.repositoryId };
-        const [gitDir, status] = yield* Effect.all(
+        const fastDir = localGitDir(worktree.path);
+        const [gitDir, status, prefetchedStart] = yield* Effect.all(
           [
-            git.read(["rev-parse", "--absolute-git-dir"], call),
+            fastDir !== null
+              ? Effect.succeed(fastDir)
+              : git.read(["rev-parse", "--absolute-git-dir"], call),
             git.read(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], call),
+            local
+              ? Effect.succeed(undefined)
+              : startRef(worktree, worktree.path).pipe(
+                  Effect.catch(() => Effect.succeed(undefined)),
+                ),
           ],
-          { concurrency: 2 },
+          { concurrency: "unbounded" },
         );
         const unfinished = unfinishedAt(gitDir.trim());
         if (unfinished !== null)
@@ -187,16 +219,29 @@ export const readStanding = (worktree: Worktree, local: boolean) =>
         const fast = parseStatus(status);
         if (fast === null) {
           const now = yield* capture(worktree.path, worktree.repositoryId);
-          return { standing: yield* look(worktree, local, now), branch: now.branch };
+          return {
+            standing: yield* look(worktree, local, now, prefetchedStart),
+            branch: now.branch,
+          };
         }
         if (fast.files > 0)
           return {
-            standing: yield* withChanges(worktree, local, fast.head, fast.branch, fast.files),
+            standing: yield* withChanges(
+              worktree,
+              local,
+              fast.head,
+              fast.branch,
+              fast.files,
+              prefetchedStart,
+            ),
             branch: fast.branch,
           };
         if (local) return { standing: { _tag: "local" as const }, branch: fast.branch };
         if (fast.branch === null) return { standing: { _tag: "detached" as const }, branch: null };
-        return { standing: yield* against(worktree, fast.head, fast.branch), branch: fast.branch };
+        return {
+          standing: yield* against(worktree, fast.head, fast.branch, prefetchedStart),
+          branch: fast.branch,
+        };
       }),
     ),
   );

@@ -47,7 +47,12 @@ const commitAndPush = (
         cwd: worktree,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+        env: {
+          ...process.env,
+          GIT_CONFIG_GLOBAL: gitConfig,
+          LC_ALL: "C",
+          GIT_TERMINAL_PROMPT: "0",
+        },
       }).trim();
     run("add", "--all");
     run("commit", "--quiet", "-m", message);
@@ -62,7 +67,12 @@ export const withPrOn = <C extends Effect.Success<ReturnType<typeof withGitHub>>
   Effect.gen(function* () {
     const { quark, repository } = code;
     const { at, worktree } = yield* threadIn(quark, repository.id);
-    const { commit } = yield* commitAndPush(worktree, code.gitConfig, { "a.txt": "two\n" }, "Fix it");
+    const { commit } = yield* commitAndPush(
+      worktree,
+      code.gitConfig,
+      { "a.txt": "two\n" },
+      "Fix it",
+    );
     yield* quark.call(gitService.createPr, {
       ...at,
       head: commit,
@@ -96,7 +106,7 @@ export const readAgain = (
     const before = yield* readAt;
     for (let steps = 0; steps < 60; steps += 1) {
       yield* TestClock.adjust("10 seconds");
-      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 20)));
+      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 2)));
       if ((yield* readAt) !== before) return;
     }
     throw new Error("The lane never read the pull request again");
@@ -110,9 +120,9 @@ export const eventually = (holds: () => boolean | Effect.Effect<boolean>, what: 
       const now = holds();
       return typeof now === "boolean" ? Effect.succeed(now) : now;
     });
-    for (let tries = 0; tries < 1000; tries += 1) {
+    for (let tries = 0; tries < 5000; tries += 1) {
       if (yield* check) return;
-      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 10)));
+      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 2)));
     }
     throw new Error(`Never happened: ${what}`);
   });

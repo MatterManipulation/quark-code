@@ -109,15 +109,12 @@ export function languageOf(path: string): Language | undefined {
 }
 
 const NUMBER = /(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
-const IDENTIFIER = /[A-Za-z_$][\w$]*/y;
 const TAG = /<\/?[A-Za-z][\w.:-]*/y;
 
-const isWordChar = (code: number) =>
-  (code >= 48 && code <= 57) ||
-  (code >= 65 && code <= 90) ||
-  (code >= 97 && code <= 122) ||
-  code === 95 ||
-  code === 36;
+const isIdentStart = (code: number) =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+
+const isWordChar = (code: number) => (code >= 48 && code <= 57) || isIdentStart(code);
 
 function nextNonSpace(text: string, from: number): number {
   let i = from;
@@ -137,90 +134,125 @@ function nextNonSpace(text: string, from: number): number {
 /** A line's tokens; without a language, the line as one plain token. */
 export function highlight(text: string, language: Language | undefined): Token[] {
   if (!language) return text ? [{ text, kind: "plain" }] : [];
+  const len = text.length;
+  if (len === 0) return [];
   const tokens: Token[] = [];
   const push = (part: string, kind: TokenKind) => {
     if (!part) return;
-    const last = tokens.at(-1);
-    if (last?.kind === kind) last.text += part;
+    const last = tokens.length > 0 ? tokens[tokens.length - 1] : undefined;
+    if (last !== undefined && last.kind === kind) last.text += part;
     else tokens.push({ text: part, kind });
   };
   let at = 0;
+  let plainStart = -1;
+  const flushPlain = () => {
+    if (plainStart >= 0) {
+      push(text.slice(plainStart, at), "plain");
+      plainStart = -1;
+    }
+  };
   const { block, lineComments, quotes, tags, keywords, anyCase } = language;
+  const lineComment0 = lineComments[0];
+  const lineCommentFirst = lineComment0 !== undefined ? lineComment0.charCodeAt(0) : -1;
+  const blockStart = block?.[0];
+  const blockEnd = block?.[1];
+  const blockFirst = blockStart !== undefined ? blockStart.charCodeAt(0) : -1;
+  const hasDoubleQuote = quotes.includes('"');
+  const hasSingleQuote = quotes.includes("'");
+  const hasBacktick = quotes.includes("`");
   // A line inside a block comment, as its `*` says.
-  if (block?.[0] === "/*" && /^\s*\*/.test(text)) {
+  if (blockStart === "/*" && text.charCodeAt(nextNonSpace(text, 0)) === 42) {
     const end = text.indexOf("*/");
-    at = end < 0 ? text.length : end + 2;
+    at = end < 0 ? len : end + 2;
     push(text.slice(0, at), "comment");
   }
-  while (at < text.length) {
-    let lineComment = false;
-    for (let i = 0; i < lineComments.length; i += 1) {
-      if (text.startsWith(lineComments[i] as string, at)) {
-        lineComment = true;
-        break;
-      }
-    }
-    if (lineComment) {
+  while (at < len) {
+    const code = text.charCodeAt(at);
+    if (
+      lineCommentFirst >= 0 &&
+      (code === lineCommentFirst || lineComments.length > 1) &&
+      (lineComments.length === 1
+        ? text.startsWith(lineComment0 as string, at)
+        : lineComments.some((mark) => text.startsWith(mark, at)))
+    ) {
+      flushPlain();
       push(text.slice(at), "comment");
       break;
     }
-    if (block && text.startsWith(block[0], at)) {
-      const end = text.indexOf(block[1], at + block[0].length);
-      const stop = end < 0 ? text.length : end + block[1].length;
+    if (
+      blockStart !== undefined &&
+      blockEnd !== undefined &&
+      code === blockFirst &&
+      text.startsWith(blockStart, at)
+    ) {
+      flushPlain();
+      const end = text.indexOf(blockEnd, at + blockStart.length);
+      const stop = end < 0 ? len : end + blockEnd.length;
       push(text.slice(at, stop), "comment");
       at = stop;
       continue;
     }
-    const char = text[at] as string;
-    if (quotes.includes(char)) {
+    if (
+      (code === 34 && hasDoubleQuote) ||
+      (code === 39 && hasSingleQuote) ||
+      (code === 96 && hasBacktick)
+    ) {
+      flushPlain();
       let end = at + 1;
-      while (end < text.length && text[end] !== char) end += text[end] === "\\" ? 2 : 1;
-      end = Math.min(end + 1, text.length);
+      while (end < len) {
+        const ch = text.charCodeAt(end);
+        if (ch === code) break;
+        end += ch === 92 ? 2 : 1;
+      }
+      end = Math.min(end + 1, len);
       push(text.slice(at, end), "string");
       at = end;
       continue;
     }
-    const hasWordPrev = at > 0 && isWordChar(text.charCodeAt(at - 1));
-    if (!hasWordPrev) {
+    if (code >= 48 && code <= 57 && (at === 0 || !isWordChar(text.charCodeAt(at - 1)))) {
       NUMBER.lastIndex = at;
       const number = NUMBER.exec(text);
-      if (number) {
+      if (number !== null) {
+        flushPlain();
         push(number[0], "number");
         at += number[0].length;
         continue;
       }
     }
-    if (tags) {
+    if (tags && code === 60) {
       TAG.lastIndex = at;
       const tag = TAG.exec(text);
-      if (tag) {
+      if (tag !== null) {
+        flushPlain();
         push(tag[0], "tag");
         at += tag[0].length;
         continue;
       }
     }
-    IDENTIFIER.lastIndex = at;
-    const identifier = IDENTIFIER.exec(text);
-    if (identifier) {
-      const word = identifier[0];
-      const nextAt = nextNonSpace(text, at + word.length);
+    if (isIdentStart(code)) {
+      let end = at + 1;
+      while (end < len && isWordChar(text.charCodeAt(end))) end += 1;
+      const word = text.slice(at, end);
       const keyword = keywords.has(anyCase ? word.toLowerCase() : word);
-      const firstCode = word.charCodeAt(0);
-      push(
-        word,
-        keyword
-          ? "keyword"
-          : text.charCodeAt(nextAt) === 40
-            ? "function"
-            : firstCode >= 65 && firstCode <= 90
-              ? "type"
-              : "plain",
-      );
-      at += word.length;
+      const kind: TokenKind = keyword
+        ? "keyword"
+        : text.charCodeAt(nextNonSpace(text, end)) === 40
+          ? "function"
+          : code >= 65 && code <= 90
+            ? "type"
+            : "plain";
+      if (kind === "plain") {
+        if (plainStart < 0) plainStart = at;
+      } else {
+        flushPlain();
+        push(word, kind);
+      }
+      at = end;
       continue;
     }
-    push(char, "plain");
+    if (plainStart < 0) plainStart = at;
     at += 1;
   }
+  flushPlain();
   return tokens;
 }

@@ -367,10 +367,14 @@ export class Diffs extends Context.Service<
       }, Effect.provide(context));
 
       const thread = Effect.fn("Diffs.thread")(function* (worktree: Worktree) {
-        const now = yield* capture(worktree.path, worktree.repositoryId);
+        const [now, from] = yield* git.inLook(
+          Effect.all([capture(worktree.path, worktree.repositoryId), forkPoint(worktree)], {
+            concurrency: 2,
+          }),
+        );
         return {
           repository: worktree.repositoryId,
-          from: yield* forkPoint(worktree),
+          from,
           to: now.tree,
         } satisfies Comparison;
       }, Effect.provide(context));

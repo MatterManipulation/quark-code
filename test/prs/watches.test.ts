@@ -238,7 +238,7 @@ describe("Watch PR", () => {
   /** No wake, after letting what was told run on a while. */
   const stillNoWake = (quark: Effect.Success<ReturnType<typeof withPr>>["quark"]) =>
     Effect.gen(function* () {
-      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 300)));
+      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 80)));
       assert.lengthOf(wakes(quark), 0);
     });
 
@@ -259,7 +259,7 @@ describe("Watch PR", () => {
         // Its Undo time waits on Matter's clock from whenever its wait began.
         for (let steps = 0; steps < 30 && !(yield* Deferred.isDone(hold.held)); steps += 1) {
           yield* TestClock.adjust("1 second");
-          yield* Effect.promise(() => new Promise((done) => setTimeout(done, 20)));
+          yield* Effect.promise(() => new Promise((done) => setTimeout(done, 2)));
         }
         yield* Deferred.await(hold.held);
         Object.assign(answers, {

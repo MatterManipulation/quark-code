@@ -65,7 +65,7 @@ describe("The branch a worktree is on", () => {
       git(worktree, "switch", "--quiet", "-c", "code/new-read");
       const second = yield* Effect.forkChild(quark.call(gitService.standing, at));
       // A second read free to run ends long before this; one in order waits.
-      yield* Effect.raceFirst(Fiber.await(second), Effect.sleep("3 seconds"));
+      yield* Effect.raceFirst(Fiber.await(second), Effect.sleep("400 millis"));
       yield* Deferred.succeed(release, undefined);
       yield* Fiber.join(first);
       yield* Fiber.join(second);
