@@ -319,8 +319,8 @@ Windows' 260.
   is empty.
 - The start page's **Run on** shows the start on another computer; its
   picks live inside the frame's main area, so they never follow the window.
-  The thread page is drawn anew for another computer's thread of the same
-  ID. What opens on the thread's computer's own screen (editors, the file
+  The thread page's body and panel are drawn anew for each thread, another
+  computer's of the same ID included; the frame and its sidebar stay. What opens on the thread's computer's own screen (editors, the file
   manager, a folder, a script's Add action) is offered only where
   `useHere()`; elsewhere a path in an answer shows in Files (`openFile`'s
   `inFiles`). While

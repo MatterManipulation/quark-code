@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// A thread's page is one thing, its thread's: showing another thread draws
-// it anew, so nothing on it holds the thread before's state or a call still
-// running for it. Opening A doesn't keep B from opening, and the history and
+// A thread's page body and panel are its thread's: showing another thread
+// draws them anew, so nothing in them holds the thread before's state or a
+// call still running for it, while the sidebar stays. Opening A doesn't keep B from opening, and the history and
 // Since your review never show A's points under B. The page's other parts
 // are stand-ins here; each has tests of its own.
 import {
@@ -216,6 +216,23 @@ test("opening one thread doesn't keep the next from opening", async () => {
   // A's open is still running (it may be making a worktree again) when B is shown.
   await page.show(B.id);
   expect(opened(code.calls)).toEqual([{ threadId: A.id }, { threadId: B.id }]);
+});
+
+// Fails if the sidebar is drawn anew for each thread, or the panel isn't.
+test("another thread keeps the sidebar as drawn and draws its own panel", async () => {
+  const code = backend((member) => ({
+    ok: true,
+    value: member === "history" || member === "turns" ? [] : null,
+  }));
+  const page = await drawn(code.run);
+  const row = page.element.querySelector('[role="button"][data-row]');
+  const panel = page.element.querySelector('output[aria-label="Panel shown"]');
+  expect(row).not.toBeNull();
+  expect(panel).not.toBeNull();
+  await page.show(B.id);
+  expect(row?.isConnected).toBe(true);
+  expect(panel?.isConnected).toBe(false);
+  expect(page.element.querySelector('output[aria-label="Panel shown"]')).not.toBeNull();
 });
 
 test("the history and Since your review never show the thread before's points", async () => {

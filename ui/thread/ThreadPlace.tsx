@@ -1,9 +1,11 @@
 // A thread's page, put together from its parts, one file each: its details
 // card with the title row's actions, its worktrees' setup while there is
-// something to watch or do, and Matter's conversation for its agent. The page is its thread's: drawn anew for
-// another thread, so nothing on it holds the thread before's state or a call
-// still running for it.
-import type { PlaceProps } from "@matter/sdk/window";
+// something to watch or do, and Matter's conversation for its agent. The
+// frame and its sidebar stay as the window moves from thread to thread; the
+// page's body and panel are its thread's, drawn anew for another thread, so
+// nothing in them holds the thread before's state or a call still running
+// for it.
+import type { Navigate, PlaceProps, QuarkClient } from "@matter/sdk/window";
 import {
   useCall,
   useComputer,
@@ -13,12 +15,14 @@ import {
   useWindowName,
 } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
 import { threadListService } from "../../src/list/service.ts";
 import { statusOf } from "../../src/list/status.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
+import type { ThreadId } from "../../src/stored/ids.ts";
+import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { RemoteFiles } from "../around/remote.tsx";
 import { ClientContext } from "../client.ts";
@@ -42,19 +46,20 @@ import { SetupPanel } from "./SetupPanel.tsx";
 import { TerminalDrawer } from "./TerminalDrawer.tsx";
 
 export function ThreadPlace(props: PlaceProps<typeof views, "thread">) {
-  // Each thread's page is its own, and IDs are each computer's: a window
-  // turned to another computer's thread of the same ID draws a page anew,
-  // so a Delete asked on one never moves the other.
-  const on = useComputer()?.on;
   const navigate = useNavigate<typeof views>();
   return (
     <Framed at={{ threadId: props.params.id }} navigate={navigate}>
-      <ThreadPage key={`${on}/${props.params.id}`} {...props} />
+      <ThreadPage {...props} />
     </Framed>
   );
 }
 
 function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
+  // Each thread's body and panel are its own, and IDs are each computer's: a
+  // window turned to another computer's thread of the same ID draws them
+  // anew, so a Delete asked on one never moves the other.
+  const on = useComputer()?.on;
+  const key = `${on}/${params.id}`;
   const navigate = useNavigate<typeof views>();
   useShellArrived();
   const threads = useLive(threadsService.threads);
@@ -73,13 +78,25 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     Date.now(),
   );
   const next = [...pinned, ...active].find((thread) => thread.id !== params.id);
-  const remove = useCall(threadListService.delete);
-  const [deletedHere, setDeletedHere] = useState(false);
+  // A Delete asked on another thread gives way to this one's, as a newer
+  // page's would; one asked again here waits for the first.
+  const remove = useCall(threadListService.delete, { latest: true });
+  // The page a Delete was asked on, and the one it deleted, by `key`: the
+  // window may have moved on meanwhile, and then it stays where it is. Both
+  // are let go as another thread shows.
+  const [deleting, setDeleting] = useState<string>();
+  const [deletedHere, setDeletedHere] = useState<string>();
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key) {
+    setShownKey(key);
+    setDeleting(undefined);
+    setDeletedHere(undefined);
+  }
   useEffect(() => {
-    if (!deletedHere) return;
+    if (deletedHere !== key) return;
     if (next === undefined) navigate("start", {});
     else navigate("thread", { id: next.id });
-  }, [deletedHere, next, navigate]);
+  }, [deletedHere, key, next, navigate]);
   // A settled thread past the windows' copy (the last 50 settled) is read
   // as it is now: opened from search, it moves back into the copy if unsettled.
   const past = useRead(
@@ -101,7 +118,9 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     !gone,
   );
   const thread = gone ? undefined : (listed ?? (past.kind === "failed" ? undefined : lastThread));
-  const open = useCall(threadsService.open);
+  // The latest thread's open wins: one still running for the thread before
+  // gives way.
+  const open = useCall(threadsService.open, { latest: true });
   const change = useCallback<LocationChange>(
     (patch) => {
       const next = Object.fromEntries(
@@ -142,13 +161,11 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
       change({ ...across, panel: "held", held: next.slice("held:".length) });
     else change({ ...across, panel: next as Exclude<PanelTab, `held:${string}`>, held: undefined });
   };
-  // What the person asks to change in what the thread holds: this page's, so
-  // it ends with the page and shows whatever the panel shows.
-  const changes = useHoldChangesOf(params.id, client);
   const showFile: ShowFile = ({ path, line }) => {
     setAsked((before) => before + 1);
     change({ panel: "files", file: path, line });
   };
+  // One for the window: each part says what it says through it while drawn.
   const [acts] = useState(makeActLink);
   const { run } = open;
   // Showing a thread asks Code to open its agent for the conversation, and
@@ -157,107 +174,150 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     if (!gone) void run({ threadId: params.id });
   }, [run, params.id, gone]);
   useWindowName(thread?.title ?? "Thread");
-  if (thread === undefined && !gone && past.kind === "loading")
-    return (
-      <Frame navigate={navigate}>
-        <ListState tone="loading">Opening the thread…</ListState>
-      </Frame>
-    );
-  // A read that failed for another reason than the thread being gone says
-  // why, with Try again: it is no sign the thread was deleted.
-  if (
-    thread === undefined &&
-    !gone &&
-    past.kind === "failed" &&
-    past.problem.code !== "THREAD_NOT_FOUND"
-  )
-    return (
-      <Frame navigate={navigate}>
-        <ProblemNotice problem={past.problem} />
-        <div className="code-actions">
-          <Button onClick={past.again}>Try again</Button>
-        </div>
-      </Frame>
-    );
-  if (thread === undefined)
-    return (
-      <Frame navigate={navigate}>
-        <div className="code-gone">
-          <ListState className="code-gone-line">This thread isn't in Code any more.</ListState>
-          <div className="code-actions">
-            {next !== undefined && (
-              <Button variant="primary" onClick={() => navigate("thread", { id: next.id })}>
-                Open the next thread
-              </Button>
-            )}
-            <Button onClick={() => navigate("start", {})}>New thread</Button>
-          </div>
-        </div>
-      </Frame>
-    );
-  if (
-    params.repository !== undefined &&
-    !thread.repositories.some((membership) => membership.repositoryId === params.repository)
-  )
-    return (
-      <Frame navigate={navigate}>
-        <ListState>That repository is not in this thread.</ListState>
-      </Frame>
-    );
+  const inThread =
+    thread !== undefined &&
+    (params.repository === undefined ||
+      thread.repositories.some((membership) => membership.repositoryId === params.repository));
+  const deleteHere = {
+    busy: remove.busy && deleting === key,
+    run: (also: readonly ThreadId[] = []) => {
+      if (remove.busy && deleting === key) return;
+      setDeleting(key);
+      void remove.run({ threadIds: [params.id, ...also] }).then((ran) => {
+        if (ran.ok) setDeletedHere(key);
+      });
+    },
+    gone: () => setDeletedHere(key),
+  };
   return (
     <ThreadLocation.Provider value={{ params, change }}>
-      <DeletedHere.Provider
-        value={{
-          busy: remove.busy,
-          run: (also = []) =>
-            void remove.run({ threadIds: [params.id, ...also] }).then((ran) => {
-              if (ran.ok) setDeletedHere(true);
-            }),
-          gone: () => setDeletedHere(true),
-        }}
-      >
+      <DeletedHere.Provider value={inThread ? deleteHere : null}>
         <ClientContext.Provider value={client}>
-          <RemoteFiles thread={thread} client={client}>
+          <RemoteFiles thread={inThread ? thread : undefined} client={client}>
             <ActLink.Provider value={acts}>
-              <HoldChangesContext.Provider value={changes}>
-                <Frame
-                  at={{ thread }}
-                  navigate={navigate}
-                  review={
-                    <RightPanel
+              <Frame
+                at={inThread ? { thread } : { threadId: params.id }}
+                navigate={navigate}
+                review={
+                  inThread ? (
+                    <ThreadPanel
+                      key={key}
                       thread={thread}
+                      client={client}
                       held={held}
                       tab={tab}
                       pick={show}
-                      forward={show}
                       shown={shown}
                     />
-                  }
-                  reviewLabel={panelLabel(thread, held, tab, prNumbers)}
-                >
-                  <ProblemNotice
-                    problem={remove.problem?.code === "DECLINED" ? undefined : remove.problem}
-                  />
-                  <SetupPanel thread={thread} />
-                  <div className="code-chat">
-                    <ThreadDetails thread={thread} client={client} />
-                    <Chat
-                      thread={thread}
-                      client={client}
-                      opening={open}
-                      reopen={() => void run({ threadId: thread.id })}
-                      showFile={showFile}
+                  ) : undefined
+                }
+                reviewLabel={inThread ? panelLabel(thread, held, tab, prNumbers) : undefined}
+              >
+                {inThread ? (
+                  <Fragment key={key}>
+                    <ProblemNotice
+                      problem={
+                        deleting !== key || remove.problem?.code === "DECLINED"
+                          ? undefined
+                          : remove.problem
+                      }
                     />
-                  </div>
-                  <Part>
-                    <TerminalDrawer thread={thread} />
-                  </Part>
-                </Frame>
-              </HoldChangesContext.Provider>
+                    <SetupPanel thread={thread} />
+                    <div className="code-chat">
+                      <ThreadDetails thread={thread} client={client} />
+                      <Chat
+                        thread={thread}
+                        client={client}
+                        opening={open}
+                        reopen={() => void run({ threadId: thread.id })}
+                        showFile={showFile}
+                      />
+                    </div>
+                    <Part>
+                      <TerminalDrawer thread={thread} />
+                    </Part>
+                  </Fragment>
+                ) : (
+                  <NotShown
+                    reading={thread === undefined && !gone && past.kind === "loading"}
+                    failed={
+                      thread === undefined && !gone && past.kind === "failed" ? past : undefined
+                    }
+                    gone={thread === undefined}
+                    next={next}
+                    navigate={navigate}
+                  />
+                )}
+              </Frame>
             </ActLink.Provider>
           </RemoteFiles>
         </ClientContext.Provider>
       </DeletedHere.Provider>
     </ThreadLocation.Provider>
   );
+}
+
+/** The panel beside the thread, with what the person asks to change in what
+ * the thread holds: its thread's, so those changes end with it. */
+function ThreadPanel({
+  thread,
+  client,
+  ...panel
+}: { thread: Thread; client: QuarkClient } & Omit<
+  Parameters<typeof RightPanel>[0],
+  "thread" | "forward"
+>) {
+  const changes = useHoldChangesOf(thread.id, client);
+  return (
+    <HoldChangesContext.Provider value={changes}>
+      <RightPanel thread={thread} forward={panel.pick} {...panel} />
+    </HoldChangesContext.Provider>
+  );
+}
+
+/** A failure as a problem notice draws it. */
+type Problem = NonNullable<Parameters<typeof ProblemNotice>[0]["problem"]>;
+
+/** In the thread's place while it isn't shown: being read, failed to read,
+ * gone, or not holding the repository asked. */
+function NotShown({
+  reading,
+  failed,
+  gone,
+  next,
+  navigate,
+}: {
+  reading: boolean;
+  failed: { readonly problem: Problem; readonly again: () => void } | undefined;
+  gone: boolean;
+  next: Thread | undefined;
+  navigate: Navigate<typeof views>;
+}) {
+  if (reading) return <ListState tone="loading">Opening the thread…</ListState>;
+  // A read that failed for another reason than the thread being gone says
+  // why, with Try again: it is no sign the thread was deleted.
+  if (failed !== undefined)
+    return (
+      <>
+        <ProblemNotice problem={failed.problem} />
+        <div className="code-actions">
+          <Button onClick={failed.again}>Try again</Button>
+        </div>
+      </>
+    );
+  if (gone)
+    return (
+      <div className="code-gone">
+        <ListState className="code-gone-line">This thread isn't in Code any more.</ListState>
+        <div className="code-actions">
+          {next !== undefined && (
+            <Button variant="primary" onClick={() => navigate("thread", { id: next.id })}>
+              Open the next thread
+            </Button>
+          )}
+          <Button onClick={() => navigate("start", {})}>New thread</Button>
+        </div>
+      </div>
+    );
+  return <ListState>That repository is not in this thread.</ListState>;
 }
