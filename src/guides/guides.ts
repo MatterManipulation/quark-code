@@ -340,9 +340,7 @@ export class Guides extends Context.Service<
             Effect.scoped(
               Effect.gen(function* () {
                 const synced = yield* syncing.synced(repository);
-                // Only sync origin when needed: fork PR heads are not on origin,
-                // though a merged fork PR whose head is already in the clone still works.
-                if (detail.fork === null) yield* sync.recent(synced);
+                yield* sync.recent(synced);
                 const call = { repository: repository.id, clone: synced.clone };
                 // Resolve head (finishing any fetch) before reading baseTip so a
                 // newly fetched base branch is visible.

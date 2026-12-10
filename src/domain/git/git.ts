@@ -377,8 +377,15 @@ async function configFingerprint(cwd: string): Promise<string | null> {
     }
     const commonBytes = await readPlainFile(join(gitDir, "commondir"), 4096, true);
     if (commonBytes === undefined) return null;
-    const commonDir =
-      commonBytes === null ? gitDir : resolve(gitDir, commonBytes.toString("utf8").trim());
+    let commonDir: string;
+    if (commonBytes === null) {
+      commonDir = gitDir;
+    } else {
+      const raw = commonBytes.toString("utf8").replace(/\r?\n$/, "");
+      // Git strips only trailing newlines from `commondir`, preserving spaces; fail closed on whitespace edges.
+      if (raw.length === 0 || raw !== raw.trim()) return null;
+      commonDir = resolve(gitDir, raw);
+    }
     if (commonDir !== gitDir) {
       const commonStat = await lstat(commonDir);
       if (commonStat.isSymbolicLink() || !commonStat.isDirectory()) return null;
