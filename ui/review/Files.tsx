@@ -381,7 +381,8 @@ function ChangedFile({
       params.line === undefined
         ? null
         : element?.querySelector<HTMLElement>(`[data-new-line="${params.line}"]`);
-    (row ?? element)?.scrollIntoView({ block: "center" });
+    if (row != null) row.scrollIntoView({ block: "center" });
+    else element?.scrollIntoView({ block: "start" });
     // A line picked here is shown too, with the focus in its comment's box.
     if (!element?.contains(document.activeElement)) element?.focus({ preventScroll: true });
   });
