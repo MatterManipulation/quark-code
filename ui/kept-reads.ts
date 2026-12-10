@@ -1,7 +1,7 @@
 // Display snapshots live for this window runtime. Reading one never opens a
 // subscription. The mounted view still uses the SDK read and its usual pace.
 import { type Read, useLive } from "@matter/sdk/window";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { type PrReadCache, revisionOf } from "../src/domain/prs/read-cache.ts";
 import { RECENT_LISTS } from "../src/prs/list-service.ts";
 import { prService } from "../src/prs/service.ts";
@@ -9,11 +9,17 @@ import { threadsService } from "../src/threads/service.ts";
 
 export class RecentReads {
   private readonly scopes = new Map<string, Map<string, unknown>>();
+  private clearCount = 0;
 
   constructor(private readonly limit: number) {}
 
+  get epoch(): number {
+    return this.clearCount;
+  }
+
   clear() {
     this.scopes.clear();
+    this.clearCount += 1;
   }
 
   delete(scope: string) {
@@ -22,7 +28,15 @@ export class RecentReads {
 
   get<T>(scope: string, key: string): T | undefined {
     // A key belongs to one service answer and its exact input.
-    return this.scopes.get(scope)?.get(key) as T | undefined;
+    // Refresh recency on read so eviction is true LRU rather than FIFO.
+    const reads = this.scopes.get(scope);
+    if (reads === undefined || !reads.has(key)) return undefined;
+    const value = reads.get(key) as T;
+    this.scopes.delete(scope);
+    this.scopes.set(scope, reads);
+    reads.delete(key);
+    reads.set(key, value);
+    return value;
   }
 
   keep<T>(scope: string, key: string, value: T) {
@@ -80,12 +94,45 @@ export function useKeptValue<T>(
   answer: T | undefined,
   merge?: (before: T, next: T) => T,
   enabled = true,
+  /** Stable display identity decoupled from `readRevision`: while this hook
+   * stays mounted for the same `(scope, stableKey)` and `cache.epoch`, a live
+   * write invalidation refreshes in place instead of flashing empty/ghost UI.
+   * A fresh mount after a write has no mounted fallback and still waits for
+   * the invalidated revision. */
+  stableKey?: string,
 ): T | undefined {
+  const mounted = useRef<{
+    cache: RecentReads;
+    epoch: number;
+    scope: string;
+    stableKey: string;
+    value: T | undefined;
+  } | null>(null);
   const before = enabled ? cache.get<T>(scope, key) : undefined;
+  const fallback =
+    enabled &&
+    stableKey !== undefined &&
+    mounted.current !== null &&
+    mounted.current.cache === cache &&
+    mounted.current.epoch === cache.epoch &&
+    mounted.current.scope === scope &&
+    mounted.current.stableKey === stableKey
+      ? mounted.current.value
+      : undefined;
+  const prior = before ?? fallback;
   const value =
-    answer === undefined ? before : before !== undefined && merge ? merge(before, answer) : answer;
+    answer === undefined ? prior : prior !== undefined && merge ? merge(prior, answer) : answer;
   useLayoutEffect(() => {
-    if (value !== undefined) cache.keep(scope, key, value);
-  }, [cache, scope, key, value]);
+    if (!enabled) {
+      mounted.current = null;
+      return;
+    }
+    if (value !== undefined) {
+      cache.keep(scope, key, value);
+      if (stableKey !== undefined) {
+        mounted.current = { cache, epoch: cache.epoch, scope, stableKey, value };
+      }
+    }
+  }, [cache, scope, key, value, enabled, stableKey]);
   return value;
 }

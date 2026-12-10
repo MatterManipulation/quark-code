@@ -87,7 +87,6 @@ export function QuickActions({
   variant,
   working,
   current,
-  now,
   acts,
   onSweep,
   onMenu,
@@ -100,7 +99,6 @@ export function QuickActions({
   snoozable: boolean;
   /** The open thread, which the commands' keys act on. */
   current: boolean;
-  now: number;
   acts: RowActs;
   onSweep: (act: SweepAct, event: PointerEvent) => void;
   /** Snooze's menu opened or closed: the row keeps its controls shown. */
@@ -171,7 +169,11 @@ export function QuickActions({
         onContextMenu={stop}
       >
         {snoozable && (
-          <ActionMenu menu={snooze} label={`Snooze ${title}`} groups={snoozeGroups(now, acts)} />
+          <ActionMenu
+            menu={snooze}
+            label={`Snooze ${title}`}
+            groups={snooze.open ? snoozeGroups(Date.now(), acts) : []}
+          />
         )}
       </span>
     </span>

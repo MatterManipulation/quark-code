@@ -5,7 +5,7 @@
 // itself. Everything is React's text: HTML in a body is never drawn as HTML
 // (its comments go, its tags give way to their words), and a link opens in
 // the person's browser only when it is http or https.
-import { type ReactNode, useMemo } from "react";
+import { memo, type ReactNode, useCallback, useEffectEvent, useMemo } from "react";
 
 type Block =
   | { readonly kind: "heading"; readonly level: number; readonly text: string }
@@ -172,8 +172,47 @@ const parse = (lines: readonly string[], numbers: readonly number[], counted: bo
 };
 
 const SAFE_LINK = /^https?:\/\//i;
+const IMAGE_AT = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/y;
+const LINK_AT = /\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/y;
+const ANGLE_LINK_AT = /<(https?:\/\/[^>\s]+)>/y;
+const BARE_LINK_AT = /(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/y;
 
-/** Inline Markdown: code, emphasis, strikethrough, links and bare addresses. */
+const isWord = (char: string | undefined) => char !== undefined && /\w/.test(char);
+const isSpace = (char: string | undefined) => char !== undefined && /\s/.test(char);
+
+/** Finds the matching run of `count` backticks starting at or after `from`, or -1. */
+function findClosingTicks(text: string, from: number, count: number): number {
+  let at = from;
+  while (at < text.length) {
+    const hit = text.indexOf("`", at);
+    if (hit < 0) return -1;
+    let end = hit;
+    while (end < text.length && text[end] === "`") end += 1;
+    if (end - hit === count) return hit;
+    at = end;
+  }
+  return -1;
+}
+
+/** Finds a closing single `*` or `_` not preceded by whitespace and not followed
+ * by a disallowed char, or -1. */
+function findClosingEm(text: string, from: number, mark: "*" | "_"): number {
+  let at = from;
+  while (at < text.length) {
+    const hit = text.indexOf(mark, at);
+    if (hit < 0) return -1;
+    const prev = text[hit - 1];
+    const next = text[hit + 1];
+    const validNext = mark === "*" ? next !== "*" : next !== "_" && !isWord(next);
+    if (hit > from && !isSpace(prev) && validNext) return hit;
+    at = hit + 1;
+  }
+  return -1;
+}
+
+/** Inline Markdown: code, emphasis, strikethrough, links and bare addresses.
+ * Linear-time scan with cached miss bounds to prevent quadratic backtracking
+ * on unmatched delimiters. */
 const inline = (
   text: string,
   open: (url: string) => void,
@@ -181,10 +220,19 @@ const inline = (
   key = "i",
 ): ReactNode[] => {
   const out: ReactNode[] = [];
-  const pattern =
-    /(`+)([\s\S]*?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|(?<![\w*])\*(?!\s)([\s\S]+?)(?<!\s)\*(?!\*)|(?<![\w_])_(?!\s)([\s\S]+?)(?<!\s)_(?![\w_])|([\n\u2028])/g;
-  let last = 0;
+  let plainStart = 0;
+  let i = 0;
   let n = 0;
+  const missingTicks = new Set<number>();
+  let noBoldStar = false;
+  let noBoldUnder = false;
+  let noStrike = false;
+  let noStar = false;
+  let noUnder = false;
+
+  const flushPlain = (end: number) => {
+    if (end > plainStart) out.push(text.slice(plainStart, end));
+  };
   const link = (label: ReactNode, url: string) =>
     SAFE_LINK.test(url) ? (
       <a
@@ -200,33 +248,176 @@ const inline = (
     ) : (
       <span key={`${key}${n++}`}>{label}</span>
     );
-  for (const match of text.matchAll(pattern)) {
-    const index = match.index ?? 0;
-    if (index > last) out.push(text.slice(last, index));
-    last = index + match[0].length;
-    if (match[1] !== undefined) out.push(<code key={`${key}${n++}`}>{match[2]}</code>);
-    else if (match[4] !== undefined) out.push(link(match[3] || "Image", match[4]));
-    else if (match[6] !== undefined)
-      out.push(link(inline(match[5] as string, open, breaks, `${key}${n}l`), match[6]));
-    else if (match[7] !== undefined) out.push(link(match[7], match[7]));
-    else if (match[8] !== undefined) out.push(link(match[8], match[8]));
-    else if (match[9] !== undefined || match[10] !== undefined)
-      out.push(
-        <strong key={`${key}${n++}`}>
-          {inline((match[9] ?? match[10]) as string, open, breaks, `${key}${n}b`)}
-        </strong>,
-      );
-    else if (match[11] !== undefined)
-      out.push(<del key={`${key}${n++}`}>{inline(match[11], open, breaks, `${key}${n}s`)}</del>);
-    else if (match[12] !== undefined || match[13] !== undefined)
-      out.push(
-        <em key={`${key}${n++}`}>
-          {inline((match[12] ?? match[13]) as string, open, breaks, `${key}${n}e`)}
-        </em>,
-      );
-    else if (match[14] !== undefined) out.push(breaks ? <br key={`${key}${n++}`} /> : " ");
+
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === "\n" || ch === "\u2028") {
+      flushPlain(i);
+      out.push(breaks ? <br key={`${key}${n++}`} /> : " ");
+      i += 1;
+      plainStart = i;
+      continue;
+    }
+    if (ch === "`") {
+      let end = i;
+      while (end < text.length && text[end] === "`") end += 1;
+      const count = end - i;
+      if (!missingTicks.has(count)) {
+        const close = findClosingTicks(text, end, count);
+        if (close >= 0) {
+          flushPlain(i);
+          out.push(<code key={`${key}${n++}`}>{text.slice(end, close)}</code>);
+          i = close + count;
+          plainStart = i;
+          continue;
+        }
+        missingTicks.add(count);
+      }
+      i = end;
+      continue;
+    }
+    if (ch === "!" && text[i + 1] === "[") {
+      IMAGE_AT.lastIndex = i;
+      const m = IMAGE_AT.exec(text);
+      if (m !== null) {
+        flushPlain(i);
+        out.push(link(m[1] || "Image", m[2] as string));
+        i = IMAGE_AT.lastIndex;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (ch === "[") {
+      LINK_AT.lastIndex = i;
+      const m = LINK_AT.exec(text);
+      if (m !== null) {
+        flushPlain(i);
+        out.push(link(inline(m[1] as string, open, breaks, `${key}${n}l`), m[2] as string));
+        i = LINK_AT.lastIndex;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (ch === "<") {
+      ANGLE_LINK_AT.lastIndex = i;
+      const m = ANGLE_LINK_AT.exec(text);
+      if (m !== null) {
+        flushPlain(i);
+        out.push(link(m[1] as string, m[1] as string));
+        i = ANGLE_LINK_AT.lastIndex;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (ch === "h" && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
+      BARE_LINK_AT.lastIndex = i;
+      const m = BARE_LINK_AT.exec(text);
+      if (m !== null) {
+        flushPlain(i);
+        out.push(link(m[1] as string, m[1] as string));
+        i = BARE_LINK_AT.lastIndex;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (ch === "*" && text[i + 1] === "*") {
+      if (!noBoldStar) {
+        const close = text.indexOf("**", i + 2);
+        if (close > i + 2) {
+          flushPlain(i);
+          out.push(
+            <strong key={`${key}${n++}`}>
+              {inline(text.slice(i + 2, close), open, breaks, `${key}${n}b`)}
+            </strong>,
+          );
+          i = close + 2;
+          plainStart = i;
+          continue;
+        }
+        if (close < 0) noBoldStar = true;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "_" && text[i + 1] === "_") {
+      if (!noBoldUnder) {
+        const close = text.indexOf("__", i + 2);
+        if (close > i + 2) {
+          flushPlain(i);
+          out.push(
+            <strong key={`${key}${n++}`}>
+              {inline(text.slice(i + 2, close), open, breaks, `${key}${n}b`)}
+            </strong>,
+          );
+          i = close + 2;
+          plainStart = i;
+          continue;
+        }
+        if (close < 0) noBoldUnder = true;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "~" && text[i + 1] === "~") {
+      if (!noStrike) {
+        const close = text.indexOf("~~", i + 2);
+        if (close > i + 2) {
+          flushPlain(i);
+          out.push(
+            <del key={`${key}${n++}`}>
+              {inline(text.slice(i + 2, close), open, breaks, `${key}${n}s`)}
+            </del>,
+          );
+          i = close + 2;
+          plainStart = i;
+          continue;
+        }
+        if (close < 0) noStrike = true;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "*" && !noStar) {
+      const prev = text[i - 1];
+      const next = text[i + 1];
+      if (!isWord(prev) && prev !== "*" && next !== undefined && !isSpace(next)) {
+        const close = findClosingEm(text, i + 1, "*");
+        if (close >= 0) {
+          flushPlain(i);
+          out.push(
+            <em key={`${key}${n++}`}>
+              {inline(text.slice(i + 1, close), open, breaks, `${key}${n}e`)}
+            </em>,
+          );
+          i = close + 1;
+          plainStart = i;
+          continue;
+        }
+        noStar = true;
+      }
+    }
+    if (ch === "_" && !noUnder) {
+      const prev = text[i - 1];
+      const next = text[i + 1];
+      if (!isWord(prev) && prev !== "_" && next !== undefined && !isSpace(next)) {
+        const close = findClosingEm(text, i + 1, "_");
+        if (close >= 0) {
+          flushPlain(i);
+          out.push(
+            <em key={`${key}${n++}`}>
+              {inline(text.slice(i + 1, close), open, breaks, `${key}${n}e`)}
+            </em>,
+          );
+          i = close + 1;
+          plainStart = i;
+          continue;
+        }
+        noUnder = true;
+      }
+    }
+    i += 1;
   }
-  if (last < text.length) out.push(text.slice(last));
+  flushPlain(text.length);
   return out;
 };
 
@@ -241,7 +432,7 @@ export const withoutHtml = (text: string) =>
     .replace(/<br\s*\/?>/gi, BREAK)
     .replace(/<\/?[a-zA-Z][\w-]*(?:\s[^<>\n]*)?\/?>/g, "");
 
-export function Markdown({
+export const Markdown = memo(function Markdown({
   text,
   open,
   breaks,
@@ -255,6 +446,11 @@ export function Markdown({
   /** Ticks or unticks the task box written on the body's `line`; none draws them still. */
   onTask?: ((line: number, checked: boolean) => void) | undefined;
 }) {
+  const openEvent = useEffectEvent(open);
+  const stableOpen = useCallback((url: string) => openEvent(url), []);
+  const taskEvent = useEffectEvent((line: number, checked: boolean) => onTask?.(line, checked));
+  const stableTask = useCallback((line: number, checked: boolean) => taskEvent(line, checked), []);
+  const hasTask = onTask !== undefined;
   const blocks = useMemo(() => {
     // Code blocks keep their HTML as written; elsewhere it gives way to its words.
     const parts = text
@@ -270,81 +466,87 @@ export function Markdown({
       true,
     );
   }, [text]);
-  const draw = (all: readonly Block[], prefix: string): ReactNode[] =>
-    all.map((block, index) => {
-      const key = `${prefix}${index}`;
-      switch (block.kind) {
-        case "heading": {
-          const Tag = `h${Math.min(block.level + 2, 6)}` as "h3";
-          return <Tag key={key}>{inline(block.text, open, false, key)}</Tag>;
-        }
-        case "paragraph":
-          return <p key={key}>{inline(block.text, open, breaks, key)}</p>;
-        case "code":
-          return (
-            <pre key={key}>
-              <code>{block.text}</code>
-            </pre>
-          );
-        case "quote":
-          return <blockquote key={key}>{draw(block.blocks, `${key}q`)}</blockquote>;
-        case "rule":
-          return <hr key={key} />;
-        case "table":
-          return (
-            <div key={key} className="code-md-table">
-              <table>
-                <thead>
-                  <tr>
-                    {block.head.map((cell, column) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: a table's cells are its columns.
-                      <th key={column}>{inline(cell, open, false, `${key}h${column}`)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, line) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: a table's rows hold no state.
-                    <tr key={line}>
-                      {row.map((cell, column) => (
+  const rendered = useMemo(() => {
+    const draw = (all: readonly Block[], prefix: string): ReactNode[] =>
+      all.map((block, index) => {
+        const key = `${prefix}${index}`;
+        switch (block.kind) {
+          case "heading": {
+            const Tag = `h${Math.min(block.level + 2, 6)}` as "h3";
+            return <Tag key={key}>{inline(block.text, stableOpen, false, key)}</Tag>;
+          }
+          case "paragraph":
+            return <p key={key}>{inline(block.text, stableOpen, breaks, key)}</p>;
+          case "code":
+            return (
+              <pre key={key}>
+                <code>{block.text}</code>
+              </pre>
+            );
+          case "quote":
+            return <blockquote key={key}>{draw(block.blocks, `${key}q`)}</blockquote>;
+          case "rule":
+            return <hr key={key} />;
+          case "table":
+            return (
+              <div key={key} className="code-md-table">
+                <table>
+                  <thead>
+                    <tr>
+                      {block.head.map((cell, column) => (
                         // biome-ignore lint/suspicious/noArrayIndexKey: a table's cells are its columns.
-                        <td key={column}>
-                          {inline(cell, open, false, `${key}c${line}.${column}`)}
-                        </td>
+                        <th key={column}>{inline(cell, stableOpen, false, `${key}h${column}`)}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        case "list": {
-          const Tag = block.ordered ? "ol" : "ul";
-          return (
-            <Tag key={key} data-tasks={block.items.some((item) => item.task !== null) || undefined}>
-              {block.items.map((item, at) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a list's items are its places.
-                <li key={at} data-task={item.task !== null || undefined}>
-                  {item.task !== null && (
-                    <input
-                      type="checkbox"
-                      checked={item.task.checked}
-                      disabled={onTask === undefined || item.task.line < 0}
-                      aria-label={item.task.checked ? "Done" : "To do"}
-                      onChange={(event) => {
-                        if (item.task !== null && item.task.line >= 0)
-                          onTask?.(item.task.line, event.target.checked);
-                      }}
-                    />
-                  )}
-                  {draw(item.blocks, `${key}.${at}.`)}
-                </li>
-              ))}
-            </Tag>
-          );
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, line) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a table's rows hold no state.
+                      <tr key={line}>
+                        {row.map((cell, column) => (
+                          // biome-ignore lint/suspicious/noArrayIndexKey: a table's cells are its columns.
+                          <td key={column}>
+                            {inline(cell, stableOpen, false, `${key}c${line}.${column}`)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case "list": {
+            const Tag = block.ordered ? "ol" : "ul";
+            return (
+              <Tag
+                key={key}
+                data-tasks={block.items.some((item) => item.task !== null) || undefined}
+              >
+                {block.items.map((item, at) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a list's items are its places.
+                  <li key={at} data-task={item.task !== null || undefined}>
+                    {item.task !== null && (
+                      <input
+                        type="checkbox"
+                        checked={item.task.checked}
+                        disabled={!hasTask || item.task.line < 0}
+                        aria-label={item.task.checked ? "Done" : "To do"}
+                        onChange={(event) => {
+                          if (item.task !== null && item.task.line >= 0)
+                            stableTask(item.task.line, event.target.checked);
+                        }}
+                      />
+                    )}
+                    {draw(item.blocks, `${key}.${at}.`)}
+                  </li>
+                ))}
+              </Tag>
+            );
+          }
         }
-      }
-      return null;
-    });
-  return <div className="code-md">{draw(blocks, "b")}</div>;
-}
+        return null;
+      });
+    return draw(blocks, "b");
+  }, [blocks, breaks, hasTask, stableOpen, stableTask]);
+  return <div className="code-md">{rendered}</div>;
+});

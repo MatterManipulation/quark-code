@@ -23,9 +23,11 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
+import { prKey } from "../../src/domain/prs/model.ts";
 import { gitService } from "../../src/git/service.ts";
 import { prService } from "../../src/prs/service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
@@ -38,6 +40,7 @@ import { threadsService } from "../../src/threads/service.ts";
 import { type GitFailure, gitAct, gitFailures } from "../acts/head.ts";
 import { isWorking } from "../acts/place.ts";
 import { useDetailsReveal } from "../details/reveal.ts";
+import { followRevision, usePrReadCache } from "../kept-reads.ts";
 import { isMerged } from "../list/thread-list-state.ts";
 import { middleCut } from "../middle.tsx";
 import { prOnScreen } from "../pr/logic.ts";
@@ -149,22 +152,40 @@ function OnRepository({
   membership,
   name,
   hold,
+  shown,
 }: {
   thread: Thread;
   membership: Membership;
   /** What the act names it: none for a thread's only one, or on a computer. */
   name: string | null;
   hold: (membership: MembershipId, hold: Hold) => void;
+  shown: boolean;
 }) {
   const at = { threadId: thread.id, membershipId: membership.id };
   const owner = useConversationOf(thread);
-  const standing = useRead(gitService.standing, { ...at, localOnly: true });
+  const covered = useActLink("slot") !== null;
+  const [dialog, setDialog] = useState<
+    { readonly kind: "commit" } | { readonly kind: "pr"; readonly head: string } | null
+  >(null);
+  const [pushing, setPushing] = useState<string | null>(null);
+  const [retryPush, setRetryPush] = useState<{ head: string; trustKey: string } | null>(null);
+  const mergeOrigin = useCall(gitService.mergeOrigin);
+  // Keep reads live when the card is visible, when Changes' dock displays the
+  // Git act on a compact page, or while a dialog/push/merge is running.
+  const active =
+    shown ||
+    covered ||
+    dialog !== null ||
+    pushing !== null ||
+    mergeOrigin.busy ||
+    retryPush !== null;
+  const standing = useRead(gitService.standing, active ? { ...at, localOnly: true } : undefined);
   // Its computer isn't reached now: every act on it is off, Matter's line
   // over the window saying why.
   const unreached = useComputer()?.reached === false;
   // Every repository of the thread looked for on its host, through the lane
   // at its pace, with no Git: one read, shared with the header's switcher.
-  const discovery = useRead(gitService.discoverPrs, { threadId: thread.id });
+  const discovery = useRead(gitService.discoverPrs, active ? { threadId: thread.id } : undefined);
   const lookAgain = useCall(gitService.discoverPrs);
   const title = useLive(
     repositoriesService.repositories,
@@ -174,7 +195,6 @@ function OnRepository({
     const row = rows.find((r) => r.id === membership.repositoryId);
     return JSON.stringify([row?.trust, row?.trustedSettings]);
   });
-  const [retryPush, setRetryPush] = useState<{ head: string; trustKey: string } | null>(null);
   useEffect(() => {
     if (retryPush !== null && retryPush.trustKey !== trustKey) {
       setRetryPush(null);
@@ -191,7 +211,6 @@ function OnRepository({
   const waiting = useLive(gitService.stillWaiting, (ids) => ids.includes(membership.id));
   const working = useLive(threadsService.agents, (agents) => isWorking(agents[thread.agentKey]));
   const trust = useCall(repositoriesService.trust);
-  const mergeOrigin = useCall(gitService.mergeOrigin);
   const readAgain = useCall(reviewService.readAgain);
   // Only while the worktree is on its branch, as Git has it now: another
   // branch, or none, has none kept.
@@ -215,18 +234,20 @@ function OnRepository({
     const number = onScreen ?? kept?.ref.number;
     if (number !== undefined) void navigator.clipboard.writeText(String(number));
   });
-  // Read while shown: the lane reads a shown pull request more often.
-  const shownPr = useRead(prService.live, at);
+  // Read while shown and a PR exists: match `PrDetail`'s revision key so the
+  // SDK deduplicates both subscriptions.
+  const prCache = usePrReadCache();
+  const prRevision =
+    kept === undefined ? undefined : followRevision(prCache, `status:${prKey(kept.ref)}`);
+  const shownPr = useRead(
+    prService.live,
+    active && kept !== undefined ? { ...at, ...prRevision } : undefined,
+  );
   const live = shownPr.kind === "ready" ? (shownPr.value ?? undefined) : undefined;
-  const [dialog, setDialog] = useState<
-    { readonly kind: "commit" } | { readonly kind: "pr"; readonly head: string } | null
-  >(null);
-  const [pushing, setPushing] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const { again } = standing;
   const { showEndPanel } = useSidebar();
-  const covered = useActLink("slot") !== null;
   const reveal = useDetailsReveal();
   // Refused for the person's trust: the thread's banner says it, not this.
   const readRefused = useRefusedForTrust(
@@ -238,10 +259,10 @@ function OnRepository({
   // Read again when Code checks the thread again: a turn's start and end
   // (the agent may have changed files or committed), a commit or push, a yes
   // to its trust.
-  useReadAgainAt(useThreadMoves(thread), standing);
-  useReadAgainAt(live?.status?.state ?? "unread", standing);
-  const local = useRead(gitService.localChanges, { threadId: thread.id });
-  useReadAgainAt(local.kind === "ready" ? String(local.value) : "0", standing);
+  useReadAgainAt(useThreadMoves(thread), standing, active);
+  useReadAgainAt(live?.status?.state ?? "unread", standing, active);
+  const local = useRead(gitService.localChanges, active ? { threadId: thread.id } : undefined);
+  useReadAgainAt(local.kind === "ready" ? String(local.value) : "0", standing, active);
   // Back to the front: Git once, and the host for a pull request made
   // meanwhile, through the lane (held for its minute). The window's focus
   // and its page showing again come together: they are one return.
@@ -250,6 +271,7 @@ function OnRepository({
   // which a switch made elsewhere moved.
   const looksAfterRead = useRef(false);
   const focused = useEffectEvent(() => {
+    if (!active) return;
     const now = Date.now();
     if (now - returned.current < RETURN_MS) return;
     returned.current = now;
@@ -257,10 +279,12 @@ function OnRepository({
     again();
   });
   const [looks, setLooks] = useState(0);
-  const lookNow = useEffectEvent(() => discovery.again());
+  const lookNow = useEffectEvent(() => {
+    if (active) discovery.again();
+  });
   useEffect(() => {
-    if (looks > 0) lookNow();
-  }, [looks]);
+    if (looks > 0 && active) lookNow();
+  }, [looks, active]);
   useEffect(() => {
     if (!looksAfterRead.current || standing.kind === "loading") return;
     looksAfterRead.current = false;
@@ -292,6 +316,7 @@ function OnRepository({
         ? null
         : lookupWords({ _tag: notFound.code, message: notFound.reason, ...guided(notFound) });
   useEffect(() => {
+    if (!active) return;
     const visible = () => {
       if (document.visibilityState === "visible") focused();
     };
@@ -301,14 +326,16 @@ function OnRepository({
       window.removeEventListener("focus", focused);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, []);
+  }, [active]);
 
-  // Read as the thread opens: a read kept from an earlier look is read again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it is drawn
+  // Read as the card first becomes active: a read kept from an earlier look is read again.
+  const refreshedOnce = useRef(false);
   useEffect(() => {
+    if (!active || refreshedOnce.current) return;
+    refreshedOnce.current = true;
     if (standing.kind === "ready") again();
     if (discovery.kind === "ready") discovery.again();
-  }, []);
+  }, [active, standing.kind, again, discovery]);
 
   // What it did is the word until the agent's next turn starts, which may
   // change what it says (another commit, a branch that diverged).
@@ -407,24 +434,32 @@ function OnRepository({
     pushing: pushing !== null,
     merging: mergeOrigin.busy,
   });
+  const pressEvent = useEffectEvent(press);
+  const stablePress = useCallback(() => pressEvent(), []);
   const named = name !== null && pushing === null && face !== null;
   const lead = {
     ...act,
     label: named ? `${act.label} ${name}` : act.label,
-    onSelect: press,
+    onSelect: stablePress,
   };
   // In the dock it stands beside the count and the arrows.
   const short = named
     ? `${act.label} ${middleCut(name, DOCK_LETTERS - act.label.length, (each) => each.length)}`
     : act.label;
-  const docked = {
-    ...lead,
-    icon: undefined,
-    label: short,
-    detail: act.detail ?? (short === lead.label ? undefined : lead.label),
-  };
+  const dockedDetail = act.detail ?? (short === lead.label ? undefined : lead.label);
+  const docked = useMemo(
+    () => ({
+      disabled: act.disabled,
+      busy: act.busy,
+      icon: undefined,
+      label: short,
+      detail: dockedDetail,
+      onSelect: stablePress,
+    }),
+    [act.disabled, act.busy, short, dockedDetail, stablePress],
+  );
   const link = useContext(ActLink);
-  useLayoutEffect(() => link.say({ lead: docked }));
+  useLayoutEffect(() => link.say({ lead: docked }), [link, docked]);
   useLayoutEffect(() => () => link.say({ lead: null }), [link]);
   const holds: Hold =
     pushing !== null || mergeOrigin.busy || dialog !== null || retryPush !== null
@@ -535,15 +570,17 @@ function OnRepository({
   );
 }
 
-export function GitButton({ thread }: { thread: Thread; client: QuarkClient }) {
+export function GitButton({
+  thread,
+  shown = true,
+}: {
+  thread: Thread;
+  client: QuarkClient;
+  shown?: boolean;
+}) {
   const { membership: chosen, present } = useChosen(thread);
   const compact = useCompact();
   const inView = useActLink("inView");
-  const titles = useLive(repositoriesService.repositories, (rows) =>
-    thread.repositories.map(
-      (each) => rows.find((row) => row.id === each.repositoryId)?.title ?? "",
-    ),
-  );
   // The one in view in Changes, held there while its act runs or failed, so
   // a scroll ends and hides nothing; else the one the card has chosen.
   const [held, setHeld] = useState<{ readonly id: MembershipId; readonly hold: Hold } | null>(null);
@@ -563,11 +600,14 @@ export function GitButton({ thread }: { thread: Thread; client: QuarkClient }) {
   );
   const wanted = held !== null && (held.hold === "running" || inView !== null) ? held.id : inView;
   const membership = present.find((each) => each.id === wanted) ?? chosen;
-  const at = thread.repositories.findIndex((each) => each.id === membership?.id);
-  const name =
-    compact && thread.repositories.length > 1
-      ? splitName(titles[at] ?? "", sharedPrefix(titles)).own
-      : null;
+  const name = useLive(repositoriesService.repositories, (rows) => {
+    if (!compact || thread.repositories.length <= 1 || membership === undefined) return null;
+    const titles = thread.repositories.map(
+      (each) => rows.find((row) => row.id === each.repositoryId)?.title ?? "",
+    );
+    const at = thread.repositories.findIndex((each) => each.id === membership.id);
+    return splitName(titles[at] ?? "", sharedPrefix(titles)).own;
+  });
   if (isMerged(thread)) return <Merged thread={thread} />;
   if (membership === undefined) return null;
   return (
@@ -578,6 +618,7 @@ export function GitButton({ thread }: { thread: Thread; client: QuarkClient }) {
         membership={membership}
         name={name}
         hold={hold}
+        shown={shown}
       />
     </div>
   );

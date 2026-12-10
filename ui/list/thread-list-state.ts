@@ -184,6 +184,20 @@ export const nextChange = (threads: readonly Thread[], now: number): number =>
     ]),
   );
 
+/** The soonest moment after `now` at which the list's structure or Undo
+ * changes by time alone (a snoozed thread waking or an Undo ending).
+ * Resting rows' relative ages tick inside their own leaf spans. */
+export const nextListTick = (threads: readonly Thread[], now: number): number => {
+  let soonest = Infinity;
+  for (const thread of threads) {
+    if (thread.place._tag === "snoozed" && thread.place.until > now && thread.place.until < soonest)
+      soonest = thread.place.until;
+    const ends = undoEnds(thread);
+    if (ends > now && ends < soonest) soonest = ends;
+  }
+  return soonest;
+};
+
 /** The snooze choices, each a time from `now` in the person's own day:
  * an hour, three, tomorrow at nine, next Monday at nine. */
 export const snoozeChoices = (now: number): readonly { label: string; until: number }[] => {

@@ -59,6 +59,7 @@ export function RepositoryFiles({
   view,
   nothing,
   counted = true,
+  active = true,
 }: {
   threadId: ThreadId;
   membershipId: MembershipId;
@@ -67,6 +68,7 @@ export function RepositoryFiles({
   nothing: string;
   /** Says how many of its files are viewed; a repository's header says it instead. */
   counted?: boolean;
+  active?: boolean;
 }) {
   const { params, change } = useThreadLocation();
   const target =
@@ -75,7 +77,7 @@ export function RepositoryFiles({
       : undefined;
   const [pages, setPages] = useState<Pages>({});
   const { shown, hidden } = shownFiles(Object.values(pages).flat(), view.hideTests, target);
-  const marks = useRead(reviewService.viewed, { threadId });
+  const marks = useRead(reviewService.viewed, active ? { threadId } : undefined);
   const marked = new Set(
     (useReviewValue(reviewService.viewed, { threadId }, marks) ?? []).map((mark) =>
       viewedKey(mark.repositoryId, mark),

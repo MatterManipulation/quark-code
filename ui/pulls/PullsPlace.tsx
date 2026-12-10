@@ -11,7 +11,16 @@
 // requests are its place, as Matter keeps it.
 import { type PlaceProps, useCall, useLive, useNavigate, useRead } from "@matter/sdk/window";
 import { Button, ListState, SearchField, Tooltip } from "@matter/ui";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
 import type { ListEntry } from "../../src/domain/prs/list.ts";
 import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
@@ -120,6 +129,40 @@ function Empty({
 
 /** How long a row whose lines weren't read waits to be asked again. */
 const STATS_RETRY_MS = 30_000;
+const MAX_SIZES = 500;
+const MAX_ASKED = 1_000;
+const MAX_TITLES = 500;
+
+interface IntentStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly get: () => PrRef | null;
+  readonly set: (next: PrRef | null) => void;
+}
+
+function makeIntentStore(): IntentStore {
+  let current: PrRef | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    get: () => current,
+    set: (next) => {
+      if (current === next) return;
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+/** A row's detail read ahead while the pointer rests on it, isolated from
+ * `Column` so hovering rows never re-renders the list or menus. */
+function AheadHost({ store }: { store: IntentStore }) {
+  const intent = useSyncExternalStore(store.subscribe, store.get);
+  if (intent === null) return null;
+  return <Ahead pr={intent} />;
+}
 
 /** A row's detail read ahead while the pointer rests on it. */
 function Ahead({ pr }: { pr: PrRef }) {
@@ -134,6 +177,17 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
   const [sizes, setSizes] = useState<Sizes>(new Map());
   // Asked by the row as it is now: a push moves its update, and its lines are read again.
   const asked = useRef(new Set<string>());
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    const activeTimers = timers.current;
+    return () => {
+      mounted.current = false;
+      for (const id of activeTimers) clearTimeout(id);
+      activeTimers.clear();
+    };
+  }, []);
   const [retry, setRetry] = useState(0);
   const wanted = rows.filter(
     (entry) =>
@@ -146,22 +200,40 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
   useEffect(() => {
     if (wanted.length === 0) return;
     const versions = wanted.map(versionOf);
-    for (const version of versions) asked.current.add(version);
+    for (const version of versions) {
+      asked.current.delete(version);
+      asked.current.add(version);
+    }
+    while (asked.current.size > MAX_ASKED) {
+      asked.current.delete(asked.current.values().next().value as string);
+    }
     void stats.run({ refs: wanted.map((entry) => entry.ref) }).then((ran) => {
+      if (!mounted.current) return;
       const read = ran.ok ? new Set(ran.value.stats.map((each) => prKey(each.ref))) : new Set();
       // A batch that failed is asked again in a while, on the lane's own backoff.
       const missed = versions.filter(
         (version) => !read.has(version.slice(0, version.lastIndexOf("@"))),
       );
-      if (missed.length > 0)
-        setTimeout(() => {
+      if (missed.length > 0) {
+        const timer = setTimeout(() => {
+          timers.current.delete(timer);
+          if (!mounted.current) return;
           for (const version of missed) asked.current.delete(version);
           setRetry((n) => n + 1);
         }, STATS_RETRY_MS);
+        timers.current.add(timer);
+      }
       if (!ran.ok) return;
       setSizes((was) => {
         const next = new Map(was);
-        for (const each of ran.value.stats) next.set(prKey(each.ref), each);
+        for (const each of ran.value.stats) {
+          const k = prKey(each.ref);
+          next.delete(k);
+          next.set(k, each);
+        }
+        while (next.size > MAX_SIZES) {
+          next.delete(next.keys().next().value as string);
+        }
         return next;
       });
     });
@@ -174,29 +246,49 @@ const useNear = () => {
   const [near, setNear] = useState<ReadonlySet<string>>(new Set());
   const observer = useRef<IntersectionObserver | null>(null);
   const keys = useRef(new WeakMap<Element, string>());
+  const nodes = useRef(new Map<string, HTMLElement>());
   useEffect(() => {
-    observer.current = new IntersectionObserver(
+    const obs = new IntersectionObserver(
       (entries) =>
         setNear((was) => {
-          const next = new Set(was);
+          let next: Set<string> | null = null;
           for (const entry of entries) {
             const key = keys.current.get(entry.target);
             if (key === undefined) continue;
-            if (entry.isIntersecting) next.add(key);
-            else next.delete(key);
+            const has = (next ?? was).has(key);
+            if (entry.isIntersecting && !has) {
+              next ??= new Set(was);
+              next.add(key);
+            } else if (!entry.isIntersecting && has) {
+              next ??= new Set(was);
+              next.delete(key);
+            }
           }
-          return next;
+          return next ?? was;
         }),
       { rootMargin: `${NEAR_PX}px` },
     );
-    return () => observer.current?.disconnect();
+    observer.current = obs;
+    for (const node of nodes.current.values()) obs.observe(node);
+    return () => {
+      obs.disconnect();
+      observer.current = null;
+    };
   }, []);
-  const seen = (key: string) => (node: HTMLElement | null) => {
-    if (node === null) return;
-    keys.current.set(node, key);
-    observer.current?.observe(node);
-  };
-  return { near, seen };
+  const observe = useCallback((key: string, node: HTMLElement | null) => {
+    const previous = nodes.current.get(key);
+    if (previous === node) return;
+    if (previous !== undefined) {
+      if (typeof observer.current?.unobserve === "function") observer.current.unobserve(previous);
+      nodes.current.delete(key);
+    }
+    if (node !== null) {
+      keys.current.set(node, key);
+      nodes.current.set(key, node);
+      observer.current?.observe(node);
+    }
+  }, []);
+  return { near, observe };
 };
 
 /** The column's search: words go to the host 250 ms after the last; Enter
@@ -219,15 +311,15 @@ function Search({
     if (query !== sent.current) setTyped(query);
     sent.current = query;
   }, [query]);
-  const send = (words: string) => {
+  const send = useEffectEvent((words: string) => {
     sent.current = words;
     change({ query: words.length === 0 ? undefined : words });
-  };
+  });
   useEffect(() => {
     if (typed === sent.current) return;
     const timer = setTimeout(() => send(typed), SEARCH_WAIT_MS);
     return () => clearTimeout(timer);
-  });
+  }, [typed]);
   return (
     <SearchField
       className="code-pulls-search"
@@ -294,16 +386,25 @@ function Column({
       ]) ?? [],
     [list],
   );
-  const { near, seen } = useNear();
+  const { near, observe } = useNear();
   const sizes = useSizes(rows, sizedSort(sort), near);
-  const groups = list === undefined ? undefined : shownGroups(list, sort, query, sizes);
+  const groups = useMemo(
+    () => (list === undefined ? undefined : shownGroups(list, sort, query, sizes)),
+    [list, sort, query, sizes],
+  );
   const facets = useMemo(() => facetsOf(rows), [rows]);
   const spans = list !== undefined && spansHosts(list);
   // The hosts of Code's repositories, whichever one the list is narrowed to.
   const repositories = useLive(repositoriesService.repositories);
-  const hosts = hostsOf(repositories);
+  const hosts = useMemo(() => hostsOf(repositories), [repositories]);
   const missing = list === undefined ? [] : notConnected(list.hosts, connected);
-  const [intent, setIntent] = useState<PrRef | null>(null);
+  const [intentStore] = useState(makeIntentStore);
+  const onIntent = useCallback(
+    (entry: ListEntry, resting: boolean) => intentStore.set(resting ? entry.ref : null),
+    [intentStore],
+  );
+  const openEvent = useEffectEvent(open);
+  const onOpen = useCallback((entry: ListEntry) => openEvent(entry), []);
   const [condensed, setCondensed] = useState(false);
   const [searching, setSearching] = useState(false);
   const marker = useRef<HTMLDivElement>(null);
@@ -386,19 +487,23 @@ function Column({
           className="code-pulls-rows"
           aria-label={key === "authored" ? "Authored" : "Review requested"}
         >
-          {entries.map((entry) => (
-            <li key={prKey(entry.ref)}>
-              <Row
-                entry={entry}
-                selected={activeKey !== null && prKey(activeKey) === prKey(entry.ref)}
-                spans={spans}
-                size={sizes.get(prKey(entry.ref))}
-                open={() => open(entry)}
-                intent={(resting) => setIntent(resting ? entry.ref : null)}
-                seen={seen(prKey(entry.ref))}
-              />
-            </li>
-          ))}
+          {entries.map((entry) => {
+            const entryKey = prKey(entry.ref);
+            return (
+              <li key={entryKey}>
+                <Row
+                  entry={entry}
+                  entryKey={entryKey}
+                  selected={activeKey !== null && prKey(activeKey) === entryKey}
+                  spans={spans}
+                  size={sizes.get(entryKey)}
+                  onOpen={onOpen}
+                  onIntent={onIntent}
+                  onObserve={observe}
+                />
+              </li>
+            );
+          })}
         </ul>
       </section>
     );
@@ -507,7 +612,7 @@ function Column({
   })();
   return (
     <div className="code-pulls-column">
-      {intent !== null && <Ahead pr={intent} />}
+      <AheadHost store={intentStore} />
       <header className="code-pulls-top" data-condensed={condensed || undefined}>
         {condensed ? (
           <div className="code-pulls-crumbs">
@@ -620,7 +725,14 @@ function Beside({
   const repositories = useLive(repositoriesService.repositories);
   // Each title the list has shown, so a tab keeps its own when filters hide its row.
   const titles = useRef(new Map<string, string>());
-  for (const entry of rows) titles.current.set(prKey(entry.ref), entry.title);
+  for (const entry of rows) {
+    const k = prKey(entry.ref);
+    titles.current.delete(k);
+    titles.current.set(k, entry.title);
+  }
+  while (titles.current.size > MAX_TITLES) {
+    titles.current.delete(titles.current.keys().next().value as string);
+  }
   const opened = params.opened ?? [];
   const active = params.active;
   const ref = active === undefined ? null : prOfUrl(active);
@@ -729,6 +841,9 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     listKey(scope),
     readKey(listService.list.member, revision),
     live,
+    undefined,
+    true,
+    listService.list.member,
   );
   const connected = new Set(connections.map((each) => hostOf(each)));
   const rows =

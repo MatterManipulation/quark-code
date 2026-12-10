@@ -40,9 +40,23 @@ interface Reviews {
 
 let reviews: Reviews = { drafts: {}, summaries: {}, started: {}, editing: {} };
 
+const MAX_KEYS = 100;
+
 const without = <A>(all: Readonly<Record<string, A>>, key: string) => {
   const { [key]: _gone, ...rest } = all;
   return rest;
+};
+
+const putBounded = <A>(all: Readonly<Record<string, A>>, key: string, value: A) => {
+  const { [key]: _prev, ...rest } = all;
+  const next: Record<string, A> = { ...rest, [key]: value };
+  const keys = Object.keys(next);
+  if (keys.length > MAX_KEYS) {
+    for (let i = 0; i < keys.length - MAX_KEYS; i += 1) {
+      delete next[keys[i] as string];
+    }
+  }
+  return next;
 };
 const listeners = new Set<() => void>();
 const publish = (next: Reviews) => {
@@ -64,7 +78,7 @@ export const nextPendingId = () => {
 };
 
 const withDrafts = (key: string, drafts: readonly PendingComment[]): Reviews => {
-  if (drafts.length > 0) return { ...reviews, drafts: { ...reviews.drafts, [key]: drafts } };
+  if (drafts.length > 0) return { ...reviews, drafts: putBounded(reviews.drafts, key, drafts) };
   const { [key]: _gone, ...rest } = reviews.drafts;
   return { ...reviews, drafts: rest };
 };
@@ -93,7 +107,7 @@ export const reviewStore = {
   comments: (key: string) => reviews.drafts[key] ?? NONE,
   summary: (key: string) => reviews.summaries[key] ?? "",
   setSummary: (key: string, body: string) =>
-    publish({ ...reviews, summaries: { ...reviews.summaries, [key]: body } }),
+    publish({ ...reviews, summaries: putBounded(reviews.summaries, key, body) }),
   /** Clears the summary a review sent, unless it was written on since. */
   clearSent: (key: string, sent: string) => {
     if (reviews.summaries[key] !== sent) return;
@@ -110,17 +124,19 @@ export const reviewStore = {
   /** The head a review is begun on, kept from its first word or verdict. */
   start: (key: string, head: string) => {
     if (reviews.started[key] === undefined)
-      publish({ ...reviews, started: { ...reviews.started, [key]: head } });
+      publish({ ...reviews, started: putBounded(reviews.started, key, head) });
   },
   /** The person keeps a review begun before a push for the head now. */
   restart: (key: string, head: string) =>
-    publish({ ...reviews, started: { ...reviews.started, [key]: head } }),
+    publish({ ...reviews, started: putBounded(reviews.started, key, head) }),
   editing: (key: string): Editing | undefined => reviews.editing[key],
   setEditing: (key: string, editing: Editing | null) =>
     publish({
       ...reviews,
       editing:
-        editing === null ? without(reviews.editing, key) : { ...reviews.editing, [key]: editing },
+        editing === null
+          ? without(reviews.editing, key)
+          : putBounded(reviews.editing, key, editing),
     }),
 };
 

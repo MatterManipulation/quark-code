@@ -3,7 +3,7 @@
 // each hunk's Undo where hunks can be taken back. On a compact page (`plain`)
 // a hunk's Undo is at its first line's end, and a line's number comments on it.
 import { Button, Tooltip } from "@matter/ui";
-import { Fragment, type ReactNode, useMemo, useState } from "react";
+import { Fragment, memo, type ReactNode, useMemo, useState } from "react";
 import type { DiffLine, Hunk } from "../../src/domain/diffs/shapes.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import {
@@ -60,7 +60,7 @@ export interface Commenting {
 
 const NOTHING_UNFOLDED: Unfolding["unfolded"] = {};
 
-export function Lines({
+export const Lines = memo(function Lines({
   path,
   hunks,
   layout,
@@ -82,21 +82,62 @@ export function Lines({
   const unfolded = unfolding?.unfolded ?? NOTHING_UNFOLDED;
   const rows = useMemo(() => diffRows(hunks, unfolded), [hunks, unfolded]);
   const split = useMemo(() => (layout === "split" ? splitRows(rows) : null), [layout, rows]);
+  const runs = useMemo(() => hunkRuns<Row | SplitRow>(split ?? rows), [split, rows]);
+  const drawnHere = useMemo(() => drawnAts(rows), [rows]);
   const language = languageOf(path);
+  const picked = commenting?.picked;
+  const threads = commenting?.threads;
+  const pick = commenting?.pick;
+  const hint = commenting?.hint;
+  const can = commenting?.can;
+  const box = commenting?.box ?? null;
   const fold = (row: Extract<Row, { kind: "fold" }>) => (
     <Fold key={rowKey(row)} unfold={unfolding && (() => unfolding.unfold(row.from, row.to))} />
   );
   const drawn = (row: Row | SplitRow, undo: ReactNode = null) => {
-    const shared = { language, commenting, plain, undo };
-    return row.kind === "fold" ? (
-      fold(row)
-    ) : row.kind === "pair" ? (
-      <PairRow key={splitKey(row)} row={row} {...shared} />
-    ) : (
-      <StackedRow key={rowKey(row)} row={row} {...shared} />
+    if (row.kind === "fold") return fold(row);
+    if (row.kind === "pair") {
+      const old = row.old?.line.kind === "del" ? lineAt(row.old.line) : null;
+      const next = row.new ? lineAt(row.new.line, "new") : null;
+      const oldKey = old === null ? null : atKey(old);
+      const newKey = next === null ? null : atKey(next);
+      return (
+        <PairRow
+          key={splitKey(row)}
+          row={row}
+          language={language}
+          plain={plain}
+          undo={undo}
+          oldPicked={isPicked(picked, old)}
+          newPicked={isPicked(picked, next)}
+          canOld={commenting !== undefined && old !== null && (can?.(old) ?? true)}
+          canNew={commenting !== undefined && next !== null && (can?.(next) ?? true)}
+          pick={pick}
+          hint={hint}
+          oldThread={oldKey === null ? undefined : threads?.get(oldKey)}
+          newThread={newKey === null ? undefined : threads?.get(newKey)}
+          box={ends(picked, old) || ends(picked, next) ? box : null}
+        />
+      );
+    }
+    const at = lineAt(row.line);
+    const key = at === null ? null : atKey(at);
+    return (
+      <StackedRow
+        key={rowKey(row)}
+        row={row}
+        language={language}
+        plain={plain}
+        undo={undo}
+        picked={isPicked(picked, at)}
+        canComment={commenting !== undefined && at !== null && (can?.(at) ?? true)}
+        pick={pick}
+        hint={hint}
+        threadNode={key === null ? undefined : threads?.get(key)}
+        box={ends(picked, at) ? box : null}
+      />
     );
   };
-  const runs = hunkRuns<Row | SplitRow>(split ?? rows);
   const undoButton = (run: (typeof runs)[number] | undefined) => {
     if (run?.hunk === undefined || !undoHunk) return null;
     const id = hunks[run.hunk]?.id;
@@ -114,8 +155,14 @@ export function Lines({
       </Tooltip>
     );
   };
-  const drawnHere = drawnAts(rows);
-  const elsewhere = [...(commenting?.threads ?? [])].filter(([key]) => !drawnHere.has(key));
+  const elsewhere = useMemo(() => {
+    if (!threads || threads.size === 0) return [];
+    const list: [string, ReactNode][] = [];
+    for (const entry of threads) {
+      if (!drawnHere.has(entry[0])) list.push(entry);
+    }
+    return list;
+  }, [threads, drawnHere]);
   return (
     <>
       {elsewhere.length > 0 && (
@@ -160,7 +207,7 @@ export function Lines({
       </div>
     </>
   );
-}
+});
 
 type Language = ReturnType<typeof languageOf>;
 type LineRow = Extract<Row, { kind: "line" }>;
@@ -176,18 +223,28 @@ const ends = (range: Picked | null | undefined, at: LineAt | null) =>
 
 /** A line stacked: both numbers, its text, and the comment box under it
  * when the picked lines end here. */
-function StackedRow({
+const StackedRow = memo(function StackedRow({
   row,
   language,
-  commenting,
   plain,
   undo,
+  picked,
+  canComment,
+  pick,
+  hint,
+  threadNode,
+  box,
 }: {
   row: LineRow;
   language: Language;
-  commenting: Commenting | undefined;
   plain: boolean;
   undo: ReactNode;
+  picked: boolean;
+  canComment: boolean;
+  pick: Commenting["pick"] | undefined;
+  hint: string | undefined;
+  threadNode: ReactNode | undefined;
+  box: ReactNode;
 }) {
   const at = lineAt(row.line);
   return (
@@ -197,79 +254,102 @@ function StackedRow({
         data-new-line={row.line.new ?? undefined}
         data-old-line={row.line.old ?? undefined}
         data-kind={row.line.kind}
-        data-picked={isPicked(commenting?.picked, at) || undefined}
+        data-picked={picked || undefined}
         data-undo={undo === null ? undefined : ""}
       >
         <Numbers
           numbers={[row.line.old, row.line.new]}
           at={at}
-          commenting={commenting}
+          canComment={canComment}
+          pick={pick}
+          hint={hint}
           plain={plain}
         />
         <LineText line={row.line} span={row.span} language={language} />
         {undo}
       </div>
-      <ThreadsUnder commenting={commenting} ats={[at]} />
-      {ends(commenting?.picked, at) && <div className="code-comment-box">{commenting?.box}</div>}
+      {threadNode !== undefined && <div className="code-line-threads">{threadNode}</div>}
+      {box !== null && <div className="code-comment-box">{box}</div>}
     </>
   );
-}
+});
 
 /** A split row's two halves, and the comment box under them when the
  * picked lines end on either. */
-function PairRow({
+const PairRow = memo(function PairRow({
   row,
   language,
-  commenting,
   plain,
   undo,
+  oldPicked,
+  newPicked,
+  canOld,
+  canNew,
+  pick,
+  hint,
+  oldThread,
+  newThread,
+  box,
 }: {
   row: Extract<SplitRow, { kind: "pair" }>;
   language: Language;
-  commenting: Commenting | undefined;
   plain: boolean;
   undo: ReactNode;
+  oldPicked: boolean;
+  newPicked: boolean;
+  canOld: boolean;
+  canNew: boolean;
+  pick: Commenting["pick"] | undefined;
+  hint: string | undefined;
+  oldThread: ReactNode | undefined;
+  newThread: ReactNode | undefined;
+  box: ReactNode;
 }) {
   // An unchanged line is one line, commented on where it is now: on the new side.
   const old = row.old?.line.kind === "del" ? lineAt(row.old.line) : null;
   const next = row.new && lineAt(row.new.line, "new");
-  const shared = { language, commenting, plain };
+  const hasThreads = oldThread !== undefined || newThread !== undefined;
   return (
     <>
       <div className="code-pair" data-undo={undo === null ? undefined : ""}>
-        <Half row={row.old} side="old" at={old} {...shared} />
-        <Half row={row.new} side="new" at={next} {...shared} />
+        <Half
+          row={row.old}
+          side="old"
+          at={old}
+          language={language}
+          picked={oldPicked}
+          canComment={canOld}
+          pick={pick}
+          hint={hint}
+          plain={plain}
+        />
+        <Half
+          row={row.new}
+          side="new"
+          at={next}
+          language={language}
+          picked={newPicked}
+          canComment={canNew}
+          pick={pick}
+          hint={hint}
+          plain={plain}
+        />
         {undo}
       </div>
-      <ThreadsUnder commenting={commenting} ats={[old, next]} />
-      {(ends(commenting?.picked, old) || ends(commenting?.picked, next)) && (
-        <div className="code-comment-box">{commenting?.box}</div>
+      {hasThreads && (
+        <div className="code-line-threads">
+          {oldThread !== undefined && old !== null && (
+            <Fragment key={atKey(old)}>{oldThread}</Fragment>
+          )}
+          {newThread !== undefined && next !== null && (
+            <Fragment key={atKey(next)}>{newThread}</Fragment>
+          )}
+        </div>
       )}
+      {box !== null && <div className="code-comment-box">{box}</div>}
     </>
   );
-}
-
-/** The conversations that end on these places, under their row. */
-function ThreadsUnder({
-  commenting,
-  ats,
-}: {
-  commenting: Commenting | undefined;
-  ats: readonly (LineAt | null)[];
-}) {
-  const here = ats.flatMap((at) => {
-    const node = at === null ? undefined : commenting?.threads?.get(atKey(at));
-    return node === undefined || at === null ? [] : [[atKey(at), node] as const];
-  });
-  if (here.length === 0) return null;
-  return (
-    <div className="code-line-threads">
-      {here.map(([key, node]) => (
-        <Fragment key={key}>{node}</Fragment>
-      ))}
-    </div>
-  );
-}
+});
 
 /** One side of a split row: the line it has there, or an empty half. */
 function Half({
@@ -277,14 +357,20 @@ function Half({
   side,
   at,
   language,
-  commenting,
+  picked,
+  canComment,
+  pick,
+  hint,
   plain,
 }: {
   row: { line: DiffLine; span: Span | null } | null;
   side: "old" | "new";
   at: LineAt | null;
   language: Language;
-  commenting: Commenting | undefined;
+  picked: boolean;
+  canComment: boolean;
+  pick: Commenting["pick"] | undefined;
+  hint: string | undefined;
   plain: boolean;
 }) {
   if (row === null) return <div className="code-line" data-kind="none" />;
@@ -294,9 +380,16 @@ function Half({
       data-new-line={side === "new" ? (row.line.new ?? undefined) : undefined}
       data-old-line={side === "old" ? (row.line.old ?? undefined) : undefined}
       data-kind={row.line.kind}
-      data-picked={isPicked(commenting?.picked, at) || undefined}
+      data-picked={picked || undefined}
     >
-      <Numbers numbers={[row.line[side]]} at={at} commenting={commenting} plain={plain} />
+      <Numbers
+        numbers={[row.line[side]]}
+        at={at}
+        canComment={canComment}
+        pick={pick}
+        hint={hint}
+        plain={plain}
+      />
       <LineText line={row.line} span={row.span} language={language} />
     </div>
   );
@@ -307,18 +400,19 @@ function Half({
 function Numbers({
   numbers,
   at,
-  commenting,
+  canComment,
+  pick,
+  hint,
   plain,
 }: {
   numbers: readonly (number | null)[];
   at: LineAt | null;
-  commenting: Commenting | undefined;
+  canComment: boolean;
+  pick: Commenting["pick"] | undefined;
+  hint: string | undefined;
   plain: boolean;
 }) {
-  const takes =
-    commenting !== undefined && at !== null && (commenting.can?.(at) ?? true)
-      ? { at, pick: commenting.pick, hint: commenting.hint }
-      : null;
+  const takes = canComment && at !== null && pick !== undefined ? { at, pick, hint } : null;
   const [first, ...rest] = numbers;
   const drawn = (
     <>
@@ -373,7 +467,7 @@ function CommentButton({
   );
 }
 
-function LineText({
+const LineText = memo(function LineText({
   line,
   span,
   language,
@@ -382,39 +476,61 @@ function LineText({
   span: Span | null;
   language: ReturnType<typeof languageOf>;
 }) {
+  const tokens = useMemo(() => highlight(line.text, language), [line.text, language]);
   return (
     <code className="code-text">
-      <Marked tokens={highlight(line.text, language)} span={span} />
+      <Marked tokens={tokens} span={span} />
     </code>
   );
-}
+});
+
+const renderPiece = (kind: Token["kind"], text: string) =>
+  kind === "plain" ? text : <span className={`code-syntax-${kind}`}>{text}</span>;
 
 /** A line's tokens with the span that changed marked. */
 function Marked({ tokens, span }: { tokens: readonly Token[]; span: Span | null }) {
   const parts: ReactNode[] = [];
+  const hasMark = span !== null && span[0] < span[1];
+  const markStart = hasMark ? span[0] : 0;
+  const markEnd = hasMark ? span[1] : 0;
   let at = 0;
   for (const token of tokens) {
     const end = at + token.text.length;
-    // Cut where the mark begins or ends, within the token.
-    const cuts = [...new Set([at, end, ...(span ?? [])].map((cut) => clamp(cut, at, end)))].sort(
-      (a, b) => a - b,
-    );
-    for (let index = 0; index < cuts.length - 1; index += 1) {
-      const from = cuts[index] as number;
-      const to = cuts[index + 1] as number;
-      if (from === to) continue;
-      const text = token.text.slice(from - at, to - at);
-      const piece =
-        token.kind === "plain" ? text : <span className={`code-syntax-${token.kind}`}>{text}</span>;
-      const marked = span !== null && span[0] < span[1] && from >= span[0] && to <= span[1];
-      parts.push(<Fragment key={from}>{marked ? <mark>{piece}</mark> : piece}</Fragment>);
+    if (!hasMark || markEnd <= at || markStart >= end) {
+      parts.push(<Fragment key={at}>{renderPiece(token.kind, token.text)}</Fragment>);
+    } else if (markStart <= at && markEnd >= end) {
+      parts.push(
+        <Fragment key={at}>
+          <mark>{renderPiece(token.kind, token.text)}</mark>
+        </Fragment>,
+      );
+    } else {
+      if (markStart > at) {
+        parts.push(
+          <Fragment key={at}>
+            {renderPiece(token.kind, token.text.slice(0, markStart - at))}
+          </Fragment>,
+        );
+      }
+      const from = Math.max(markStart, at);
+      const to = Math.min(markEnd, end);
+      parts.push(
+        <Fragment key={from}>
+          <mark>{renderPiece(token.kind, token.text.slice(from - at, to - at))}</mark>
+        </Fragment>,
+      );
+      if (markEnd < end) {
+        parts.push(
+          <Fragment key={markEnd}>
+            {renderPiece(token.kind, token.text.slice(markEnd - at))}
+          </Fragment>,
+        );
+      }
     }
     at = end;
   }
   return <>{parts}</>;
 }
-
-const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
 
 function Fold({ unfold }: { unfold: (() => Promise<void>) | undefined }) {
   const [pending, setPending] = useState(false);

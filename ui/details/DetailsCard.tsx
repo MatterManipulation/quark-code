@@ -23,9 +23,8 @@ import {
   useSidebar,
   Working,
 } from "@matter/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openInService } from "../../src/around/service.ts";
-import type { Comparison } from "../../src/domain/diffs/shapes.ts";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { reviewService } from "../../src/review/service.ts";
@@ -92,36 +91,30 @@ function Changed() {
   );
 }
 
-/** Each repository's comparison, which Changes reads too, while the card shows. */
-function useComparisons(thread: Thread, shown: boolean) {
+/** A repository's lines added and removed, as Changes counts them. Uses the
+ * same `{ threadId, membershipId }` input shape as `ReviewPanel` so Matter
+ * SDK's `useRead` deduplicates the call. */
+function LinesOf({
+  thread,
+  membershipId,
+  shown,
+}: {
+  thread: Thread;
+  membershipId: MembershipId;
+  shown: boolean;
+}) {
   const sections = useHeld(
-    useRead(
-      reviewService.thread,
-      shown && thread.repositories.length > 0 ? { threadId: thread.id } : undefined,
-    ),
+    useRead(reviewService.thread, shown ? { threadId: thread.id, membershipId } : undefined),
   );
-  return useMemo(
-    () =>
-      new Map<string, Comparison>(
-        (sections ?? []).flatMap((section) =>
-          section.shown._tag === "compared"
-            ? [[section.membershipId as string, section.shown.comparison] as const]
-            : [],
-        ),
-      ),
-    [sections],
-  );
-}
-
-/** A repository's lines added and removed, as Changes counts them. */
-function LinesOf({ thread, comparison }: { thread: Thread; comparison: Comparison | undefined }) {
+  const section = sections?.find((each) => each.membershipId === membershipId);
+  const comparison = section?.shown._tag === "compared" ? section.shown.comparison : undefined;
   const [whitespace] = useSetting(settings.diffWhitespace);
   const [hideTests] = useSetting(settings.diffHideTests);
-  const { stat } = useStat(thread.id, comparison, {
+  const { stat } = useStat(thread.id, shown ? comparison : undefined, {
     whitespace: whitespace ? "hidden" : "shown",
     hideTests,
   });
-  if (stat === undefined || (stat.additions === 0 && stat.deletions === 0)) return null;
+  if (!shown || stat === undefined || (stat.additions === 0 && stat.deletions === 0)) return null;
   return (
     <Tooltip label={lineCountsLabel(stat.additions, stat.deletions)}>
       <span>
@@ -133,10 +126,19 @@ function LinesOf({ thread, comparison }: { thread: Thread; comparison: Compariso
 
 /** The lines, behind a boundary of their own: Changes' settings they follow
  * hold back nothing else of the card. */
-function Counted({ thread, comparison }: { thread: Thread; comparison: Comparison | undefined }) {
+function Counted({
+  thread,
+  membershipId,
+  shown,
+}: {
+  thread: Thread;
+  membershipId: MembershipId;
+  shown: boolean;
+}) {
+  if (!shown) return null;
   return (
     <Part waits={useCountsArrived}>
-      <LinesOf thread={thread} comparison={comparison} />
+      <LinesOf thread={thread} membershipId={membershipId} shown={shown} />
     </Part>
   );
 }
@@ -265,11 +267,13 @@ function BranchRow({ branch, pr }: { branch: string; pr: number | undefined }) {
 /** Changes, with the chosen repository's lines, opening Changes beside the thread. */
 function ChangesRow({
   thread,
-  comparison,
+  membershipId,
+  shown,
   done,
 }: {
   thread: Thread;
-  comparison: Comparison | undefined;
+  membershipId: MembershipId;
+  shown: boolean;
   done: () => void;
 }) {
   const location = useThreadLocation();
@@ -291,7 +295,7 @@ function ChangesRow({
         Changes
       </button>
       <span className="code-details-lines">
-        <Counted thread={thread} comparison={comparison} />
+        <Counted thread={thread} membershipId={membershipId} shown={shown} />
       </span>
     </div>
   );
@@ -302,13 +306,13 @@ function Chosen({
   thread,
   client,
   membership,
-  comparison,
+  shown,
   done,
 }: {
   thread: Thread;
   client: QuarkClient;
   membership: Membership;
-  comparison: Comparison | undefined;
+  shown: boolean;
   done: () => void;
 }) {
   const pr = useLive(gitService.pullRequests, (all) => all[membership.id]?.ref.number);
@@ -317,9 +321,9 @@ function Chosen({
     <>
       {branch !== null && <BranchRow branch={branch} pr={pr} />}
       <div className="code-details-act">
-        <GitButton thread={thread} client={client} />
+        <GitButton thread={thread} client={client} shown={shown} />
       </div>
-      <ChangesRow thread={thread} comparison={comparison} done={done} />
+      <ChangesRow thread={thread} membershipId={membership.id} shown={shown} done={done} />
     </>
   );
 }
@@ -329,12 +333,12 @@ function ShortRow({
   thread,
   listed: { known, row },
   prefix,
-  comparison,
+  shown,
 }: {
   thread: Thread;
   listed: Listed;
   prefix: string;
-  comparison: Comparison | undefined;
+  shown: boolean;
 }) {
   const keep = useCall(gitService.choose);
   const restore = useCall(threadsService.runSetup);
@@ -373,7 +377,7 @@ function ShortRow({
       ) : (
         <span className="code-details-lines">
           {tone === "working" ? <MarkOf mark="working" /> : tone !== null && <Dot tone={tone} />}
-          <Counted thread={thread} comparison={comparison} />
+          <Counted thread={thread} membershipId={known.id as MembershipId} shown={shown} />
         </span>
       )}
       {restore.problem !== undefined && <ProblemNotice problem={restore.problem} />}
@@ -387,24 +391,25 @@ function Several({
   thread,
   client,
   shown,
-  comparisons,
   done,
 }: {
   thread: Thread;
   client: QuarkClient;
   shown: boolean;
-  comparisons: ReadonlyMap<string, Comparison>;
   done: () => void;
 }) {
   const [asked, setAsked] = useState(0);
   const [more, setMore] = useState(false);
-  const { listed, prefix } = useRepositoryRows(thread, asked);
+  const { listed, prefix } = useRepositoryRows(thread, asked, shown);
   const { membership: chosen } = useChosen(thread);
-  // Shown again, the card reads every repository again, as the switcher did
-  // as it opened; drawn, it has just read them.
+  // Shown again after being closed, the card reads every repository again, as
+  // the switcher did as it opened; the initial `placement: null → docked`
+  // open already triggers the first read without incrementing `asked`.
   const wasShown = useRef(shown);
+  const shownOnce = useRef(shown);
   useEffect(() => {
-    if (shown && !wasShown.current) setAsked((before) => before + 1);
+    if (shown && !wasShown.current && shownOnce.current) setAsked((before) => before + 1);
+    if (shown) shownOnce.current = true;
     wasShown.current = shown;
   }, [shown]);
   const others = listed.filter(({ known }) => known.id !== chosen?.id);
@@ -428,29 +433,17 @@ function Several({
         // No worktree is there (all removed, a merged thread's): the Git act
         // says what stands, Merged with its pull requests.
         <div className="code-details-act">
-          <GitButton thread={thread} client={client} />
+          <GitButton thread={thread} client={client} shown={shown} />
         </div>
       )}
       {chosen !== undefined && (
         <div className="code-details-chosen">
           <NameRow title={title} membership={chosen} />
-          <Chosen
-            thread={thread}
-            client={client}
-            membership={chosen}
-            comparison={comparisons.get(chosen.id)}
-            done={done}
-          />
+          <Chosen thread={thread} client={client} membership={chosen} shown={shown} done={done} />
         </div>
       )}
       {visible.map((each) => (
-        <ShortRow
-          key={each.known.id}
-          thread={thread}
-          listed={each}
-          prefix={prefix}
-          comparison={comparisons.get(each.known.id)}
-        />
+        <ShortRow key={each.known.id} thread={thread} listed={each} prefix={prefix} shown={shown} />
       ))}
       {others.length > SHORT_ROWS && (
         <button
@@ -563,7 +556,6 @@ export function DetailsCard({
   /** An act that leads elsewhere was taken: a folded card closes. */
   done: () => void;
 }) {
-  const comparisons = useComparisons(thread, shown);
   const { membership: chosen } = useChosen(thread);
   const title = useLive(
     repositoriesService.repositories,
@@ -578,7 +570,7 @@ export function DetailsCard({
         </Part>
         {/* Its own part: a run's state still to come holds back nothing else. */}
         <Part waits={useScriptRunsArrived}>
-          <Scripts thread={thread} />
+          <Scripts thread={thread} shown={shown} />
         </Part>
       </div>
       <div className="code-details-section">
@@ -599,23 +591,17 @@ export function DetailsCard({
                 thread={thread}
                 client={client}
                 membership={chosen}
-                comparison={comparisons.get(chosen.id)}
+                shown={shown}
                 done={done}
               />
             ) : (
               <div className="code-details-act">
-                <GitButton thread={thread} client={client} />
+                <GitButton thread={thread} client={client} shown={shown} />
               </div>
             )}
           </>
         ) : (
-          <Several
-            thread={thread}
-            client={client}
-            shown={shown}
-            comparisons={comparisons}
-            done={done}
-          />
+          <Several thread={thread} client={client} shown={shown} done={done} />
         )}
       </div>
       {thread.repositories.length > 0 && (

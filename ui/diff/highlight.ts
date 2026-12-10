@@ -108,9 +108,31 @@ export function languageOf(path: string): Language | undefined {
   return dot > 0 ? LANGUAGES[name.slice(dot + 1).toLowerCase()] : undefined;
 }
 
-const NUMBER = /^(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
-const IDENTIFIER = /^[A-Za-z_$][\w$]*/;
-const TAG = /^<\/?[A-Za-z][\w.:-]*/;
+const NUMBER = /(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
+const IDENTIFIER = /[A-Za-z_$][\w$]*/y;
+const TAG = /<\/?[A-Za-z][\w.:-]*/y;
+
+const isWordChar = (code: number) =>
+  (code >= 48 && code <= 57) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  code === 95 ||
+  code === 36;
+
+function nextNonSpace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12) {
+      i += 1;
+    } else if (code >= 0xa0 && /\s/.test(text[i] as string)) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
 
 /** A line's tokens; without a language, the line as one plain token. */
 export function highlight(text: string, language: Language | undefined): Token[] {
@@ -123,7 +145,7 @@ export function highlight(text: string, language: Language | undefined): Token[]
     else tokens.push({ text: part, kind });
   };
   let at = 0;
-  const { block } = language;
+  const { block, lineComments, quotes, tags, keywords, anyCase } = language;
   // A line inside a block comment, as its `*` says.
   if (block?.[0] === "/*" && /^\s*\*/.test(text)) {
     const end = text.indexOf("*/");
@@ -131,12 +153,18 @@ export function highlight(text: string, language: Language | undefined): Token[]
     push(text.slice(0, at), "comment");
   }
   while (at < text.length) {
-    const rest = text.slice(at);
-    if (language.lineComments.some((mark) => rest.startsWith(mark))) {
-      push(rest, "comment");
+    let lineComment = false;
+    for (let i = 0; i < lineComments.length; i += 1) {
+      if (text.startsWith(lineComments[i] as string, at)) {
+        lineComment = true;
+        break;
+      }
+    }
+    if (lineComment) {
+      push(text.slice(at), "comment");
       break;
     }
-    if (block && rest.startsWith(block[0])) {
+    if (block && text.startsWith(block[0], at)) {
       const end = text.indexOf(block[1], at + block[0].length);
       const stop = end < 0 ? text.length : end + block[1].length;
       push(text.slice(at, stop), "comment");
@@ -144,7 +172,7 @@ export function highlight(text: string, language: Language | undefined): Token[]
       continue;
     }
     const char = text[at] as string;
-    if (language.quotes.includes(char)) {
+    if (quotes.includes(char)) {
       let end = at + 1;
       while (end < text.length && text[end] !== char) end += text[end] === "\\" ? 2 : 1;
       end = Math.min(end + 1, text.length);
@@ -152,31 +180,39 @@ export function highlight(text: string, language: Language | undefined): Token[]
       at = end;
       continue;
     }
-    const previous = text[at - 1];
-    const number = previous && /[\w$]/.test(previous) ? null : NUMBER.exec(rest);
-    if (number) {
-      push(number[0], "number");
-      at += number[0].length;
-      continue;
+    const hasWordPrev = at > 0 && isWordChar(text.charCodeAt(at - 1));
+    if (!hasWordPrev) {
+      NUMBER.lastIndex = at;
+      const number = NUMBER.exec(text);
+      if (number) {
+        push(number[0], "number");
+        at += number[0].length;
+        continue;
+      }
     }
-    const tag = language.tags ? TAG.exec(rest) : null;
-    if (tag) {
-      push(tag[0], "tag");
-      at += tag[0].length;
-      continue;
+    if (tags) {
+      TAG.lastIndex = at;
+      const tag = TAG.exec(text);
+      if (tag) {
+        push(tag[0], "tag");
+        at += tag[0].length;
+        continue;
+      }
     }
-    const identifier = IDENTIFIER.exec(rest);
+    IDENTIFIER.lastIndex = at;
+    const identifier = IDENTIFIER.exec(text);
     if (identifier) {
       const word = identifier[0];
-      const after = text.slice(at + word.length).trimStart();
-      const keyword = language.keywords.has(language.anyCase ? word.toLowerCase() : word);
+      const nextAt = nextNonSpace(text, at + word.length);
+      const keyword = keywords.has(anyCase ? word.toLowerCase() : word);
+      const firstCode = word.charCodeAt(0);
       push(
         word,
         keyword
           ? "keyword"
-          : after.startsWith("(")
+          : text.charCodeAt(nextAt) === 40
             ? "function"
-            : /^[A-Z]/.test(word)
+            : firstCode >= 65 && firstCode <= 90
               ? "type"
               : "plain",
       );
