@@ -50,7 +50,7 @@ export const threadGluonHandlers = Effect.gen(function* () {
     find: ({ query, limit }) =>
       Effect.gen(function* () {
         if (query === undefined || query.trim() === "") {
-          const recent = (yield* threads.all).filter((each) => each.place._tag !== "settled");
+          const recent = (yield* threads.state.get).filter((each) => each.place._tag !== "settled");
           return {
             items: recent.slice(0, limit).map(({ id, title }) => ({ id, title })),
             more: recent.length > limit,
@@ -80,9 +80,10 @@ export const threadGluonHandlers = Effect.gen(function* () {
             : status === null
               ? null
               : STATUS_WORDS[status.kind];
+        const titleById = new Map(known.map((row) => [row.id, row.title]));
         // Where it works comes first: two threads of one name tell apart by it.
         const where = thread.repositories
-          .flatMap((each) => known.find((row) => row.id === each.repositoryId)?.title ?? [])
+          .flatMap((each) => titleById.get(each.repositoryId) ?? [])
           .join(", ");
         const line = statusLine(where, word);
         return {

@@ -151,6 +151,7 @@ export class Threads extends Context.Service<
     readonly deleted: QuarkState<typeof threadsService.deleted>;
     readonly all: Effect.Effect<readonly Thread[], StoreFailed>;
     readonly find: (id: ThreadId) => Effect.Effect<Thread, ThreadNotFound | StoreFailed>;
+    readonly findByAgentKey: (agentKey: string) => Effect.Effect<Thread | undefined, StoreFailed>;
     /** A membership, with the thread it is of. */
     readonly membership: (
       id: MembershipId,
@@ -253,10 +254,12 @@ export class Threads extends Context.Service<
     readonly earlierAgents: (id: ThreadId) => Effect.Effect<readonly string[], StoreFailed>;
     /** Something happened in the thread at `at` (a turn began or ended, by
      * its agent's key; a Git act or Unsettle, by its id): its row's time
-     * at rest, so the windows' copy is published. */
+     * at rest, so the windows' copy is published. With `returnToTop`, an
+     * active or snoozed thread by agent key also moves to the top in the same write. */
     readonly touched: (
       who: { readonly thread: ThreadId } | { readonly agent: string },
       at: number,
+      returnToTop?: boolean,
     ) => Effect.Effect<void, StoreFailed>;
     /** The thread of agent `agentKey` came back to the person (a turn of it
      * ended, or it waits on them): it goes ahead of every other in their
@@ -283,13 +286,19 @@ export class Threads extends Context.Service<
       const threadRows = store.prepare<[], ThreadRow>(
         "SELECT * FROM threads ORDER BY position, id",
       );
+      const SHOWN_IDS = `SELECT id FROM threads WHERE place != 'settled' OR id IN
+         (SELECT id FROM threads WHERE place = 'settled' ORDER BY settled_at DESC, id LIMIT ?)`;
       const shownRows = store.prepare<[number], ThreadRow>(
-        `SELECT * FROM threads WHERE place != 'settled' OR id IN
-           (SELECT id FROM threads WHERE place = 'settled' ORDER BY settled_at DESC, id LIMIT ?)
-         ORDER BY position, id`,
+        `SELECT * FROM threads WHERE id IN (${SHOWN_IDS}) ORDER BY position, id`,
       );
       const threadRow = store.prepare<[ThreadId], ThreadRow>("SELECT * FROM threads WHERE id = ?");
+      const threadByAgent = store.prepare<[string], ThreadRow>(
+        "SELECT * FROM threads WHERE agent_key = ?",
+      );
       const membershipRows = store.prepare<[], MembershipRow>(`${MEMBERSHIPS} ORDER BY m.rowid`);
+      const shownMembershipRows = store.prepare<[number], MembershipRow>(
+        `${MEMBERSHIPS} WHERE m.thread_id IN (${SHOWN_IDS}) ORDER BY m.rowid`,
+      );
       const membershipsOf = store.prepare<[ThreadId], MembershipRow>(
         `${MEMBERSHIPS} WHERE m.thread_id = ? ORDER BY m.rowid`,
       );
@@ -297,6 +306,9 @@ export class Threads extends Context.Service<
         `${MEMBERSHIPS} WHERE m.id = ?`,
       );
       const sendRows = store.prepare<[], SendRow>("SELECT * FROM sends");
+      const shownSendRows = store.prepare<[number], SendRow>(
+        `SELECT * FROM sends WHERE thread_id IN (${SHOWN_IDS})`,
+      );
       const sendRow = store.prepare<[ThreadId], SendRow>("SELECT * FROM sends WHERE thread_id = ?");
       // A thread made, back with the person or unsettled goes ahead of every
       // other: before this computer's first, and no later than the clock's
@@ -307,11 +319,11 @@ export class Threads extends Context.Service<
       const insertThread = store.prepare<[ThreadId, string, string, number, number]>(
         "INSERT INTO threads (id, agent_key, title, place, position, active_at) VALUES (?, ?, ?, 'active', ?, ?)",
       );
-      const touchThread = store.prepare<[number, ThreadId]>(
-        "UPDATE threads SET active_at = max(active_at, ?) WHERE id = ?",
+      const touchThread = store.prepare<[number, ThreadId, number]>(
+        "UPDATE threads SET active_at = ? WHERE id = ? AND active_at < ?",
       );
-      const touchAgent = store.prepare<[number, string]>(
-        "UPDATE threads SET active_at = max(active_at, ?) WHERE agent_key = ?",
+      const touchAgent = store.prepare<[number, string, number]>(
+        "UPDATE threads SET active_at = ? WHERE agent_key = ? AND active_at < ?",
       );
       const lift = store.prepare<[number, string]>(
         "UPDATE threads SET position = min(?, (SELECT min(position) FROM threads) - 1) WHERE agent_key = ? AND place IN ('active', 'snoozed')",
@@ -353,17 +365,17 @@ export class Threads extends Context.Service<
       const made = store.prepare<[string, string, number, MembershipId]>(
         "UPDATE thread_repositories SET worktree = 'present', branch = ?, base = ?, port = ?, settling = NULL WHERE id = ?",
       );
-      const restarted = store.prepare<[string | null, MembershipId]>(
-        "UPDATE thread_repositories SET start_branch = ? WHERE id = ? AND worktree = 'planned'",
+      const restarted = store.prepare<[string | null, MembershipId, string | null]>(
+        "UPDATE thread_repositories SET start_branch = ? WHERE id = ? AND worktree = 'planned' AND start_branch IS NOT ?",
       );
-      const moved = store.prepare<[string, MembershipId]>(
-        "UPDATE thread_repositories SET branch = ? WHERE id = ? AND worktree = 'present'",
+      const moved = store.prepare<[string, MembershipId, string]>(
+        "UPDATE thread_repositories SET branch = ? WHERE id = ? AND worktree = 'present' AND branch != ?",
       );
       const removed = store.prepare<[MembershipId]>(
         "UPDATE thread_repositories SET worktree = 'removed', port = NULL, settling = NULL WHERE id = ? AND worktree = 'present'",
       );
-      const worktreeSettling = store.prepare<["kept" | null, MembershipId]>(
-        "UPDATE thread_repositories SET settling = ? WHERE id = ? AND worktree = 'present'",
+      const worktreeSettling = store.prepare<["kept" | null, MembershipId, "kept" | null]>(
+        "UPDATE thread_repositories SET settling = ? WHERE id = ? AND worktree = 'present' AND settling IS NOT ?",
       );
       const markSettling = store.prepare<["pending" | null, ThreadId]>(
         "UPDATE thread_repositories SET settling = ? WHERE thread_id = ? AND worktree = 'present'",
@@ -420,32 +432,57 @@ export class Threads extends Context.Service<
         "SELECT agent_key FROM earlier_agents WHERE thread_id = ? ORDER BY replaced_at",
       );
 
-      const withParts = (db: Reading, rows: readonly ThreadRow[]): Thread[] => {
+      const assemble = (
+        rows: readonly ThreadRow[],
+        allMemberships: readonly MembershipRow[],
+        allSends: readonly SendRow[],
+      ): Thread[] => {
         const members = new Map<ThreadId, Membership[]>();
-        for (const row of db.all(membershipRows))
-          members.set(row.thread_id, [...(members.get(row.thread_id) ?? []), membershipOf(row)]);
-        const held = new Map(db.all(sendRows).map((row) => [row.thread_id, heldOf(row)]));
+        for (const row of allMemberships) {
+          let list = members.get(row.thread_id);
+          if (list === undefined) {
+            list = [];
+            members.set(row.thread_id, list);
+          }
+          list.push(membershipOf(row));
+        }
+        const held = new Map<ThreadId, Held>();
+        for (const row of allSends) held.set(row.thread_id, heldOf(row));
         return rows.map((row) =>
           threadOf(row, members.get(row.id) ?? [], held.get(row.id) ?? null),
         );
       };
-      const readAll = (db: Reading): Thread[] => withParts(db, db.all(threadRows));
+      const readAll = (db: Reading): Thread[] => {
+        const rows = db.all(threadRows);
+        return rows.length === 0 ? [] : assemble(rows, db.all(membershipRows), db.all(sendRows));
+      };
       /** What the windows' copy holds: every thread not settled, and the
        * last `SETTLED_SHOWN` settled; older ones are found by search. */
-      const readShown = (db: Reading): Thread[] => withParts(db, db.all(shownRows, SETTLED_SHOWN));
-      const readOne = (db: Reading, id: ThreadId): Thread | undefined => {
-        const row = db.get(threadRow, id);
-        const send = db.get(sendRow, id);
-        return row === undefined
-          ? undefined
-          : threadOf(
-              row,
-              db.all(membershipsOf, id).map(membershipOf),
-              send === undefined ? null : heldOf(send),
+      const readShown = (db: Reading): Thread[] => {
+        const rows = db.all(shownRows, SETTLED_SHOWN);
+        return rows.length === 0
+          ? []
+          : assemble(
+              rows,
+              db.all(shownMembershipRows, SETTLED_SHOWN),
+              db.all(shownSendRows, SETTLED_SHOWN),
             );
       };
+      const readRow = (db: Reading, row: ThreadRow | undefined): Thread | undefined => {
+        if (row === undefined) return undefined;
+        const send = db.get(sendRow, row.id);
+        return threadOf(
+          row,
+          db.all(membershipsOf, row.id).map(membershipOf),
+          send === undefined ? null : heldOf(send),
+        );
+      };
+      const readOne = (db: Reading, id: ThreadId): Thread | undefined =>
+        readRow(db, db.get(threadRow, id));
+      const readByAgent = (db: Reading, agentKey: string): Thread | undefined =>
+        readRow(db, db.get(threadByAgent, agentKey));
 
-      const { state, change } = yield* published(threadsService.threads, readShown);
+      const { state, changeIf } = yield* published(threadsService.threads, readShown);
       const deleted = yield* State.memory(threadsService.deleted, []);
       /** Each thread's lane, while something holds or waits for it. */
       const lanes = yield* makeLanes<ThreadId>();
@@ -462,6 +499,7 @@ export class Threads extends Context.Service<
                 thread === undefined ? Effect.fail(new ThreadNotFound()) : Effect.succeed(thread),
               ),
             ),
+        findByAgentKey: (agentKey) => store.read((db) => readByAgent(db, agentKey)),
         membership: (id) =>
           store
             .read((db) => {
@@ -477,13 +515,13 @@ export class Threads extends Context.Service<
               ),
             ),
         create: (thread) =>
-          change((db) => {
+          changeIf((db) => {
             const { membership } = thread;
             if (
               membership !== null &&
               db.get(repositoryThere, membership.repositoryId) === undefined
             )
-              return "gone";
+              return { changed: false, answer: "gone" as const };
             const ahead = Math.min(-thread.at, (db.get(first)?.position ?? 1) - 1);
             db.run(insertThread, thread.id, thread.agentKey, thread.title, ahead, thread.at);
             db.run(insertSend, thread.id, firstMessage.encode(thread.message));
@@ -496,64 +534,98 @@ export class Threads extends Context.Service<
                 membership.folder,
                 membership.start,
               );
-            return "made";
+            return { changed: true, answer: "made" as const };
           }),
         lane: (id) => inLane(lanes, id),
         join: (thread, { id, repositoryId, folder, start }) =>
-          change((db) => {
+          changeIf((db) => {
             if (
               db.get(threadRow, thread) === undefined ||
               db.get(repositoryThere, repositoryId) === undefined
             )
-              return "gone";
-            if (db.get(memberOf, thread, repositoryId) !== undefined) return "inThread";
+              return { changed: false, answer: "gone" as const };
+            if (db.get(memberOf, thread, repositoryId) !== undefined)
+              return { changed: false, answer: "inThread" as const };
             db.run(insertMembership, id, thread, repositoryId, folder, start);
-            return "joined";
+            return { changed: true, answer: "joined" as const };
           }),
         heldPorts: store.read((db) => new Set(db.all(ports).map((row) => row.port))),
         worktreeMade: (id, { branch, base, port }) =>
-          change((db) => (db.run(made, branch, base, port, id) === 1 ? "kept" : "gone")),
-        startChosen: (id, start) => change((db) => void db.run(restarted, start, id)),
-        branchMoved: (id, branch) => change((db) => void db.run(moved, branch, id)),
-        worktreeSettling: (id, state) => change((db) => void db.run(worktreeSettling, state, id)),
-        worktreeRemoved: (id) => change((db) => void db.run(removed, id)),
-        setupBegan: (id) => change((db) => void db.run(forgetSetup, id)),
+          changeIf((db) => {
+            const changed = db.run(made, branch, base, port, id) === 1;
+            return { changed, answer: changed ? ("kept" as const) : ("gone" as const) };
+          }),
+        startChosen: (id, start) =>
+          changeIf((db) => ({
+            changed: db.run(restarted, start, id, start) > 0,
+            answer: undefined,
+          })),
+        branchMoved: (id, branch) =>
+          changeIf((db) => ({ changed: db.run(moved, branch, id, branch) > 0, answer: undefined })),
+        worktreeSettling: (id, state) =>
+          changeIf((db) => ({
+            changed: db.run(worktreeSettling, state, id, state) > 0,
+            answer: undefined,
+          })),
+        worktreeRemoved: (id) =>
+          changeIf((db) => ({ changed: db.run(removed, id) > 0, answer: undefined })),
+        setupBegan: (id) =>
+          changeIf((db) => ({ changed: db.run(forgetSetup, id) > 0, answer: undefined })),
         setupEnded: (id, ended) =>
-          change((db) => void db.run(endSetup, setupEnded.encode(ended), id)),
-        retitle: (id, from, to) => change((db) => void db.run(title, to, id, from)),
-        sent: (id) => change((db) => void db.run(dropSend, id)),
-        sendFailed: (id, why) => change((db) => void db.run(failSend, failure.encode(why), id)),
+          changeIf((db) => ({
+            changed: db.run(endSetup, setupEnded.encode(ended), id) > 0,
+            answer: undefined,
+          })),
+        retitle: (id, from, to) =>
+          from === to
+            ? Effect.void
+            : changeIf((db) => ({ changed: db.run(title, to, id, from) > 0, answer: undefined })),
+        sent: (id) => changeIf((db) => ({ changed: db.run(dropSend, id) > 0, answer: undefined })),
+        sendFailed: (id, why) =>
+          changeIf((db) => ({
+            changed: db.run(failSend, failure.encode(why), id) > 0,
+            answer: undefined,
+          })),
         settle: (id, at, reason) =>
-          change((db) => {
+          changeIf((db) => {
             const changed =
               reason === "merged" ? db.run(settleMerged, at, id) : db.run(settle, at, reason, id);
             if (changed === 1) {
               db.run(markSettling, "pending", id);
               db.run(markCopies, "pending", id);
-              return "settled" as const;
+              return { changed: true, answer: "settled" as const };
             }
             const row = db.get(threadRow, id);
-            if (row === undefined) return "gone" as const;
-            return reason === "merged" && row.place !== "settled"
-              ? ("open" as const)
-              : ("already" as const);
+            if (row === undefined) return { changed: false, answer: "gone" as const };
+            return {
+              changed: false,
+              answer:
+                reason === "merged" && row.place !== "settled"
+                  ? ("open" as const)
+                  : ("already" as const),
+            };
           }),
         unsettle: (id, since, at) =>
-          change((db) => {
+          changeIf((db) => {
             if (db.run(unsettle, since, -at, id) === 1) {
               db.run(markSettling, null, id);
               db.run(markCopies, null, id);
-              return "unsettled";
+              return { changed: true, answer: "unsettled" as const };
             }
-            return db.get(threadRow, id) === undefined ? "gone" : "already";
+            return {
+              changed: false,
+              answer:
+                db.get(threadRow, id) === undefined ? ("gone" as const) : ("already" as const),
+            };
           }),
         remove: (id) =>
-          change((db) => {
+          changeIf((db) => {
             db.run(deleteCopies, id);
-            return db.run(deleteThread, id);
+            const removedCount = db.run(deleteThread, id);
+            return { changed: removedCount > 0, answer: removedCount };
           }).pipe(
-            Effect.flatMap((removed) =>
-              removed === 0
+            Effect.flatMap((removedCount) =>
+              removedCount === 0
                 ? Effect.void
                 : deleted.change((ids) => {
                     ids.push(id);
@@ -563,34 +635,45 @@ export class Threads extends Context.Service<
           ),
         move: (id, to) =>
           Effect.flatMap(Clock.currentTimeMillis, (now) =>
-            change((db) => {
+            changeIf((db) => {
               const snoozed = to._tag === "snoozed";
               if (db.run(move, to._tag, snoozed ? to.until : null, snoozed ? now : null, id) !== 1)
-                return db.get(threadRow, id) === undefined ? "gone" : "settled";
-              return "moved";
+                return {
+                  changed: false,
+                  answer:
+                    db.get(threadRow, id) === undefined ? ("gone" as const) : ("settled" as const),
+                };
+              return { changed: true, answer: "moved" as const };
             }),
           ),
         relife: (id, from, to, at) =>
-          change((db) => {
-            if (db.run(moveAgent, to, id, from) === 0) return "changed";
+          changeIf((db) => {
+            if (db.run(moveAgent, to, id, from) === 0)
+              return { changed: false, answer: "changed" as const };
             db.run(keepEarlier, from, id, at);
-            return "moved";
+            return { changed: true, answer: "moved" as const };
           }),
         earlierAgents: (id) =>
           store.read((db) => db.all(earlierRows, id).map((row) => row.agent_key)),
-        touched: (who, at) =>
-          change(
-            (db) =>
-              void ("thread" in who
-                ? db.run(touchThread, at, who.thread)
-                : db.run(touchAgent, at, who.agent)),
-          ),
-        returned: (agentKey, at) => change((db) => void db.run(lift, -at, agentKey)),
+        touched: (who, at, returnToTop = false) =>
+          changeIf((db) => {
+            let count =
+              "thread" in who
+                ? db.run(touchThread, at, who.thread, at)
+                : db.run(touchAgent, at, who.agent, at);
+            if (returnToTop && "agent" in who) count += db.run(lift, -at, who.agent);
+            return { changed: count > 0, answer: undefined };
+          }),
+        returned: (agentKey, at) =>
+          changeIf((db) => ({ changed: db.run(lift, -at, agentKey) > 0, answer: undefined })),
         placeAt: (id, to, where) =>
-          change((db) => {
-            if (db.get(threadRow, id) === undefined) return "gone";
-            if ("position" in where)
-              return db.run(placed, to, where.position, id) === 1 ? "placed" : "settled";
+          changeIf((db) => {
+            if (db.get(threadRow, id) === undefined)
+              return { changed: false, answer: "gone" as const };
+            if ("position" in where) {
+              const changed = db.run(placed, to, where.position, id) === 1;
+              return { changed, answer: changed ? ("placed" as const) : ("settled" as const) };
+            }
             const { before } = where;
             const next = before === null ? undefined : db.get(positionOf, before)?.position;
             // Halfway between `before` and the thread now just ahead of it; with
@@ -602,7 +685,8 @@ export class Threads extends Context.Service<
                     const ahead = db.get(justBefore, next, id)?.position ?? null;
                     return ahead === null ? next - 1 : (ahead + next) / 2;
                   })();
-            return db.run(placed, to, position, id) === 1 ? "placed" : "settled";
+            const changed = db.run(placed, to, position, id) === 1;
+            return { changed, answer: changed ? ("placed" as const) : ("settled" as const) };
           }),
         quietSince: (before) => store.read((db) => db.all(quietRows, before).map((row) => row.id)),
       });

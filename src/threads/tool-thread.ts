@@ -23,9 +23,7 @@ export const attachThreads = Effect.fn(function* (
   const call = yield* Call;
   if (call.agent === undefined || ids.length === 0) return;
   const own =
-    call.ownAgent === undefined
-      ? undefined
-      : (yield* threads.all).find((thread) => thread.agentKey === call.ownAgent)?.id;
+    call.ownAgent === undefined ? undefined : (yield* threads.findByAgentKey(call.ownAgent))?.id;
   const shown = [...new Set(ids)].filter((id) => id !== own);
   if (shown.length === 0) return;
   yield* call.attach(...shown.map((id) => ({ gluon: { kind: "thread-gluon", id } })));
@@ -39,7 +37,7 @@ export const resolveToolThread = Effect.fn(function* (
 ) {
   if (threadId !== undefined) return yield* threads.find(threadId);
   if (ownAgent === undefined) return undefined;
-  return (yield* threads.all).find((thread) => thread.agentKey === ownAgent);
+  return yield* threads.findByAgentKey(ownAgent);
 });
 
 export const threadForDescription = (
