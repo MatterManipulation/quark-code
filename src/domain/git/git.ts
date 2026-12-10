@@ -1,8 +1,10 @@
 // Git, as every service of Code runs it: exact arguments, no shell, no
 // terminal, a deadline, an output limit, and a coded failure for each way it
 // can fail. Ported from Code's `src/git.ts` and `src/git-errors.ts`.
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { lstat, readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -328,6 +330,81 @@ interface LookCache {
 
 class Listings extends Context.Service<Listings, LookCache>()("@matter/code/GitListings") {}
 
+const CONFIG_CACHE_MAX = 256;
+const CONFIG_MAX_BYTES = 64 * 1024;
+/** Conservative guard: any config containing `include` (including `[include]` /
+ * `[includeIf]`) bypasses the byte-verified digest cache and runs Git directly. */
+const MAY_INCLUDE = /include/i;
+
+/** Reads a plain non-symlink file up to `limit` bytes; `null` if absent (`ENOENT`),
+ * `undefined` if symlink, directory, oversized, or unreadable (fail-closed). */
+async function readPlainFile(
+  path: string,
+  limit: number,
+  optional: boolean,
+): Promise<Buffer | null | undefined> {
+  try {
+    const stat = await lstat(path);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > limit) return undefined;
+    return await readFile(path);
+  } catch (error) {
+    if (optional && error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    return undefined;
+  }
+}
+
+/** Byte-verified SHA-256 fingerprint of a clone or worktree's own local and
+ * worktree Git config files. Returns `null` (forcing a real `git config --list`
+ * spawn) on any symlink, missing `.git`, `include` directive, or read error. */
+async function configFingerprint(cwd: string): Promise<string | null> {
+  try {
+    const dotGitPath = join(cwd, ".git");
+    const dotGitStat = await lstat(dotGitPath);
+    if (dotGitStat.isSymbolicLink()) return null;
+    let gitDir: string;
+    let commonDir: string;
+    if (dotGitStat.isDirectory()) {
+      gitDir = dotGitPath;
+      commonDir = dotGitPath;
+    } else if (dotGitStat.isFile() && dotGitStat.size <= 4096) {
+      const pointer = (await readFile(dotGitPath, "utf8")).trim();
+      const match = /^gitdir:\s*(.+)$/.exec(pointer);
+      if (match === null || match[1] === undefined) return null;
+      gitDir = resolve(cwd, match[1].trim());
+      const gitDirStat = await lstat(gitDir);
+      if (gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) return null;
+      const commonBytes = await readPlainFile(join(gitDir, "commondir"), 4096, true);
+      if (commonBytes === undefined) return null;
+      commonDir =
+        commonBytes === null ? gitDir : resolve(gitDir, commonBytes.toString("utf8").trim());
+      if (commonDir !== gitDir) {
+        const commonStat = await lstat(commonDir);
+        if (commonStat.isSymbolicLink() || !commonStat.isDirectory()) return null;
+      }
+    } else {
+      return null;
+    }
+    const [commonConfig, worktreeConfig] = await Promise.all([
+      readPlainFile(join(commonDir, "config"), CONFIG_MAX_BYTES, false),
+      readPlainFile(join(gitDir, "config.worktree"), CONFIG_MAX_BYTES, true),
+    ]);
+    if (commonConfig === undefined || commonConfig === null || worktreeConfig === undefined)
+      return null;
+    if (
+      MAY_INCLUDE.test(commonConfig.toString("latin1")) ||
+      (worktreeConfig !== null && MAY_INCLUDE.test(worktreeConfig.toString("latin1")))
+    )
+      return null;
+    const hash = createHash("sha256");
+    hash.update(gitDir).update("\0").update(commonDir).update("\0").update(commonConfig);
+    if (worktreeConfig !== null) hash.update("\0w\0").update(worktreeConfig);
+    return hash.digest("hex");
+  } catch {
+    return null;
+  }
+}
+
 export class Git extends Context.Service<
   Git,
   {
@@ -484,25 +561,57 @@ export class Git extends Context.Service<
         return kind.interruptible ? timed : Effect.uninterruptible(timed);
       };
 
+      const configCache = new Map<string, { readonly fingerprint: string; readonly ran: Ran }>();
+
+      /** Runs `LIST_SETTINGS`, or reuses the last verified listing for `cwd`
+       * when `useCache` is true (non-`asPerson` checks that inspect only local
+       * and worktree scopes) and every local/worktree config file is byte-for-byte
+       * identical with no `include` directive. */
+      const listConfig = (cwd: string, useCache: boolean) =>
+        Effect.gen(function* () {
+          if (!useCache) return yield* unchecked(LIST_SETTINGS, { cwd, repository: null });
+          const fpBefore = yield* Effect.promise(() => configFingerprint(cwd));
+          if (fpBefore !== null) {
+            const cached = configCache.get(cwd);
+            if (cached !== undefined && cached.fingerprint === fpBefore) {
+              configCache.delete(cwd);
+              configCache.set(cwd, cached);
+              return cached.ran;
+            }
+          }
+          const ran = yield* unchecked(LIST_SETTINGS, { cwd, repository: null });
+          if (fpBefore !== null) {
+            const fpAfter = yield* Effect.promise(() => configFingerprint(cwd));
+            if (fpAfter === fpBefore) {
+              configCache.delete(cwd);
+              configCache.set(cwd, { fingerprint: fpBefore, ran });
+              if (configCache.size > CONFIG_CACHE_MAX) {
+                const oldest = configCache.keys().next().value;
+                if (oldest !== undefined) configCache.delete(oldest);
+              }
+            }
+          }
+          return ran;
+        });
+
       /** What Git lists of the settings at `cwd`: listed now, or once for
        * the look under way (`listingOnce`). */
-      const listing = (cwd: string) =>
+      const listing = (cwd: string, useCache: boolean) =>
         Effect.flatMap(
           Effect.serviceOption(Listings),
           Option.match({
-            onNone: () => unchecked(LIST_SETTINGS, { cwd, repository: null }),
+            onNone: () => listConfig(cwd, useCache),
             onSome: ({ listings }) =>
               Effect.gen(function* () {
-                const existing = HashMap.get(yield* Ref.get(listings), cwd);
+                const key = useCache ? cwd : `fresh\0${cwd}`;
+                const existing = HashMap.get(yield* Ref.get(listings), key);
                 if (Option.isSome(existing)) return yield* existing.value;
-                const fresh = yield* Effect.cached(
-                  unchecked(LIST_SETTINGS, { cwd, repository: null }),
-                );
+                const fresh = yield* Effect.cached(listConfig(cwd, useCache));
                 // The first to ask lists them; whoever asks after it shares that listing.
                 return yield* yield* Ref.modify(listings, (all) =>
-                  Option.match(HashMap.get(all, cwd), {
+                  Option.match(HashMap.get(all, key), {
                     onSome: (listed) => [listed, all],
-                    onNone: () => [fresh, HashMap.set(all, cwd, fresh)],
+                    onNone: () => [fresh, HashMap.set(all, key, fresh)],
                   }),
                 );
               }),
@@ -539,7 +648,7 @@ export class Git extends Context.Service<
 
       const settings = Effect.fn("Git.settings")(function* (cwd: string, repository: string) {
         // As bytes: two values that differ only in bytes that aren't text are two settings.
-        const listed = (yield* listing(cwd)).stdout;
+        const listed = (yield* listing(cwd, false)).stdout;
         return [...(yield* configured(repository, listed)), ...(yield* hooksAt(cwd, listed))];
       });
 
@@ -547,7 +656,7 @@ export class Git extends Context.Service<
        * command its hooks too, aren't trusted as they are now. */
       const gateNow = (cwd: string, repository: string, asPerson: boolean) =>
         Effect.gen(function* () {
-          const listed = (yield* listing(cwd)).stdout;
+          const listed = (yield* listing(cwd, !asPerson)).stdout;
           // Hooks run only in the person's own commands: those also answer for them.
           const own = [
             ...(yield* configured(repository, listed)),

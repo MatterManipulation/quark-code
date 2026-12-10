@@ -3,7 +3,7 @@
 // same path when it goes missing, and removed when the thread settles only if
 // Git itself would remove it without force and it has no commits of its own.
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readdir, rmdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { StateWriteFailed } from "@matter/sdk";
@@ -239,68 +239,82 @@ const revisionOf = (
     .slice(0, 32);
 
 /** Bytes on disk under `root`, links not followed, up to `SIZE_ENTRIES` entries. */
-const sizeOf = Effect.fn(function* (root: string) {
-  let complete = true;
-  let bytes = 0;
-  let seen = 0;
-  const pending = [root];
-  while (pending.length > 0 && seen < SIZE_ENTRIES) {
-    const batch = pending.splice(0, SIZE_CONCURRENCY);
-    const readResults = yield* Effect.forEach(
-      batch,
-      (folder) =>
-        Effect.tryPromise({
-          try: () => readdir(folder, { withFileTypes: true }),
-          catch: (cause) => new Caught({ cause }),
-        }).pipe(
-          Effect.map((entries) => ({ folder, entries })),
-          Effect.catch(() => {
+const sizeOf = (
+  root: string,
+): Effect.Effect<{ readonly bytes: number; readonly complete: boolean }> =>
+  Effect.promise(async (signal) => {
+    let complete = true;
+    let bytes = 0;
+    let seen = 0;
+    const dirs = [root];
+    const files: string[] = [];
+    let active = 0;
+
+    const drain = async (): Promise<void> => {
+      while (!signal.aborted) {
+        const file = files.pop();
+        if (file !== undefined) {
+          try {
+            const stat = await lstat(file);
+            if (stat.isDirectory()) dirs.push(file);
+            else bytes += stat.size;
+          } catch {
             complete = false;
-            return Effect.succeed({ folder, entries: [] as Dirent[] });
-          }),
-        ),
-      { concurrency: SIZE_CONCURRENCY },
-    );
-    const toStat: string[] = [];
-    for (const { folder, entries } of readResults) {
-      for (const entry of entries) {
+          }
+          continue;
+        }
+        const folder = dirs.pop();
+        if (folder === undefined) return;
         if (seen >= SIZE_ENTRIES) {
           complete = false;
-          break;
+          return;
         }
-        seen += 1;
-        const full = join(folder, entry.name);
-        // Dirent.isDirectory() is false for symlinks, so links are never followed.
-        if (entry.isDirectory()) pending.push(full);
-        else toStat.push(full);
-      }
-      if (!complete && seen >= SIZE_ENTRIES) break;
-    }
-    if (toStat.length > 0) {
-      const stats = yield* Effect.forEach(
-        toStat,
-        (path) =>
-          Effect.tryPromise({
-            try: () => lstat(path),
-            catch: (cause) => new Caught({ cause }),
-          }).pipe(
-            Effect.catch(() => {
+        try {
+          const entries = await readdir(folder, { withFileTypes: true });
+          for (const entry of entries) {
+            if (seen >= SIZE_ENTRIES) {
               complete = false;
-              return Effect.succeed(null);
-            }),
-          ),
-        { concurrency: SIZE_CONCURRENCY },
-      );
-      for (let i = 0; i < stats.length; i += 1) {
-        const stat = stats[i];
-        if (stat === null || stat === undefined) continue;
-        if (stat.isDirectory()) pending.push(toStat[i] as string);
-        else bytes += stat.size;
+              break;
+            }
+            seen += 1;
+            const full = join(folder, entry.name);
+            // Dirent.isDirectory() is false for symlinks, so links are never followed.
+            if (entry.isDirectory()) dirs.push(full);
+            else files.push(full);
+          }
+          spawn();
+        } catch {
+          complete = false;
+        }
       }
+    };
+
+    const workers: Promise<void>[] = [];
+    const spawn = () => {
+      while (
+        !signal.aborted &&
+        active < SIZE_CONCURRENCY &&
+        (dirs.length > 0 || files.length > 0)
+      ) {
+        active += 1;
+        workers.push(
+          drain().finally(() => {
+            active -= 1;
+            if (!signal.aborted && (dirs.length > 0 || files.length > 0)) spawn();
+          }),
+        );
+      }
+    };
+    spawn();
+    while (workers.length > 0) {
+      const batch = workers.splice(0, workers.length);
+      await Promise.all(batch);
     }
-  }
-  return { bytes, complete: complete && pending.length === 0 };
-});
+    return {
+      bytes,
+      complete: complete && !signal.aborted && dirs.length === 0 && files.length === 0,
+    };
+  });
 
 export class Worktrees extends Context.Service<
   Worktrees,

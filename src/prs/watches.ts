@@ -109,7 +109,7 @@ export class Watches extends Context.Service<
               stored.decode(row.state)._tag === "Paused" ? "paused" : "on",
             ]),
         );
-      const { state, change } = yield* published(gitService.watches, faces);
+      const { state, change, sync } = yield* published(gitService.watches, faces);
       /** One step at a time, for every thread: read, step, write. */
       const lock = yield* Semaphore.make(1);
 
@@ -328,24 +328,10 @@ export class Watches extends Context.Service<
         Effect.forkScoped,
       );
 
-      // A thread deleted takes its row with it (the cascade): refresh only when a watched thread disappeared.
-      let seenThreads: Set<ThreadId> | null = null;
-      yield* threads.state.changes.pipe(
-        Stream.runForEach((allThreads) =>
-          Effect.gen(function* () {
-            const current = new Set(allThreads.map((thread) => thread.id));
-            const previous = seenThreads;
-            seenThreads = current;
-            if (previous === null) return;
-            const watched = yield* state.get;
-            for (const id of previous) {
-              if (!current.has(id) && watched[id] !== undefined) {
-                yield* change(() => undefined).pipe(Effect.ignore);
-                return;
-              }
-            }
-          }),
-        ),
+      // A thread deleted takes its row with it (the cascade): resync from DB only on deletes.
+      yield* threads.deleted.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => sync.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
 
