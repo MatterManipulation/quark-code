@@ -29,14 +29,16 @@ export const addDetached = Effect.fn("Detached.add")(function* (input: {
     catch: (cause) => new Caught({ cause }),
   }).pipe(Effect.orDie);
   yield* git.serial(clone)(
-    Effect.gen(function* () {
-      yield* git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" });
-      yield* git.run(["worktree", "add", "--detach", "--quiet", "--", path, commit], {
-        cwd: clone,
-        repository,
-        kind: "clone",
-      });
-    }),
+    git.inLook(
+      Effect.gen(function* () {
+        yield* git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" });
+        yield* git.run(["worktree", "add", "--detach", "--quiet", "--", path, commit], {
+          cwd: clone,
+          repository,
+          kind: "clone",
+        });
+      }),
+    ),
   );
 });
 
@@ -57,22 +59,33 @@ export const removeDetached = (input: {
         Effect.catchCause((cause) => Effect.logWarning(what, cause)),
       );
     yield* git.serial(clone)(
-      Effect.gen(function* () {
-        yield* logged(
-          "A guide's worktree wasn't removed by Git",
-          git.run(["worktree", "remove", "--force", "--", path], {
-            cwd: clone,
-            repository,
-            kind: "write",
-            ok: [128],
-          }),
-        );
-        yield* logged("A guide's worktree folder wasn't removed", removed(path));
-        yield* logged(
-          "Git's record of a guide's worktree wasn't pruned",
-          git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" }),
-        );
-      }),
+      git.inLook(
+        Effect.gen(function* () {
+          const clean = yield* git
+            .run(["worktree", "remove", "--force", "--", path], {
+              cwd: clone,
+              repository,
+              kind: "write",
+              ok: [128],
+            })
+            .pipe(
+              Effect.map((ran) => ran.code === 0),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("A guide's worktree wasn't removed by Git", cause).pipe(
+                  Effect.as(false),
+                ),
+              ),
+            );
+          // A clean `worktree remove` already deleted both the folder and Git's record.
+          if (!clean) {
+            yield* logged("A guide's worktree folder wasn't removed", removed(path));
+            yield* logged(
+              "Git's record of a guide's worktree wasn't pruned",
+              git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" }),
+            );
+          }
+        }),
+      ),
     );
   }).pipe(Effect.uninterruptible);
 

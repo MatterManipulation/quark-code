@@ -27,6 +27,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -213,11 +214,12 @@ export class Guides extends Context.Service<
       });
       const git = yield* Git;
       const targets = yield* locator;
-      // What a stopped Code left: no run is held over a start.
-      yield* clearDetached(paths.guides).pipe(
+      // What a stopped Code left: cleared off the startup critical path, joined before any new checkout.
+      const clearing = yield* clearDetached(paths.guides).pipe(
         Effect.catch((failure) =>
           Effect.logWarning("Leftover guide worktrees weren't cleared", failure),
         ),
+        Effect.forkScoped,
       );
       const runs = yield* SubscriptionRef.make<ReadonlyMap<string, Held>>(new Map());
       const writers = yield* Ref.make<ReadonlyMap<string, Writer>>(new Map());
@@ -229,11 +231,11 @@ export class Guides extends Context.Service<
 
       const detailOf = (ref: PrRef, asked: "paced" | "now") =>
         prLane.kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, (detail) =>
-          detail.state === "merged" ? MERGED_GAP : READ_GAP,
+          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
         );
       const activityOf = (ref: PrRef, detail: PrDetail) =>
         prLane.kept("activity", prKey(ref), ref.repo.host, hosts.activity(ref), "paced", () =>
-          detail.state === "merged" ? MERGED_GAP : READ_GAP,
+          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
         );
 
       /** The head the pull request has now: the lane's status of it, as read
@@ -331,6 +333,11 @@ export class Guides extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const { ref, repository } = located;
+          // Fail fast on fork PRs before fetching or checking out: origin does not hold fork heads.
+          if (detail.fork !== null)
+            return yield* new GuideFailed({
+              reason: `Could not find head ${headSha} of #${ref.number}. Code's clone has the branches of the repository's origin, and no branch there has it: a pull request from a fork has its head in another repository.`,
+            });
           const [activity, chosen] = yield* Effect.all([activityOf(ref, detail), settings.get], {
             concurrency: "unbounded",
           });
@@ -338,22 +345,40 @@ export class Guides extends Context.Service<
             Effect.scoped(
               Effect.gen(function* () {
                 const synced = yield* syncing.synced(repository);
+                const triedBefore = yield* sync.triedAt(repository.id);
                 yield* sync.recent(synced);
+                const triedAfter = yield* sync.triedAt(repository.id);
+                const justFetched = triedAfter !== null && triedAfter !== triedBefore;
                 const call = { repository: repository.id, clone: synced.clone };
                 // A head pushed since the clone's last fetch, which `recent`
-                // may have skipped, is fetched now on the lane.
-                const head = yield* headCommit({
-                  ...call,
-                  number: ref.number,
-                  head: headSha,
-                  fetch: sync.fetchNow(synced),
-                });
-                const base = yield* baseTip({ ...call, branch: detail.base });
-                const path = join(paths.guides, id);
-                yield* Effect.acquireRelease(addDetached({ ...call, path, commit: head }), () =>
-                  removeDetached({ ...call, path }),
+                // may have skipped, is fetched now on the lane; skip a second fetch when `recent` just fetched.
+                const [head, base] = yield* git.listingOnce(
+                  Effect.all(
+                    [
+                      headCommit({
+                        ...call,
+                        number: ref.number,
+                        head: headSha,
+                        fetch: justFetched ? Effect.void : sync.fetchNow(synced),
+                      }),
+                      baseTip({ ...call, branch: detail.base }),
+                    ],
+                    { concurrency: 2 },
+                  ),
                 );
-                const baseCommit = yield* mergeBase(repository.id, path, base);
+                yield* Fiber.join(clearing);
+                const path = join(paths.guides, id);
+                const [, baseCommit] = yield* git.listingOnce(
+                  Effect.all(
+                    [
+                      Effect.acquireRelease(addDetached({ ...call, path, commit: head }), () =>
+                        removeDetached({ ...call, path }),
+                      ),
+                      mergeBase(repository.id, synced.clone, base, head),
+                    ],
+                    { concurrency: 2 },
+                  ),
+                );
                 const answer = yield* Deferred.make<Submission>();
                 const agentKey = `guide-${id}`;
                 yield* Effect.acquireRelease(
@@ -561,6 +586,7 @@ export class Guides extends Context.Service<
         const guide = kept.changes(atOf(located));
         const run = SubscriptionRef.changes(runs).pipe(
           Stream.map((all) => all.get(key)?.run ?? null),
+          Stream.changes,
         );
         return Stream.scoped(
           Stream.unwrap(

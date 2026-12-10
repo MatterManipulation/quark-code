@@ -241,13 +241,16 @@ export class Watches extends Context.Service<
           const key = prKey(read.ref);
           const kept = yield* pulls.state.get;
           const now = yield* state.get;
-          for (const thread of yield* watching) {
-            if (now[thread.id] !== "on") continue;
-            // A merged one too: its last read is what ends Watch.
-            if (!keptOf(thread, kept, false).some((ref) => prKey(ref) === key)) continue;
-            const viewer = yield* hosts.viewer(read.ref.repo.host);
+          const matching = (yield* watching).filter(
+            (thread) =>
+              now[thread.id] === "on" &&
+              // A merged one too: its last read is what ends Watch.
+              keptOf(thread, kept, false).some((ref) => prKey(ref) === key),
+          );
+          if (matching.length === 0) return;
+          const viewer = yield* hosts.viewer(read.ref.repo.host);
+          for (const thread of matching)
             yield* stepped(thread.id, { _tag: "Read", status, at: read.readAt, viewer });
-          }
         }).pipe(logged("Watch PR couldn't take a read"));
       yield* Effect.forever(Effect.flatMap(Queue.take(reads), heard)).pipe(Effect.forkScoped);
 
@@ -325,9 +328,24 @@ export class Watches extends Context.Service<
         Effect.forkScoped,
       );
 
-      // A thread deleted takes its row with it (the cascade): the copy follows.
+      // A thread deleted takes its row with it (the cascade): refresh only when a watched thread disappeared.
+      let seenThreads: Set<ThreadId> | null = null;
       yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+        Stream.runForEach((allThreads) =>
+          Effect.gen(function* () {
+            const current = new Set(allThreads.map((thread) => thread.id));
+            const previous = seenThreads;
+            seenThreads = current;
+            if (previous === null) return;
+            const watched = yield* state.get;
+            for (const id of previous) {
+              if (!current.has(id) && watched[id] !== undefined) {
+                yield* change(() => undefined).pipe(Effect.ignore);
+                return;
+              }
+            }
+          }),
+        ),
         Effect.forkScoped,
       );
 

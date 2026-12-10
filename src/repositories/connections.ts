@@ -60,7 +60,6 @@ export class Connections extends Context.Service<
     Effect.gen(function* () {
       const store = yield* Store;
       const every = store.prepare<[], Row>("SELECT * FROM connections ORDER BY host");
-      const one = store.prepare<[ConnectionId], Row>("SELECT * FROM connections WHERE id = ?");
       const onHost = store.prepare<[Host], Row>("SELECT * FROM connections WHERE host = ?");
       const drop = store.prepare<[ConnectionId]>("DELETE FROM connections WHERE id = ?");
       const insert = store.prepare<[ConnectionId, Host, Row["credential"], string | null, string]>(
@@ -78,19 +77,17 @@ export class Connections extends Context.Service<
 
       return Connections.of({
         state,
-        // Decoded inside the read: a row that doesn't decode is the store's failure.
         find: (id) =>
-          store
-            .read((db) => found(db.get(one, id)))
-            .pipe(
-              Effect.flatMap(
-                Option.match({
-                  onNone: () => Effect.fail(new ConnectionNotFound()),
-                  onSome: (connection) => Effect.succeed(connection),
-                }),
-              ),
-            ),
-        of: (host) => store.read((db) => found(db.get(onHost, host))),
+          Effect.flatMap(state.get, (all) => {
+            const match = all.find((each) => each.id === id);
+            return match === undefined
+              ? Effect.fail(new ConnectionNotFound())
+              : Effect.succeed(match);
+          }),
+        of: (host) =>
+          Effect.map(state.get, (all) =>
+            Option.fromNullishOr(all.find((each) => hostOf(each) === host)),
+          ),
         connect: (connection) =>
           change((db) => {
             const host = hostOf(connection);
