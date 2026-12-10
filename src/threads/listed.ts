@@ -130,42 +130,57 @@ export class Listed extends Context.Service<
           return presentOf(paths, thread, membership, repository)[0];
         });
 
-      /** The subagents' own worktrees that are there, in any thread. */
-      const copiesThere = Effect.gen(function* () {
-        const [rows, all, known] = yield* Effect.all([copies.all, threads.all, repositories.all]);
-        return rows.flatMap((copy): Present[] => {
-          const thread = all.find((each) => each.id === copy.threadId);
-          const repository = known.find((each) => each.id === copy.repositoryId);
+      const listedAs = (id: MembershipId) =>
+        present(id).pipe(
+          Effect.catchTag("MEMBERSHIP_NOT_FOUND", () =>
+            Effect.gen(function* () {
+              const copy = (yield* copies.all).find((each) => each.id === id);
+              if (copy === undefined) return undefined;
+              const thread = yield* threads
+                .find(copy.threadId)
+                .pipe(Effect.catchTag("THREAD_NOT_FOUND", () => Effect.succeed(undefined)));
+              if (thread === undefined) return undefined;
+              const repository = (yield* repositories.all).find(
+                (each) => each.id === copy.repositoryId,
+              );
+              const worktree =
+                repository === undefined ? undefined : copyWorktreeOf(paths, copy, repository);
+              return worktree === undefined
+                ? undefined
+                : { thread, membership: copy, worktree, copy };
+            }),
+          ),
+        );
+
+      const rows = Effect.gen(function* () {
+        const [copyRows, all, known] = yield* Effect.all([
+          copies.all,
+          threads.all,
+          repositories.all,
+        ]);
+        const repoById = new Map(known.map((each) => [each.id, each]));
+        const threadById = new Map(all.map((each) => [each.id, each]));
+        const copyPresents = copyRows.flatMap((copy): Present[] => {
+          const thread = threadById.get(copy.threadId);
+          const repository = repoById.get(copy.repositoryId);
           const worktree =
             repository === undefined ? undefined : copyWorktreeOf(paths, copy, repository);
           return thread === undefined || worktree === undefined
             ? []
             : [{ thread, membership: copy, worktree, copy }];
         });
-      });
-
-      const listedAs = (id: MembershipId) =>
-        present(id).pipe(
-          Effect.catchTag("MEMBERSHIP_NOT_FOUND", () =>
-            Effect.map(copiesThere, (all) => all.find((each) => each.membership.id === id)),
-          ),
-        );
-
-      const rows = Effect.gen(function* () {
-        const [all, known] = yield* Effect.all([threads.all, repositories.all]);
-        const byId = new Map(known.map((each) => [each.id, each]));
         return [
           ...all.flatMap((thread) =>
             thread.repositories.flatMap((membership) =>
-              presentOf(paths, thread, membership, byId.get(membership.repositoryId)),
+              presentOf(paths, thread, membership, repoById.get(membership.repositoryId)),
             ),
           ),
-          ...(yield* copiesThere),
+          ...copyPresents,
         ];
       });
 
       const inventory = Effect.flatMap(rows, (all) =>
-        Effect.filter(all, ({ worktree }) => exists(worktree.path)),
+        Effect.filter(all, ({ worktree }) => exists(worktree.path), { concurrency: 8 }),
       );
 
       const factsOf = ({ worktree, copy }: Present) =>

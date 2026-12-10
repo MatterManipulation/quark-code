@@ -169,23 +169,26 @@ export default defineQuark({
   provide: Layer.mergeAll(programs, Http.layer, Desktop.layer, Ports.layer),
   // Built in the run's scope: what Code holds is held until the run ends.
   start: Effect.flatMap(Layer.build(code), (services) =>
-    Effect.all([
-      repositoriesHandlers,
-      connectionsHandlers,
-      threadsHandlers,
-      gitHandlers,
-      listHandlers,
-      reviewHandlers,
-      threadListHandlers,
-      threadGluonHandlers,
-      filesHandlers,
-      openInHandlers,
-      drawerHandlers,
-      serversHandlers,
-      holdsHandlers,
-      guidesHandlers,
-      copiesHandlers,
-    ]).pipe(
+    Effect.all(
+      [
+        repositoriesHandlers,
+        connectionsHandlers,
+        threadsHandlers,
+        gitHandlers,
+        listHandlers,
+        reviewHandlers,
+        threadListHandlers,
+        threadGluonHandlers,
+        filesHandlers,
+        openInHandlers,
+        drawerHandlers,
+        serversHandlers,
+        holdsHandlers,
+        guidesHandlers,
+        copiesHandlers,
+      ],
+      { concurrency: "unbounded" },
+    ).pipe(
       // Git serves two doors, the window's and the agent's, over one set of acts.
       Effect.map((all) => all.flat()),
       Effect.provide(services),

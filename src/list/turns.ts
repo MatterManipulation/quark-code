@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { logged } from "../jobs.ts";
+import { jsonEqual, reconcile } from "../stored/store.ts";
 import { Threads } from "../threads/threads.ts";
 import { threadListService } from "./service.ts";
 import { type Heard, NOTHING_HEARD, returnedBetween, turnNow, turnsAfter } from "./status.ts";
@@ -34,8 +35,6 @@ export class Turns extends Context.Service<
       const state = yield* State.memory(threadListService.turns, {});
       /** What Code has heard, the one owner of the turns the windows read. */
       const heard = yield* Ref.make<Heard>(NOTHING_HEARD);
-      const changed = (change: (before: Heard) => Heard) =>
-        Effect.flatMap(Ref.updateAndGet(heard, change), (now) => state.set({ ...now.turns }));
       yield* agents.statuses.pipe(
         Stream.runForEach((statuses) =>
           Effect.gen(function* () {
@@ -44,18 +43,18 @@ export class Turns extends Context.Service<
               const next = turnsAfter(was, statuses, now);
               return [[was, next] as const, next];
             });
-            yield* state.set({ ...after.turns });
-            // A turn that began, stood otherwise or ended is something happening in its thread.
+            if (!jsonEqual(before.turns, after.turns))
+              yield* state.change((draft) => {
+                reconcile(draft, after.turns);
+              });
+            const returned = new Set(returnedBetween(before, after));
+            // A turn that began, stood otherwise or ended is something happening in its thread;
+            // one back with the person also moves to the top in the same write.
             for (const [key, turn] of Object.entries(after.turns))
               if (turnNow(turn) !== turnNow(before.turns[key]))
                 yield* threads
-                  .touched({ agent: key }, now)
+                  .touched({ agent: key }, now, returned.has(key))
                   .pipe(logged("A thread's last activity wasn't kept"));
-            // A thread back with the person goes to the top of their list.
-            for (const key of returnedBetween(before, after))
-              yield* threads
-                .returned(key, now)
-                .pipe(logged("A thread that came back wasn't put at the top"));
           }),
         ),
         Effect.forkScoped,
@@ -63,21 +62,38 @@ export class Turns extends Context.Service<
       return Turns.of({
         state,
         seen: (agentKey) =>
-          changed((before) => {
-            if (before.turns[agentKey]?._tag !== "done") return before;
-            const { [agentKey]: _seen, ...turns } = before.turns;
-            return { ...before, turns };
+          Effect.gen(function* () {
+            const removed = yield* Ref.modify(heard, (before) => {
+              if (before.turns[agentKey]?._tag !== "done") return [false, before] as const;
+              const { [agentKey]: _seen, ...turns } = before.turns;
+              return [true, { ...before, turns }] as const;
+            });
+            if (removed)
+              yield* state.change((draft) => {
+                delete draft[agentKey];
+              });
           }),
         unread: (agentKey) =>
-          Effect.flatMap(Clock.currentTimeMillis, (now) =>
-            changed((before) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            const added = yield* Ref.modify(heard, (before) =>
               // At rest, listed or not (Matter lists only agents this run
               // opened): at work, waiting or already Done, it changes nothing.
               before.turns[agentKey] !== undefined
-                ? before
-                : { ...before, turns: { ...before.turns, [agentKey]: { _tag: "done", at: now } } },
-            ),
-          ),
+                ? ([false, before] as const)
+                : ([
+                    true,
+                    {
+                      ...before,
+                      turns: { ...before.turns, [agentKey]: { _tag: "done", at: now } },
+                    },
+                  ] as const),
+            );
+            if (added)
+              yield* state.change((draft) => {
+                draft[agentKey] = { _tag: "done", at: now };
+              });
+          }),
       });
     }),
   );

@@ -103,16 +103,17 @@ export class Drawers extends Context.Service<
             },
           ]),
         );
-      const { state, change } = yield* published(drawerService.drawers, rows);
+      const { state, change, sync } = yield* published(drawerService.drawers, rows);
       // Matter says when Terminal comes and goes: the drawer follows, never asking.
       const standing = yield* State.memory(drawerService.terminal, "unavailable");
       yield* terminals.availability.pipe(
         Stream.runForEach((now) => standing.set(now)),
         Effect.forkScoped,
       );
-      // A thread or membership gone takes or clears its row (the cascade): the copy follows.
-      yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+      // A thread gone takes its row (the cascade): the copy follows.
+      yield* threads.deleted.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => sync.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
 

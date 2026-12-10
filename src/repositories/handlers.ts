@@ -120,18 +120,23 @@ export const repositoriesHandlers = Effect.gen(function* () {
       started ? Effect.void : Effect.fail(new RepositoryBusy()),
     );
 
-  // What a removal couldn't finish deleting goes now. Only folders a removal
-  // itself renamed: a clone with no row is never Code's to judge, since rows
-  // can be lost where a person's commits are not.
+  // What a removal couldn't finish deleting goes now (concurrently with the
+  // other handlers' startup). Only folders a removal itself renamed: a clone
+  // with no row is never Code's to judge, since rows can be lost where a
+  // person's commits are not.
   const remnants = yield* Effect.tryPromise({
     try: () => readdir(paths.clones),
     catch: (cause) => new Caught({ cause }),
   }).pipe(Effect.catch(() => Effect.succeed([] as string[])));
-  for (const name of remnants.filter((each) => each.startsWith(REMOVED)))
-    yield* Effect.tryPromise({
-      try: () => rm(join(paths.clones, name), { recursive: true, force: true }),
-      catch: (cause) => new Caught({ cause }),
-    }).pipe(Effect.catch(() => Effect.void));
+  yield* Effect.forEach(
+    remnants.filter((each) => each.startsWith(REMOVED)),
+    (name) =>
+      Effect.tryPromise({
+        try: () => rm(join(paths.clones, name), { recursive: true, force: true }),
+        catch: (cause) => new Caught({ cause }),
+      }).pipe(Effect.catch(() => Effect.void)),
+    { concurrency: 4, discard: true },
+  );
 
   /** A folder on this computer is refused before anything is made when
    * nothing is there, or when Git finds no repository in it (`ls-remote`
