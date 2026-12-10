@@ -15,7 +15,7 @@ import {
   useWindowName,
 } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
 import { threadListService } from "../../src/list/service.ts";
@@ -54,17 +54,13 @@ export function ThreadPlace(props: PlaceProps<typeof views, "thread">) {
   );
 }
 
-function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
-  // Each thread's body and panel are its own, and IDs are each computer's: a
-  // window turned to another computer's thread of the same ID draws them
-  // anew, so a Delete asked on one never moves the other.
-  const on = useComputer()?.on;
-  const key = `${on}/${params.id}`;
-  const navigate = useNavigate<typeof views>();
-  useShellArrived();
+const EMPTY_NUMBERS: readonly number[] = [];
+
+/** Computes the next thread to open after deletion or when a thread is gone,
+ * isolated in a leaf so normal thread rendering doesn't subscribe to global
+ * `threads`/`agents`/`settingUp`/`turns` live maps. */
+function useNextThread(currentId: ThreadId): Thread | undefined {
   const threads = useLive(threadsService.threads);
-  const deleted = useForgetDeletedThreads();
-  const listed = threads.find((each) => each.id === params.id);
   const agents = useLive(threadsService.agents);
   const settingUp = useLive(threadsService.settingUp);
   const turns = useLive(threadListService.turns);
@@ -77,7 +73,52 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
       ),
     Date.now(),
   );
-  const next = [...pinned, ...active].find((thread) => thread.id !== params.id);
+  return [...pinned, ...active].find((thread) => thread.id !== currentId);
+}
+
+function NavigateAfterDelete({
+  currentId,
+  navigate,
+}: {
+  currentId: ThreadId;
+  navigate: Navigate<typeof views>;
+}) {
+  const next = useNextThread(currentId);
+  useEffect(() => {
+    if (next === undefined) navigate("start", {});
+    else navigate("thread", { id: next.id });
+  }, [next, navigate]);
+  return null;
+}
+
+function NextThreadAction({
+  currentId,
+  navigate,
+}: {
+  currentId: ThreadId;
+  navigate: Navigate<typeof views>;
+}) {
+  const next = useNextThread(currentId);
+  if (next === undefined) return null;
+  return (
+    <Button variant="primary" onClick={() => navigate("thread", { id: next.id })}>
+      Open the next thread
+    </Button>
+  );
+}
+
+function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
+  // Each thread's body and panel are its own, and IDs are each computer's: a
+  // window turned to another computer's thread of the same ID draws them
+  // anew, so a Delete asked on one never moves the other.
+  const on = useComputer()?.on;
+  const key = `${on}/${params.id}`;
+  const navigate = useNavigate<typeof views>();
+  useShellArrived();
+  const listed = useLive(threadsService.threads, (rows) =>
+    rows.find((each) => each.id === params.id),
+  );
+  const deleted = useForgetDeletedThreads();
   // A Delete asked on another thread gives way to this one's, as a newer
   // page's would; one asked again here waits for the first.
   const remove = useCall(threadListService.delete, { latest: true });
@@ -92,11 +133,6 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     setDeleting(undefined);
     setDeletedHere(undefined);
   }
-  useEffect(() => {
-    if (deletedHere !== key) return;
-    if (next === undefined) navigate("start", {});
-    else navigate("thread", { id: next.id });
-  }, [deletedHere, key, next, navigate]);
   // A settled thread past the windows' copy (the last 50 settled) is read
   // as it is now: opened from search, it moves back into the copy if unsettled.
   const past = useRead(
@@ -138,13 +174,19 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     [params.file, params.line, asked],
   );
   const held = useLive(holdsService.holds, (all) => all[params.id] ?? NOTHING_HELD);
-  const prNumbers = useLive(
-    gitService.pullRequests,
-    (all) =>
-      thread?.repositories.flatMap((membership) => {
-        const kept = prOnBranchNow(all[membership.id], membership.worktree, undefined);
-        return kept === undefined ? [] : [kept.ref.number];
-      }) ?? [],
+  const prNumbersKey = useLive(gitService.pullRequests, (all) => {
+    if (thread === undefined) return "";
+    let out = "";
+    for (const membership of thread.repositories) {
+      const kept = prOnBranchNow(all[membership.id], membership.worktree, undefined);
+      if (kept !== undefined)
+        out = out === "" ? String(kept.ref.number) : `${out},${kept.ref.number}`;
+    }
+    return out;
+  });
+  const prNumbers = useMemo(
+    () => (prNumbersKey === "" ? EMPTY_NUMBERS : prNumbersKey.split(",").map(Number)),
+    [prNumbersKey],
   );
   // The tab in front is the window's params, none being the thread's first:
   // the person's pick, an agent's open and an item newly shown each write it,
@@ -178,20 +220,25 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     thread !== undefined &&
     (params.repository === undefined ||
       thread.repositories.some((membership) => membership.repositoryId === params.repository));
-  const deleteHere = {
-    busy: remove.busy && deleting === key,
-    run: (also: readonly ThreadId[] = []) => {
-      if (remove.busy && deleting === key) return;
-      setDeleting(key);
-      void remove.run({ threadIds: [params.id, ...also] }).then((ran) => {
-        if (ran.ok) setDeletedHere(key);
-      });
-    },
-    gone: () => setDeletedHere(key),
-  };
+  const deleteBusy = remove.busy && deleting === key;
+  const runDeleteEvent = useEffectEvent((also: readonly ThreadId[] = []) => {
+    if (remove.busy && deleting === key) return;
+    setDeleting(key);
+    void remove.run({ threadIds: [params.id, ...also] }).then((ran) => {
+      if (ran.ok) setDeletedHere(key);
+    });
+  });
+  const runDelete = useCallback((also?: readonly ThreadId[]) => runDeleteEvent(also), []);
+  const markGone = useCallback(() => setDeletedHere(key), [key]);
+  const deleteHere = useMemo(
+    () => (inThread ? { busy: deleteBusy, run: runDelete, gone: markGone } : null),
+    [inThread, deleteBusy, runDelete, markGone],
+  );
+  const locationValue = useMemo(() => ({ params, change }), [params, change]);
   return (
-    <ThreadLocation.Provider value={{ params, change }}>
-      <DeletedHere.Provider value={inThread ? deleteHere : null}>
+    <ThreadLocation.Provider value={locationValue}>
+      <DeletedHere.Provider value={deleteHere}>
+        {deletedHere === key && <NavigateAfterDelete currentId={params.id} navigate={navigate} />}
         <ClientContext.Provider value={client}>
           <RemoteFiles thread={inThread ? thread : undefined} client={client}>
             <ActLink.Provider value={acts}>
@@ -239,12 +286,12 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
                   </Fragment>
                 ) : (
                   <NotShown
+                    currentId={params.id}
                     reading={thread === undefined && !gone && past.kind === "loading"}
                     failed={
                       thread === undefined && !gone && past.kind === "failed" ? past : undefined
                     }
                     gone={thread === undefined}
-                    next={next}
                     navigate={navigate}
                   />
                 )}
@@ -281,16 +328,16 @@ type Problem = NonNullable<Parameters<typeof ProblemNotice>[0]["problem"]>;
 /** In the thread's place while it isn't shown: being read, failed to read,
  * gone, or not holding the repository asked. */
 function NotShown({
+  currentId,
   reading,
   failed,
   gone,
-  next,
   navigate,
 }: {
+  currentId: ThreadId;
   reading: boolean;
   failed: { readonly problem: Problem; readonly again: () => void } | undefined;
   gone: boolean;
-  next: Thread | undefined;
   navigate: Navigate<typeof views>;
 }) {
   if (reading) return <ListState tone="loading">Opening the thread…</ListState>;
@@ -310,11 +357,7 @@ function NotShown({
       <div className="code-gone">
         <ListState className="code-gone-line">This thread isn't in Code any more.</ListState>
         <div className="code-actions">
-          {next !== undefined && (
-            <Button variant="primary" onClick={() => navigate("thread", { id: next.id })}>
-              Open the next thread
-            </Button>
-          )}
+          <NextThreadAction currentId={currentId} navigate={navigate} />
           <Button onClick={() => navigate("start", {})}>New thread</Button>
         </div>
       </div>

@@ -8,7 +8,8 @@
 import { useAgentConversation } from "@matter/ui";
 import { useEffect, useState } from "react";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
-import { durationLabel, type PrTone } from "./sidebar-logic.ts";
+import { durationLabel, type PrTone, relativeLabel, relativeTick } from "./sidebar-logic.ts";
+import { wakeWords } from "./thread-list-state.ts";
 
 /** The first letter or digit of a repository's name, where T3 draws its
  * project's favicon. */
@@ -68,4 +69,70 @@ export function WorkingDuration({ since }: { since: number }) {
     };
   }, []);
   return <span aria-hidden="true"> {durationLabel(now - since)}</span>;
+}
+
+/** How long ago `at` was, ticking on its own when its label changes so the
+ * list and its rows don't re-render for clock ticks. Stops while hidden. */
+export function RelativeAge({ at, className }: { at: number; className?: string }) {
+  const [state, setState] = useState(() => ({ at, text: relativeLabel(at, Date.now()) }));
+  const text = state.at === at ? state.text : relativeLabel(at, Date.now());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      const current = Date.now();
+      const nextText = relativeLabel(at, current);
+      setState((was) => (was.at === at && was.text === nextText ? was : { at, text: nextText }));
+      if (document.hidden) return;
+      const next = relativeTick(at, current);
+      if (Number.isFinite(next)) timer = setTimeout(update, Math.max(0, next - current));
+    };
+    const shown = () => {
+      clearTimeout(timer);
+      if (!document.hidden) update();
+    };
+    update();
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [at]);
+  return <span className={className}>{text}</span>;
+}
+
+/** When a snoozed thread wakes, updating only when the calendar day rolls
+ * over (the list's clock wakes the row itself at `until`). */
+export function WakeAt({ until }: { until: number }) {
+  const [state, setState] = useState(() => ({ until, text: wakeWords(until, Date.now()) }));
+  const text = state.until === until ? state.text : wakeWords(until, Date.now());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      const current = Date.now();
+      const nextText = wakeWords(until, current);
+      setState((was) =>
+        was.until === until && was.text === nextText ? was : { until, text: nextText },
+      );
+      if (document.hidden) return;
+      const day = new Date(current);
+      const midnight = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1).getTime();
+      timer = setTimeout(update, Math.max(1_000, midnight - current));
+    };
+    const shown = () => {
+      clearTimeout(timer);
+      if (!document.hidden) update();
+    };
+    update();
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [until]);
+  return (
+    <span className="code-trow-wake">
+      <Glyph name="alarm" />
+      {text}
+    </span>
+  );
 }

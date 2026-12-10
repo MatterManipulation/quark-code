@@ -12,6 +12,7 @@ import { hostName } from "../../src/domain/hosts/repo.ts";
 import { useCall, useRead, useSetting } from "@matter/sdk/window";
 import { ActionMenu, Button, ListState, Tooltip, useActionMenu } from "@matter/ui";
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -25,7 +26,6 @@ import type { DiffLine } from "../../src/domain/diffs/shapes.ts";
 import type { PrReviewThread } from "../../src/domain/prs/detail.ts";
 import {
   anchorOf,
-  hunkOf,
   type PrDiffFile,
   type PrDiffPage,
   type PrReviewPosition,
@@ -35,7 +35,7 @@ import { prKey, prPage } from "../../src/domain/prs/model.ts";
 import { prService } from "../../src/prs/service.ts";
 import { settings } from "../../src/service.ts";
 import type { Failure } from "../../src/stored/repositories.ts";
-import { type LineAt, type Picked, picked } from "../diff/diff-rows.ts";
+import { atKey, type LineAt, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
 import {
   answerOf,
@@ -67,6 +67,78 @@ import "./code.css";
 /** Commits the scope menu lists before "Show more": T3's `COMMIT_PAGE_SIZE`. */
 const COMMIT_PAGE = 10;
 
+/** Per-file O(1) lookup tables for line places and commentable anchors. */
+interface FileIndex {
+  readonly places: ReadonlyMap<string, string>;
+  readonly anchored: ReadonlyMap<
+    string,
+    { readonly position: PrReviewPosition; readonly hunk: number }
+  >;
+}
+
+const positionOf = (line: DiffLine): PrReviewPosition | null =>
+  line.kind === "add" && line.new !== null
+    ? { _tag: "added", newLine: line.new }
+    : line.kind === "del" && line.old !== null
+      ? { _tag: "deleted", oldLine: line.old }
+      : line.old !== null && line.new !== null
+        ? { _tag: "context", oldLine: line.old, newLine: line.new, side: "right" }
+        : null;
+
+function indexFile(file: PrDiffFile): FileIndex {
+  const places = new Map<string, string>();
+  const anchored = new Map<
+    string,
+    { readonly position: PrReviewPosition; readonly hunk: number }
+  >();
+  if (file.lines.kind !== "text") return { places, anchored };
+  const rightHunk = new Map<number, number>();
+  const leftHunk = new Map<number, number>();
+  for (let hunkIndex = 0; hunkIndex < file.lines.hunks.length; hunkIndex += 1) {
+    const hunk = file.lines.hunks[hunkIndex];
+    if (hunk === undefined) continue;
+    for (const each of hunk.lines) {
+      if (each.new !== null && !rightHunk.has(each.new)) rightHunk.set(each.new, hunkIndex);
+      if (each.kind !== "add" && each.old !== null && !leftHunk.has(each.old))
+        leftHunk.set(each.old, hunkIndex);
+    }
+  }
+  for (const hunk of file.lines.hunks) {
+    for (const each of hunk.lines) {
+      if (each.new !== null) {
+        const rightKey = `right:${each.new}`;
+        if (!places.has(rightKey)) places.set(rightKey, `new:${each.new}`);
+        const newKey = `new:${each.new}`;
+        if (!anchored.has(newKey)) {
+          const position = positionOf(each);
+          if (position !== null) {
+            const { line: number, side } = anchorOf(position);
+            const hunkIndex = side === "right" ? rightHunk.get(number) : leftHunk.get(number);
+            if (hunkIndex !== undefined) anchored.set(newKey, { position, hunk: hunkIndex });
+          }
+        }
+      }
+      if (each.kind !== "add" && each.old !== null) {
+        const leftKey = `left:${each.old}`;
+        if (!places.has(leftKey))
+          places.set(leftKey, each.kind === "del" ? `old:${each.old}` : `new:${each.new}`);
+        if (each.kind === "del") {
+          const oldKey = `old:${each.old}`;
+          if (!anchored.has(oldKey)) {
+            const position = positionOf(each);
+            if (position !== null) {
+              const { line: number, side } = anchorOf(position);
+              const hunkIndex = side === "right" ? rightHunk.get(number) : leftHunk.get(number);
+              if (hunkIndex !== undefined) anchored.set(oldKey, { position, hunk: hunkIndex });
+            }
+          }
+        }
+      }
+    }
+  }
+  return { places, anchored };
+}
+
 /** The place a line comment or thread is drawn under: a removed line on the
  * old side, any other where it is now, on the new. */
 const placeOf = (file: PrDiffFile, side: "left" | "right", line: number): string | null => {
@@ -79,25 +151,6 @@ const placeOf = (file: PrDiffFile, side: "left" | "right", line: number): string
     }
   return null;
 };
-
-/** A drawn line by its place, for the position a comment on it names. */
-const lineAtPlace = (file: PrDiffFile, at: LineAt): DiffLine | undefined => {
-  if (file.lines.kind !== "text") return undefined;
-  for (const hunk of file.lines.hunks)
-    for (const each of hunk.lines)
-      if ((at.side === "new" ? each.new : each.kind === "del" ? each.old : null) === at.line)
-        return each;
-  return undefined;
-};
-
-const positionOf = (line: DiffLine): PrReviewPosition | null =>
-  line.kind === "add" && line.new !== null
-    ? { _tag: "added", newLine: line.new }
-    : line.kind === "del" && line.old !== null
-      ? { _tag: "deleted", oldLine: line.old }
-      : line.old !== null && line.new !== null
-        ? { _tag: "context", oldLine: line.old, newLine: line.new, side: "right" }
-        : null;
 
 /** A page of the diff as it last landed, and whether it is reading. */
 interface Landed {
@@ -274,32 +327,49 @@ function ViewedToggle({
   );
 }
 
+const NOOP = () => {};
+const EMPTY_THREADS: readonly PrReviewThread[] = [];
+const EMPTY_PENDING: readonly PendingComment[] = [];
+
 /** A file's unchanged lines, read from the head (or the commit) as unfolded. */
 function useUnfolding(head: string, commit: string | null, path: string): Unfolding {
   const { at } = usePrScope();
   const lines = useCall(prService.unfold);
   const [unfolded, setUnfolded] = useState<Unfolding["unfolded"]>({});
-  return {
-    unfolded,
-    problem: lines.problem,
-    unfold: (from, to) =>
-      lines.run({ ...at, head, commit, path, from, to }).then((ran) => {
-        if (ran.ok) setUnfolded((before) => ({ ...before, [from]: ran.value }));
-      }),
-  };
+  const runUnfold = useEffectEvent((from: number, to: number) =>
+    lines.run({ ...at, head, commit, path, from, to }).then((ran) => {
+      if (ran.ok) setUnfolded((before) => ({ ...before, [from]: ran.value }));
+    }),
+  );
+  const unfold = useCallback((from: number, to: number) => runUnfold(from, to), []);
+  return useMemo(
+    () => ({
+      unfolded,
+      problem: lines.problem,
+      unfold,
+    }),
+    [unfolded, lines.problem, unfold],
+  );
 }
 
 /** One file of the diff, its threads, pending comments and draft on its lines. */
-function CodeFile({
+const CodeFile = memo(function CodeFile({
   file,
   head,
   commit,
   folded,
-  fold,
-  viewedBox,
+  onFold,
+  showViewed,
+  viewed,
+  viewedStale,
+  viewedReadOnly,
+  onPressViewed,
   threads,
   pending,
-  draft,
+  canPick,
+  ranges,
+  picked: chosen,
+  onPick,
   readable,
   layout,
   wrap,
@@ -309,16 +379,18 @@ function CodeFile({
   head: string;
   commit: string | null;
   folded: boolean;
-  fold: (folded: boolean) => void;
-  viewedBox: ReactNode;
+  onFold: (path: string, folded: boolean) => void;
+  showViewed: boolean;
+  viewed: boolean;
+  viewedStale: boolean;
+  viewedReadOnly: boolean;
+  onPressViewed: (file: PrDiffFile, viewed: boolean, range: boolean) => void;
   threads: readonly PrReviewThread[];
   pending: readonly PendingComment[];
-  draft: {
-    readonly canPick: boolean;
-    readonly ranges: boolean;
-    readonly picked: Picked | null;
-    readonly pick: (picked: Picked | null) => void;
-  };
+  canPick: boolean;
+  ranges: boolean;
+  picked: Picked | null;
+  onPick: (path: string, picked: Picked | null) => void;
   readable: boolean;
   layout: "stacked" | "split";
   wrap: boolean;
@@ -337,83 +409,88 @@ function CodeFile({
   const expanded = loaded.access === access ? loaded.file : undefined;
   const shown = file.withheld ? (expanded ?? file) : file;
   const withheld = shown.withheld;
-  const places = new Map<string, ReactNode>();
-  const add = (place: string | null, node: ReactNode) => {
-    if (place === null) return;
-    places.set(
-      place,
-      <>
-        {places.get(place)}
-        {node}
-      </>,
-    );
-  };
-  // Threads on one line together: their resolved ones fold as one.
-  const byPlace = new Map<string, PrReviewThread[]>();
-  for (const thread of threads) {
-    if (thread.line === null) continue;
-    const place = placeOf(shown, thread.side, thread.line);
-    if (place === null) continue;
-    byPlace.set(place, [...(byPlace.get(place) ?? []), thread]);
-  }
-  for (const [place, here] of byPlace) add(place, <LineThreads key={place} threads={here} />);
-  for (const comment of pending) {
-    const { line, side } = anchorOf(comment.position);
-    add(
-      placeOf(shown, side, line),
-      <PendingCard
-        key={comment.id}
-        comment={comment}
-        discard={() => reviewStore.remove(key, comment.id)}
-      />,
-    );
-  }
-  const chosen = draft.picked;
+  const fileIndex = useMemo(() => indexFile(shown), [shown]);
+  const places = useMemo(() => {
+    const map = new Map<string, ReactNode>();
+    const add = (place: string | null, node: ReactNode) => {
+      if (place === null) return;
+      map.set(
+        place,
+        <>
+          {map.get(place)}
+          {node}
+        </>,
+      );
+    };
+    // Threads on one line together: their resolved ones fold as one.
+    const byPlace = new Map<string, PrReviewThread[]>();
+    for (const thread of threads) {
+      if (thread.line === null) continue;
+      const place = fileIndex.places.get(`${thread.side}:${thread.line}`) ?? null;
+      if (place === null) continue;
+      const existing = byPlace.get(place);
+      if (existing) existing.push(thread);
+      else byPlace.set(place, [thread]);
+    }
+    for (const [place, here] of byPlace) add(place, <LineThreads key={place} threads={here} />);
+    for (const comment of pending) {
+      const { line, side } = anchorOf(comment.position);
+      add(
+        fileIndex.places.get(`${side}:${line}`) ?? null,
+        <PendingCard
+          key={comment.id}
+          comment={comment}
+          discard={() => reviewStore.remove(key, comment.id)}
+        />,
+      );
+    }
+    return map;
+  }, [fileIndex, threads, pending, key]);
   // The one check for the + by a line and for what Add to review sends: a
   // line of a hunk (never one unfolded), a range within one.
-  const anchored = (lineAt: LineAt) => {
-    const line = lineAtPlace(shown, lineAt);
-    const position = line === undefined ? null : positionOf(line);
-    if (position === null) return null;
-    const { line: number, side } = anchorOf(position);
-    const hunk = hunkOf(shown.lines, number, side);
-    return hunk === null ? null : { position, hunk };
-  };
-  /** The comment the picked lines and `body` make, where they anchor. */
-  const commentOn = (lines: Picked, body: string) => {
-    const end = anchored({ side: lines.side, line: lines.to });
-    const start = lines.from === lines.to ? null : anchored({ side: lines.side, line: lines.from });
-    if (end === null || (start !== null && start.hunk !== end.hunk)) return null;
-    return {
-      path: shown.path,
-      position: end.position,
-      ...(start === null ? {} : { start: start.position }),
-      body,
-      head,
-    };
-  };
-  const commenting: Commenting | undefined = draft.canPick
-    ? {
+  const canAnchor = useCallback(
+    (lineAt: LineAt) => fileIndex.anchored.has(atKey(lineAt)),
+    [fileIndex],
+  );
+  const pickLine = useEffectEvent((lineAt: LineAt, extend: boolean) => {
+    if (!fileIndex.anchored.has(atKey(lineAt))) return;
+    const next = picked(chosen, lineAt, extend && ranges, 1_000);
+    const from = fileIndex.anchored.get(`${next.side}:${next.from}`) ?? null;
+    const to = fileIndex.anchored.get(`${next.side}:${next.to}`) ?? null;
+    onPick(
+      file.path,
+      from !== null && to !== null && from.hunk === to.hunk
+        ? next
+        : picked(null, lineAt, false, 1_000),
+    );
+  });
+  const stablePick = useCallback((lineAt: LineAt, extend: boolean) => pickLine(lineAt, extend), []);
+  const commenting: Commenting | undefined = useMemo(() => {
+    if (canPick) {
+      const commentOn = (lines: Picked, body: string) => {
+        const end = fileIndex.anchored.get(`${lines.side}:${lines.to}`) ?? null;
+        const start =
+          lines.from === lines.to
+            ? null
+            : (fileIndex.anchored.get(`${lines.side}:${lines.from}`) ?? null);
+        if (end === null || (start !== null && start.hunk !== end.hunk)) return null;
+        return {
+          path: shown.path,
+          position: end.position,
+          ...(start === null ? {} : { start: start.position }),
+          body,
+          head,
+        };
+      };
+      return {
         picked: chosen,
-        hint: draft.ranges
-          ? "Comment on this line (Shift for several lines)"
-          : "Comment on this line",
-        can: (lineAt) => anchored(lineAt) !== null,
-        pick: (lineAt, extend) => {
-          if (anchored(lineAt) === null) return;
-          const next = picked(chosen, lineAt, extend && draft.ranges, 1_000);
-          const from = anchored({ side: next.side, line: next.from });
-          const to = anchored({ side: next.side, line: next.to });
-          draft.pick(
-            from !== null && to !== null && from.hunk === to.hunk
-              ? next
-              : picked(null, lineAt, false, 1_000),
-          );
-        },
+        hint: ranges ? "Comment on this line (Shift for several lines)" : "Comment on this line",
+        can: canAnchor,
+        pick: stablePick,
         box: chosen && (
           <DraftBox
             label={`${shown.path}:${chosen.to}`}
-            cancel={() => draft.pick(null)}
+            cancel={() => onPick(file.path, null)}
             // Kept as it is written: a push that draws the diff anew makes it
             // a draft to place again, never lost.
             onText={(text) => {
@@ -424,15 +501,38 @@ function CodeFile({
               const comment = commentOn(chosen, body);
               if (comment === null) return;
               reviewStore.add(key, { ...comment, id: nextPendingId() });
-              draft.pick(null);
+              onPick(file.path, null);
             }}
           />
         ),
         threads: places,
-      }
-    : places.size > 0
-      ? { picked: null, pick: () => {}, box: null, threads: places }
-      : undefined;
+      };
+    }
+    return places.size > 0 ? { picked: null, pick: NOOP, box: null, threads: places } : undefined;
+  }, [
+    canPick,
+    chosen,
+    ranges,
+    canAnchor,
+    stablePick,
+    fileIndex,
+    shown.path,
+    head,
+    file.path,
+    onPick,
+    key,
+    places,
+  ]);
+  const diff = useMemo(() => ({ kind: "ready" as const, value: shown.lines }), [shown.lines]);
+  const handleFold = useCallback((value: boolean) => onFold(file.path, value), [onFold, file.path]);
+  const viewedBox = showViewed ? (
+    <ViewedToggle
+      path={file.path}
+      viewed={viewed}
+      stale={viewedStale}
+      press={viewedReadOnly ? undefined : (value, range) => onPressViewed(file, value, range)}
+    />
+  ) : null;
   const status = load.busy
     ? "loading"
     : load.problem
@@ -444,14 +544,14 @@ function CodeFile({
     <FileDiff
       anchor={`code-pr-file-${encodeURIComponent(file.path)}`}
       file={shown}
-      diff={{ kind: "ready", value: shown.lines }}
-      again={() => {}}
+      diff={diff}
+      again={NOOP}
       layout={layout}
       wrap={wrap}
       colors={colors}
       folded={folded}
-      onFold={fold}
-      onNear={() => {}}
+      onFold={handleFold}
+      onNear={NOOP}
       // A file whose long lines were cut has no unchanged lines to match them.
       {...(file.withheld || shown.status === "deleted" ? {} : { unfolding })}
       actions={viewedBox}
@@ -478,7 +578,7 @@ function CodeFile({
         : {})}
     />
   );
-}
+});
 
 /** Conversations whose lines aren't on the diff shown, above it, folded. */
 function Elsewhere({ threads, more }: { threads: readonly PrReviewThread[]; more: boolean }) {
@@ -804,14 +904,29 @@ function CodeScope({
     key,
     readKey(prService.viewed.member, revision),
     viewedNow && answered(viewedNow) ? viewedNow : undefined,
+    undefined,
+    true,
+    prService.viewed.member,
   );
   const viewedValue = viewedRead.kind === "failed" ? undefined : heldViewed;
   const ticks = useViewedTicks(at, viewedValue);
   const drafted = usePendingComments(key);
   // Line comments written before a push may sit on other lines now: they wait
   // above the diff to be placed again, never on the lines they named.
-  const pending = drafted.filter((comment) => comment.head === detail.head);
-  const older = drafted.filter((comment) => comment.head !== detail.head);
+  const { pendingByPath, older } = useMemo(() => {
+    const byPath = new Map<string, PendingComment[]>();
+    const stale: PendingComment[] = [];
+    for (const comment of drafted) {
+      if (comment.head !== detail.head) {
+        stale.push(comment);
+      } else if (commit === null) {
+        const list = byPath.get(comment.path);
+        if (list) list.push(comment);
+        else byPath.set(comment.path, [comment]);
+      }
+    }
+    return { pendingByPath: byPath, older: stale };
+  }, [drafted, detail.head, commit]);
   // A line comment still being written when a push drew this scope anew
   // waits with the others to be placed again; one from a scope switched by
   // the person (a commit, whitespace) goes with it, as T3's draft does.
@@ -876,12 +991,13 @@ function CodeScope({
     return () => observer.disconnect();
   }, [canLoadNext]);
 
-  const tests = ordered.filter((file) => file.test).length;
-  const files = hideTests
-    ? ordered.filter((file) => !file.test || file.path === shownTest)
-    : ordered;
+  const tests = useMemo(() => ordered.filter((file) => file.test).length, [ordered]);
+  const files = useMemo(
+    () => (hideTests ? ordered.filter((file) => !file.test || file.path === shownTest) : ordered),
+    [hideTests, ordered, shownTest],
+  );
   const hidden = ordered.length - files.length;
-  const paths = files.map((file) => file.path);
+  const paths = useMemo(() => files.map((file) => file.path), [files]);
   const withheldPart = loadedPages.some((page) => page.withheldPart);
   const readable = loadedPages[0]?.withheldReadable === true;
   const viewing = viewedStore !== undefined;
@@ -894,20 +1010,46 @@ function CodeScope({
   const review = detail.capabilities.review;
   const canComment = review.inlineComment && detail.viewer.permissions.comment;
   const canPick = canComment && commit === null;
-  const threads = activity?.threads ?? [];
-  const placed = new Set<string>();
-  if (commit === null)
-    for (const file of files)
-      for (const thread of threads)
-        if (
-          thread.path === file.path &&
-          thread.line !== null &&
-          placeOf(file, thread.side, thread.line) !== null
-        )
-          placed.add(thread.id);
-  const elsewhere = threads.filter((thread) => !placed.has(thread.id));
+  const threads = activity?.threads ?? EMPTY_THREADS;
+  const { threadsByPath, elsewhere } = useMemo(() => {
+    if (commit !== null || threads.length === 0) {
+      return {
+        threadsByPath: new Map<string, readonly PrReviewThread[]>(),
+        elsewhere: threads,
+      };
+    }
+    const byFile = new Map<string, PrDiffFile>();
+    for (const file of files) byFile.set(file.path, file);
+    const byPath = new Map<string, PrReviewThread[]>();
+    const unplaced: PrReviewThread[] = [];
+    for (const thread of threads) {
+      const file = byFile.get(thread.path);
+      if (
+        file !== undefined &&
+        thread.line !== null &&
+        placeOf(file, thread.side, thread.line) !== null
+      ) {
+        const list = byPath.get(file.path);
+        if (list) list.push(thread);
+        else byPath.set(file.path, [thread]);
+      } else {
+        unplaced.push(thread);
+      }
+    }
+    return { threadsByPath: byPath, elsewhere: unplaced };
+  }, [commit, files, threads]);
 
-  const press = (file: PrDiffFile, viewed: boolean, range: boolean) => {
+  const onFoldFile = useCallback((path: string, value: boolean) => {
+    setChoices((before) => new Map(before).set(path, value));
+  }, []);
+  const onPickFile = useCallback(
+    (path: string, chosen: Picked | null) => {
+      reviewStore.setEditing(key, null);
+      setDraft(chosen === null ? null : { path, picked: chosen });
+    },
+    [key],
+  );
+  const handlePress = useEffectEvent((file: PrDiffFile, viewed: boolean, range: boolean) => {
     const chosen = viewedRange(paths, file.path, range ? lastTicked : null);
     setLastTicked(file.path);
     ticks.press(
@@ -925,7 +1067,11 @@ function CodeScope({
       }
       return next;
     });
-  };
+  });
+  const onPressViewed = useCallback(
+    (file: PrDiffFile, viewed: boolean, range: boolean) => handlePress(file, viewed, range),
+    [],
+  );
 
   const showFile = (path: string) => {
     setChoices((before) => new Map(before).set(path, false));
@@ -956,8 +1102,23 @@ function CodeScope({
       gone = true;
     };
   }, [hashing]);
+  const revealTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = revealTimers.current;
+    return () => {
+      for (const id of timers) clearTimeout(id);
+      timers.clear();
+    };
+  }, []);
   const showLines = (path: string, range: LinkRange | null) => {
     let tries = 0;
+    const schedule = (fn: () => void, ms: number) => {
+      const id = setTimeout(() => {
+        revealTimers.current.delete(id);
+        fn();
+      }, ms);
+      revealTimers.current.add(id);
+    };
     const look = () => {
       const file = scrollRef.current?.querySelector<HTMLElement>(
         `[data-anchor="${CSS.escape(`code-pr-file-${encodeURIComponent(path)}`)}"]`,
@@ -974,12 +1135,12 @@ function CodeScope({
       if (first === undefined) {
         if (tries === 0 || range === null) file?.scrollIntoView({ block: "start" });
         tries += 1;
-        if ((file == null || range !== null) && tries < 60) setTimeout(look, 50);
+        if ((file == null || range !== null) && tries < 60) schedule(look, 50);
         return;
       }
       first.scrollIntoView({ block: "center" });
       for (const row of rows) row.dataset.revealed = "true";
-      setTimeout(() => {
+      schedule(() => {
         for (const row of rows) delete row.dataset.revealed;
       }, 2_500);
     };
@@ -1213,38 +1374,20 @@ function CodeScope({
             head={detail.head}
             commit={commit}
             folded={folded(file.path)}
-            fold={(value) => setChoices((before) => new Map(before).set(file.path, value))}
-            viewedBox={
-              viewing && (marksKnown || ticks.hasPress(file.path)) ? (
-                <ViewedToggle
-                  path={file.path}
-                  viewed={ticks.isViewed(file.path)}
-                  stale={ticks.isStale(file.path)}
-                  press={
-                    // Code keeps Bitbucket's marks with the head's revision of
-                    // each file: a commit's diff shows another, so it only shows them.
-                    commit !== null && viewedStore === "environment"
-                      ? undefined
-                      : (viewed, range) => press(file, viewed, range)
-                  }
-                />
-              ) : null
-            }
-            threads={
-              commit === null
-                ? threads.filter((thread) => thread.path === file.path && placed.has(thread.id))
-                : []
-            }
-            pending={commit === null ? pending.filter((comment) => comment.path === file.path) : []}
-            draft={{
-              canPick,
-              ranges: review.rangeComment === true,
-              picked: draft?.path === file.path ? draft.picked : null,
-              pick: (chosen) => {
-                reviewStore.setEditing(key, null);
-                setDraft(chosen === null ? null : { path: file.path, picked: chosen });
-              },
-            }}
+            onFold={onFoldFile}
+            showViewed={viewing && (marksKnown || ticks.hasPress(file.path))}
+            viewed={ticks.isViewed(file.path)}
+            viewedStale={ticks.isStale(file.path)}
+            // Code keeps Bitbucket's marks with the head's revision of
+            // each file: a commit's diff shows another, so it only shows them.
+            viewedReadOnly={commit !== null && viewedStore === "environment"}
+            onPressViewed={onPressViewed}
+            threads={threadsByPath.get(file.path) ?? EMPTY_THREADS}
+            pending={pendingByPath.get(file.path) ?? EMPTY_PENDING}
+            canPick={canPick}
+            ranges={review.rangeComment === true}
+            picked={draft?.path === file.path ? draft.picked : null}
+            onPick={onPickFile}
             readable={readable}
             layout={layout}
             wrap={wrap}

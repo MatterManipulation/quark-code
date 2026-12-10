@@ -14,11 +14,14 @@ import {
   createContext,
   type ReactNode,
   type UIEvent,
+  useCallback,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { hostName } from "../../src/domain/hosts/repo.ts";
 import {
@@ -414,6 +417,336 @@ function Unavailable({
   );
 }
 
+interface HeaderScroll {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly get: (tab: Tab) => boolean;
+  readonly fold: { current: HTMLDivElement | null };
+  readonly scrollers: Partial<Record<Tab, HTMLDivElement | null>>;
+  readonly compensation: { current: { tab: Tab; target: number } | null };
+  readonly onScroll: (tab: Tab, event: UIEvent<HTMLDivElement>) => void;
+}
+
+function makeHeaderScroll(): HeaderScroll {
+  let condensed: Partial<Record<Tab, boolean>> = {};
+  const listeners = new Set<() => void>();
+  const fold: { current: HTMLDivElement | null } = { current: null };
+  const scrollers: Partial<Record<Tab, HTMLDivElement | null>> = {};
+  const compensation: { current: { tab: Tab; target: number } | null } = { current: null };
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    get: (tab) => condensed[tab] ?? false,
+    fold,
+    scrollers,
+    compensation,
+    onScroll: (current, event) => {
+      const scroller = scrollers[current];
+      if (event.target !== scroller || scroller == null) return;
+      const top = scroller.scrollTop;
+      const foldHeight = fold.current?.scrollHeight ?? 0;
+      const was = condensed[current] ?? false;
+      let next = was;
+      if (was) {
+        if (top < 4) next = false;
+      } else if (foldHeight > 0 && top > foldHeight + 32) {
+        compensation.current = { tab: current, target: top - foldHeight };
+        next = true;
+      }
+      if (next !== was) {
+        condensed = { ...condensed, [current]: next };
+        for (const listener of listeners) listener();
+      }
+    },
+  };
+}
+
+/** Isolated header component: subscribes to `condensed` state so scrolling
+ * past the fold never re-renders Summary, Guide, Code, or Timeline. */
+function PrHeader({
+  headerScroll,
+  current,
+  kept,
+  repository,
+  detail,
+  detailReadAt,
+  breakdown,
+  thread,
+  live,
+  acts,
+  again,
+  refreshing,
+  writeGuide,
+  back,
+  showScopeRecovery,
+  readFailure,
+  detailScopeRefused,
+  setTab,
+  showsApprove,
+  checks,
+  checksState,
+  checksStale,
+  activity,
+  activityFailure,
+  commentCount,
+  approvals,
+  order,
+  setOrder,
+}: {
+  headerScroll: HeaderScroll;
+  current: Tab;
+  kept: KeptPr;
+  repository: string;
+  detail: Detail;
+  detailReadAt: number | null;
+  breakdown: Parameters<typeof BreakdownStat>[0]["breakdown"];
+  thread: Thread | undefined;
+  live: {
+    readonly status: Parameters<typeof HeaderActs>[0]["status"];
+    readonly readAt: number | null;
+  } | null;
+  acts: ReturnType<typeof usePrActs>;
+  again: () => void;
+  refreshing: boolean;
+  writeGuide: () => void;
+  back: (() => void) | undefined;
+  showScopeRecovery: boolean;
+  readFailure: { readonly reason: string } | null;
+  detailScopeRefused: boolean;
+  setTab: (next: Tab | undefined) => void;
+  showsApprove: boolean;
+  checks: Parameters<typeof checksSummary>[0] | null;
+  checksState: ReturnType<typeof checksStateOf> | null;
+  checksStale: boolean;
+  activity: { readonly commits: readonly unknown[] } | null;
+  activityFailure: unknown;
+  commentCount: number | null;
+  approvals: number;
+  order: "newest" | "oldest";
+  setOrder: (order: "newest" | "oldest") => void;
+}) {
+  const isCondensed = useSyncExternalStore(headerScroll.subscribe, () => headerScroll.get(current));
+  useLayoutEffect(() => {
+    const wanted = headerScroll.compensation.current;
+    headerScroll.compensation.current = null;
+    const scroller = headerScroll.scrollers[current];
+    if (wanted === null || wanted.tab !== current || !isCondensed || scroller == null) return;
+    scroller.scrollTop = Math.max(0, wanted.target);
+  }, [headerScroll, isCondensed, current]);
+  const freshness = freshnessOf(detail);
+  const files = detail.changedFiles;
+  const stat =
+    detail.additions !== null && detail.deletions !== null ? (
+      <BreakdownStat
+        additions={detail.additions}
+        deletions={detail.deletions}
+        breakdown={breakdown}
+      />
+    ) : null;
+  return (
+    <div className="code-pr-head" data-condensed={isCondensed || undefined}>
+      <div className="code-pr-crumbs-row">
+        <Crumbs
+          kept={kept}
+          repository={repository}
+          title={detail.title}
+          state={detail.state}
+          condensed={isCondensed}
+          back={back}
+        />
+        <span className="code-pr-head-tools code-inline-row">
+          <HeaderActs
+            thread={thread}
+            detail={detail}
+            status={live?.status ?? null}
+            checksState={checksState}
+            acts={acts}
+            refresh={again}
+            refreshing={refreshing}
+            writeGuide={writeGuide}
+          />
+        </span>
+      </div>
+      <ActSaidLine acts={acts} />
+      <div className="code-pr-fold-wrap" data-shown={!isCondensed || undefined}>
+        <div ref={headerScroll.fold} className="code-pr-fold" inert={isCondensed || undefined}>
+          <TitleEditor detail={detail} readAt={detailReadAt} />
+          <div className="code-pr-line">
+            <MetaLine>
+              <Actor pr={kept.ref} actor={detail.author} />
+              <span>
+                updated <When at={detail.updatedAt} />
+              </span>
+            </MetaLine>
+          </div>
+          <div className="code-pr-line code-pr-branches">
+            <span className="code-pr-branch-pair">
+              <BaseBranch
+                base={detail.base}
+                freshness={freshness}
+                mergeable={detail.mergeability === "mergeable"}
+                update={<UpdateButtons detail={detail} acts={acts} />}
+              />
+              <span aria-label="receives changes from" role="img" className="code-pr-arrow">
+                ←
+              </span>
+              <Copyable
+                value={detail.headBranch}
+                copyLabel="Copy pull request branch"
+                copiedLabel="Branch name copied"
+              />
+            </span>
+            <span className="code-pr-files">
+              {files !== null && (
+                <span
+                  role="img"
+                  className="code-pr-file-count"
+                  aria-label={`${files.toLocaleString()} changed ${files === 1 ? "file" : "files"}`}
+                >
+                  <Glyph name="fileDiff" />
+                  {files.toLocaleString()} {files === 1 ? "file" : "files"}
+                </span>
+              )}
+              {stat}
+            </span>
+          </div>
+        </div>
+      </div>
+      <div
+        className="code-pr-condensed"
+        data-shown={isCondensed || undefined}
+        inert={!isCondensed || undefined}
+      >
+        <Avatar pr={kept.ref} actor={detail.author} />
+        <When at={detail.updatedAt} />
+        <span className="code-pr-divider" aria-hidden="true" />
+        <span className="code-pr-condensed-branches">
+          <code>{detail.base}</code>
+          <span aria-hidden="true">←</span>
+          <code>{detail.headBranch}</code>
+        </span>
+        <span className="code-pr-files">
+          {files !== null && (
+            <span className="code-pr-file-count">
+              <Glyph name="fileDiff" />
+              {files.toLocaleString()}
+            </span>
+          )}
+          {stat}
+        </span>
+      </div>
+      {showScopeRecovery && (
+        <div className="code-pr-stale" role="status">
+          <BitbucketScopeRecovery compact />
+        </div>
+      )}
+      {readFailure !== null && !detailScopeRefused && (
+        <div className="code-pr-stale" role="status">
+          <span>
+            {live?.readAt != null || detailReadAt != null ? (
+              <>
+                Showing what was read{" "}
+                <When at={new Date(live?.readAt ?? detailReadAt ?? 0).toISOString()} />.{" "}
+              </>
+            ) : null}
+            {readFailure.reason}
+          </span>
+          <Button size="xs" variant="ghost" busy={refreshing} onClick={again}>
+            Try again
+          </Button>
+        </div>
+      )}
+      <nav className="code-pr-tabbar" aria-label="Pull request tabs">
+        <Segmented
+          className="code-pr-tabs"
+          label="Pull request tabs"
+          value={current}
+          options={[
+            { value: "summary", label: "Summary" },
+            { value: "guide", label: "Guide" },
+            { value: "timeline", label: "Timeline" },
+            { value: "code", label: "Code" },
+          ]}
+          onChange={(next) => setTab(next === "summary" ? undefined : next)}
+        />
+        {current === "code" || current === "guide" ? null : current === "summary" ? (
+          showsApprove ? (
+            <ApproveWorkflows detail={detail} acts={acts} />
+          ) : (
+            checks !== null && (
+              <span
+                role="status"
+                className="code-pr-checks-line"
+                aria-label={`Checks: ${checksStale && checksState !== null ? "out of date" : checksSummary(checks)}`}
+              >
+                {checksState !== null ? (
+                  <ChecksGlyph state={checksState} />
+                ) : (
+                  <Glyph name="circleDot" />
+                )}
+                <span>{checksSummary(checks)}</span>
+              </span>
+            )
+          )
+        ) : (
+          <span className="code-pr-timeline-tools code-inline-row">
+            <MetaLine className="code-pr-small">
+              <span
+                role="img"
+                className="code-pr-count"
+                aria-label={
+                  activityFailure !== null && activity === null
+                    ? "Comments unavailable"
+                    : `${commentCount ?? 0} ${commentCount === 1 ? "comment" : "comments"}`
+                }
+              >
+                <Glyph name="message" />
+                {activityFailure !== null && activity === null
+                  ? "-"
+                  : commentCount === null
+                    ? "…"
+                    : commentCount}
+              </span>
+              <span
+                role="img"
+                className="code-pr-count"
+                aria-label={`${activity?.commits.length ?? 0} ${activity?.commits.length === 1 ? "commit" : "commits"}`}
+              >
+                <Glyph name="commit" />
+                {activityFailure !== null && activity === null
+                  ? "-"
+                  : activity === null
+                    ? "…"
+                    : activity.commits.length}
+              </span>
+              {approvals > 0 && (
+                <span className="code-pr-count" data-outcome="approved">
+                  <Glyph name="circleCheck" />
+                  {approvals}
+                  <span className="code-sr">{approvals === 1 ? "approval" : "approvals"}</span>
+                </span>
+              )}
+            </MetaLine>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="code-pr-quiet"
+              aria-label={
+                order === "newest" ? "Show oldest activity first" : "Show newest activity first"
+              }
+              icon={<Glyph name="order" />}
+              onClick={() => setOrder(order === "newest" ? "oldest" : "newest")}
+            >
+              {order === "newest" ? "Newest first" : "Oldest first"}
+            </Button>
+          </span>
+        )}
+      </nav>
+    </div>
+  );
+}
+
 /** The Pull requests page's hold on the detail beside its list: which pull
  * request, its tab and commit as the page keeps them, and its acts. */
 export interface PageDetail {
@@ -466,6 +799,9 @@ export function PrDetail({
       (status.status === null || prKey(status.status.ref) === key)
       ? status
       : undefined,
+    undefined,
+    true,
+    prService.live.member,
   );
   const live = shownPr.kind === "failed" ? null : (lastLive ?? null);
   const refresh = useCall(prService.refresh);
@@ -485,28 +821,106 @@ export function PrDetail({
   const read = value?.detail?.value ?? null;
   // A merge confirmed here, or the thread's kept merge, is the state at once;
   // the read catches up in the background.
-  const detail =
-    read !== null &&
-    read.state !== "merged" &&
-    (acts.mergedHead === read.head || kept.mergedAt !== null)
-      ? { ...read, state: "merged" as const }
-      : read;
-  const again = () => void refresh.run(at);
-  // The header condenses once its fold has scrolled away, each tab as its own scroll left it.
-  const [condensed, setCondensed] = useState<Partial<Record<Tab, boolean>>>({});
-  const fold = useRef<HTMLDivElement>(null);
-  const scrollers = useRef<Partial<Record<Tab, HTMLDivElement | null>>>({});
-  const compensation = useRef<{ tab: Tab; target: number } | null>(null);
-  const isCondensed = condensed[current] ?? false;
-  useLayoutEffect(() => {
-    const wanted = compensation.current;
-    compensation.current = null;
-    const scroller = scrollers.current[current];
-    if (wanted === null || wanted.tab !== current || !isCondensed || scroller == null) return;
-    scroller.scrollTop = Math.max(0, wanted.target);
-  }, [isCondensed, current]);
+  const detail = useMemo(
+    () =>
+      read !== null &&
+      read.state !== "merged" &&
+      (acts.mergedHead === read.head || kept.mergedAt !== null)
+        ? { ...read, state: "merged" as const }
+        : read,
+    [read, acts.mergedHead, kept.mergedAt],
+  );
+  const againEvent = useEffectEvent(() => void refresh.run(at));
+  const again = useCallback(() => againEvent(), []);
+  // The header condenses once its fold has scrolled away, each tab as its own
+  // scroll left it; kept in an isolated store so scrolling never re-renders
+  // the tab bodies below.
+  const [headerScroll] = useState(makeHeaderScroll);
+  const scrollers = useMemo(
+    () => ({
+      summary: (node: HTMLDivElement | null) => {
+        headerScroll.scrollers.summary = node;
+      },
+      code: (node: HTMLDivElement | null) => {
+        headerScroll.scrollers.code = node;
+      },
+      timeline: (node: HTMLDivElement | null) => {
+        headerScroll.scrollers.timeline = node;
+      },
+    }),
+    [headerScroll],
+  );
+  // The Code tab on `commit`: the page's in one step, as its place holds both.
+  const toCodeEvent = useEffectEvent((commit: string | undefined) => {
+    if (page !== undefined) return page.openCode(commit);
+    setPrCommit(commit);
+    setTab("code");
+  });
+  const openCommit = useCallback((oid: string) => toCodeEvent(oid), []);
+  // A link into the pull request's own changes opens them here, as T3's do.
+  const inTabEvent = useEffectEvent((url: string) => {
+    const link = diffLinkOf(url, kept.ref);
+    if (link === null) return false;
+    toCodeEvent(link.commit ?? undefined);
+    setReveal({ link, asked: Date.now() });
+    return true;
+  });
+  const inTab = useCallback((url: string) => inTabEvent(url), []);
+  const openFileEvent = useEffectEvent((path: string, line: number | null) => {
+    void digestOfPath(path).then((digest) => {
+      setPrCommit(undefined);
+      setTab("code");
+      setReveal({
+        link: {
+          commit: null,
+          digest,
+          range: line === null ? null : { start: line, end: line, side: "right" },
+        },
+        asked: Date.now(),
+      });
+    });
+  });
+  const openFile = useCallback(
+    (path: string, line: number | null) => openFileEvent(path, line),
+    [],
+  );
+  const startGuideEvent = useEffectEvent(() => {
+    setTab("guide");
+    if (!writeGuide.busy) void writeGuide.run({ pr: kept.ref });
+  });
+  const startGuide = useCallback(() => startGuideEvent(), []);
+  const guideWrite: GuideWrite = useMemo(
+    () => ({
+      start: startGuide,
+      busy: writeGuide.busy,
+      problem: writeGuide.problem,
+    }),
+    [startGuide, writeGuide.busy, writeGuide.problem],
+  );
+  const activity = value?.activity?.value ?? null;
+  const scope = useMemo(
+    () =>
+      detail === null
+        ? null
+        : {
+            at,
+            ref: kept.ref,
+            detail,
+            activity,
+            breaks: kept.ref.repo.host === "github.com",
+            openCommit,
+            acts,
+          },
+    [at, kept.ref, detail, activity, openCommit, acts],
+  );
+  const clearReveal = useCallback(() => setReveal(null), []);
+  const openReview = useCallback(() => setReviewAsked((count) => count + 1), []);
+  const pickCommit = useCallback(
+    (oid: string | null) => setPrCommit(oid ?? undefined),
+    [setPrCommit],
+  );
   const title = detail?.title ?? live?.status?.title ?? kept.summary?.title ?? null;
-  if (detail === null) {
+  if (detail === null || scope === null) {
     const failure =
       value?.detail?.failure ??
       (shown.kind === "failed"
@@ -545,60 +959,14 @@ export function PrDetail({
       />
     );
   }
-  // The Code tab on `commit`: the page's in one step, as its place holds both.
-  const toCode = (commit: string | undefined) => {
-    if (page !== undefined) return page.openCode(commit);
-    setPrCommit(commit);
-    setTab("code");
-  };
-  // A link into the pull request's own changes opens them here, as T3's do.
-  const inTab = (url: string) => {
-    const link = diffLinkOf(url, kept.ref);
-    if (link === null) return false;
-    toCode(link.commit ?? undefined);
-    setReveal({ link, asked: Date.now() });
-    return true;
-  };
-  // A guide's excerpt or file opens in the Code tab at its line, as T3's does.
-  const openFile = (path: string, line: number | null) =>
-    void digestOfPath(path).then((digest) => {
-      setPrCommit(undefined);
-      setTab("code");
-      setReveal({
-        link: {
-          commit: null,
-          digest,
-          range: line === null ? null : { start: line, end: line, side: "right" },
-        },
-        asked: Date.now(),
-      });
-    });
-  const guideWrite: GuideWrite = {
-    start: () => {
-      setTab("guide");
-      if (!writeGuide.busy) void writeGuide.run({ pr: kept.ref });
-    },
-    busy: writeGuide.busy,
-    problem: writeGuide.problem,
-  };
   const canReview = detail.capabilities.review.verdicts.some((verdict) =>
     detail.viewer.permissions.verdicts.includes(verdict),
   );
-  const scope = {
-    at,
-    ref: kept.ref,
-    detail,
-    activity: value?.activity?.value ?? null,
-    breaks: kept.ref.repo.host === "github.com",
-    openCommit: (oid: string) => toCode(oid),
-    acts,
-  };
   // None before the status is read: no checks is a host's answer, not a wait.
   const checks = live?.status?.checks ?? null;
   const checksState = checks === null ? null : checksStateOf(checks);
   // The status read failed since: its checks are what was read before.
   const checksStale = live?.failure != null;
-  const activity = value?.activity?.value ?? null;
   const activityFailure = value?.activity?.failure ?? null;
   const readFailure = live?.failure ?? value?.detail?.failure ?? null;
   const detailScopeRefused = isBitbucketScopeFailure(kept.ref.repo.host, readFailure);
@@ -607,7 +975,6 @@ export function PrDetail({
   const showScopeRecovery =
     detailScopeRefused ||
     (activityScopeRefused && (current === "summary" || current === "timeline"));
-  const freshness = freshnessOf(detail);
   // T3's: fork workflows wait for approval, its checks are current, and the viewer may.
   const showsApprove =
     takes("approve-workflows", detail) &&
@@ -619,245 +986,45 @@ export function PrDetail({
       : activity.comments.length +
         activity.threads.reduce((sum, each) => sum + each.commentCount, 0);
   const approvals = activity === null ? 0 : approvalsOf(activity);
-  const scroller = (which: Tab) => (node: HTMLDivElement | null) => {
-    scrollers.current[which] = node;
-  };
-  const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    const scroller = scrollers.current[current];
-    if (event.target !== scroller || scroller == null) return;
-    const top = scroller.scrollTop;
-    const foldHeight = fold.current?.scrollHeight ?? 0;
-    const was = condensed[current] ?? false;
-    let next = was;
-    if (was) {
-      if (top < 4) next = false;
-    } else if (foldHeight > 0 && top > foldHeight + 32) {
-      compensation.current = { tab: current, target: top - foldHeight };
-      next = true;
-    }
-    if (next !== was) setCondensed({ ...condensed, [current]: next });
-  };
-  const files = detail.changedFiles;
-  const stat =
-    detail.additions !== null && detail.deletions !== null ? (
-      <BreakdownStat
-        additions={detail.additions}
-        deletions={detail.deletions}
-        breakdown={value?.breakdown?.value}
-      />
-    ) : null;
   return (
     <AtContext.Provider value={at}>
       <InTabContext.Provider value={inTab}>
         <PrScopeContext.Provider value={scope}>
           <div className="code-pr-detail">
-            <div className="code-pr-head" data-condensed={isCondensed || undefined}>
-              <div className="code-pr-crumbs-row">
-                <Crumbs
-                  kept={kept}
-                  repository={repository}
-                  title={detail.title}
-                  state={detail.state}
-                  condensed={isCondensed}
-                  back={back}
-                />
-                <span className="code-pr-head-tools code-inline-row">
-                  <HeaderActs
-                    thread={thread}
-                    detail={detail}
-                    status={live?.status ?? null}
-                    checksState={checksState}
-                    acts={acts}
-                    refresh={again}
-                    refreshing={refresh.busy}
-                    writeGuide={guideWrite.start}
-                  />
-                </span>
-              </div>
-              <ActSaidLine acts={acts} />
-              <div className="code-pr-fold-wrap" data-shown={!isCondensed || undefined}>
-                <div ref={fold} className="code-pr-fold" inert={isCondensed || undefined}>
-                  <TitleEditor detail={detail} readAt={value?.detail?.readAt ?? null} />
-                  <div className="code-pr-line">
-                    <MetaLine>
-                      <Actor pr={kept.ref} actor={detail.author} />
-                      <span>
-                        updated <When at={detail.updatedAt} />
-                      </span>
-                    </MetaLine>
-                  </div>
-                  <div className="code-pr-line code-pr-branches">
-                    <span className="code-pr-branch-pair">
-                      <BaseBranch
-                        base={detail.base}
-                        freshness={freshness}
-                        mergeable={detail.mergeability === "mergeable"}
-                        update={<UpdateButtons detail={detail} acts={acts} />}
-                      />
-                      <span aria-label="receives changes from" role="img" className="code-pr-arrow">
-                        ←
-                      </span>
-                      <Copyable
-                        value={detail.headBranch}
-                        copyLabel="Copy pull request branch"
-                        copiedLabel="Branch name copied"
-                      />
-                    </span>
-                    <span className="code-pr-files">
-                      {files !== null && (
-                        <span
-                          role="img"
-                          className="code-pr-file-count"
-                          aria-label={`${files.toLocaleString()} changed ${files === 1 ? "file" : "files"}`}
-                        >
-                          <Glyph name="fileDiff" />
-                          {files.toLocaleString()} {files === 1 ? "file" : "files"}
-                        </span>
-                      )}
-                      {stat}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div
-                className="code-pr-condensed"
-                data-shown={isCondensed || undefined}
-                inert={!isCondensed || undefined}
-              >
-                <Avatar pr={kept.ref} actor={detail.author} />
-                <When at={detail.updatedAt} />
-                <span className="code-pr-divider" aria-hidden="true" />
-                <span className="code-pr-condensed-branches">
-                  <code>{detail.base}</code>
-                  <span aria-hidden="true">←</span>
-                  <code>{detail.headBranch}</code>
-                </span>
-                <span className="code-pr-files">
-                  {files !== null && (
-                    <span className="code-pr-file-count">
-                      <Glyph name="fileDiff" />
-                      {files.toLocaleString()}
-                    </span>
-                  )}
-                  {stat}
-                </span>
-              </div>
-              {showScopeRecovery && (
-                <div className="code-pr-stale" role="status">
-                  <BitbucketScopeRecovery compact />
-                </div>
-              )}
-              {readFailure !== null && !detailScopeRefused && (
-                <div className="code-pr-stale" role="status">
-                  <span>
-                    {live?.readAt != null || value?.detail?.readAt != null ? (
-                      <>
-                        Showing what was read{" "}
-                        <When
-                          at={new Date(live?.readAt ?? value?.detail?.readAt ?? 0).toISOString()}
-                        />
-                        .{" "}
-                      </>
-                    ) : null}
-                    {readFailure.reason}
-                  </span>
-                  <Button size="xs" variant="ghost" busy={refresh.busy} onClick={again}>
-                    Try again
-                  </Button>
-                </div>
-              )}
-              <nav className="code-pr-tabbar" aria-label="Pull request tabs">
-                <Segmented
-                  className="code-pr-tabs"
-                  label="Pull request tabs"
-                  value={current}
-                  options={[
-                    { value: "summary", label: "Summary" },
-                    { value: "guide", label: "Guide" },
-                    { value: "timeline", label: "Timeline" },
-                    { value: "code", label: "Code" },
-                  ]}
-                  onChange={(next) => setTab(next === "summary" ? undefined : next)}
-                />
-                {current === "code" || current === "guide" ? null : current === "summary" ? (
-                  showsApprove ? (
-                    <ApproveWorkflows detail={detail} acts={acts} />
-                  ) : (
-                    checks !== null && (
-                      <span
-                        role="status"
-                        className="code-pr-checks-line"
-                        aria-label={`Checks: ${checksStale && checksState !== null ? "out of date" : checksSummary(checks)}`}
-                      >
-                        {checksState !== null ? (
-                          <ChecksGlyph state={checksState} />
-                        ) : (
-                          <Glyph name="circleDot" />
-                        )}
-                        <span>{checksSummary(checks)}</span>
-                      </span>
-                    )
-                  )
-                ) : (
-                  <span className="code-pr-timeline-tools code-inline-row">
-                    <MetaLine className="code-pr-small">
-                      <span
-                        role="img"
-                        className="code-pr-count"
-                        aria-label={
-                          activityFailure !== null && activity === null
-                            ? "Comments unavailable"
-                            : `${commentCount ?? 0} ${commentCount === 1 ? "comment" : "comments"}`
-                        }
-                      >
-                        <Glyph name="message" />
-                        {activityFailure !== null && activity === null
-                          ? "-"
-                          : commentCount === null
-                            ? "…"
-                            : commentCount}
-                      </span>
-                      <span
-                        role="img"
-                        className="code-pr-count"
-                        aria-label={`${activity?.commits.length ?? 0} ${activity?.commits.length === 1 ? "commit" : "commits"}`}
-                      >
-                        <Glyph name="commit" />
-                        {activityFailure !== null && activity === null
-                          ? "-"
-                          : activity === null
-                            ? "…"
-                            : activity.commits.length}
-                      </span>
-                      {approvals > 0 && (
-                        <span className="code-pr-count" data-outcome="approved">
-                          <Glyph name="circleCheck" />
-                          {approvals}
-                          <span className="code-sr">
-                            {approvals === 1 ? "approval" : "approvals"}
-                          </span>
-                        </span>
-                      )}
-                    </MetaLine>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      className="code-pr-quiet"
-                      aria-label={
-                        order === "newest"
-                          ? "Show oldest activity first"
-                          : "Show newest activity first"
-                      }
-                      icon={<Glyph name="order" />}
-                      onClick={() => setOrder(order === "newest" ? "oldest" : "newest")}
-                    >
-                      {order === "newest" ? "Newest first" : "Oldest first"}
-                    </Button>
-                  </span>
-                )}
-              </nav>
-            </div>
-            <div className="code-pr-bodies" onScrollCapture={onScroll}>
+            <PrHeader
+              headerScroll={headerScroll}
+              current={current}
+              kept={kept}
+              repository={repository}
+              detail={detail}
+              detailReadAt={value?.detail?.readAt ?? null}
+              breakdown={value?.breakdown?.value}
+              thread={thread}
+              live={live}
+              acts={acts}
+              again={again}
+              refreshing={refresh.busy}
+              writeGuide={guideWrite.start}
+              back={back}
+              showScopeRecovery={showScopeRecovery}
+              readFailure={readFailure}
+              detailScopeRefused={detailScopeRefused}
+              setTab={setTab}
+              showsApprove={showsApprove}
+              checks={checks}
+              checksState={checksState}
+              checksStale={checksStale}
+              activity={activity}
+              activityFailure={activityFailure}
+              commentCount={commentCount}
+              approvals={approvals}
+              order={order}
+              setOrder={setOrder}
+            />
+            <div
+              className="code-pr-bodies"
+              onScrollCapture={(event) => headerScroll.onScroll(current, event)}
+            >
               {mounted.has("summary") && (
                 <div className="code-pr-body-tab" hidden={current !== "summary"}>
                   <Summary
@@ -865,7 +1032,7 @@ export function PrDetail({
                     checksStale={checksStale}
                     activityFailure={activityScopeRefused ? null : activityFailure}
                     refresh={again}
-                    scroller={scroller("summary")}
+                    scroller={scrollers.summary}
                   />
                 </div>
               )}
@@ -875,7 +1042,7 @@ export function PrDetail({
                     active={current === "guide"}
                     write={guideWrite}
                     onOpenFile={openFile}
-                    onFinishReview={canReview ? () => setReviewAsked((count) => count + 1) : null}
+                    onFinishReview={canReview ? openReview : null}
                   />
                 </div>
               )}
@@ -884,11 +1051,11 @@ export function PrDetail({
                   <CodeTab
                     active={current === "code"}
                     reveal={reveal}
-                    revealed={() => setReveal(null)}
-                    openReview={() => setReviewAsked((count) => count + 1)}
-                    scroller={scroller("code")}
+                    revealed={clearReveal}
+                    openReview={openReview}
+                    scroller={scrollers.code}
                     commit={prCommit ?? null}
-                    pickCommit={(oid) => setPrCommit(oid ?? undefined)}
+                    pickCommit={pickCommit}
                   />
                 </div>
               )}
@@ -901,7 +1068,7 @@ export function PrDetail({
                       <TimelineGhost />
                     )
                   ) : (
-                    <Timeline order={order} scroller={scroller("timeline")} />
+                    <Timeline order={order} scroller={scrollers.timeline} />
                   )}
                 </div>
               )}

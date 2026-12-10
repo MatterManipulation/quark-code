@@ -49,6 +49,18 @@
   position: relative;
   list-style: none;
 }
+/* Offscreen rows skip layout & paint while idle; disabled during drag/lift/menu
+   so drop shadows and drag geometry are never clipped. */
+.code-thread-list:not([data-dragging]) .code-trow {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 78px;
+}
+.code-thread-list:not([data-dragging]) .code-trow[data-variant="slim"] {
+  contain-intrinsic-block-size: auto 36px;
+}
+.code-thread-list:not([data-dragging]) .code-trow:is([data-lifted], [data-menu]) {
+  content-visibility: visible;
+}
 .code-trow[data-variant="card"] {
   padding-block: 2px;
 }
@@ -457,8 +469,9 @@
   box-shadow: var(--matter-focus-ring);
 }
 
-/* The quick controls: under the pointer or the keyboard, in the slot's
-   place. At rest they lie over its end, unseen and taking no room. */
+/* The quick controls: under the pointer or the keyboard, overlaid on the
+   slot's end so hovering never resizes `.code-trow-where` or triggers
+   MiddleTruncate re-measurement. */
 .code-trow-quick {
   position: absolute;
   inset-block-start: 0;
@@ -470,7 +483,6 @@
   pointer-events: none;
 }
 .code-trow-quick[data-open] {
-  position: static;
   opacity: 1;
   pointer-events: auto;
 }
@@ -484,11 +496,11 @@
   > .code-trow-quick {
   display: flex;
 }
-/* Reached for, outside a drag (a drag owns the pointer): the controls show. */
+/* Reached for, outside a drag (a drag owns the pointer): the controls show
+   in place without changing slot width. */
 .code-thread-list:not([data-dragging])
   .code-trow:is(:hover, :has(:focus-visible), [data-menu])
   .code-trow-quick {
-  position: static;
   opacity: 1;
   pointer-events: auto;
 }
@@ -496,7 +508,16 @@
   .code-trow:is(:hover, :has(:focus-visible), [data-menu])
   .code-trow-slot:not([data-woke]):has(> .code-trow-quick)
   > .code-trow-rest {
-  display: none;
+  visibility: hidden;
+}
+/* When resting time/short status is narrower than the overlaid quick actions,
+   softly fade any long repository name that reaches behind them without
+   changing layout width. */
+.code-thread-list:not([data-dragging])
+  .code-trow[data-variant="card"]:is(:hover, :has(:focus-visible), [data-menu])
+  .code-trow-line1:has(.code-trow-slot:not([data-woke]) > .code-trow-quick):has(.code-trow-time)
+  > .code-trow-where {
+  mask-image: linear-gradient(to right, #000 calc(100% - 62px), transparent calc(100% - 44px));
 }
 .code-quick {
   appearance: none;
@@ -540,6 +561,12 @@ button.code-quick[aria-disabled="true"] {
 @container (max-width: 200px) {
   .code-quick-word {
     display: none;
+  }
+  .code-thread-list:not([data-dragging])
+    .code-trow[data-variant="card"]:is(:hover, :has(:focus-visible), [data-menu])
+    .code-trow-line1:has(.code-trow-slot:not([data-woke]) > .code-trow-quick):has(.code-trow-time)
+    > .code-trow-where {
+    mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent calc(100% - 14px));
   }
 }
 

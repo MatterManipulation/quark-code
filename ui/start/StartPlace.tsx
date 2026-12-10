@@ -5,7 +5,7 @@
 // Matter's Shortcuts rebind) starts it and leaves a fresh draft for the next.
 // "Run on another model" sends the same message to more engines or models, a
 // thread each.
-import type { PlaceProps } from "@matter/sdk/window";
+import type { Navigate, PlaceProps } from "@matter/sdk/window";
 import { useCall, useCommand, useLive, useNavigate, useRead } from "@matter/sdk/window";
 import {
   AgentIcon,
@@ -24,7 +24,7 @@ import { statusOf } from "../../src/list/status.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { commands } from "../../src/service.ts";
 import type { RepositoryId } from "../../src/stored/ids.ts";
-import { type Started, threadsService } from "../../src/threads/service.ts";
+import { type EngineChoice, type Started, threadsService } from "../../src/threads/service.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { Frame } from "../Frame.tsx";
 import { problemOf } from "../failure.ts";
@@ -58,6 +58,91 @@ export function StartPlace(props: PlaceProps<typeof views, "start">) {
     <Frame at={{ place: "start" }} navigate={navigate}>
       <StartPage {...props} />
     </Frame>
+  );
+}
+
+/** A thread started from this page: subscribes only to its own entries so
+ * unrelated agent or thread updates don't re-render StartPage or sibling rows. */
+function StartedRow({
+  each,
+  offered,
+  navigate,
+}: {
+  each: Extract<Started, { readonly _tag: "started" }>;
+  offered: readonly EngineChoice[];
+  navigate: Navigate<typeof views>;
+}) {
+  const thread = useLive(threadsService.threads, (all) =>
+    all.find((one) => one.id === each.threadId),
+  );
+  const agentKey = thread?.agentKey;
+  const agent = useLive(threadsService.agents, (all) =>
+    agentKey === undefined ? undefined : all[agentKey],
+  );
+  const turn = useLive(threadListService.turns, (all) =>
+    agentKey === undefined ? undefined : all[agentKey],
+  );
+  const settingUp = useLive(threadsService.settingUp, (all) =>
+    thread === undefined ? false : thread.repositories.some((one) => all[one.id] !== undefined),
+  );
+  if (thread === undefined) return null;
+  const status = shownOf(statusOf(thread, agent, turn), settingUp);
+  return (
+    <li>
+      <button
+        type="button"
+        className="code-project"
+        onClick={() => navigate("thread", { id: each.threadId })}
+      >
+        <span className="code-row-title">{thread.title}</span>
+        {each.target !== null && (
+          <span className="code-start-target">
+            <AgentIcon engine={each.target.engine} />
+            {targetWords(offered, each.target)}
+          </span>
+        )}
+        <span className="code-start-status">
+          <StatusMark status={status} turn={turn} />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** Mounted only once the page has started at least one thread, so an idle
+ * StartPage never subscribes to global thread, agent, turn or setup state. */
+function JustStarted({
+  last,
+  offered,
+  navigate,
+}: {
+  last: readonly Started[];
+  offered: readonly EngineChoice[];
+  navigate: Navigate<typeof views>;
+}) {
+  // Hide the whole section once every started thread has been deleted.
+  const anyVisible = useLive(threadsService.threads, (all) =>
+    last.some((each) => each._tag !== "started" || all.some((one) => one.id === each.threadId)),
+  );
+  if (!anyVisible) return null;
+  return (
+    <section aria-labelledby="code-started">
+      <h2 id="code-started">Just started</h2>
+      <ul className="code-list">
+        {last.map((each) =>
+          each._tag !== "started" ? (
+            <li key={`${each.target?.engine}-${each.target?.model}`} className="code-row">
+              <span className="code-row-title">
+                {targetWords(offered, each.target)} didn't start
+              </span>
+              <ProblemNotice problem={problemOf(each.failure)} />
+            </li>
+          ) : (
+            <StartedRow key={each.threadId} each={each} offered={offered} navigate={navigate} />
+          ),
+        )}
+      </ul>
+    </section>
   );
 }
 
@@ -102,12 +187,8 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
   /** The other repositories ticked beside the first, cloned, each still in Code. */
   const [alsoPicked, setAlso] = useState<readonly RepositoryId[]>([]);
   const also = alsoPicked.filter((id) => repositories.some((row) => row.id === id));
-  // What this page started, by thread: each is read as it is now.
+  // What this page started, by thread: each is read only once `last` is non-empty.
   const [last, setLast] = useState<readonly Started[]>([]);
-  const threads = useLive(threadsService.threads);
-  const agents = useLive(threadsService.agents);
-  const turns = useLive(threadListService.turns);
-  const settingUp = useLive(threadsService.settingUp);
   const repositoryId = repositoryFor(picked, repositories);
   const pickedRow = repositories.find((row) => row.id === repositoryId);
   const pickedState =
@@ -152,10 +233,6 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
     if (started.length === 0) throw new Error("No thread started: each row below says why.");
   };
   // Send and stay, wherever Matter's Shortcuts bind it: the box's own send.
-  // A thread deleted since is listed nowhere, here neither.
-  const started = last.filter(
-    (each) => each._tag !== "started" || threads.some((one) => one.id === each.threadId),
-  );
   useCommand(commands.sendAndStay, () => {
     if (!box.current) return;
     stays.current = true;
@@ -332,50 +409,7 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
           />
         </div>
       </div>
-      {started.length > 0 && (
-        <section aria-labelledby="code-started">
-          <h2 id="code-started">Just started</h2>
-          <ul className="code-list">
-            {started.map((each) => {
-              if (each._tag !== "started")
-                return (
-                  <li key={`${each.target?.engine}-${each.target?.model}`} className="code-row">
-                    <span className="code-row-title">
-                      {targetWords(offered, each.target)} didn't start
-                    </span>
-                    <ProblemNotice problem={problemOf(each.failure)} />
-                  </li>
-                );
-              const thread = threads.find((one) => one.id === each.threadId);
-              if (thread === undefined) return null;
-              const status = shownOf(
-                statusOf(thread, agents[thread.agentKey], turns[thread.agentKey]),
-                thread.repositories.some((one) => settingUp[one.id] !== undefined),
-              );
-              return (
-                <li key={each.threadId}>
-                  <button
-                    type="button"
-                    className="code-project"
-                    onClick={() => navigate("thread", { id: each.threadId })}
-                  >
-                    <span className="code-row-title">{thread.title}</span>
-                    {each.target !== null && (
-                      <span className="code-start-target">
-                        <AgentIcon engine={each.target.engine} />
-                        {targetWords(offered, each.target)}
-                      </span>
-                    )}
-                    <span className="code-start-status">
-                      <StatusMark status={status} turn={turns[thread.agentKey]} />
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      {last.length > 0 && <JustStarted last={last} offered={offered} navigate={navigate} />}
     </>
   );
 }

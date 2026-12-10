@@ -30,6 +30,7 @@ import {
   type KeyboardEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -114,10 +115,13 @@ const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
  * are against its containing block, the window's glass, wherever that is. */
 const placePopover = (holder: HTMLElement, stage: HTMLElement, card: HTMLElement) => {
   const button = buttonOf(holder);
+  const currentLeft = Number.parseFloat(holder.style.left) || 0;
+  const currentTop = Number.parseFloat(holder.style.top) || 0;
+  // Batch all layout reads before any style writes to avoid forced sync reflow.
   const main = stage.getBoundingClientRect();
-  holder.style.left = "0px";
-  holder.style.top = "0px";
-  const origin = holder.getBoundingClientRect();
+  const rect = holder.getBoundingClientRect();
+  const originLeft = rect.left - currentLeft;
+  const originTop = rect.top - currentTop;
   const anchor = button?.getBoundingClientRect() ?? {
     left: main.right - 12,
     right: main.right - 12,
@@ -135,8 +139,8 @@ const placePopover = (holder: HTMLElement, stage: HTMLElement, card: HTMLElement
     bottom: document.documentElement.clientHeight || globalThis.innerHeight,
   };
   const place = popoverPlace({ anchor, bounds });
-  holder.style.left = `${place.left - origin.left}px`;
-  holder.style.top = `${place.top - origin.top}px`;
+  holder.style.left = `${place.left - originLeft}px`;
+  holder.style.top = `${place.top - originTop}px`;
   holder.style.width = `${place.width}px`;
   holder.style.setProperty("--code-details-caret", `${place.caret}px`);
   card.style.maxHeight = `${place.maxHeight}px`;
@@ -156,15 +160,22 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
   const shown = placement === null && !compact ? false : mode === "docked" ? kept : floating;
   const terminal = useTerminalToggle(thread, () => holder.current);
 
+  const onRoomResize = useEffectEvent((room: HTMLElement) => {
+    setPlacement(placementOf({ width: room.clientWidth, height: room.clientHeight }));
+    const box = holder.current;
+    const inside = card.current;
+    if (box && inside && mode === "popover" && floating)
+      button.current = placePopover(box, room, inside);
+  });
+
   // The conversation's box, as wide as the main area, decides docked or
-  // folded, as it changes.
+  // folded, and keeps an open popover aligned under its button using a single
+  // ResizeObserver instead of two.
   useLayoutEffect(() => {
     const room = holder.current?.parentElement;
     if (!room) return;
-    const measure = () =>
-      setPlacement(placementOf({ width: room.clientWidth, height: room.clientHeight }));
-    measure();
-    const observer = new ResizeObserver(measure);
+    setPlacement(placementOf({ width: room.clientWidth, height: room.clientHeight }));
+    const observer = new ResizeObserver(() => onRoomResize(room));
     observer.observe(room);
     return () => observer.disconnect();
   }, []);
@@ -194,12 +205,17 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
     };
     place();
     inside.focus({ preventScroll: true });
-    const observer = new ResizeObserver(place);
-    observer.observe(stage);
-    globalThis.addEventListener("resize", place);
+    let frame = 0;
+    const onWindowResize = () => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        place();
+      });
+    };
+    if (mode === "popover") globalThis.addEventListener("resize", onWindowResize);
     return () => {
-      observer.disconnect();
-      globalThis.removeEventListener("resize", place);
+      if (mode === "popover") globalThis.removeEventListener("resize", onWindowResize);
+      cancelAnimationFrame(frame);
       for (const key of ["left", "top", "width"] as const) box.style[key] = "";
       inside.style.maxHeight = "";
     };

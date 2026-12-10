@@ -20,6 +20,14 @@ export const makeActLink = () => {
   return {
     get: () => said,
     say: (patch: Partial<Said>) => {
+      let changed = false;
+      for (const key of Object.keys(patch) as (keyof Said)[]) {
+        if (!Object.is(said[key], patch[key])) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return;
       said = { ...said, ...patch };
       for (const hear of hearing) hear();
     },

@@ -9,7 +9,16 @@
 // the page is gone, and what waited is dropped, never run later.
 import type { GluonRef } from "@matter/sdk";
 import { type QuarkClient, type Ran, useCall, useHere } from "@matter/sdk/window";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { holdsService, type Opened } from "../../src/around/holds-service.ts";
 import { serversService } from "../../src/around/servers-service.ts";
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
@@ -89,12 +98,15 @@ export function useHoldChangesOf(threadId: ThreadId, client: QuarkClient | null)
       queue.current = [];
     };
   }, []);
-  const set = (id: number, next: Asked | undefined) =>
-    setAsked((now) =>
-      next === undefined
-        ? now.filter((each) => each.id !== id)
-        : now.map((each) => (each.id === id ? next : each)),
-    );
+  const set = useCallback(
+    (id: number, next: Asked | undefined) =>
+      setAsked((now) =>
+        next === undefined
+          ? now.filter((each) => each.id !== id)
+          : now.map((each) => (each.id === id ? next : each)),
+      ),
+    [],
+  );
   const next = () => {
     if (running.current || ended.current) return;
     const first = queue.current.shift();
@@ -144,50 +156,79 @@ export function useHoldChangesOf(threadId: ThreadId, client: QuarkClient | null)
     void client?.openExternal(ran.value.address);
     setOutside(ran.value.address);
   };
-  return {
-    openPage: (address) =>
-      ask(
-        "page",
-        [`Opening ${address}`, address],
-        () => calls.openPage.run({ threadId, address }),
-        opened,
-      ),
-    openServer: (membershipId, address) => {
-      const shown = address.replace(/^https?:\/\//, "");
-      ask(
-        `server:${membershipId}`,
-        [`Opening ${shown}`, shown],
-        () =>
-          calls.openServer.run({ threadId, membershipId }).then((ran) =>
-            // Without Browser to hold it, a dev server's page opens in the
-            // system's browser: only at its computer, where its address is.
-            ran.ok && ran.value.gluon === null && !here
-              ? // Said as this change's failure, under the strip like any other's.
-                ({
-                  ok: false,
-                  problem: {
-                    message: `${shown} runs on the thread's computer.`,
-                    guidance: "Turn Browser on to show its page here.",
-                  },
-                } as unknown as typeof ran)
-              : ran,
-          ),
-        opened,
-      );
-    },
-    hold: (gluon) =>
-      ask("gluons", [`Adding ${gluon.title}`, gluon.title], () =>
-        calls.hold.run({ threadId, gluon }),
-      ),
-    letGo: (key, title) =>
-      ask(`remove:${key}`, [`Removing ${title}`, title], () => calls.letGo.run({ threadId, key })),
-    arrange: (seen, next) =>
-      ask("gluons", ["Arranging", "Beside this thread"], () =>
-        calls.arrange.run({ threadId, seen: [...seen], next: [...next] }),
-      ),
-    waiting: (control) => asked.some((each) => each.control === control && each.state !== "failed"),
-    asked,
-    dismiss: (id) => set(id, undefined),
-    outside,
-  };
+  const openPageEvent = useEffectEvent((address: string) =>
+    ask(
+      "page",
+      [`Opening ${address}`, address],
+      () => calls.openPage.run({ threadId, address }),
+      opened,
+    ),
+  );
+  const openServerEvent = useEffectEvent((membershipId: MembershipId, address: string) => {
+    const shown = address.replace(/^https?:\/\//, "");
+    ask(
+      `server:${membershipId}`,
+      [`Opening ${shown}`, shown],
+      () =>
+        calls.openServer.run({ threadId, membershipId }).then((ran) =>
+          // Without Browser to hold it, a dev server's page opens in the
+          // system's browser: only at its computer, where its address is.
+          ran.ok && ran.value.gluon === null && !here
+            ? // Said as this change's failure, under the strip like any other's.
+              ({
+                ok: false,
+                problem: {
+                  message: `${shown} runs on the thread's computer.`,
+                  guidance: "Turn Browser on to show its page here.",
+                },
+              } as unknown as typeof ran)
+            : ran,
+        ),
+      opened,
+    );
+  });
+  const holdEvent = useEffectEvent((gluon: GluonRef) =>
+    ask("gluons", [`Adding ${gluon.title}`, gluon.title], () =>
+      calls.hold.run({ threadId, gluon }),
+    ),
+  );
+  const letGoEvent = useEffectEvent((key: string, title: string) =>
+    ask(`remove:${key}`, [`Removing ${title}`, title], () => calls.letGo.run({ threadId, key })),
+  );
+  const arrangeEvent = useEffectEvent((seen: readonly string[], nextOrder: readonly string[]) =>
+    ask("gluons", ["Arranging", "Beside this thread"], () =>
+      calls.arrange.run({ threadId, seen: [...seen], next: [...nextOrder] }),
+    ),
+  );
+  const openPage = useCallback((address: string) => openPageEvent(address), []);
+  const openServer = useCallback(
+    (membershipId: MembershipId, address: string) => openServerEvent(membershipId, address),
+    [],
+  );
+  const hold = useCallback((gluon: GluonRef) => holdEvent(gluon), []);
+  const letGo = useCallback((key: string, title: string) => letGoEvent(key, title), []);
+  const arrange = useCallback(
+    (seen: readonly string[], nextOrder: readonly string[]) => arrangeEvent(seen, nextOrder),
+    [],
+  );
+  const dismiss = useCallback((id: number) => set(id, undefined), [set]);
+  const waiting = useCallback(
+    (control: ChangeFor) =>
+      asked.some((each) => each.control === control && each.state !== "failed"),
+    [asked],
+  );
+  return useMemo(
+    () => ({
+      openPage,
+      openServer,
+      hold,
+      letGo,
+      arrange,
+      waiting,
+      asked,
+      dismiss,
+      outside,
+    }),
+    [openPage, openServer, hold, letGo, arrange, waiting, asked, dismiss, outside],
+  );
 }

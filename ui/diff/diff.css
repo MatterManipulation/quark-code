@@ -5,6 +5,8 @@
    and a file showed as an empty line (the commit dialog, 5 of 10 opens). */
 .code-file {
   container: code-file / inline-size;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 120px;
   --code-add: var(--matter-ok);
   --code-del: var(--matter-danger);
   /* A line's tint: the one green and red Matter's own diffs lie on. */

@@ -38,6 +38,8 @@
 /* Folded and open: placed under its button, against the window's glass. */
 .code-details[data-mode="popover"] {
   position: fixed;
+  top: 0;
+  left: 0;
   z-index: 30;
   display: flex;
 }

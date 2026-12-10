@@ -21,10 +21,18 @@ interface LineThreads {
 const LineThreadsContext = createContext<LineThreads | undefined>(undefined);
 
 /** The thread's conversations on lines, for the view drawn inside. */
-export function LineThreadsRead({ thread, children }: { thread: Thread; children: ReactNode }) {
-  const read = useRead(reviewService.lineThreads, { threadId: thread.id });
+export function LineThreadsRead({
+  thread,
+  active = true,
+  children,
+}: {
+  thread: Thread;
+  active?: boolean;
+  children: ReactNode;
+}) {
+  const read = useRead(reviewService.lineThreads, active ? { threadId: thread.id } : undefined);
   // A reply, a resolve and a turn each move the thread: read again then.
-  useReadAgainAt(useThreadMoves(thread), read);
+  useReadAgainAt(useThreadMoves(thread), read, active);
   const held = useReviewValue(reviewService.lineThreads, { threadId: thread.id }, read);
   const value = useMemo(() => ({ threadId: thread.id, all: held ?? [] }), [thread.id, held]);
   return (

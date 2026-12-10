@@ -10,6 +10,7 @@
 // thread's pull requests are its branches'.
 import { useLive, useRead } from "@matter/sdk/window";
 import { ListState, relativeTime, Tooltip, useNow } from "@matter/ui";
+import { useRef } from "react";
 import { prKey } from "../../src/domain/prs/model.ts";
 import type { PrLive } from "../../src/git/service.ts";
 import { gitService } from "../../src/git/service.ts";
@@ -25,15 +26,31 @@ import { PrDetail } from "./PrDetail.tsx";
 import { ChecksGlyph, DiffStat, Middle, StateGlyph } from "./parts.tsx";
 import "./pr.css";
 
+const EMPTY_PRS: readonly { readonly membership: Membership; readonly kept: KeptPr }[] = [];
+
 /** Each of the thread's repositories with a pull request on its branch, in the thread's order. */
-export const usePullRequests = (thread: Thread) =>
-  useLive(gitService.pullRequests, (all) =>
-    thread.repositories.flatMap((membership) => {
+export function usePullRequests(thread: Thread) {
+  const prev = useRef(EMPTY_PRS);
+  return useLive(gitService.pullRequests, (all) => {
+    const next: { readonly membership: Membership; readonly kept: KeptPr }[] = [];
+    for (const membership of thread.repositories) {
       // Stage 2's rule for which pull request a repository has, as the header reads it.
       const kept = prOnBranchNow(all[membership.id], membership.worktree, undefined);
-      return kept === undefined ? [] : [{ membership, kept }];
-    }),
-  );
+      if (kept !== undefined) next.push({ membership, kept });
+    }
+    const prior = prev.current;
+    if (
+      prior.length === next.length &&
+      next.every(
+        (each, i) => prior[i]?.membership === each.membership && prior[i]?.kept === each.kept,
+      )
+    )
+      return prior;
+    const settled = next.length === 0 ? EMPTY_PRS : next;
+    prev.current = settled;
+    return settled;
+  });
+}
 
 const REVIEW: Readonly<
   Record<string, { glyph: "circleCheck" | "circleX" | "users"; label: string }>

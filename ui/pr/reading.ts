@@ -46,6 +46,9 @@ function usePrPart<T extends Part>(
     key,
     readKey(part, followRevision(cache, `${part}:${key}`)),
     next && answered(next) ? next : undefined,
+    undefined,
+    true,
+    part,
   );
 }
 
@@ -58,11 +61,15 @@ export function usePrDiff(ref: PrRef, input: DiffInput, active: boolean) {
   const revision = followRevision(cache);
   const read = useRead(prService.diff, active ? { ...input, ...revision } : undefined);
   const next = answerOf(read);
+  const stable = diffKey(input);
   const value = useKeptValue(
     prReads,
     prKey(ref),
-    readKey(diffKey(input), revision),
+    readKey(stable, revision),
     next && answered(next) ? next : undefined,
+    undefined,
+    true,
+    stable,
   );
   return { read, value: read.kind === "failed" ? undefined : value };
 }

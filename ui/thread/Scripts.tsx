@@ -39,19 +39,21 @@ const NO_SCRIPTS: { readonly trusted: boolean; readonly names: readonly string[]
   names: [],
 };
 
-export function Scripts({ thread }: { thread: Thread }) {
+export function Scripts({ thread, shown = true }: { thread: Thread; shown?: boolean }) {
   const { membership } = useChosen(thread);
   const there = membership !== undefined && membership.worktree._tag === "present";
   if (!there) return null;
-  return <ScriptsOf key={membership.id} thread={thread} membership={membership} />;
+  return <ScriptsOf key={membership.id} thread={thread} membership={membership} shown={shown} />;
 }
 
 function ScriptsOf({
   thread,
   membership,
+  shown,
 }: {
   thread: Thread;
   membership: Thread["repositories"][number];
+  shown: boolean;
 }) {
   const { id: membershipId, repositoryId } = membership;
   const client = useContext(ClientContext);
@@ -59,8 +61,8 @@ function ScriptsOf({
     const row = rows.find((row) => row.id === repositoryId);
     return JSON.stringify([row?.trust, row?.trustedSettings]);
   });
-  const listed = useRead(threadsService.scripts, { membershipId });
-  useReadAgainAt(trust, listed);
+  const listed = useRead(threadsService.scripts, shown ? { membershipId } : undefined);
+  useReadAgainAt(trust, listed, shown);
   const run = useLive(threadsService.scriptRuns, (all) => all[membershipId]);
   const start = useCall(threadsService.runScript);
   const stop = useCall(threadsService.stopScript);

@@ -90,7 +90,9 @@ export function RepositoryRow({
   // The file manager opens on the repository's computer's own screen.
   const here = useHere();
   const record = useLive(repositoriesService.syncRecords, (records) => records[row.id]);
-  const progress = useLive(repositoriesService.progress);
+  const progress = useLive(repositoriesService.progress, (all) =>
+    all.find((each) => each.repositoryId === row.id),
+  );
   // The threads working in it, which a fresh clone or a removal would lose.
   const users = useLive(
     threadsService.threads,
@@ -104,56 +106,58 @@ export function RepositoryRow({
   const [act] = useState(() => lastOutcome<Problem>(setProblem));
   const menu = useActionMenu();
   const fetchedAt = record?.fetchedAt;
-  const groups: MenuGroups = [
-    [
-      ...(row.source._tag === "remote" && state.kind === "ready"
-        ? [
-            {
-              label: "Fetch",
-              ...(fetchedAt == null
-                ? {}
-                : {
-                    detail: `Fetched ${new Date(fetchedAt).toLocaleString(undefined, {
-                      dateStyle: "short",
-                      timeStyle: "short",
-                    })}`,
-                  }),
-              onSelect: () => act(retry.run({ id: row.id })),
-            },
-          ]
-        : []),
-      ...(isCloned(row, record) && here
-        ? [
-            {
-              label: "Open folder",
-              onSelect: () =>
-                act(
-                  folder.run({ id: row.id }).then(async (ran): Promise<Outcome<Problem>> => {
-                    if (!ran.ok) return ran;
-                    // The file manager's own refusal is said, as Code's is.
-                    try {
-                      await client?.openPath(ran.value);
-                      return { ok: true };
-                    } catch (error) {
-                      return { ok: false, problem: problemOf(error) };
-                    }
-                  }),
-                ),
-            },
-          ]
-        : []),
-    ],
-    [
-      {
-        label: "Remove",
-        disabled:
-          users > 0
-            ? `${users === 1 ? "A thread works" : `${users} threads work`} in it, so it can’t be removed`
-            : busy,
-        onSelect: () => act(remove.run({ id: row.id })),
-      },
-    ],
-  ];
+  const groups: MenuGroups = !menu.open
+    ? []
+    : [
+        [
+          ...(row.source._tag === "remote" && state.kind === "ready"
+            ? [
+                {
+                  label: "Fetch",
+                  ...(fetchedAt == null
+                    ? {}
+                    : {
+                        detail: `Fetched ${new Date(fetchedAt).toLocaleString(undefined, {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}`,
+                      }),
+                  onSelect: () => act(retry.run({ id: row.id })),
+                },
+              ]
+            : []),
+          ...(isCloned(row, record) && here
+            ? [
+                {
+                  label: "Open folder",
+                  onSelect: () =>
+                    act(
+                      folder.run({ id: row.id }).then(async (ran): Promise<Outcome<Problem>> => {
+                        if (!ran.ok) return ran;
+                        // The file manager's own refusal is said, as Code's is.
+                        try {
+                          await client?.openPath(ran.value);
+                          return { ok: true };
+                        } catch (error) {
+                          return { ok: false, problem: problemOf(error) };
+                        }
+                      }),
+                    ),
+                },
+              ]
+            : []),
+        ],
+        [
+          {
+            label: "Remove",
+            disabled:
+              users > 0
+                ? `${users === 1 ? "A thread works" : `${users} threads work`} in it, so it can’t be removed`
+                : busy,
+            onSelect: () => act(remove.run({ id: row.id })),
+          },
+        ],
+      ];
   /** The person reads and trusts its settings; trusted, its fetch is tried again at once. */
   const reviewed = async (): Promise<Outcome<Problem>> => {
     const trusted = await trust.run({ id: row.id });
