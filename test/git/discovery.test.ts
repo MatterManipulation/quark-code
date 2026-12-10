@@ -146,12 +146,14 @@ describe("A thread's pull requests", () => {
   it.effect("are looked for with no Git: a return to the window reads Git once", () =>
     Effect.gen(function* () {
       let gitRuns = 0;
+      let statusRuns = 0;
       const answers: Record<string, string | { body: string }> = {
         [openPullsOf("web", "code/fix-login")]: { body: "[]" },
       };
       const { quark, threadId, memberships } = yield* threadOnAll(["web"], answers, {
-        gitWaits: () => {
+        gitWaits: (args) => {
           gitRuns++;
+          if (args.includes("status")) statusRuns++;
           return undefined;
         },
       });
@@ -160,13 +162,17 @@ describe("A thread's pull requests", () => {
       const runsOf = <A, E, R>(work: Effect.Effect<A, E, R>) =>
         Effect.gen(function* () {
           const before = gitRuns;
+          const beforeStatus = statusRuns;
           yield* work;
-          return gitRuns - before;
+          return { total: gitRuns - before, status: statusRuns - beforeStatus };
         });
       const local = yield* runsOf(quark.call(gitService.standing, { ...at, localOnly: true }));
-      assert.isAbove(local, 0);
+      assert.strictEqual(local.status, 1);
       // The look for pull requests starts no Git process.
-      assert.strictEqual(yield* runsOf(quark.call(gitService.discoverPrs, { threadId })), 0);
+      assert.strictEqual(
+        (yield* runsOf(quark.call(gitService.discoverPrs, { threadId }))).total,
+        0,
+      );
       // A return to the window, as the Git button makes it now: its one
       // local read, and the look. Before, it read the worktree three times.
       const returned = yield* runsOf(
@@ -175,7 +181,8 @@ describe("A thread's pull requests", () => {
           quark.call(gitService.discoverPrs, { threadId }),
         ]),
       );
-      assert.isAtMost(returned, local);
+      assert.strictEqual(returned.status, 1);
+      assert.isAtMost(returned.total, local.total);
     }),
   );
 });

@@ -179,7 +179,9 @@ function OnRepository({
     pushing !== null ||
     mergeOrigin.busy ||
     retryPush !== null;
-  const standing = useRead(gitService.standing, active ? { ...at, localOnly: true } : undefined);
+  // Keep local Git standing reads live even when the details card is closed
+  // (popover mode) so branch moves stay tracked; gate host reads on `active`.
+  const standing = useRead(gitService.standing, { ...at, localOnly: true });
   // Its computer isn't reached now: every act on it is off, Matter's line
   // over the window saying why.
   const unreached = useComputer()?.reached === false;
@@ -259,7 +261,7 @@ function OnRepository({
   // Read again when Code checks the thread again: a turn's start and end
   // (the agent may have changed files or committed), a commit or push, a yes
   // to its trust.
-  useReadAgainAt(useThreadMoves(thread), standing, active);
+  useReadAgainAt(useThreadMoves(thread), standing, true);
   useReadAgainAt(live?.status?.state ?? "unread", standing, active);
   const local = useRead(gitService.localChanges, active ? { threadId: thread.id } : undefined);
   useReadAgainAt(local.kind === "ready" ? String(local.value) : "0", standing, active);
@@ -451,12 +453,13 @@ function OnRepository({
     () => ({
       disabled: act.disabled,
       busy: act.busy,
+      waiting: act.waiting,
       icon: undefined,
       label: short,
       detail: dockedDetail,
       onSelect: stablePress,
     }),
-    [act.disabled, act.busy, short, dockedDetail, stablePress],
+    [act.disabled, act.busy, act.waiting, short, dockedDetail, stablePress],
   );
   const link = useContext(ActLink);
   useLayoutEffect(() => link.say({ lead: docked }), [link, docked]);

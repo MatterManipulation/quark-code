@@ -71,7 +71,7 @@ const estimateBytes = (value: unknown, depth = 0): number => {
   const kind = typeof value;
   if (kind === "string") return (value as string).length * 2 + 32;
   if (kind === "number" || kind === "boolean") return 8;
-  if (depth >= 6) return 64;
+  if (depth >= 12) return 64;
   if (Array.isArray(value)) {
     let total = 32;
     for (let i = 0; i < value.length; i += 1) total += estimateBytes(value[i], depth + 1);
@@ -103,6 +103,8 @@ export interface PrRead {
   readonly failure: Option.Option<HostFailure>;
   /** When the lane last asked, however it went, or null before it has: never asked goes first, then the stalest. */
   readonly askedAt: number | null;
+  /** When the pull request was first held on the lane, so unasked PRs age fairly. */
+  readonly heldAt?: number;
   /** Failed reads in a row, and when the lane may read it again after them. */
   readonly failures: number;
   readonly retryAt: number;
@@ -206,14 +208,17 @@ const isLive = (read: PrRead): boolean =>
     onSome: (status) => status.state === "open" || status.state === "draft",
   });
 
-/** Watch-held PRs get priority over passive `kept` PRs without starving passive ones. */
-const WATCH_WEIGHT = 4;
-const UNASKED_KEPT_PRIORITY_MS = Duration.toMillis(READ_GAP) * 10;
+/** Watch-held PRs get a bounded priority boost over passive `kept` PRs so
+ * newly kept or older passive PRs are never starved. */
+const WATCH_BOOST_MS = Duration.toMillis(READ_GAP) * 2;
+const UNASKED_BOOST_MS = Duration.toMillis(READ_GAP) * 4;
 
 const readPriority = (read: PrRead, now: number, isWatched: boolean): number => {
-  if (read.askedAt === null) return isWatched ? Number.POSITIVE_INFINITY : UNASKED_KEPT_PRIORITY_MS;
-  const age = Math.max(0, now - read.askedAt);
-  return isWatched ? age * WATCH_WEIGHT : age;
+  const base =
+    read.askedAt === null
+      ? Math.max(0, now - (read.heldAt ?? 0)) + UNASKED_BOOST_MS
+      : Math.max(0, now - read.askedAt);
+  return isWatched ? base + WATCH_BOOST_MS : base;
 };
 
 /** The held pull request to read now: live, past its own and its host's
@@ -235,12 +240,13 @@ export const nextRead = (state: LaneState, now: number, host?: Host): Option.Opt
   return Option.fromNullishOr(next);
 };
 
-const fresh = (ref: PrRef): PrRead => ({
+const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
   ref,
   status: Option.none(),
   readAt: null,
   failure: Option.none(),
   askedAt: null,
+  heldAt,
   failures: 0,
   retryAt: 0,
 });
@@ -359,7 +365,7 @@ export interface Held<A> {
   readonly readAt: number;
 }
 
-const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1): LaneState => {
+const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1, at = 0): LaneState => {
   const key = prKey(ref);
   const holders = new Map(state.holders);
   const count = (holders.get(key) ?? 0) + by;
@@ -374,7 +380,7 @@ const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1): LaneSta
     watched = nextWatched;
   }
   const reads = new Map(state.reads);
-  if (by === 1 && !reads.has(key)) reads.set(key, fresh(ref));
+  if (by === 1 && !reads.has(key)) reads.set(key, fresh(ref, at));
   if (count === 0) {
     const recent = [...reads.keys()].filter((key) => !holders.has(key));
     for (const key of recent.slice(0, Math.max(0, recent.length - RECENT_READS))) reads.delete(key);
@@ -759,11 +765,8 @@ export class PrLane extends Context.Service<
           readonly shown?: { readonly read: ShownRead<unknown>; readonly count: number };
         }
         const partSlots = yield* SubscriptionRef.make<ReadonlyMap<string, ReadSlot>>(new Map());
-        const slotUsedAt = new Map<string, number>();
-        let useSeq = 0;
-        const touchSlot = (name: string) => {
-          slotUsedAt.set(name, ++useSeq);
-        };
+        let unshownCount = 0;
+        let unshownBytes = 0;
         const empty: ReadSlot = { held: null, failure: null };
         const updatePart = (name: string, update: (slot: ReadSlot) => ReadSlot) =>
           SubscriptionRef.update(partSlots, (all) => {
@@ -778,31 +781,37 @@ export class PrLane extends Context.Service<
                   : estimateBytes(updated.held.value);
             const nextSlot: ReadSlot = { ...updated, bytes };
             const next = new Map(all);
-            next.set(name, nextSlot);
-            touchSlot(name);
-            let unshownCount = 0;
-            let unshownBytes = 0;
-            for (const slot of next.values()) {
-              if (slot.shown === undefined) {
+            if (before !== undefined && before.shown === undefined) {
+              unshownCount -= 1;
+              unshownBytes -= before.bytes ?? 0;
+            }
+            next.delete(name);
+            // Skip retaining an unshown entry that exceeds the entire byte budget on its own.
+            if (nextSlot.shown !== undefined || bytes <= KEPT_MAX_BYTES) {
+              next.set(name, nextSlot);
+              if (nextSlot.shown === undefined) {
                 unshownCount += 1;
-                unshownBytes += slot.bytes ?? 0;
+                unshownBytes += bytes;
               }
             }
             if (unshownCount > KEPT_READS || unshownBytes > KEPT_MAX_BYTES) {
-              const evictable: [string, number, number][] = [];
               for (const [key, slot] of next) {
-                if (slot.shown === undefined && key !== name)
-                  evictable.push([key, slotUsedAt.get(key) ?? 0, slot.bytes ?? 0]);
-              }
-              evictable.sort((a, b) => a[1] - b[1]);
-              for (const [key, , size] of evictable) {
                 if (unshownCount <= KEPT_READS && unshownBytes <= KEPT_MAX_BYTES) break;
+                if (slot.shown !== undefined || key === name) continue;
                 next.delete(key);
-                slotUsedAt.delete(key);
                 unshownCount -= 1;
-                unshownBytes -= size;
+                unshownBytes -= slot.bytes ?? 0;
               }
             }
+            return next;
+          });
+        const touchSlot = (name: string) =>
+          SubscriptionRef.update(partSlots, (all) => {
+            const existing = all.get(name);
+            if (existing === undefined) return all;
+            const next = new Map(all);
+            next.delete(name);
+            next.set(name, existing);
             return next;
           });
         const visible = (name: string, slot: ReadSlot | undefined): Part<unknown> => ({
@@ -834,7 +843,7 @@ export class PrLane extends Context.Service<
                 slot?.failure == null &&
                 at - held.readAt < Duration.toMillis(paceFor(held.value))
               ) {
-                touchSlot(name);
+                yield* touchSlot(name);
                 return held;
               }
             }
@@ -899,7 +908,10 @@ export class PrLane extends Context.Service<
 
         const holdRead = (ref: PrRef, holder: Holder) =>
           Effect.acquireRelease(
-            SubscriptionRef.update(state, (s) => hold(s, ref, holder, 1)).pipe(
+            now.pipe(
+              Effect.flatMap((at) =>
+                SubscriptionRef.update(state, (s) => hold(s, ref, holder, 1, at)),
+              ),
               Effect.andThen(repace),
             ),
             () =>
@@ -1016,37 +1028,23 @@ export class PrLane extends Context.Service<
                 before.value.head.startsWith(after.value.head) ||
                 after.value.head.startsWith(before.value.head)
               );
-            const skipBreakdown = afterDetail.breakdown.held !== null && !headChanged;
-            if (skipBreakdown)
-              yield* readShown({ ...detailRead(ref, "activity"), pace }, updated ? "now" : "paced");
-            else
-              yield* Effect.all(
-                [
-                  readShown({ ...detailRead(ref, "activity"), pace }, updated ? "now" : "paced"),
-                  readShown(
-                    { ...detailRead(ref, "breakdown"), pace },
-                    headChanged ? "now" : "paced",
-                  ),
-                ],
-                { concurrency: 2, discard: true },
-              );
+            yield* Effect.all(
+              [
+                readShown({ ...detailRead(ref, "activity"), pace }, updated ? "now" : "paced"),
+                readShown({ ...detailRead(ref, "breakdown"), pace }, headChanged ? "now" : "paced"),
+              ],
+              { concurrency: 2, discard: true },
+            );
           });
         const shownCheck = Effect.gen(function* () {
           const all = yield* SubscriptionRef.get(partSlots);
           yield* Effect.forEach(
             [...all],
-            ([name, slot]) => {
+            ([, slot]) => {
               const shown = slot.shown?.read;
               if (shown === undefined || shown.kind === "activity" || shown.kind === "breakdown")
                 return Effect.void;
               if (shown.kind === "detail") return detailCheck(shown.ref);
-              // Diff keys bind `head`: once loaded without failure, skip re-polling at the same head.
-              if (
-                shown.kind === "diff" &&
-                visible(name, slot).held !== null &&
-                slot.failure === null
-              )
-                return Effect.void;
               return readShown(shown, "paced");
             },
             { concurrency: SHOWN_AT_ONCE, discard: true },
@@ -1116,7 +1114,8 @@ export class PrLane extends Context.Service<
                 : {}),
             });
             yield* SubscriptionRef.update(partSlots, (all) => {
-              slotUsedAt.clear();
+              unshownCount = 0;
+              unshownBytes = 0;
               return new Map(
                 [...all].flatMap(([name, slot]) =>
                   slot.shown === undefined ? [] : [[name, { ...empty, shown: slot.shown }]],

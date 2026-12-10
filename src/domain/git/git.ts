@@ -363,10 +363,8 @@ async function configFingerprint(cwd: string): Promise<string | null> {
     const dotGitStat = await lstat(dotGitPath);
     if (dotGitStat.isSymbolicLink()) return null;
     let gitDir: string;
-    let commonDir: string;
     if (dotGitStat.isDirectory()) {
       gitDir = dotGitPath;
-      commonDir = dotGitPath;
     } else if (dotGitStat.isFile() && dotGitStat.size <= 4096) {
       const pointer = (await readFile(dotGitPath, "utf8")).trim();
       const match = /^gitdir:\s*(.+)$/.exec(pointer);
@@ -374,16 +372,16 @@ async function configFingerprint(cwd: string): Promise<string | null> {
       gitDir = resolve(cwd, match[1].trim());
       const gitDirStat = await lstat(gitDir);
       if (gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) return null;
-      const commonBytes = await readPlainFile(join(gitDir, "commondir"), 4096, true);
-      if (commonBytes === undefined) return null;
-      commonDir =
-        commonBytes === null ? gitDir : resolve(gitDir, commonBytes.toString("utf8").trim());
-      if (commonDir !== gitDir) {
-        const commonStat = await lstat(commonDir);
-        if (commonStat.isSymbolicLink() || !commonStat.isDirectory()) return null;
-      }
     } else {
       return null;
+    }
+    const commonBytes = await readPlainFile(join(gitDir, "commondir"), 4096, true);
+    if (commonBytes === undefined) return null;
+    const commonDir =
+      commonBytes === null ? gitDir : resolve(gitDir, commonBytes.toString("utf8").trim());
+    if (commonDir !== gitDir) {
+      const commonStat = await lstat(commonDir);
+      if (commonStat.isSymbolicLink() || !commonStat.isDirectory()) return null;
     }
     const [commonConfig, worktreeConfig] = await Promise.all([
       readPlainFile(join(commonDir, "config"), CONFIG_MAX_BYTES, false),
@@ -580,7 +578,7 @@ export class Git extends Context.Service<
             }
           }
           const ran = yield* unchecked(LIST_SETTINGS, { cwd, repository: null });
-          if (fpBefore !== null) {
+          if (fpBefore !== null && ran.code === 0) {
             const fpAfter = yield* Effect.promise(() => configFingerprint(cwd));
             if (fpAfter === fpBefore) {
               configCache.delete(cwd);

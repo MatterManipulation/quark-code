@@ -49,18 +49,6 @@
   position: relative;
   list-style: none;
 }
-/* Offscreen rows skip layout & paint while idle; disabled during drag/lift/menu
-   so drop shadows and drag geometry are never clipped. */
-.code-thread-list:not([data-dragging]) .code-trow {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto 78px;
-}
-.code-thread-list:not([data-dragging]) .code-trow[data-variant="slim"] {
-  contain-intrinsic-block-size: auto 36px;
-}
-.code-thread-list:not([data-dragging]) .code-trow:is([data-lifted], [data-menu]) {
-  content-visibility: visible;
-}
 .code-trow[data-variant="card"] {
   padding-block: 2px;
 }

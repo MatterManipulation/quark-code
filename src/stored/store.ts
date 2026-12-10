@@ -276,7 +276,7 @@ const reconcileObject = (draft: Record<string, unknown>, next: Record<string, un
       continue;
     }
     const cur = draft[key];
-    if (jsonEqual(cur, value)) continue;
+    if (Object.is(cur, value)) continue;
     if (isPlainObject(cur) && isPlainObject(value) && cur._tag === value._tag)
       reconcileObject(cur, value);
     else if (Array.isArray(cur) && Array.isArray(value)) reconcileArray(cur, value);
@@ -295,10 +295,9 @@ const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
       for (let i = 0; i < next.length; i++) {
         const cur = draft[i] as Record<string, unknown>;
         const item = next[i] as Record<string, unknown>;
-        if (!jsonEqual(cur, item)) {
-          if (cur._tag === item._tag) reconcileObject(cur, item);
-          else draft[i] = item;
-        }
+        if (Object.is(cur, item)) continue;
+        if (cur._tag === item._tag) reconcileObject(cur, item);
+        else draft[i] = item;
       }
       return;
     }
@@ -325,8 +324,9 @@ const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
       const item = next[i] as Record<string, unknown>;
       if (i >= draft.length || (draft[i] as { id: string }).id !== item.id) {
         draft.splice(i, 0, item);
-      } else if (!jsonEqual(draft[i], item)) {
+      } else {
         const cur = draft[i] as Record<string, unknown>;
+        if (Object.is(cur, item)) continue;
         if (cur._tag === item._tag) reconcileObject(cur, item);
         else draft[i] = item;
       }
@@ -337,7 +337,7 @@ const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
   for (let i = 0; i < shared; i++) {
     const cur = draft[i];
     const item = next[i];
-    if (jsonEqual(cur, item)) continue;
+    if (Object.is(cur, item)) continue;
     if (isPlainObject(cur) && isPlainObject(item) && cur._tag === item._tag)
       reconcileObject(cur, item);
     else if (Array.isArray(cur) && Array.isArray(item)) reconcileArray(cur, item);
@@ -363,15 +363,13 @@ export const published = <Ref extends AnyStateRef>(ref: Ref, rows: (db: Reading)
     const store = yield* Store;
     const state = yield* State.memory(ref, yield* store.read(rows));
     const publish = (left: ValueOf<Ref>) =>
-      Effect.flatMap(state.get, (current) =>
-        jsonEqual(current, left)
-          ? Effect.void
-          : typeof left === "object" && left !== null
-            ? state.change((draft) => {
-                reconcile(draft, left);
-              })
-            : state.set(left),
-      );
+      typeof left === "object" && left !== null
+        ? state.change((draft) => {
+            reconcile(draft, left);
+          })
+        : Effect.flatMap(state.get, (current) =>
+            Object.is(current, left) ? Effect.void : state.set(left),
+          );
     const changeIf = <Answer>(
       work: (db: Writing) => { readonly changed: boolean; readonly answer: Answer },
     ) =>

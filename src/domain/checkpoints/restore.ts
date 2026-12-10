@@ -79,21 +79,15 @@ const encoder = new TextEncoder();
 const refused = (reason: string) => new RestoreRefused({ reason });
 
 /** Whether every folder on the way to `path` is a folder, never a link or a file. */
-const throughFolders = Effect.fn(function* (
-  worktree: string,
-  path: string,
-  verified?: Set<string>,
-) {
+const throughFolders = Effect.fn(function* (worktree: string, path: string) {
   let at = worktree;
   for (const part of path.split("/").slice(0, -1)) {
     at = join(at, part);
-    if (verified?.has(at)) continue;
     const stat = yield* Effect.tryPromise({
       try: () => lstat(at),
       catch: (cause) => new Caught({ cause }),
     }).pipe(Effect.catch(() => Effect.succeed(null)));
     if (stat && !stat.isDirectory()) return false;
-    if (stat) verified?.add(at);
   }
   return true;
 });
@@ -114,8 +108,6 @@ export const writePlanned = Effect.fn(function* (
   plan: readonly Planned[],
   bytesOf: (planned: Planned) => Effect.Effect<Uint8Array, Caught>,
   format: "sha1" | "sha256",
-  stageVerified: Set<string> = new Set(),
-  moveVerified: Set<string> = new Set(),
 ) {
   type Op = { kind: "delete" } | { kind: "write"; temporary: string };
   const ops: { planned: Planned; op: Op }[] = [];
@@ -131,7 +123,7 @@ export const writePlanned = Effect.fn(function* (
             continue;
           }
           const file = join(worktree, each.path);
-          if (!(yield* throughFolders(worktree, each.path, stageVerified)))
+          if (!(yield* throughFolders(worktree, each.path)))
             return yield* new Caught({ cause: new ChangedAsRestored(each.path) });
           yield* Effect.tryPromise({
             try: () => mkdir(dirname(file), { recursive: true }),
@@ -154,7 +146,7 @@ export const writePlanned = Effect.fn(function* (
         }
         for (const { planned, op } of ops) {
           const file = join(worktree, planned.path);
-          if (!(yield* throughFolders(worktree, planned.path, moveVerified)))
+          if (!(yield* throughFolders(worktree, planned.path)))
             return yield* new Caught({ cause: new ChangedAsRestored(planned.path) });
           const now = yield* Effect.tryPromise({
             try: () => lstat(file),
@@ -411,11 +403,9 @@ export class Restores extends Context.Service<
         });
         if (decoder.decode(autocrlf.stdout).trim() === "true")
           return yield* refused("Git converts line endings in this repository");
-        const verified = new Set<string>();
         for (const each of plan) {
           const blocked = yield* Effect.gen(function* () {
-            if (!(yield* throughFolders(cwd, each.path, verified)))
-              return "passes through a link or a file";
+            if (!(yield* throughFolders(cwd, each.path))) return "passes through a link or a file";
             if (
               each.from === null &&
               (yield* Effect.tryPromise({
@@ -536,8 +526,6 @@ export class Restores extends Context.Service<
               cwd,
               repository,
             })).trim();
-            const stageVerified = new Set<string>();
-            const moveVerified = new Set<string>();
             for (const each of planned) {
               const bytes =
                 each.to === null
@@ -548,8 +536,6 @@ export class Restores extends Context.Service<
                 [each],
                 () => Effect.succeed(bytes),
                 format === "sha256" ? "sha256" : "sha1",
-                stageVerified,
-                moveVerified,
               );
             }
           }),

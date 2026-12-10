@@ -599,26 +599,9 @@ export class PrLists extends Context.Service<
       );
 
       const continuations = yield* Ref.make<ReadonlyMap<string, Continuation>>(new Map());
-      /** Per-PR GitHub diff stats cache, resilient to batch composition changes. */
-      const PR_STATS_CACHE_MAX = 2_000;
-      const prStatsCache = new Map<
-        string,
-        {
-          readonly stat: {
-            readonly ref: PrRef;
-            readonly additions: number;
-            readonly deletions: number;
-          };
-          readonly at: number;
-          readonly epoch: number;
-          readonly connection: string;
-          readonly access: number;
-        }
-      >();
       const reset = (host?: Host) =>
         Effect.gen(function* () {
           recentPages.clear();
-          if (host === undefined || host === "github.com") prStatsCache.clear();
           for (const [key, wait] of waits) if (wait.failure.host === host) waits.delete(key);
           yield* Ref.set(continuations, new Map());
           yield* Ref.update(
@@ -856,30 +839,9 @@ export class PrLists extends Context.Service<
             if (github.length === 0) return { stats: [], failure: null };
             const connection = signInOf(yield* connections.state.get, "github.com");
             const epoch = epochs.get("github.com") ?? 0;
-            const access = lane.access();
-            const at = yield* now;
-            const ttlMs = Duration.toMillis(STATS_GAP);
-            const cached: { ref: PrRef; additions: number; deletions: number }[] = [];
-            const missing: PrRef[] = [];
-            for (const ref of github) {
-              const key = prKey(ref);
-              const entry = prStatsCache.get(key);
-              if (
-                entry !== undefined &&
-                entry.access === access &&
-                entry.connection === connection &&
-                entry.epoch === epoch &&
-                at - entry.at < ttlMs
-              ) {
-                cached.push(entry.stat);
-              } else {
-                missing.push(ref);
-              }
-            }
-            if (missing.length === 0) return { stats: cached, failure: null };
             const batches: PrRef[][] = [];
-            for (let from = 0; from < missing.length; from += STATS_PER_REQUEST)
-              batches.push(missing.slice(from, from + STATS_PER_REQUEST));
+            for (let from = 0; from < github.length; from += STATS_PER_REQUEST)
+              batches.push(github.slice(from, from + STATS_PER_REQUEST));
             const read = yield* Effect.forEach(
               batches,
               (batch) =>
@@ -893,24 +855,7 @@ export class PrLists extends Context.Service<
                     () => STATS_GAP,
                   )
                   .pipe(
-                    Effect.map(({ value, readAt }) => {
-                      if (lane.access() === access) {
-                        for (const stat of value) {
-                          const key = prKey(stat.ref);
-                          prStatsCache.delete(key);
-                          if (prStatsCache.size >= PR_STATS_CACHE_MAX)
-                            prStatsCache.delete(prStatsCache.keys().next().value as string);
-                          prStatsCache.set(key, {
-                            stat,
-                            at: readAt,
-                            epoch,
-                            connection,
-                            access,
-                          });
-                        }
-                      }
-                      return { stats: value, failure: null };
-                    }),
+                    Effect.map(({ value }) => ({ stats: value, failure: null })),
                     Effect.catch((failure) =>
                       Effect.map(now, (when) => ({
                         stats: [],
@@ -921,7 +866,7 @@ export class PrLists extends Context.Service<
               { concurrency: 4 },
             );
             return {
-              stats: [...cached, ...read.flatMap((each) => each.stats)],
+              stats: read.flatMap((each) => each.stats),
               failure: read.find((each) => each.failure !== null)?.failure ?? null,
             };
           }),

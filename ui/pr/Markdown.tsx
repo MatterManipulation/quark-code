@@ -172,47 +172,8 @@ const parse = (lines: readonly string[], numbers: readonly number[], counted: bo
 };
 
 const SAFE_LINK = /^https?:\/\//i;
-const IMAGE_AT = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/y;
-const LINK_AT = /\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/y;
-const ANGLE_LINK_AT = /<(https?:\/\/[^>\s]+)>/y;
-const BARE_LINK_AT = /(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])/y;
 
-const isWord = (char: string | undefined) => char !== undefined && /\w/.test(char);
-const isSpace = (char: string | undefined) => char !== undefined && /\s/.test(char);
-
-/** Finds the matching run of `count` backticks starting at or after `from`, or -1. */
-function findClosingTicks(text: string, from: number, count: number): number {
-  let at = from;
-  while (at < text.length) {
-    const hit = text.indexOf("`", at);
-    if (hit < 0) return -1;
-    let end = hit;
-    while (end < text.length && text[end] === "`") end += 1;
-    if (end - hit === count) return hit;
-    at = end;
-  }
-  return -1;
-}
-
-/** Finds a closing single `*` or `_` not preceded by whitespace and not followed
- * by a disallowed char, or -1. */
-function findClosingEm(text: string, from: number, mark: "*" | "_"): number {
-  let at = from;
-  while (at < text.length) {
-    const hit = text.indexOf(mark, at);
-    if (hit < 0) return -1;
-    const prev = text[hit - 1];
-    const next = text[hit + 1];
-    const validNext = mark === "*" ? next !== "*" : next !== "_" && !isWord(next);
-    if (hit > from && !isSpace(prev) && validNext) return hit;
-    at = hit + 1;
-  }
-  return -1;
-}
-
-/** Inline Markdown: code, emphasis, strikethrough, links and bare addresses.
- * Linear-time scan with cached miss bounds to prevent quadratic backtracking
- * on unmatched delimiters. */
+/** Inline Markdown: code, emphasis, strikethrough, links and bare addresses. */
 const inline = (
   text: string,
   open: (url: string) => void,
@@ -220,19 +181,10 @@ const inline = (
   key = "i",
 ): ReactNode[] => {
   const out: ReactNode[] = [];
-  let plainStart = 0;
-  let i = 0;
+  const pattern =
+    /(`+)([\s\S]*?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|(?<![\w*])\*(?!\s)([\s\S]+?)(?<!\s)\*(?!\*)|(?<![\w_])_(?!\s)([\s\S]+?)(?<!\s)_(?![\w_])|([\n\u2028])/g;
+  let last = 0;
   let n = 0;
-  const missingTicks = new Set<number>();
-  let noBoldStar = false;
-  let noBoldUnder = false;
-  let noStrike = false;
-  let noStar = false;
-  let noUnder = false;
-
-  const flushPlain = (end: number) => {
-    if (end > plainStart) out.push(text.slice(plainStart, end));
-  };
   const link = (label: ReactNode, url: string) =>
     SAFE_LINK.test(url) ? (
       <a
@@ -248,176 +200,33 @@ const inline = (
     ) : (
       <span key={`${key}${n++}`}>{label}</span>
     );
-
-  while (i < text.length) {
-    const ch = text[i] as string;
-    if (ch === "\n" || ch === "\u2028") {
-      flushPlain(i);
-      out.push(breaks ? <br key={`${key}${n++}`} /> : " ");
-      i += 1;
-      plainStart = i;
-      continue;
-    }
-    if (ch === "`") {
-      let end = i;
-      while (end < text.length && text[end] === "`") end += 1;
-      const count = end - i;
-      if (!missingTicks.has(count)) {
-        const close = findClosingTicks(text, end, count);
-        if (close >= 0) {
-          flushPlain(i);
-          out.push(<code key={`${key}${n++}`}>{text.slice(end, close)}</code>);
-          i = close + count;
-          plainStart = i;
-          continue;
-        }
-        missingTicks.add(count);
-      }
-      i = end;
-      continue;
-    }
-    if (ch === "!" && text[i + 1] === "[") {
-      IMAGE_AT.lastIndex = i;
-      const m = IMAGE_AT.exec(text);
-      if (m !== null) {
-        flushPlain(i);
-        out.push(link(m[1] || "Image", m[2] as string));
-        i = IMAGE_AT.lastIndex;
-        plainStart = i;
-        continue;
-      }
-    }
-    if (ch === "[") {
-      LINK_AT.lastIndex = i;
-      const m = LINK_AT.exec(text);
-      if (m !== null) {
-        flushPlain(i);
-        out.push(link(inline(m[1] as string, open, breaks, `${key}${n}l`), m[2] as string));
-        i = LINK_AT.lastIndex;
-        plainStart = i;
-        continue;
-      }
-    }
-    if (ch === "<") {
-      ANGLE_LINK_AT.lastIndex = i;
-      const m = ANGLE_LINK_AT.exec(text);
-      if (m !== null) {
-        flushPlain(i);
-        out.push(link(m[1] as string, m[1] as string));
-        i = ANGLE_LINK_AT.lastIndex;
-        plainStart = i;
-        continue;
-      }
-    }
-    if (ch === "h" && (text.startsWith("https://", i) || text.startsWith("http://", i))) {
-      BARE_LINK_AT.lastIndex = i;
-      const m = BARE_LINK_AT.exec(text);
-      if (m !== null) {
-        flushPlain(i);
-        out.push(link(m[1] as string, m[1] as string));
-        i = BARE_LINK_AT.lastIndex;
-        plainStart = i;
-        continue;
-      }
-    }
-    if (ch === "*" && text[i + 1] === "*") {
-      if (!noBoldStar) {
-        const close = text.indexOf("**", i + 2);
-        if (close > i + 2) {
-          flushPlain(i);
-          out.push(
-            <strong key={`${key}${n++}`}>
-              {inline(text.slice(i + 2, close), open, breaks, `${key}${n}b`)}
-            </strong>,
-          );
-          i = close + 2;
-          plainStart = i;
-          continue;
-        }
-        if (close < 0) noBoldStar = true;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "_" && text[i + 1] === "_") {
-      if (!noBoldUnder) {
-        const close = text.indexOf("__", i + 2);
-        if (close > i + 2) {
-          flushPlain(i);
-          out.push(
-            <strong key={`${key}${n++}`}>
-              {inline(text.slice(i + 2, close), open, breaks, `${key}${n}b`)}
-            </strong>,
-          );
-          i = close + 2;
-          plainStart = i;
-          continue;
-        }
-        if (close < 0) noBoldUnder = true;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "~" && text[i + 1] === "~") {
-      if (!noStrike) {
-        const close = text.indexOf("~~", i + 2);
-        if (close > i + 2) {
-          flushPlain(i);
-          out.push(
-            <del key={`${key}${n++}`}>
-              {inline(text.slice(i + 2, close), open, breaks, `${key}${n}s`)}
-            </del>,
-          );
-          i = close + 2;
-          plainStart = i;
-          continue;
-        }
-        if (close < 0) noStrike = true;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "*" && !noStar) {
-      const prev = text[i - 1];
-      const next = text[i + 1];
-      if (!isWord(prev) && prev !== "*" && next !== undefined && !isSpace(next)) {
-        const close = findClosingEm(text, i + 1, "*");
-        if (close >= 0) {
-          flushPlain(i);
-          out.push(
-            <em key={`${key}${n++}`}>
-              {inline(text.slice(i + 1, close), open, breaks, `${key}${n}e`)}
-            </em>,
-          );
-          i = close + 1;
-          plainStart = i;
-          continue;
-        }
-        noStar = true;
-      }
-    }
-    if (ch === "_" && !noUnder) {
-      const prev = text[i - 1];
-      const next = text[i + 1];
-      if (!isWord(prev) && prev !== "_" && next !== undefined && !isSpace(next)) {
-        const close = findClosingEm(text, i + 1, "_");
-        if (close >= 0) {
-          flushPlain(i);
-          out.push(
-            <em key={`${key}${n++}`}>
-              {inline(text.slice(i + 1, close), open, breaks, `${key}${n}e`)}
-            </em>,
-          );
-          i = close + 1;
-          plainStart = i;
-          continue;
-        }
-        noUnder = true;
-      }
-    }
-    i += 1;
+  for (const match of text.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    if (index > last) out.push(text.slice(last, index));
+    last = index + match[0].length;
+    if (match[1] !== undefined) out.push(<code key={`${key}${n++}`}>{match[2]}</code>);
+    else if (match[4] !== undefined) out.push(link(match[3] || "Image", match[4]));
+    else if (match[6] !== undefined)
+      out.push(link(inline(match[5] as string, open, breaks, `${key}${n}l`), match[6]));
+    else if (match[7] !== undefined) out.push(link(match[7], match[7]));
+    else if (match[8] !== undefined) out.push(link(match[8], match[8]));
+    else if (match[9] !== undefined || match[10] !== undefined)
+      out.push(
+        <strong key={`${key}${n++}`}>
+          {inline((match[9] ?? match[10]) as string, open, breaks, `${key}${n}b`)}
+        </strong>,
+      );
+    else if (match[11] !== undefined)
+      out.push(<del key={`${key}${n++}`}>{inline(match[11], open, breaks, `${key}${n}s`)}</del>);
+    else if (match[12] !== undefined || match[13] !== undefined)
+      out.push(
+        <em key={`${key}${n++}`}>
+          {inline((match[12] ?? match[13]) as string, open, breaks, `${key}${n}e`)}
+        </em>,
+      );
+    else if (match[14] !== undefined) out.push(breaks ? <br key={`${key}${n++}`} /> : " ");
   }
-  flushPlain(text.length);
+  if (last < text.length) out.push(text.slice(last));
   return out;
 };
 

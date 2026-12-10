@@ -3,7 +3,7 @@
 // same path when it goes missing, and removed when the thread settles only if
 // Git itself would remove it without force and it has no commits of its own.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdir, readdir, rmdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { StateWriteFailed } from "@matter/sdk";
@@ -812,43 +812,9 @@ export class Worktrees extends Context.Service<
           );
           if (!made) return yield* new FolderTaken({ path });
           const call = { cwd: clone, repository, kind: "write", ok: [128] } as const;
-          // Skip `worktree unlock` and `worktree prune` when the clone's admin dir
-          // has no locked worktrees or missing targets (fail-safe if `.git` is unusual).
-          let needsUnlock = true;
-          let needsPrune = true;
-          if (process.env.GIT_DIR === undefined) {
-            try {
-              const dotGit = join(clone, ".git");
-              if (lstatSync(dotGit).isDirectory()) {
-                const adminRoot = join(dotGit, "worktrees");
-                if (!existsSync(adminRoot)) {
-                  needsUnlock = false;
-                  needsPrune = false;
-                } else {
-                  needsUnlock = false;
-                  needsPrune = false;
-                  for (const name of readdirSync(adminRoot)) {
-                    const entry = join(adminRoot, name);
-                    if (existsSync(join(entry, "locked"))) needsUnlock = true;
-                    try {
-                      const back = readFileSync(join(entry, "gitdir"), "utf8").trim();
-                      if (!back || !existsSync(resolve(entry, back))) needsPrune = true;
-                    } catch {
-                      needsPrune = true;
-                    }
-                    if (needsUnlock && needsPrune) break;
-                  }
-                }
-              }
-            } catch {
-              needsUnlock = true;
-              needsPrune = true;
-            }
-          }
           // With nothing at the path, a lock Git still holds on it is a stopped add's.
-          if (needsUnlock) yield* git.run(["worktree", "unlock", "--", path], call);
-          if (needsPrune)
-            yield* git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" });
+          yield* git.run(["worktree", "unlock", "--", path], call);
+          yield* git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" });
           yield* git
             .run(["worktree", "add", "--", path, branch], { cwd: clone, repository, kind: "clone" })
             .pipe(

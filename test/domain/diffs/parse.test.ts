@@ -14,6 +14,7 @@ import {
   kindOf,
   parseNumstat,
   parseRaw,
+  parseRawAndNumstat,
   revertHunk,
 } from "../../../src/domain/diffs/parse.ts";
 
@@ -94,6 +95,11 @@ describe("raw entries and numstat", () => {
       const raw = git(dir, ["diff", "--cached", "--raw", "-z", "--no-abbrev", "-M"]);
       const entries = parseRaw(raw);
       const counts = parseNumstat(git(dir, ["diff", "--cached", "--numstat", "-z", "-M"]));
+      const combined = parseRawAndNumstat(
+        git(dir, ["diff", "--cached", "--raw", "--numstat", "-z", "--no-abbrev", "-M"]),
+      );
+      assert.deepEqual(combined.entries, entries);
+      assert.deepEqual(combined.counts, counts);
       const entry = (path: string) => {
         const found = entries.find((each) => each.path === path);
         assert.ok(found);
@@ -141,6 +147,7 @@ describe("raw entries and numstat", () => {
       );
       assert.deepEqual(parseRaw(""), []);
       assert.strictEqual(parseNumstat("").size, 0);
+      assert.deepEqual(parseRawAndNumstat(""), { entries: [], counts: new Map() });
     }));
 });
 

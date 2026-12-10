@@ -199,12 +199,13 @@ export const readStanding = (worktree: Worktree, local: boolean) =>
       Effect.gen(function* () {
         const call = { cwd: worktree.path, repository: worktree.repositoryId };
         const fastDir = localGitDir(worktree.path);
-        const [gitDir, status, prefetchedStart] = yield* Effect.all(
+        const [gitDir, status, indexFlags, prefetchedStart] = yield* Effect.all(
           [
             fastDir !== null
               ? Effect.succeed(fastDir)
               : git.read(["rev-parse", "--absolute-git-dir"], call),
             git.read(["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], call),
+            git.read(["ls-files", "-v", "-z"], call),
             local
               ? Effect.succeed(undefined)
               : startRef(worktree, worktree.path).pipe(
@@ -216,7 +217,8 @@ export const readStanding = (worktree: Worktree, local: boolean) =>
         const unfinished = unfinishedAt(gitDir.trim());
         if (unfinished !== null)
           return yield* new OperationUnfinished({ path: worktree.path, operation: unfinished });
-        const fast = parseStatus(status);
+        const hasHiddenEntries = indexFlags.split("\0").some((entry) => /^[a-zS] /.test(entry));
+        const fast = hasHiddenEntries ? null : parseStatus(status);
         if (fast === null) {
           const now = yield* capture(worktree.path, worktree.repositoryId);
           return {

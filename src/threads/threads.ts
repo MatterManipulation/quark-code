@@ -632,6 +632,7 @@ export class Threads extends Context.Service<
                     if (ids.length > 64) ids.shift();
                   }),
             ),
+            Effect.uninterruptible,
           ),
         move: (id, to) =>
           Effect.flatMap(Clock.currentTimeMillis, (now) =>

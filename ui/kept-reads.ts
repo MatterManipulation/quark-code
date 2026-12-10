@@ -127,12 +127,12 @@ export function useKeptValue<T>(
       mounted.current = null;
       return;
     }
-    if (value !== undefined) {
+    if (answer !== undefined && value !== undefined) {
       cache.keep(scope, key, value);
       if (stableKey !== undefined) {
         mounted.current = { cache, epoch: cache.epoch, scope, stableKey, value };
       }
     }
-  }, [cache, scope, key, value, enabled, stableKey]);
+  }, [cache, scope, key, answer, value, enabled, stableKey]);
   return value;
 }

@@ -103,9 +103,13 @@ function LinesOf({
   membershipId: MembershipId;
   shown: boolean;
 }) {
-  const sections = useHeld(
-    useRead(reviewService.thread, shown ? { threadId: thread.id, membershipId } : undefined),
-  );
+  // Single-repo threads match `ReviewPanel`'s `{ threadId, membershipId }` key;
+  // multi-repo threads share one `{ threadId }` read across all rows.
+  const input =
+    thread.repositories.length === 1
+      ? { threadId: thread.id, membershipId }
+      : { threadId: thread.id };
+  const sections = useHeld(useRead(reviewService.thread, shown ? input : undefined));
   const section = sections?.find((each) => each.membershipId === membershipId);
   const comparison = section?.shown._tag === "compared" ? section.shown.comparison : undefined;
   const [whitespace] = useSetting(settings.diffWhitespace);

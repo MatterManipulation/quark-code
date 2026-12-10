@@ -238,7 +238,7 @@ describe("Watch PR", () => {
   /** No wake, after letting what was told run on a while. */
   const stillNoWake = (quark: Effect.Success<ReturnType<typeof withPr>>["quark"]) =>
     Effect.gen(function* () {
-      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 80)));
+      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 300)));
       assert.lengthOf(wakes(quark), 0);
     });
 

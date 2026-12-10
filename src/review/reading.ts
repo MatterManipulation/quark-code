@@ -137,6 +137,7 @@ export const reviewReads = Effect.gen(function* () {
         readonly to: string;
       }
     >();
+    const requestCounts = new Map<string, DiffCounts>();
     const perPointPairs: {
       readonly point: Point;
       readonly pairs: readonly string[];
@@ -156,13 +157,17 @@ export const reviewReads = Effect.gen(function* () {
         if (from === to) continue;
         const key = `${clone.repositoryId}:${from}:${to}`;
         pairs.push(key);
-        if (getCached(key) === undefined && !uncached.has(key))
+        const hit = requestCounts.get(key) ?? getCached(key);
+        if (hit !== undefined) {
+          requestCounts.set(key, hit);
+        } else if (!uncached.has(key)) {
           uncached.set(key, {
             repositoryId: clone.repositoryId,
             clone: clone.clone,
             from,
             to,
           });
+        }
       }
       perPointPairs.push({ point, pairs });
     }
@@ -193,7 +198,10 @@ export const reviewReads = Effect.gen(function* () {
           { concurrency: REPOSITORIES_AT_ONCE },
         ),
       );
-      for (const [key, summary] of computed) setCached(key, summary);
+      for (const [key, summary] of computed) {
+        requestCounts.set(key, summary);
+        setCached(key, summary);
+      }
     }
     let marked = false;
     const rows = [];
@@ -209,7 +217,7 @@ export const reviewReads = Effect.gen(function* () {
       let additions = 0;
       let deletions = 0;
       for (const key of pairs) {
-        const part = getCached(key) ?? ZERO_COUNTS;
+        const part = requestCounts.get(key) ?? ZERO_COUNTS;
         files += part.files;
         additions += part.additions;
         deletions += part.deletions;

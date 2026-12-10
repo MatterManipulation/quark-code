@@ -30,10 +30,9 @@ function useStandings(
   asked: number,
   shown: boolean,
 ): Readonly<Record<string, Read>> | undefined {
-  const read = useRead(
-    gitService.standings,
-    shown ? { threadId: thread.id, localOnly: true } : undefined,
-  );
+  // Keep local Git standing reads active even when the card is collapsed so
+  // stored branches follow agent checkouts; host discovery stays gated on `shown`.
+  const read = useRead(gitService.standings, { threadId: thread.id, localOnly: true });
   const { again } = read;
   const onAsked = useEffectEvent(() => {
     if (shown && read.kind !== "loading") again();
@@ -41,7 +40,7 @@ function useStandings(
   useEffect(() => {
     if (asked > 0) onAsked();
   }, [asked]);
-  useReadAgainAt(useThreadMoves(thread), read, shown);
+  useReadAgainAt(useThreadMoves(thread), read, true);
   // Read as the card first opens: a read kept from an earlier look is read again.
   const refreshedOnce = useRef(false);
   useEffect(() => {

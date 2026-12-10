@@ -61,8 +61,10 @@ function ScriptsOf({
     const row = rows.find((row) => row.id === repositoryId);
     return JSON.stringify([row?.trust, row?.trustedSettings]);
   });
-  const listed = useRead(threadsService.scripts, shown ? { membershipId } : undefined);
-  useReadAgainAt(trust, listed, shown);
+  const covered = useActLink("slot") !== null;
+  const active = shown || covered;
+  const listed = useRead(threadsService.scripts, active ? { membershipId } : undefined);
+  useReadAgainAt(trust, listed, active);
   const run = useLive(threadsService.scriptRuns, (all) => all[membershipId]);
   const start = useCall(threadsService.runScript);
   const stop = useCall(threadsService.stopScript);
@@ -102,7 +104,6 @@ function ScriptsOf({
   // and the card comes to show it; on a phone while Changes covers the
   // thread, it is said in Changes' foot instead, as the Git act's words are.
   // A run seen running, or asked for here, is watched to its end.
-  const covered = useActLink("slot") !== null;
   const reveal = useDetailsReveal();
   const watched = useRef(false);
   const runScript = (name: string) => {

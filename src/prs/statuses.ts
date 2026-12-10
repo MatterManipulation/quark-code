@@ -153,6 +153,7 @@ export class PrStatuses extends Context.Service<
           const kept = yield* pulls.state.get;
           const byKey = indexOf(kept);
           const newlyClosed: string[] = [];
+          let reopened = false;
           for (const [key, read] of reads) {
             const memberships = byKey.get(key) ?? [];
             if (Option.isSome(read.status)) {
@@ -176,6 +177,8 @@ export class PrStatuses extends Context.Service<
               } else if (prState === "closed" && !closedKeys.has(key)) {
                 closedKeys.add(key);
                 newlyClosed.push(key);
+              } else if ((prState === "open" || prState === "draft") && closedKeys.delete(key)) {
+                reopened = true;
               }
             }
           }
@@ -200,6 +203,7 @@ export class PrStatuses extends Context.Service<
               for (const [key, read] of changed) draft[key] = liveOf(read);
             });
           for (const key of newlyClosed) yield* FiberMap.remove(holds, key);
+          if (reopened) yield* hold(kept);
         });
 
       const recheckClosed = (host?: string) =>

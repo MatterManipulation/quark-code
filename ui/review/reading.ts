@@ -20,10 +20,19 @@ export function useReadAgainAt(
   active = true,
 ) {
   const [readAt, setReadAt] = useState(news);
+  const wasActive = useRef(active);
   const reading = read.kind === "loading";
   const { again } = read;
   useEffect(() => {
-    if (!active || !readsAgain(readAt, news, reading)) return;
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (!active) return;
+    if (resumed) {
+      // Turning `useRead` from undefined back to an input already starts a fresh read.
+      if (readAt !== news) setReadAt(news);
+      return;
+    }
+    if (!readsAgain(readAt, news, reading)) return;
     setReadAt(news);
     again();
   }, [active, readAt, news, reading, again]);

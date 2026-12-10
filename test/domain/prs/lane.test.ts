@@ -906,3 +906,43 @@ it("rejects the superseded head after a push, but accepts another writer’s new
     "another-writer",
   );
 });
+
+it("does not let active Watches starve a newly kept pull request's first read", () => {
+  const watchedRefs = [ref(1), ref(2), ref(3), ref(4)];
+  const keptRef = ref(5);
+  const reads = new Map<string, PrRead>();
+  const holders = new Map<string, number>();
+  const watched = new Map<string, number>();
+  for (const each of watchedRefs) {
+    const key = prKey(each);
+    reads.set(key, {
+      ref: each,
+      status: Option.some(statusOf(each)),
+      readAt: 60_000,
+      failure: Option.none(),
+      askedAt: 60_000,
+      heldAt: 0,
+      failures: 0,
+      retryAt: 0,
+    });
+    holders.set(key, 1);
+    watched.set(key, 1);
+  }
+  const keptKey = prKey(keptRef);
+  reads.set(keptKey, {
+    ref: keptRef,
+    status: Option.none(),
+    readAt: null,
+    failure: Option.none(),
+    askedAt: null,
+    heldAt: 60_000,
+    failures: 0,
+    retryAt: 0,
+  });
+  holders.set(keptKey, 1);
+  const picked = nextRead(
+    { reads, holders, watched, watches: 4, readers: 0, hosts: new Map() },
+    120_000,
+  );
+  assert.strictEqual(Option.getOrThrow(picked).ref.number, 5);
+});

@@ -130,7 +130,6 @@ function Empty({
 /** How long a row whose lines weren't read waits to be asked again. */
 const STATS_RETRY_MS = 30_000;
 const MAX_SIZES = 500;
-const MAX_ASKED = 1_000;
 const MAX_TITLES = 500;
 
 interface IntentStore {
@@ -174,9 +173,18 @@ function Ahead({ pr }: { pr: PrRef }) {
  * sorts that need sizes and the rows near the screen otherwise. */
 const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<string>) => {
   const stats = useCall(listService.stats);
-  const [sizes, setSizes] = useState<Sizes>(new Map());
-  // Asked by the row as it is now: a push moves its update, and its lines are read again.
-  const asked = useRef(new Set<string>());
+  // Keep each PR's requested version and size together so eviction never drops a
+  // size while leaving its version marked asked.
+  const [entries, setEntries] = useState<
+    ReadonlyMap<
+      string,
+      {
+        readonly version: string;
+        readonly stat?: { readonly additions: number; readonly deletions: number };
+      }
+    >
+  >(new Map());
+  const inFlight = useRef(new Map<string, string>());
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const mounted = useRef(true);
   useEffect(() => {
@@ -189,47 +197,54 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
     };
   }, []);
   const [retry, setRetry] = useState(0);
-  const wanted = rows.filter(
-    (entry) =>
-      entry.ref.repo.host === "github.com" &&
-      !asked.current.has(versionOf(entry)) &&
-      (eager || near.has(prKey(entry.ref))),
-  );
+  const wanted = rows.filter((entry) => {
+    if (entry.ref.repo.host !== "github.com") return false;
+    const key = prKey(entry.ref);
+    if (!eager && !near.has(key)) return false;
+    const version = versionOf(entry);
+    if (inFlight.current.get(key) === version) return false;
+    return entries.get(key)?.version !== version;
+  });
   const wantedKey = wanted.map(versionOf).join(" ");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows wanted are named by `wantedKey`.
   useEffect(() => {
     if (wanted.length === 0) return;
-    const versions = wanted.map(versionOf);
-    for (const version of versions) {
-      asked.current.delete(version);
-      asked.current.add(version);
-    }
-    while (asked.current.size > MAX_ASKED) {
-      asked.current.delete(asked.current.values().next().value as string);
-    }
+    const requested = wanted.map((entry) => [prKey(entry.ref), versionOf(entry)] as const);
+    for (const [key, version] of requested) inFlight.current.set(key, version);
     void stats.run({ refs: wanted.map((entry) => entry.ref) }).then((ran) => {
       if (!mounted.current) return;
-      const read = ran.ok ? new Set(ran.value.stats.map((each) => prKey(each.ref))) : new Set();
-      // A batch that failed is asked again in a while, on the lane's own backoff.
-      const missed = versions.filter(
-        (version) => !read.has(version.slice(0, version.lastIndexOf("@"))),
+      const byKey = new Map(
+        ran.ok ? ran.value.stats.map((each) => [prKey(each.ref), each] as const) : [],
       );
+      const missed: (readonly [string, string])[] = [];
+      for (const [key, version] of requested) {
+        if (byKey.has(key)) {
+          if (inFlight.current.get(key) === version) inFlight.current.delete(key);
+        } else {
+          missed.push([key, version]);
+        }
+      }
+      // A batch that failed is asked again in a while, on the lane's own backoff.
       if (missed.length > 0) {
         const timer = setTimeout(() => {
           timers.current.delete(timer);
           if (!mounted.current) return;
-          for (const version of missed) asked.current.delete(version);
+          for (const [key, version] of missed) {
+            if (inFlight.current.get(key) === version) inFlight.current.delete(key);
+          }
           setRetry((n) => n + 1);
         }, STATS_RETRY_MS);
         timers.current.add(timer);
       }
-      if (!ran.ok) return;
-      setSizes((was) => {
+      if (!ran.ok || byKey.size === 0) return;
+      const requestedVersion = new Map(requested);
+      setEntries((was) => {
         const next = new Map(was);
-        for (const each of ran.value.stats) {
-          const k = prKey(each.ref);
-          next.delete(k);
-          next.set(k, each);
+        for (const [key, stat] of byKey) {
+          const version = requestedVersion.get(key);
+          if (version === undefined) continue;
+          next.delete(key);
+          next.set(key, { version, stat });
         }
         while (next.size > MAX_SIZES) {
           next.delete(next.keys().next().value as string);
@@ -238,7 +253,13 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
       });
     });
   }, [wantedKey, retry, stats.run]);
-  return sizes;
+  return useMemo<Sizes>(() => {
+    const out = new Map<string, { readonly additions: number; readonly deletions: number }>();
+    for (const [key, entry] of entries) {
+      if (entry.stat !== undefined) out.set(key, entry.stat);
+    }
+    return out;
+  }, [entries]);
 };
 
 /** Which rows are near the screen, as T3's IntersectionObserver keeps it. */
@@ -306,19 +327,32 @@ function Search({
 }) {
   const [typed, setTyped] = useState(query);
   const sent = useRef(query);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The place moved on (Clear search, another window): the box follows it.
   useEffect(() => {
     if (query !== sent.current) setTyped(query);
     sent.current = query;
   }, [query]);
   const send = useEffectEvent((words: string) => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (words === sent.current) return;
     sent.current = words;
     change({ query: words.length === 0 ? undefined : words });
   });
   useEffect(() => {
     if (typed === sent.current) return;
-    const timer = setTimeout(() => send(typed), SEARCH_WAIT_MS);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => {
+      timerRef.current = null;
+      send(typed);
+    }, SEARCH_WAIT_MS);
+    timerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      if (timerRef.current === timer) timerRef.current = null;
+    };
   }, [typed]);
   return (
     <SearchField

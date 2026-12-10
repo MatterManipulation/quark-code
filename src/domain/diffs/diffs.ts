@@ -268,7 +268,7 @@ export class Diffs extends Context.Service<
       ) {
         const comparison = yield* checked(worktree, input);
         if (comparison.from === comparison.to) return [];
-        // Each command checked on its own: a diff can run a program a setting names.
+        // Settings are verified before diff commands (and fresh before authoredPaths).
         return yield* listAll(worktree, comparison, whitespace);
       });
 
@@ -349,13 +349,17 @@ export class Diffs extends Context.Service<
       });
 
       /** Where the worktree's branch left the branch it started from. */
-      const forkPoint = Effect.fn("Diffs.forkPoint")(function* (worktree: Worktree) {
+      const forkPointAt = Effect.fn("Diffs.forkPoint")(function* (
+        worktree: Worktree,
+        head: string,
+        knownStart?: string,
+      ) {
         return yield* git.inLook(
           Effect.gen(function* () {
             // Origin's branch it started from: by default origin's default
             // branch, or a repository made here its clone's own.
-            const main = yield* startRef(worktree);
-            const ran = yield* git.run(["merge-base", "--end-of-options", "HEAD", main], {
+            const main = knownStart ?? (yield* startRef(worktree));
+            const ran = yield* git.run(["merge-base", "--end-of-options", head, main], {
               cwd: worktree.path,
               repository: worktree.repositoryId,
               ok: [1],
@@ -366,15 +370,17 @@ export class Diffs extends Context.Service<
         );
       }, Effect.provide(context));
 
+      const forkPoint = (worktree: Worktree) => forkPointAt(worktree, "HEAD");
+
       const thread = Effect.fn("Diffs.thread")(function* (worktree: Worktree) {
-        const [now, from] = yield* git.inLook(
-          Effect.all([capture(worktree.path, worktree.repositoryId), forkPoint(worktree)], {
+        const [now, main] = yield* git.inLook(
+          Effect.all([capture(worktree.path, worktree.repositoryId), startRef(worktree)], {
             concurrency: 2,
           }),
         );
         return {
           repository: worktree.repositoryId,
-          from,
+          from: yield* forkPointAt(worktree, now.head ?? "HEAD", main),
           to: now.tree,
         } satisfies Comparison;
       }, Effect.provide(context));

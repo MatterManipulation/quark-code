@@ -146,4 +146,22 @@ describe("A clone's own settings", () => {
       assert.deepInclude(refused, { _tag: "GIT_SETTINGS_UNTRUSTED", keys: ["core.pager"] });
     }).pipe(Effect.provide(gitLayer)),
   );
+
+  it.effect("re-lists when a .git directory gains a commondir pointing elsewhere", () => {
+    const { listed, layer } = counted();
+    return Effect.gen(function* () {
+      const at = yield* clone(yield* repo({ "a.txt": "one\n" }));
+      const other = yield* clone(yield* repo({ "a.txt": "one\n" }));
+      const git = yield* Git;
+      yield* git.read(["rev-parse", "HEAD"], { cwd: at, repository: "app" });
+      assert.deepStrictEqual(listed, [at]);
+      // Second read with unchanged config hits the byte-verified cache.
+      yield* git.read(["rev-parse", "HEAD"], { cwd: at, repository: "app" });
+      assert.deepStrictEqual(listed, [at]);
+      // Adding a commondir pointer inside `.git` invalidates the fingerprint.
+      writeFileSync(join(at, ".git", "commondir"), `${join(other, ".git")}\n`);
+      yield* git.read(["rev-parse", "HEAD"], { cwd: at, repository: "app" });
+      assert.deepStrictEqual(listed, [at, at]);
+    }).pipe(Effect.provide(layer));
+  });
 });
