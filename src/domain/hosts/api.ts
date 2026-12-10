@@ -182,9 +182,14 @@ export interface Answer<A> {
   readonly headers: Readonly<Record<string, string | undefined>>;
 }
 
+const API_ORIGINS: Readonly<Record<Host, string>> = {
+  "github.com": new URL(API_BASES["github.com"]).origin,
+  "bitbucket.org": new URL(API_BASES["bitbucket.org"]).origin,
+};
+
 /** Whether `url` is under the host's API. */
 const isOwn = (host: Host, url: string): boolean =>
-  URL.canParse(url) && new URL(url).origin === new URL(API_BASES[host]).origin;
+  URL.canParse(url) && new URL(url).origin === API_ORIGINS[host];
 
 /** What a raw read asks for: GitHub's diff or raw file, and how much of it. */
 export interface RawRead {
@@ -264,15 +269,17 @@ const exchanged = (
       const unchanged = validator !== undefined && response.status === 304;
       const text = unchanged ? validator.text : response.text;
       const refused = !unchanged && (response.status < 200 || response.status >= 300);
-      // A raw answer is JSON only where the host refused it.
+      // A raw answer is JSON only where the host refused it; a 304 reuses the parsed JSON.
       const json: unknown =
-        text && (raw === undefined || refused)
-          ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(text).pipe(
-              Effect.orElseSucceed(() => text),
-            )
-          : raw === undefined
-            ? null
-            : text;
+        unchanged && raw === undefined && "json" in validator
+          ? validator.json
+          : text && (raw === undefined || refused)
+            ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(text).pipe(
+                Effect.orElseSucceed(() => text),
+              )
+            : raw === undefined
+              ? null
+              : text;
       if (refused || (host === "github.com" && graphqlLimited(response.headers, json))) {
         const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
         const failure = refused
@@ -297,23 +304,34 @@ const exchanged = (
       : policy.slot(host)(exchange);
     // A cut answer isn't the host's whole one: it is never revalidated.
     const cut = !unchanged && response.cut === true;
+    let decodedCache: WeakMap<object, unknown> | undefined = unchanged
+      ? validator?.decoded
+      : undefined;
     if (policy !== undefined) {
       yield* policy.answered(scope);
       const etag = response.headers.etag;
-      if (
-        !unchanged &&
+      if (unchanged) yield* policy.touch(scope, kept);
+      else if (
         !cut &&
         etag !== undefined &&
         method === "GET" &&
         host === "github.com" &&
         revalidates(json)
-      )
-        yield* policy.keep(scope, kept, { etag, text, link: response.headers.link });
+      ) {
+        decodedCache = raw === undefined ? new WeakMap<object, unknown>() : undefined;
+        yield* policy.keep(scope, kept, {
+          etag,
+          text,
+          link: response.headers.link,
+          ...(raw === undefined ? { json, decoded: decodedCache } : {}),
+        });
+      }
     }
     return {
       json,
       text,
       cut,
+      decodedCache,
       headers:
         unchanged && validator !== undefined
           ? { ...response.headers, link: validator.link }
@@ -338,7 +356,7 @@ export const send = <A, I>(
   revalidates?: (json: unknown) => boolean,
 ): Effect.Effect<Answer<A>, HostFailure, Http> =>
   Effect.gen(function* () {
-    const { json, headers } = yield* exchanged(
+    const { json, headers, decodedCache } = yield* exchanged(
       credential,
       method,
       path,
@@ -346,9 +364,13 @@ export const send = <A, I>(
       undefined,
       revalidates,
     );
+    const cacheKey = typeof schema === "object" && schema !== null ? schema : undefined;
+    if (cacheKey !== undefined && decodedCache?.has(cacheKey))
+      return { body: decodedCache.get(cacheKey) as A, headers };
     const decoded = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
       Effect.mapError((cause) => new HostAnswerUnreadable({ host: credential.host, cause })),
     );
+    if (cacheKey !== undefined && decodedCache !== undefined) decodedCache.set(cacheKey, decoded);
     return { body: decoded, headers };
   }).pipe(Effect.withSpan("HostApi.send"));
 

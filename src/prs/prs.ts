@@ -72,9 +72,26 @@ export class PullRequests extends Context.Service<
       const rows = (db: Reading): KeptPrs =>
         Object.fromEntries(db.all(all).map((row) => [row.thread_repository_id, keptOf(row)]));
       const { state, change } = yield* published(gitService.pullRequests, rows);
-      // A thread deleted takes its rows with it (the cascade): the copy follows.
+      // A thread deleted takes its rows with it (the cascade): refresh only when a kept membership disappeared.
+      let seenMemberships: Set<MembershipId> | null = null;
       yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+        Stream.runForEach((allThreads) =>
+          Effect.gen(function* () {
+            const current = new Set<MembershipId>();
+            for (const thread of allThreads)
+              for (const member of thread.repositories) current.add(member.id);
+            const previous = seenMemberships;
+            seenMemberships = current;
+            if (previous === null) return;
+            const kept = yield* state.get;
+            for (const id of previous) {
+              if (!current.has(id) && kept[id] !== undefined) {
+                yield* change(() => undefined).pipe(Effect.ignore);
+                return;
+              }
+            }
+          }),
+        ),
         Effect.forkScoped,
       );
       return PullRequests.of({

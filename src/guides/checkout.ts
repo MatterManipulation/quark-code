@@ -63,27 +63,35 @@ export const baseTip = Effect.fn("Guides.baseTip")(function* (input: {
   readonly branch: string;
 }) {
   const git = yield* Git;
-  // Reject invalid branch names and refspec operators before reading host-provided names.
-  const valid = yield* git.run(["check-ref-format", "--branch", input.branch], {
-    cwd: input.clone,
-    repository: input.repository,
-    ok: [1, 128],
-  });
-  if (valid.code !== 0 || input.branch.startsWith("+") || input.branch.includes(":"))
-    return yield* failed("The pull request's base branch name is not one git can fetch.");
-  const tip = yield* commitOf(input.repository, input.clone, `refs/remotes/origin/${input.branch}`);
-  if (tip === null)
-    return yield* failed(
-      `Code's clone has no branch ${input.branch} from the repository's origin.`,
-    );
-  return tip;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      // Reject invalid branch names and refspec operators before reading host-provided names.
+      const valid = yield* git.run(["check-ref-format", "--branch", input.branch], {
+        cwd: input.clone,
+        repository: input.repository,
+        ok: [1, 128],
+      });
+      if (valid.code !== 0 || input.branch.startsWith("+") || input.branch.includes(":"))
+        return yield* failed("The pull request's base branch name is not one git can fetch.");
+      const tip = yield* commitOf(
+        input.repository,
+        input.clone,
+        `refs/remotes/origin/${input.branch}`,
+      );
+      if (tip === null)
+        return yield* failed(
+          `Code's clone has no branch ${input.branch} from the repository's origin.`,
+        );
+      return tip;
+    }),
+  );
 });
 
-/** Where the head's history meets the base's, read in the checkout. */
-export const mergeBase = (repository: string, checkout: string, base: string) =>
+/** Where `head`'s history meets `base`'s, read in the clone or checkout. */
+export const mergeBase = (repository: string, cwd: string, base: string, head = "HEAD") =>
   Effect.gen(function* () {
-    const out = yield* (yield* Git).read(["merge-base", base, "HEAD"], {
-      cwd: checkout,
+    const out = yield* (yield* Git).read(["merge-base", base, head], {
+      cwd,
       repository,
     });
     return out.trim();
@@ -108,12 +116,14 @@ export const readChange = Effect.fn("Guides.readChange")(function* (
       ],
       { cwd: checkout, repository, limit: CHANGE_BYTES },
     );
-  const [nameOnly, patch] = yield* Effect.all(
-    [
-      diff(["--name-only", "-z"]),
-      diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
-    ],
-    { concurrency: "unbounded" },
+  const [nameOnly, patch] = yield* git.listingOnce(
+    Effect.all(
+      [
+        diff(["--name-only", "-z"]),
+        diff(["--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"]),
+      ],
+      { concurrency: "unbounded" },
+    ),
   );
   return parseReviewGuideChange(nameOnly, patch);
 });

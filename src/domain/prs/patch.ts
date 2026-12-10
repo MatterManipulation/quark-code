@@ -68,9 +68,9 @@ const kindOfModes = (modes: readonly (string | null)[], binary: boolean): PrDiff
         ? "binary"
         : "text";
 
-/** One file's section of a unified patch, read. */
-const fileOf = (section: string, cut: boolean): PrDiffFile | null => {
-  const rows = section.split("\n");
+/** Header metadata for one file's section of a unified patch (reads only lines before `@@`). */
+const sectionHeader = (headerText: string) => {
+  const rows = headerText.split("\n");
   const head = rows[0]?.slice(ENTRY.length) ?? "";
   const paths = headerPaths(head);
   let oldPath = paths?.[0] ?? null;
@@ -81,7 +81,8 @@ const fileOf = (section: string, cut: boolean): PrDiffFile | null => {
   let oldBlob: string | null = null;
   let newBlob: string | null = null;
   let binary = false;
-  for (const row of rows.slice(1)) {
+  for (let i = 1; i < rows.length; i += 1) {
+    const row = rows[i] as string;
     if (row.startsWith("@@")) break;
     if (row.startsWith("new file mode ")) {
       status = "added";
@@ -122,6 +123,21 @@ const fileOf = (section: string, cut: boolean): PrDiffFile | null => {
     } else if (row.startsWith("Binary files ") || row.startsWith("GIT binary patch")) binary = true;
   }
   const path = status === "deleted" ? (oldPath ?? newPath) : (newPath ?? oldPath);
+  return { path, oldPath, status, oldMode, newMode, oldBlob, newBlob, binary };
+};
+
+/** One file's section of a unified patch, read. */
+const fileOf = (
+  section: string,
+  cut: boolean,
+  header = sectionHeader(
+    (() => {
+      const hunkAt = section.indexOf("\n@@");
+      return hunkAt === -1 ? section : section.slice(0, hunkAt);
+    })(),
+  ),
+): PrDiffFile | null => {
+  const { path, oldPath, status, oldMode, newMode, oldBlob, newBlob, binary } = header;
   if (path === null || path === "") return null;
   const hunks = binary ? [] : hunksOf(section);
   const { additions, deletions } = counted(hunks);
@@ -161,9 +177,22 @@ export const filesOfPatch = (patch: string, cut = false): PrDiffFile[] => {
 };
 
 /** One file's section of a whole patch, by its path on the new side (or the
- * old, for a deletion): how one file GitHub withheld from its list is read. */
-export const fileInPatch = (patch: string, path: string): PrDiffFile | null =>
-  filesOfPatch(patch).find((file) => file.path === path) ?? null;
+ * old, for a deletion): scans section headers first and parses only the matching file. */
+export const fileInPatch = (patch: string, path: string): PrDiffFile | null => {
+  let at = patch.startsWith(ENTRY) ? 0 : patch.indexOf(`\n${ENTRY}`) + 1;
+  if (at === 0 && !patch.startsWith(ENTRY)) return null;
+  while (at < patch.length) {
+    const next = patch.indexOf(`\n${ENTRY}`, at);
+    const end = next === -1 ? patch.length : next + 1;
+    const hunkAt = patch.indexOf("\n@@", at);
+    const headerEnd = hunkAt !== -1 && hunkAt < end ? hunkAt : end;
+    const header = sectionHeader(patch.slice(at, headerEnd));
+    if (header.path === path) return fileOf(patch.slice(at, end), false, header);
+    if (next === -1) break;
+    at = next + 1;
+  }
+  return null;
+};
 
 /** An entry of GitHub's file list: its hunks, without a `diff --git` header. */
 export interface ListedFile {
@@ -247,21 +276,24 @@ const sameLines = (removed: readonly DiffLine[], added: readonly DiffLine[]) => 
   const rows = removed.length;
   const columns = added.length;
   const width = columns + 1;
-  const same = (row: number, column: number) =>
-    bare(removed[row]?.text ?? "") === bare(added[column]?.text ?? "");
+  const removedBare = removed.map((line) => bare(line.text));
+  const addedBare = added.map((line) => bare(line.text));
   // The longest run of same lines from each pair of places on, in one table.
   const longest = new Int32Array((rows + 1) * width);
   const at = (row: number, column: number) => longest[row * width + column] ?? 0;
-  for (let row = rows - 1; row >= 0; row -= 1)
+  for (let row = rows - 1; row >= 0; row -= 1) {
+    const left = removedBare[row];
     for (let column = columns - 1; column >= 0; column -= 1)
-      longest[row * width + column] = same(row, column)
-        ? at(row + 1, column + 1) + 1
-        : Math.max(at(row + 1, column), at(row, column + 1));
+      longest[row * width + column] =
+        left === addedBare[column]
+          ? at(row + 1, column + 1) + 1
+          : Math.max(at(row + 1, column), at(row, column + 1));
+  }
   const pairs: [number, number][] = [];
   let row = 0;
   let column = 0;
   while (row < rows && column < columns) {
-    if (same(row, column)) {
+    if (removedBare[row] === addedBare[column]) {
       pairs.push([row, column]);
       row += 1;
       column += 1;
