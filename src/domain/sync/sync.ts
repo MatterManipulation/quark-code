@@ -507,46 +507,58 @@ export class RepoSync extends Context.Service<
         // branch holds nothing of the person's, even once the remote's
         // branch was rewritten and no remote has it any more.
         const former = yield* fromOrigin(repo.id);
-        const [listed, refs] = yield* Effect.all([
-          git.read(["worktree", "list", "--porcelain"], { cwd: repo.clone, repository: repo.id }),
-          git.read(["for-each-ref", "--format=%(refname)", "refs/code/"], {
-            cwd: repo.clone,
-            repository: repo.id,
+        yield* git.inLook(
+          Effect.gen(function* () {
+            const [listed, refs] = yield* Effect.all(
+              [
+                git.read(["worktree", "list", "--porcelain"], {
+                  cwd: repo.clone,
+                  repository: repo.id,
+                }),
+                git.read(["for-each-ref", "--format=%(refname)", "refs/code/"], {
+                  cwd: repo.clone,
+                  repository: repo.id,
+                }),
+              ],
+              { concurrency: 2 },
+            );
+            const worktrees = otherWorktrees(listed);
+            const threads = threadsOf(refs);
+            const heads = (yield* git.read(
+              ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"],
+              { cwd: repo.clone, repository: repo.id },
+            ))
+              .trim()
+              .split("\n")
+              .filter(Boolean)
+              .map((line) => line.split(" ") as [string, string])
+              .filter(([, tip]) => tip !== former)
+              .map(([ref]) => ref);
+            const branches = (yield* Effect.forEach(
+              heads,
+              (ref) =>
+                git
+                  .read(["rev-list", "--max-count=1", ref, "--not", "--remotes", "--"], {
+                    cwd: repo.clone,
+                    repository: repo.id,
+                    env: RAW_HISTORY,
+                  })
+                  .pipe(
+                    Effect.map((commits) =>
+                      commits.trim() ? ref.slice("refs/heads/".length) : null,
+                    ),
+                  ),
+              { concurrency: 4 },
+            )).filter((branch): branch is string => branch !== null);
+            if (worktrees.length > 0 || threads.length > 0 || branches.length > 0)
+              return yield* new RepositoryInUse({
+                repository: repo.name,
+                worktrees,
+                threads,
+                branches,
+              });
           }),
-        ]);
-        const worktrees = otherWorktrees(listed);
-        const threads = threadsOf(refs);
-        const heads = (yield* git.read(
-          ["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"],
-          { cwd: repo.clone, repository: repo.id },
-        ))
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => line.split(" ") as [string, string])
-          .filter(([, tip]) => tip !== former)
-          .map(([ref]) => ref);
-        const branches = (yield* Effect.forEach(
-          heads,
-          (ref) =>
-            git
-              .read(["rev-list", "--max-count=1", ref, "--not", "--remotes", "--"], {
-                cwd: repo.clone,
-                repository: repo.id,
-                env: RAW_HISTORY,
-              })
-              .pipe(
-                Effect.map((commits) => (commits.trim() ? ref.slice("refs/heads/".length) : null)),
-              ),
-          { concurrency: 4 },
-        )).filter((branch): branch is string => branch !== null);
-        if (worktrees.length > 0 || threads.length > 0 || branches.length > 0)
-          return yield* new RepositoryInUse({
-            repository: repo.name,
-            worktrees,
-            threads,
-            branches,
-          });
+        );
       });
 
       /** Clones `repo` afresh into a folder of its own beside its clone, then

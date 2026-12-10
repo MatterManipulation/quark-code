@@ -189,20 +189,22 @@ export class Checkpoints extends Context.Service<
         worktrees: readonly Pick<Worktree, "clone" | "repositoryId">[],
       ) {
         yield* validThread(thread);
-        const listings = yield* Effect.forEach(
-          worktrees,
-          (worktree) =>
-            git
-              .read(
-                [
-                  "for-each-ref",
-                  "--format=%(refname)%00%(objectname)%00%(tree)%00%(committerdate:unix)%00%(contents:subject)",
-                  refPrefix(thread),
-                ],
-                { cwd: worktree.clone, repository: worktree.repositoryId },
-              )
-              .pipe(Effect.map((out) => ({ repository: worktree.repositoryId, out }))),
-          { concurrency: 4 },
+        const listings = yield* git.inLook(
+          Effect.forEach(
+            worktrees,
+            (worktree) =>
+              git
+                .read(
+                  [
+                    "for-each-ref",
+                    "--format=%(refname)%00%(objectname)%00%(tree)%00%(committerdate:unix)%00%(contents:subject)",
+                    refPrefix(thread),
+                  ],
+                  { cwd: worktree.clone, repository: worktree.repositoryId },
+                )
+                .pipe(Effect.map((out) => ({ repository: worktree.repositoryId, out }))),
+            { concurrency: 4 },
+          ),
         );
         return pointsOf(listings);
       });
@@ -235,35 +237,37 @@ export class Checkpoints extends Context.Service<
           const parts = yield* Effect.forEach(
             worktrees,
             (worktree, index) =>
-              Effect.gen(function* () {
-                const { head, tree } = captured[index] as (typeof captured)[number];
-                // HEAD is the parent, so a point says where the branch was.
-                const commit = (yield* git.read(
-                  [
-                    "commit-tree",
-                    tree,
-                    ...(head ? ["-p", head] : []),
-                    "-m",
-                    subjectOf(kind, worktrees),
-                  ],
-                  {
-                    cwd: worktree.path,
-                    repository: worktree.repositoryId,
-                    kind: "write",
-                    env: identity(seconds),
-                  },
-                )).trim();
-                // Made only where nothing is, and never through a ref an agent made symbolic.
-                yield* git.run(
-                  ["update-ref", "--no-deref", `${refPrefix(thread)}${n}`, commit, ""],
-                  {
-                    cwd: worktree.clone,
-                    repository: worktree.repositoryId,
-                    kind: "write",
-                  },
-                );
-                return { repository: worktree.repositoryId, commit, tree };
-              }),
+              git.inLook(
+                Effect.gen(function* () {
+                  const { head, tree } = captured[index] as (typeof captured)[number];
+                  // HEAD is the parent, so a point says where the branch was.
+                  const commit = (yield* git.read(
+                    [
+                      "commit-tree",
+                      tree,
+                      ...(head ? ["-p", head] : []),
+                      "-m",
+                      subjectOf(kind, worktrees),
+                    ],
+                    {
+                      cwd: worktree.path,
+                      repository: worktree.repositoryId,
+                      kind: "write",
+                      env: identity(seconds),
+                    },
+                  )).trim();
+                  // Made only where nothing is, and never through a ref an agent made symbolic.
+                  yield* git.run(
+                    ["update-ref", "--no-deref", `${refPrefix(thread)}${n}`, commit, ""],
+                    {
+                      cwd: worktree.clone,
+                      repository: worktree.repositoryId,
+                      kind: "write",
+                    },
+                  );
+                  return { repository: worktree.repositoryId, commit, tree };
+                }),
+              ),
             { concurrency: 4 },
           );
           return { n, at: seconds * 1000, kind, parts } satisfies Point;
@@ -307,8 +311,13 @@ export class Checkpoints extends Context.Service<
             // agent runs, so what it writes while this waits would count as
             // the person's, out of its turn.
             const now = yield* captureAll(worktrees, false);
-            const changed = yield* Effect.forEach(worktrees, (worktree, index) =>
-              Effect.map(lastTree(points, worktree), (tree) => tree !== now[index]?.tree),
+            const changed = yield* git.inLook(
+              Effect.forEach(
+                worktrees,
+                (worktree, index) =>
+                  Effect.map(lastTree(points, worktree), (tree) => tree !== now[index]?.tree),
+                { concurrency: 4 },
+              ),
             );
             if (!changed.includes(true)) return null;
             return yield* write(
@@ -331,24 +340,29 @@ export class Checkpoints extends Context.Service<
       ) {
         yield* validThread(thread);
         yield* lane(thread)(
-          Effect.gen(function* () {
-            for (const worktree of clones) {
-              const refs = yield* git.read(
-                ["for-each-ref", "--format=%(refname)", refPrefix(thread)],
-                {
-                  cwd: worktree.clone,
-                  repository: worktree.repositoryId,
-                },
-              );
-              // A ref an agent made symbolic goes itself, never what it points at.
-              for (const ref of refs.split("\n").filter(Boolean))
-                yield* git.run(["update-ref", "--no-deref", "-d", ref], {
-                  cwd: worktree.clone,
-                  repository: worktree.repositoryId,
-                  kind: "write",
-                });
-            }
-          }),
+          Effect.forEach(
+            clones,
+            (worktree) =>
+              git.inLook(
+                Effect.gen(function* () {
+                  const refs = yield* git.read(
+                    ["for-each-ref", "--format=%(refname)", refPrefix(thread)],
+                    {
+                      cwd: worktree.clone,
+                      repository: worktree.repositoryId,
+                    },
+                  );
+                  // A ref an agent made symbolic goes itself, never what it points at.
+                  for (const ref of refs.split("\n").filter(Boolean))
+                    yield* git.run(["update-ref", "--no-deref", "-d", ref], {
+                      cwd: worktree.clone,
+                      repository: worktree.repositoryId,
+                      kind: "write",
+                    });
+                }),
+              ),
+            { concurrency: 4, discard: true },
+          ),
         );
       });
 

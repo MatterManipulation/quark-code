@@ -5,29 +5,44 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { capture } from "../domain/checkpoints/capture.ts";
-import { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
+import { Checkpoints, type Point } from "../domain/checkpoints/checkpoints.ts";
 import type { Restores } from "../domain/checkpoints/restore.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
+import { parseNumstat } from "../domain/diffs/parse.ts";
 import { pointComparisons } from "../domain/diffs/review.ts";
 import { Comparison } from "../domain/diffs/shapes.ts";
-import type { Git } from "../domain/git/git.ts";
+import { Git } from "../domain/git/git.ts";
 import { failureAt } from "../failure.ts";
 import type { RepositoryId } from "../stored/ids.ts";
 import type { Paths } from "../stored/paths.ts";
-import type { Store } from "../stored/store.ts";
-import type { Membership } from "../stored/threads.ts";
+import { Failure } from "../stored/repositories.ts";
+import type { Edge } from "../stored/review.ts";
+import { rowJson, Store } from "../stored/store.ts";
+import type { Membership, Thread } from "../stored/threads.ts";
 import type { Acts } from "../threads/acts.ts";
 import type { ThreadAgents } from "../threads/agents.ts";
 import { Threads } from "../threads/threads.ts";
 import { branchCommit, branchCommits } from "./commits.ts";
 import { clonesOf, Points, type Present } from "./points.ts";
-import type { reviewService, Section } from "./service.ts";
+import type { reviewService, Section, Turn } from "./service.ts";
 import { sinceReviewed } from "./since.ts";
 import { messagesOf } from "./turn-messages.ts";
 import { viewedMarks } from "./viewed.ts";
 
 /** How many repositories of a thread are read at once. */
 const REPOSITORIES_AT_ONCE = 4;
+/** Bounded LRU capacity for immutable `(repoId, from, to)` numstat summaries. */
+const HISTORY_COUNTS_CACHE_LIMIT = 512;
+const DIFF_FLAGS = ["-M", "--no-ext-diff", "--no-textconv", "--no-color"] as const;
+
+interface DiffCounts {
+  readonly files: number;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+const ZERO_COUNTS: DiffCounts = { files: 0, additions: 0, deletions: 0 };
+const failureJson = rowJson(Failure);
 
 /** What a repository whose worktree isn't there shows, whatever the view. */
 const notThere = (membership: Membership): Section["shown"] | undefined =>
@@ -42,6 +57,29 @@ export const reviewReads = Effect.gen(function* () {
   const points = yield* Points;
   const diffs = yield* Diffs;
   const checkpoints = yield* Checkpoints;
+  const git = yield* Git;
+  const store = yield* Store;
+  const selectMissed = store.prepare<[string], { edge: Edge; failure: string }>(
+    "SELECT edge, failure FROM missed_points WHERE thread_id = ? ORDER BY at",
+  );
+  // Immutable tree/commit SHA pairs: bounded LRU memoization per quark run.
+  const countsCache = new Map<string, DiffCounts>();
+  const getCached = (key: string): DiffCounts | undefined => {
+    const hit = countsCache.get(key);
+    if (hit === undefined) return undefined;
+    countsCache.delete(key);
+    countsCache.set(key, hit);
+    return hit;
+  };
+  const setCached = (key: string, value: DiffCounts) => {
+    countsCache.delete(key);
+    countsCache.set(key, value);
+    if (countsCache.size > HISTORY_COUNTS_CACHE_LIMIT) {
+      const oldest = countsCache.keys().next().value;
+      if (oldest !== undefined) countsCache.delete(oldest);
+    }
+  };
+
   // Whole-thread reads of every call between them, as a panel reads each
   // repository in a call of its own.
   const comparing = yield* Semaphore.make(REPOSITORIES_AT_ONCE);
@@ -70,7 +108,178 @@ export const reviewReads = Effect.gen(function* () {
       { concurrency: REPOSITORIES_AT_ONCE },
     );
 
+  const historyFrom = Effect.fn(function* (
+    thread: Thread,
+    clones: readonly { readonly repositoryId: RepositoryId; readonly clone: string }[],
+    timeline: readonly Point[],
+    messages: ReadonlyMap<string, string>,
+  ) {
+    const present = yield* points.present(thread);
+    const trees = new Map(
+      yield* Effect.forEach(
+        present,
+        ({ worktree }) =>
+          Effect.map(
+            capture(worktree.path, worktree.repositoryId).pipe(Effect.provide(own)),
+            (now) => [worktree.repositoryId as string, now.tree] as const,
+          ),
+        { concurrency: REPOSITORIES_AT_ONCE },
+      ),
+    );
+    const membershipsByRepo = new Map(thread.repositories.map((m) => [m.repositoryId, m]));
+    const reversed = timeline.toReversed();
+    const uncached = new Map<
+      string,
+      {
+        readonly repositoryId: RepositoryId;
+        readonly clone: string;
+        readonly from: string;
+        readonly to: string;
+      }
+    >();
+    const perPointPairs: {
+      readonly point: Point;
+      readonly pairs: readonly string[];
+    }[] = [];
+    for (let i = 0; i < reversed.length; i += 1) {
+      const point = reversed[i] as Point;
+      const previous = reversed[i + 1];
+      const pairs: string[] = [];
+      for (const clone of clones) {
+        const membership = membershipsByRepo.get(clone.repositoryId);
+        if (membership === undefined || membership.worktree._tag === "planned") continue;
+        const to = point.parts.find((p) => p.repository === clone.repositoryId)?.tree;
+        if (to === undefined) continue;
+        const from =
+          previous?.parts.find((p) => p.repository === clone.repositoryId)?.tree ??
+          membership.worktree.base;
+        if (from === to) continue;
+        const key = `${clone.repositoryId}:${from}:${to}`;
+        pairs.push(key);
+        if (getCached(key) === undefined && !uncached.has(key))
+          uncached.set(key, {
+            repositoryId: clone.repositoryId,
+            clone: clone.clone,
+            from,
+            to,
+          });
+      }
+      perPointPairs.push({ point, pairs });
+    }
+    if (uncached.size > 0) {
+      const computed = yield* git.inLook(
+        Effect.forEach(
+          [...uncached.entries()],
+          ([key, { repositoryId, clone, from, to }]) =>
+            git
+              .read(["diff", "--numstat", "-z", ...DIFF_FLAGS, "--end-of-options", from, to], {
+                cwd: clone,
+                repository: repositoryId,
+              })
+              .pipe(
+                Effect.map((out) => {
+                  const parsed = parseNumstat(out);
+                  let files = 0;
+                  let additions = 0;
+                  let deletions = 0;
+                  for (const counted of parsed.values()) {
+                    files += 1;
+                    additions += counted?.additions ?? 0;
+                    deletions += counted?.deletions ?? 0;
+                  }
+                  return [key, { files, additions, deletions } satisfies DiffCounts] as const;
+                }),
+              ),
+          { concurrency: REPOSITORIES_AT_ONCE },
+        ),
+      );
+      for (const [key, summary] of computed) setCached(key, summary);
+    }
+    let marked = false;
+    const rows = [];
+    for (const { point, pairs } of perPointPairs) {
+      const { n, at, kind, parts } = point;
+      const now =
+        !marked &&
+        trees.size > 0 &&
+        parts.length === trees.size &&
+        parts.every((p) => trees.get(p.repository) === p.tree);
+      if (now) marked = true;
+      let files = 0;
+      let additions = 0;
+      let deletions = 0;
+      for (const key of pairs) {
+        const part = getCached(key) ?? ZERO_COUNTS;
+        files += part.files;
+        additions += part.additions;
+        deletions += part.deletions;
+      }
+      rows.push({
+        point: n,
+        at,
+        kind: kind.kind,
+        ...(kind.kind === "edits" && kind.afterRestore ? { afterRestore: true } : {}),
+        repositories: parts.map((p) => p.repository as RepositoryId),
+        edit:
+          kind.kind === "turn" &&
+          kind.turn !== undefined &&
+          (messages.size === 0 ? kind.agent === thread.agentKey : messages.has(kind.turn)) &&
+          n !== timeline.at(-1)?.n,
+        ...(kind.kind === "before restore" && kind.target !== undefined
+          ? { target: kind.target }
+          : {}),
+        ...(kind.kind === "turn" && kind.turn !== undefined && messages.has(kind.turn)
+          ? { prompt: messages.get(kind.turn) }
+          : {}),
+        now,
+        counts: { files, additions, deletions },
+      });
+    }
+    return rows.toReversed();
+  });
+
+  /** Reads turns + history for a thread sharing one `checkpoints.timeline` and `messagesOf` pass. */
+  const threadHistory = Effect.fn(function* (thread: Thread) {
+    const clones = yield* clonesOf(thread).pipe(Effect.provide(own));
+    const [timeline, messages, missedRows] = yield* Effect.all(
+      [
+        checkpoints.timeline(thread.id, clones),
+        messagesOf(thread).pipe(Effect.provide(own)),
+        store.read((db) => db.all(selectMissed, thread.id)),
+      ],
+      { concurrency: 3 },
+    );
+    const taken = timeline.flatMap((point): Turn[] =>
+      point.kind.kind === "turn" &&
+      (messages.size === 0 || point.kind.turn === undefined || messages.has(point.kind.turn))
+        ? [
+            {
+              _tag: "taken",
+              point: point.n,
+              at: point.at,
+              ...(point.kind.turn !== undefined && messages.has(point.kind.turn)
+                ? { prompt: messages.get(point.kind.turn) }
+                : {}),
+            },
+          ]
+        : [],
+    );
+    const missedTurns = missedRows.map(
+      (row): Turn => ({
+        _tag: "missed",
+        edge: row.edge,
+        failure: failureJson.decode(row.failure),
+      }),
+    );
+    const atOf = (turn: Turn) =>
+      turn._tag === "taken" ? turn.at : Math.floor(turn.failure.at / 1000) * 1000;
+    const turns = [...missedTurns, ...taken].sort((a, b) => atOf(a) - atOf(b));
+    const history = yield* historyFrom(thread, clones, timeline, messages);
+    return { turns, history };
+  });
+
   return {
+    threadHistory,
     readAgain: Effect.fn(function* ({ threadId }: typeof reviewService.readAgain.input.Type) {
       yield* threads.find(threadId);
       yield* points.readAgain(threadId);
@@ -140,75 +349,11 @@ export const reviewReads = Effect.gen(function* () {
     history: Effect.fn(function* ({ threadId }: typeof reviewService.history.input.Type) {
       const thread = yield* threads.find(threadId);
       const clones = yield* clonesOf(thread).pipe(Effect.provide(own));
-      const timeline = yield* checkpoints.timeline(thread.id, clones);
-      const messages = yield* messagesOf(thread).pipe(Effect.provide(own));
-      const present = yield* points.present(thread);
-      const trees = new Map(
-        yield* Effect.forEach(present, ({ worktree }) =>
-          Effect.map(
-            capture(worktree.path, worktree.repositoryId).pipe(Effect.provide(own)),
-            (now) => [worktree.repositoryId as string, now.tree] as const,
-          ),
-        ),
+      const [timeline, messages] = yield* Effect.all(
+        [checkpoints.timeline(thread.id, clones), messagesOf(thread).pipe(Effect.provide(own))],
+        { concurrency: 2 },
       );
-      let marked = false;
-      const rows = [];
-      for (const point of timeline.toReversed()) {
-        const { n, at, kind, parts } = point;
-        const now =
-          !marked &&
-          trees.size > 0 &&
-          parts.length === trees.size &&
-          parts.every((p) => trees.get(p.repository) === p.tree);
-        if (now) marked = true;
-        const previous = timeline.findLast((p) => p.n < n);
-        const counts = { files: 0, additions: 0, deletions: 0 };
-        for (const clone of clones) {
-          const membership = thread.repositories.find((m) => m.repositoryId === clone.repositoryId);
-          if (membership === undefined || membership.worktree._tag === "planned") continue;
-          const to = parts.find((p) => p.repository === clone.repositoryId)?.tree;
-          const from =
-            previous?.parts.find((p) => p.repository === clone.repositoryId)?.tree ??
-            membership.worktree.base;
-          if (to === undefined) continue;
-          let after: string | undefined;
-          do {
-            const page = yield* diffs.files(
-              { repositoryId: clone.repositoryId, path: clone.clone },
-              new Comparison({ repository: clone.repositoryId, from, to }),
-              "shown",
-              after,
-            );
-            for (const file of page.files) {
-              counts.files++;
-              counts.additions += file.additions;
-              counts.deletions += file.deletions;
-            }
-            after = page.next ?? undefined;
-          } while (after !== undefined);
-        }
-        rows.push({
-          point: n,
-          at,
-          kind: kind.kind,
-          ...(kind.kind === "edits" && kind.afterRestore ? { afterRestore: true } : {}),
-          repositories: parts.map((p) => p.repository as RepositoryId),
-          edit:
-            kind.kind === "turn" &&
-            kind.turn !== undefined &&
-            (messages.size === 0 ? kind.agent === thread.agentKey : messages.has(kind.turn)) &&
-            n !== timeline.at(-1)?.n,
-          ...(kind.kind === "before restore" && kind.target !== undefined
-            ? { target: kind.target }
-            : {}),
-          ...(kind.kind === "turn" && kind.turn !== undefined && messages.has(kind.turn)
-            ? { prompt: messages.get(kind.turn) }
-            : {}),
-          now,
-          counts,
-        });
-      }
-      return rows.toReversed();
+      return yield* historyFrom(thread, clones, timeline, messages);
     }),
   };
 });

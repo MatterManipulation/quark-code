@@ -117,12 +117,16 @@ export const defaultBranch = Effect.fn("Commands.defaultBranch")(function* (
   clone: string,
 ) {
   const git = yield* Git;
-  const ref = yield* defaultRef(repository, clone);
-  const name = (yield* git.read(["symbolic-ref", "--short", "--end-of-options", ref], {
-    cwd: clone,
-    repository,
-  })).trim();
-  return ref === ORIGIN_HEAD ? name.replace(/^origin\//, "") : name;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const ref = yield* defaultRef(repository, clone);
+      const name = (yield* git.read(["symbolic-ref", "--short", "--end-of-options", ref], {
+        cwd: clone,
+        repository,
+      })).trim();
+      return ref === ORIGIN_HEAD ? name.replace(/^origin\//, "") : name;
+    }),
+  );
 });
 
 /** The default branch as a ref any worktree of the clone reads: origin's
@@ -130,11 +134,17 @@ export const defaultBranch = Effect.fn("Commands.defaultBranch")(function* (
 export const defaultBranchRef = Effect.fn("Commands.defaultBranchRef")(function* (
   repository: string,
   clone: string,
+  cwd: string = clone,
 ) {
-  const ref = yield* defaultRef(repository, clone);
-  return ref === ORIGIN_HEAD
-    ? ORIGIN_HEAD
-    : `refs/heads/${yield* defaultBranch(repository, clone)}`;
+  const git = yield* Git;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const ref = yield* defaultRef(repository, cwd);
+      return ref === ORIGIN_HEAD
+        ? ORIGIN_HEAD
+        : `refs/heads/${yield* defaultBranch(repository, clone)}`;
+    }),
+  );
 });
 
 /** Reads `.matter/code.json` from the clone's default branch and whether it
@@ -145,36 +155,41 @@ export const readCommands = Effect.fn("Commands.read")(function* (
 ) {
   const git = yield* Git;
   const trust = yield* Trust;
-  const ref = yield* defaultRef(repositoryId, clone);
-  // A repository with no commit yet has no commands.
-  const born = yield* git.run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
-    cwd: clone,
-    repository: repositoryId,
-    ok: [1],
-  });
-  if (born.code !== 0) return { kind: "none" } as const;
-  const listed = yield* git.read(["ls-tree", "-z", ref, "--", COMMANDS_PATH], {
-    cwd: clone,
-    repository: repositoryId,
-  });
-  const blob = /^100644 blob ([0-9a-f]+)\t/.exec(listed)?.[1];
-  if (blob === undefined)
-    return listed === ""
-      ? ({ kind: "none" } as const)
-      : ({ kind: "invalid", reason: `${COMMANDS_PATH} isn't a plain file` } as const);
-  const text = yield* git
-    .read(["cat-file", "blob", blob], {
-      cwd: clone,
-      repository: repositoryId,
-      limit: COMMANDS_BYTES,
-    })
-    .pipe(Effect.catchTag("GIT_OUTPUT_TOO_LARGE", () => Effect.succeed(null)));
-  if (text === null) return { kind: "invalid", reason: `${COMMANDS_PATH} is over 64 KB` } as const;
-  const read = commandsOf(text);
-  if (typeof read === "string") return { kind: "invalid", reason: read } as const;
-  const hash = commandsHash(text);
-  const trusted = yield* trust.trusts(repositoryId, hash);
-  return { kind: trusted ? "trusted" : "untrusted", commands: read, hash, text } as const;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const ref = yield* defaultRef(repositoryId, clone);
+      // A repository with no commit yet has no commands.
+      const born = yield* git.run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+        cwd: clone,
+        repository: repositoryId,
+        ok: [1],
+      });
+      if (born.code !== 0) return { kind: "none" } as const;
+      const listed = yield* git.read(["ls-tree", "-z", ref, "--", COMMANDS_PATH], {
+        cwd: clone,
+        repository: repositoryId,
+      });
+      const blob = /^100644 blob ([0-9a-f]+)\t/.exec(listed)?.[1];
+      if (blob === undefined)
+        return listed === ""
+          ? ({ kind: "none" } as const)
+          : ({ kind: "invalid", reason: `${COMMANDS_PATH} isn't a plain file` } as const);
+      const text = yield* git
+        .read(["cat-file", "blob", blob], {
+          cwd: clone,
+          repository: repositoryId,
+          limit: COMMANDS_BYTES,
+        })
+        .pipe(Effect.catchTag("GIT_OUTPUT_TOO_LARGE", () => Effect.succeed(null)));
+      if (text === null)
+        return { kind: "invalid", reason: `${COMMANDS_PATH} is over 64 KB` } as const;
+      const read = commandsOf(text);
+      if (typeof read === "string") return { kind: "invalid", reason: read } as const;
+      const hash = commandsHash(text);
+      const trusted = yield* trust.trusts(repositoryId, hash);
+      return { kind: trusted ? "trusted" : "untrusted", commands: read, hash, text } as const;
+    }),
+  );
 });
 
 /**

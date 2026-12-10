@@ -73,19 +73,27 @@ export type RestoreFailure =
   | RestoreLandedElsewhere;
 
 const FILE_MODES = new Set(["100644", "100755"]);
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
 
 const refused = (reason: string) => new RestoreRefused({ reason });
 
 /** Whether every folder on the way to `path` is a folder, never a link or a file. */
-const throughFolders = Effect.fn(function* (worktree: string, path: string) {
+const throughFolders = Effect.fn(function* (
+  worktree: string,
+  path: string,
+  verified?: Set<string>,
+) {
   let at = worktree;
   for (const part of path.split("/").slice(0, -1)) {
     at = join(at, part);
+    if (verified?.has(at)) continue;
     const stat = yield* Effect.tryPromise({
       try: () => lstat(at),
       catch: (cause) => new Caught({ cause }),
     }).pipe(Effect.catch(() => Effect.succeed(null)));
     if (stat && !stat.isDirectory()) return false;
+    if (stat) verified?.add(at);
   }
   return true;
 });
@@ -106,6 +114,8 @@ export const writePlanned = Effect.fn(function* (
   plan: readonly Planned[],
   bytesOf: (planned: Planned) => Effect.Effect<Uint8Array, Caught>,
   format: "sha1" | "sha256",
+  stageVerified: Set<string> = new Set(),
+  moveVerified: Set<string> = new Set(),
 ) {
   type Op = { kind: "delete" } | { kind: "write"; temporary: string };
   const ops: { planned: Planned; op: Op }[] = [];
@@ -121,7 +131,7 @@ export const writePlanned = Effect.fn(function* (
             continue;
           }
           const file = join(worktree, each.path);
-          if (!(yield* throughFolders(worktree, each.path)))
+          if (!(yield* throughFolders(worktree, each.path, stageVerified)))
             return yield* new Caught({ cause: new ChangedAsRestored(each.path) });
           yield* Effect.tryPromise({
             try: () => mkdir(dirname(file), { recursive: true }),
@@ -144,7 +154,7 @@ export const writePlanned = Effect.fn(function* (
         }
         for (const { planned, op } of ops) {
           const file = join(worktree, planned.path);
-          if (!(yield* throughFolders(worktree, planned.path)))
+          if (!(yield* throughFolders(worktree, planned.path, moveVerified)))
             return yield* new Caught({ cause: new ChangedAsRestored(planned.path) });
           const now = yield* Effect.tryPromise({
             try: () => lstat(file),
@@ -322,10 +332,10 @@ export class Restores extends Context.Service<
         const cwd = worktree.path;
         const repository = worktree.repositoryId;
         const now = (yield* capture(cwd, worktree.repositoryId)).tree;
-        const [shown, current] = yield* Effect.all([
-          entryOf(cwd, repository, comparison.to, path),
-          entryOf(cwd, repository, now, path),
-        ]);
+        const [shown, current] = yield* Effect.all(
+          [entryOf(cwd, repository, comparison.to, path), entryOf(cwd, repository, now, path)],
+          { concurrency: 2 },
+        );
         if (current === null || shown?.blob !== current.blob || shown.mode !== current.mode)
           return yield* new FileChanged({ path });
         // The diff as the person was shown it: the hunk they pointed at is
@@ -338,16 +348,20 @@ export class Restores extends Context.Service<
         if (range === undefined) return yield* new FileChanged({ path });
         const was = target.renamedFrom ?? path;
         const thenEntry = yield* entryOf(cwd, repository, comparison.from, was);
-        const thenText =
-          thenEntry === null
-            ? ""
-            : new TextDecoder().decode(yield* blob(cwd, repository, thenEntry.blob));
-        const nowBytes = yield* blob(cwd, repository, current.blob);
-        const nowText = new TextDecoder().decode(nowBytes);
+        const [thenText, nowBytes] = yield* Effect.all(
+          [
+            thenEntry === null
+              ? Effect.succeed("")
+              : Effect.map(blob(cwd, repository, thenEntry.blob), (bytes) => decoder.decode(bytes)),
+            blob(cwd, repository, current.blob),
+          ],
+          { concurrency: 2 },
+        );
+        const nowText = decoder.decode(nowBytes);
         // Part of a file is taken back only where its text reads back byte for byte.
         if (!Buffer.from(nowText, "utf8").equals(Buffer.from(nowBytes)))
           return yield* refused(`${path} isn't text Code can change part of`);
-        const bytes = new TextEncoder().encode(revertHunk(thenText, nowText, range));
+        const bytes = encoder.encode(revertHunk(thenText, nowText, range));
         const format = (yield* git.read(["rev-parse", "--show-object-format"], {
           cwd,
           repository,
@@ -384,6 +398,7 @@ export class Restores extends Context.Service<
               ["check-attr", "-z", "filter", "eol", "working-tree-encoding", "--", ...paths],
               { cwd, repository },
             ),
+          { concurrency: 4 },
         )).join("");
         const fields = attributes.split("\0");
         for (let at = 0; at + 2 < fields.length; at += 3)
@@ -394,11 +409,13 @@ export class Restores extends Context.Service<
           repository,
           ok: [1],
         });
-        if (new TextDecoder().decode(autocrlf.stdout).trim() === "true")
+        if (decoder.decode(autocrlf.stdout).trim() === "true")
           return yield* refused("Git converts line endings in this repository");
+        const verified = new Set<string>();
         for (const each of plan) {
           const blocked = yield* Effect.gen(function* () {
-            if (!(yield* throughFolders(cwd, each.path))) return "passes through a link or a file";
+            if (!(yield* throughFolders(cwd, each.path, verified)))
+              return "passes through a link or a file";
             if (
               each.from === null &&
               (yield* Effect.tryPromise({
@@ -421,45 +438,50 @@ export class Restores extends Context.Service<
         target = yield* Schema.decodeUnknownEffect(RestoreTarget)(target, {
           onExcessProperty: "error",
         }).pipe(Effect.mapError(() => new GitInputInvalid()));
-        const planned: Planned[] = [];
-        const untouched: string[] = [];
-        if (target.kind === "thread" || target.kind === "repository") {
-          const point = (yield* checkpoints.timeline(thread, worktrees)).find(
-            (each) => each.n === target.point,
-          );
-          if (point === undefined) return yield* refused(`There is no point ${target.point}`);
-          for (const worktree of worktrees) {
-            if (target.kind === "repository" && worktree.repositoryId !== target.repository)
-              continue;
-            const part = point.parts.find((each) => each.repository === worktree.repositoryId);
-            if (part === undefined) {
-              if (target.kind === "repository")
-                return yield* refused(`${worktree.repository} joined after this point`);
-              untouched.push(worktree.repository);
-              continue;
+        return yield* git.inLook(
+          Effect.gen(function* () {
+            const planned: Planned[] = [];
+            const untouched: string[] = [];
+            if (target.kind === "thread" || target.kind === "repository") {
+              const point = (yield* checkpoints.timeline(thread, worktrees)).find(
+                (each) => each.n === target.point,
+              );
+              if (point === undefined) return yield* refused(`There is no point ${target.point}`);
+              for (const worktree of worktrees) {
+                if (target.kind === "repository" && worktree.repositoryId !== target.repository)
+                  continue;
+                const part = point.parts.find((each) => each.repository === worktree.repositoryId);
+                if (part === undefined) {
+                  if (target.kind === "repository")
+                    return yield* refused(`${worktree.repository} joined after this point`);
+                  untouched.push(worktree.repository);
+                  continue;
+                }
+                const now = (yield* capture(worktree.path, worktree.repositoryId)).tree;
+                planned.push(...(yield* between(worktree, now, part.tree, [])));
+              }
+            } else {
+              const id = target.kind === "file" ? target.repository : target.comparison.repository;
+              const worktree = worktrees.find((each) => each.repositoryId === id);
+              if (worktree === undefined)
+                return yield* refused("That repository isn't in this thread");
+              if (target.kind === "file") {
+                const now = (yield* capture(worktree.path, worktree.repositoryId)).tree;
+                planned.push(...(yield* between(worktree, now, target.source, [target.path])));
+              } else planned.push(...(yield* hunkPlan(worktree, target)));
             }
-            const now = (yield* capture(worktree.path, worktree.repositoryId)).tree;
-            planned.push(...(yield* between(worktree, now, part.tree, [])));
-          }
-        } else {
-          const id = target.kind === "file" ? target.repository : target.comparison.repository;
-          const worktree = worktrees.find((each) => each.repositoryId === id);
-          if (worktree === undefined) return yield* refused("That repository isn't in this thread");
-          if (target.kind === "file") {
-            const now = (yield* capture(worktree.path, worktree.repositoryId)).tree;
-            planned.push(...(yield* between(worktree, now, target.source, [target.path])));
-          } else planned.push(...(yield* hunkPlan(worktree, target)));
-        }
-        if (planned.length > RESTORE_AT_MOST)
-          return yield* refused(
-            `That is ${planned.length} files; a restore writes ${RESTORE_AT_MOST} at most`,
-          );
-        for (const worktree of worktrees)
-          yield* check(
-            worktree,
-            planned.filter((each) => each.repositoryId === worktree.repositoryId),
-          );
-        return { planned, untouched };
+            if (planned.length > RESTORE_AT_MOST)
+              return yield* refused(
+                `That is ${planned.length} files; a restore writes ${RESTORE_AT_MOST} at most`,
+              );
+            for (const worktree of worktrees)
+              yield* check(
+                worktree,
+                planned.filter((each) => each.repositoryId === worktree.repositoryId),
+              );
+            return { planned, untouched };
+          }),
+        );
       });
 
       const reviewOf = (
@@ -470,14 +492,14 @@ export class Restores extends Context.Service<
           string,
           { repository: string; files: { path: string; change: ReturnType<typeof changeOf> }[] }
         >();
-        for (const each of planned)
-          repositories.set(each.repositoryId, {
-            repository: each.repository,
-            files: [
-              ...(repositories.get(each.repositoryId)?.files ?? []),
-              { path: each.path, change: changeOf(each) },
-            ],
-          });
+        for (const each of planned) {
+          let entry = repositories.get(each.repositoryId);
+          if (entry === undefined) {
+            entry = { repository: each.repository, files: [] };
+            repositories.set(each.repositoryId, entry);
+          }
+          entry.files.push({ path: each.path, change: changeOf(each) });
+        }
         return {
           repositories: [...repositories].map(([repositoryId, { repository, files }]) => ({
             repositoryId,
@@ -506,26 +528,32 @@ export class Restores extends Context.Service<
       }, Effect.provide(context));
 
       const write = (worktree: Worktree, planned: readonly Planned[]) =>
-        Effect.gen(function* () {
-          const cwd = worktree.path;
-          const repository = worktree.repositoryId;
-          const format = (yield* git.read(["rev-parse", "--show-object-format"], {
-            cwd,
-            repository,
-          })).trim();
-          for (const each of planned) {
-            const bytes =
-              each.to === null
-                ? new Uint8Array()
-                : (each.bytes ?? (yield* blob(cwd, repository, each.to.blob)));
-            yield* writePlanned(
+        git.inLook(
+          Effect.gen(function* () {
+            const cwd = worktree.path;
+            const repository = worktree.repositoryId;
+            const format = (yield* git.read(["rev-parse", "--show-object-format"], {
               cwd,
-              [each],
-              () => Effect.succeed(bytes),
-              format === "sha256" ? "sha256" : "sha1",
-            );
-          }
-        });
+              repository,
+            })).trim();
+            const stageVerified = new Set<string>();
+            const moveVerified = new Set<string>();
+            for (const each of planned) {
+              const bytes =
+                each.to === null
+                  ? new Uint8Array()
+                  : (each.bytes ?? (yield* blob(cwd, repository, each.to.blob)));
+              yield* writePlanned(
+                cwd,
+                [each],
+                () => Effect.succeed(bytes),
+                format === "sha256" ? "sha256" : "sha1",
+                stageVerified,
+                moveVerified,
+              );
+            }
+          }),
+        );
 
       const restore = Effect.fn("Restores.restore")(function* <E = never>(
         thread: string,
@@ -545,8 +573,10 @@ export class Restores extends Context.Service<
             });
             // Each worktree's branch and commit, read before the last check:
             // a restore moves neither, so after its write they are looked at again.
-            const before = yield* Effect.forEach(worktrees, (each) =>
-              headOf(each.path, each.repositoryId),
+            const before = yield* Effect.forEach(
+              worktrees,
+              (each) => headOf(each.path, each.repositoryId),
+              { concurrency: 4 },
             );
             yield* beforeWrite;
             const restored: string[] = [];

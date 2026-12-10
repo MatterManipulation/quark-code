@@ -100,7 +100,7 @@ export const readCloneFiles = (repository: Repository, former?: string) =>
   Effect.gen(function* () {
     const git = yield* Git;
     return yield* look(repository, former).pipe(
-      git.listingOnce,
+      git.inLook,
       Effect.map((looked) => looked.files),
       Effect.catch((failure) => Effect.succeed(unread(failure, former))),
     );

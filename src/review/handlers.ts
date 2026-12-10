@@ -52,7 +52,7 @@ export const reviewHandlers = Effect.gen(function* () {
   const repositories = yield* Repositories;
   const points = yield* Points;
   const diffs = yield* Diffs;
-  const reads = yield* reviewReads;
+  const { threadHistory, ...reads } = yield* reviewReads;
   const pageOf = <A>(rows: readonly A[], cursor: string | undefined) =>
     Effect.gen(function* () {
       const of = digestOf(rows.map((row) => JSON.stringify(row)));
@@ -130,29 +130,32 @@ export const reviewHandlers = Effect.gen(function* () {
       readThreadHistory: Effect.fn(function* ({ threadId, cursor }) {
         const thread = yield* reviewThread(threadId).pipe(Effect.provide(own));
         const input = { threadId: thread.id };
+        const [{ turns, history }, commits] = yield* Effect.all(
+          [threadHistory(thread), reads.commits(input)],
+          { concurrency: 2 },
+        );
         const entries: (typeof HistoryEntry.Type)[] = [
-          ...(yield* reads.turns(input)).map((turn) => ({ _tag: "turn" as const, turn })),
-          ...(yield* reads.history(input)).map((point) => ({ _tag: "point" as const, ...point })),
-          ...(yield* reads.commits(input)).flatMap<typeof HistoryEntry.Type>(
-            ({ membershipId, listed }) =>
-              listed._tag === "failed"
-                ? [{ _tag: "commits" as const, membershipId, listed }]
-                : [
-                    ...listed.commits.map((commit) => ({
-                      _tag: "commit" as const,
-                      membershipId,
-                      commit,
-                    })),
-                    ...(listed.truncated
-                      ? [
-                          {
-                            _tag: "commits" as const,
-                            membershipId,
-                            listed: { _tag: "listed" as const, commits: [], truncated: true },
-                          },
-                        ]
-                      : []),
-                  ],
+          ...turns.map((turn) => ({ _tag: "turn" as const, turn })),
+          ...history.map((point) => ({ _tag: "point" as const, ...point })),
+          ...commits.flatMap<typeof HistoryEntry.Type>(({ membershipId, listed }) =>
+            listed._tag === "failed"
+              ? [{ _tag: "commits" as const, membershipId, listed }]
+              : [
+                  ...listed.commits.map((commit) => ({
+                    _tag: "commit" as const,
+                    membershipId,
+                    commit,
+                  })),
+                  ...(listed.truncated
+                    ? [
+                        {
+                          _tag: "commits" as const,
+                          membershipId,
+                          listed: { _tag: "listed" as const, commits: [], truncated: true },
+                        },
+                      ]
+                    : []),
+                ],
           ),
         ];
         return yield* pageOf(entries, cursor);

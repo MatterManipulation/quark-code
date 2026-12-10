@@ -25,42 +25,46 @@ export const authoredPaths = Effect.fn("Diffs.authoredPaths")(function* (
   to: string,
 ) {
   const git = yield* Git;
-  const call = { cwd: worktree.path, repository: worktree.repositoryId };
-  const heads = yield* git.read(
-    ["log", "--no-walk=unsorted", "--format=%P %ct", "--end-of-options", from, to],
-    call,
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const call = { cwd: worktree.path, repository: worktree.repositoryId };
+      const heads = yield* git.read(
+        ["log", "--no-walk=unsorted", "--format=%P %ct", "--end-of-options", from, to],
+        call,
+      );
+      const [fromLine = "", toLine = ""] = heads.trimEnd().split("\n");
+      const [startHead = "", takenAt = ""] = fromLine.split(" ");
+      const [endHead = ""] = toLine.split(" ");
+      if (startHead === "" || endHead === "" || startHead === endHead) return null;
+      const listed = (args: readonly string[]) =>
+        Effect.map(git.read([...PLAIN, ...args], call), (out) => out.split("\0"));
+      const lists = yield* Effect.all(
+        [
+          listed(["diff", ...NAMES, "--end-of-options", startHead, from]),
+          listed(["diff", ...NAMES, "--end-of-options", endHead, to]),
+          listed([
+            "log",
+            "--format=",
+            "--diff-merges=remerge",
+            ...NAMES,
+            "--end-of-options",
+            `${endHead}..${startHead}`,
+          ]),
+          listed([
+            "log",
+            "--format=",
+            "--diff-merges=remerge",
+            `--since=@${takenAt}`,
+            ...NAMES,
+            "--end-of-options",
+            `${startHead}..${endHead}`,
+          ]),
+        ],
+        { concurrency: 4 },
+      );
+      return new Set(lists.flat().filter((path) => path.length > 0));
+    }),
   );
-  const [fromLine = "", toLine = ""] = heads.trimEnd().split("\n");
-  const [startHead = "", takenAt = ""] = fromLine.split(" ");
-  const [endHead = ""] = toLine.split(" ");
-  if (startHead === "" || endHead === "" || startHead === endHead) return null;
-  const listed = (args: readonly string[]) =>
-    Effect.map(git.read([...PLAIN, ...args], call), (out) => out.split("\0"));
-  const lists = yield* Effect.all(
-    [
-      listed(["diff", ...NAMES, "--end-of-options", startHead, from]),
-      listed(["diff", ...NAMES, "--end-of-options", endHead, to]),
-      listed([
-        "log",
-        "--format=",
-        "--diff-merges=remerge",
-        ...NAMES,
-        "--end-of-options",
-        `${endHead}..${startHead}`,
-      ]),
-      listed([
-        "log",
-        "--format=",
-        "--diff-merges=remerge",
-        `--since=@${takenAt}`,
-        ...NAMES,
-        "--end-of-options",
-        `${startHead}..${endHead}`,
-      ]),
-    ],
-    { concurrency: 4 },
-  );
-  return new Set(lists.flat().filter((path) => path.length > 0));
 });
 
 /** Whether a listed file is one the turn didn't write: by its path, or the

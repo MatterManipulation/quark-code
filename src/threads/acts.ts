@@ -192,22 +192,25 @@ export class Acts extends Context.Service<
       const copiesShown = Effect.fn("Acts.copiesShown")(function* (thread: Thread) {
         const known = yield* repositories.all;
         const rows = yield* copies.of(thread.id);
-        const shown = yield* Effect.forEach(rows, (row) =>
-          Effect.gen(function* () {
-            const repository = known.find((each) => each.id === row.repositoryId);
-            const there = yield* exists(paths.copyWorktree(row.copy, row.folder));
-            const made =
-              there && repository !== undefined
-                ? copyWorktreeOf(paths, row, repository)
-                : undefined;
-            const its = made !== undefined && (yield* copies.holds(made));
-            return {
-              row,
-              title: repository?.title ?? row.repositoryId,
-              there,
-              looked: its ? { worktree: made, facts: yield* worktrees.facts(made) } : null,
-            } satisfies ShownCopy;
-          }),
+        const shown = yield* Effect.forEach(
+          rows,
+          (row) =>
+            Effect.gen(function* () {
+              const repository = known.find((each) => each.id === row.repositoryId);
+              const there = yield* exists(paths.copyWorktree(row.copy, row.folder));
+              const made =
+                there && repository !== undefined
+                  ? copyWorktreeOf(paths, row, repository)
+                  : undefined;
+              const its = made !== undefined && (yield* copies.holds(made));
+              return {
+                row,
+                title: repository?.title ?? row.repositoryId,
+                there,
+                looked: its ? { worktree: made, facts: yield* worktrees.facts(made) } : null,
+              } satisfies ShownCopy;
+            }),
+          { concurrency: 4 },
         );
         const names = new Map(rows.map(({ copy, name }) => [copy, name]));
         const rests = yield* Effect.forEach(names, ([copy, name]) =>
@@ -225,23 +228,26 @@ export class Acts extends Context.Service<
       /** The thread's worktrees as an act is shown them. */
       const worktreesShown = Effect.fn("Acts.worktreesShown")(function* (thread: Thread) {
         const known = yield* repositories.all;
-        const shown = yield* Effect.forEach(thread.repositories, (membership) =>
-          Effect.gen(function* () {
-            const repository = known.find((each) => each.id === membership.repositoryId);
-            const there = yield* exists(paths.worktree(thread.id, membership.folder));
-            const { worktree } = membership;
-            const made =
-              there && worktree._tag === "present" && repository !== undefined
-                ? worktreeOf(paths, thread, { ...membership, worktree }, repository)
-                : null;
-            return {
-              membership,
-              title: repository?.title ?? membership.repositoryId,
-              there,
-              looked:
-                made === null ? null : { worktree: made, facts: yield* worktrees.facts(made) },
-            } satisfies Shown;
-          }),
+        const shown = yield* Effect.forEach(
+          thread.repositories,
+          (membership) =>
+            Effect.gen(function* () {
+              const repository = known.find((each) => each.id === membership.repositoryId);
+              const there = yield* exists(paths.worktree(thread.id, membership.folder));
+              const { worktree } = membership;
+              const made =
+                there && worktree._tag === "present" && repository !== undefined
+                  ? worktreeOf(paths, thread, { ...membership, worktree }, repository)
+                  : null;
+              return {
+                membership,
+                title: repository?.title ?? membership.repositoryId,
+                there,
+                looked:
+                  made === null ? null : { worktree: made, facts: yield* worktrees.facts(made) },
+              } satisfies Shown;
+            }),
+          { concurrency: 4 },
         );
         const read: Reviewed = { thread, worktrees: shown, rest: null, copies: [], copyRests: [] };
         return read;
@@ -255,10 +261,10 @@ export class Acts extends Context.Service<
         Effect.flatMap(worktreesShown(thread), (shown) =>
           reach === "folder"
             ? Effect.map(
-                Effect.all([
-                  restOf(paths.thread(thread.id), lookedAt(shown.worktrees)),
-                  copiesShown(thread),
-                ]),
+                Effect.all(
+                  [restOf(paths.thread(thread.id), lookedAt(shown.worktrees)), copiesShown(thread)],
+                  { concurrency: 2 },
+                ),
                 ([rest, its]) => ({ ...shown, rest, ...its }),
               )
             : Effect.succeed(shown),

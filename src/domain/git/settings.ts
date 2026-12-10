@@ -79,6 +79,7 @@ export interface OwnSetting {
 }
 
 const LF = 0x0a;
+const loose = new TextDecoder();
 /** Text only when the bytes are text, and all of it: a byte order mark at
  * the front stays (`ignoreBOM` keeps it), or a value with one would read,
  * and be judged plain, as the value without. */
@@ -102,22 +103,24 @@ const quotedBytes = (bytes: Uint8Array): string =>
     )
     .join("")}"`;
 
+export interface ParsedOwnEntry {
+  readonly entry: Uint8Array;
+  readonly key: string;
+  readonly value: Uint8Array | undefined;
+}
+
 /** The clone's own settings in `LIST_SETTINGS`' output, as bytes: where a
  * setting comes from, then its name, and its value after the first line
  * break (a name holds none); a name alone is a bare `true`. */
-const ownIn = (listing: Uint8Array) => {
-  const own: {
-    readonly entry: Uint8Array;
-    readonly key: string;
-    readonly value: Uint8Array | undefined;
-  }[] = [];
+export const parseOwn = (listing: Uint8Array): readonly ParsedOwnEntry[] => {
+  const own: ParsedOwnEntry[] = [];
   let scope: string | undefined;
   for (let from = 0; from < listing.length; ) {
     const end = listing.indexOf(0, from);
     const part = listing.subarray(from, end === -1 ? listing.length : end);
     from = end === -1 ? listing.length : end + 1;
     if (scope === undefined) {
-      scope = new TextDecoder().decode(part);
+      scope = loose.decode(part);
       continue;
     }
     if (scope === "local" || scope === "worktree") {
@@ -134,23 +137,23 @@ const ownIn = (listing: Uint8Array) => {
   return own;
 };
 
-/** The addresses the clone says its origin has. */
-export const originsIn = (listing: Uint8Array): string[] =>
-  ownIn(listing).flatMap(({ key, value }) => {
+/** The addresses the clone says its origin has, from already-parsed own entries. */
+export const originsFrom = (entries: readonly ParsedOwnEntry[]): string[] =>
+  entries.flatMap(({ key, value }) => {
     const address = key === ORIGIN && value !== undefined ? textOf(value) : undefined;
     return address === undefined ? [] : [address];
   });
 
-/** The settings beyond the plain ones in `LIST_SETTINGS`' output, in Git's
- * order, each name with each value once; `madeFrom` says whether the clone
- * was made from an address. Every value a name has is here, so each is
- * trusted or not on its own: which of them Git lets win is not kept. */
-export const ownSettings = (
-  listing: Uint8Array,
+/** The addresses the clone says its origin has. */
+export const originsIn = (listing: Uint8Array): string[] => originsFrom(parseOwn(listing));
+
+/** The settings beyond the plain ones from already-parsed own entries. */
+export const ownSettingsFrom = (
+  entries: readonly ParsedOwnEntry[],
   madeFrom: (address: string) => boolean,
 ): readonly OwnSetting[] => {
   const own = new Map<string, OwnSetting>();
-  for (const { entry, key, value } of ownIn(listing)) {
+  for (const { entry, key, value } of entries) {
     const text = value === undefined ? undefined : textOf(value);
     // A value that isn't text is never a plain one.
     if ((value === undefined || text !== undefined) && isPlain(key, text, madeFrom)) continue;
@@ -167,6 +170,15 @@ export const ownSettings = (
   }
   return [...own.values()];
 };
+
+/** The settings beyond the plain ones in `LIST_SETTINGS`' output, in Git's
+ * order, each name with each value once; `madeFrom` says whether the clone
+ * was made from an address. Every value a name has is here, so each is
+ * trusted or not on its own: which of them Git lets win is not kept. */
+export const ownSettings = (
+  listing: Uint8Array,
+  madeFrom: (address: string) => boolean,
+): readonly OwnSetting[] => ownSettingsFrom(parseOwn(listing), madeFrom);
 
 /** The names of settings, each once, in order. */
 export const namesOf = (settings: readonly OwnSetting[]): string[] =>

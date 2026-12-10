@@ -15,12 +15,34 @@ import type { Thread } from "../stored/threads.ts";
 import { Points } from "./points.ts";
 import type { Section } from "./service.ts";
 
+const prepareStatements = (store: (typeof Store)["Service"]) => ({
+  row: store.prepare<[string], Reviewed>("SELECT point, at FROM reviewed WHERE thread_id = ?"),
+  drop: store.prepare<[string]>("DELETE FROM reviewed WHERE thread_id = ?"),
+  keep: store.prepare<[string, number, number, string]>(
+    `INSERT INTO reviewed (thread_id, point, at)
+     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM threads WHERE id = ?)
+     ON CONFLICT (thread_id) DO UPDATE SET point = excluded.point, at = excluded.at`,
+  ),
+});
+
+const statementsCache = new WeakMap<
+  (typeof Store)["Service"],
+  ReturnType<typeof prepareStatements>
+>();
+
+const statements = (store: (typeof Store)["Service"]) => {
+  let cached = statementsCache.get(store);
+  if (cached === undefined) {
+    cached = prepareStatements(store);
+    statementsCache.set(store, cached);
+  }
+  return cached;
+};
+
 const reviewedOf = Effect.fn("reviewedOf")(function* (thread: ThreadId) {
   const store = yield* Store;
-  const row = store.prepare<[string], Reviewed>(
-    "SELECT point, at FROM reviewed WHERE thread_id = ?",
-  );
-  return (yield* store.read((db) => db.get(row, thread))) ?? null;
+  const sql = statements(store);
+  return (yield* store.read((db) => db.get(sql.row, thread))) ?? null;
 });
 
 /** Each repository's changes since the point reviewed, as sections: from
@@ -65,16 +87,11 @@ export const markReviewed = Effect.fn("markReviewed")(function* (
 ) {
   if (point !== null) yield* pointThere(thread, point);
   const store = yield* Store;
+  const sql = statements(store);
   if (point === null) {
-    const drop = store.prepare<[string]>("DELETE FROM reviewed WHERE thread_id = ?");
-    yield* guard(store.write((db) => db.run(drop, thread.id)));
+    yield* guard(store.write((db) => db.run(sql.drop, thread.id)));
     return;
   }
-  const keep = store.prepare<[string, number, number, string]>(
-    `INSERT INTO reviewed (thread_id, point, at)
-     SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM threads WHERE id = ?)
-     ON CONFLICT (thread_id) DO UPDATE SET point = excluded.point, at = excluded.at`,
-  );
   const at = yield* Clock.currentTimeMillis;
-  yield* guard(store.write((db) => db.run(keep, thread.id, point, at, thread.id)));
+  yield* guard(store.write((db) => db.run(sql.keep, thread.id, point, at, thread.id)));
 });

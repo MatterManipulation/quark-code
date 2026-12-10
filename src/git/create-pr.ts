@@ -37,32 +37,45 @@ export const prCreation = Effect.fn("Git.prCreation")(function* ({
   ) {
     const cwd = worktree.path;
     const repositoryId = worktree.repositoryId;
-    const branch = yield* git.run(["symbolic-ref", "--quiet", "--short", "HEAD"], {
-      cwd,
-      repository: repositoryId,
-      ok: [1],
-    });
-    const name = text(branch.stdout).trim();
-    const [head, origin] = yield* Effect.all([
-      git.read(["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"], {
-        cwd,
-        repository: repositoryId,
+    return yield* git.inLook(
+      Effect.gen(function* () {
+        const branch = yield* git.run(["symbolic-ref", "--quiet", "--short", "HEAD"], {
+          cwd,
+          repository: repositoryId,
+          ok: [1],
+        });
+        const name = text(branch.stdout).trim();
+        const [head, origin] = yield* Effect.all(
+          [
+            git.read(["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"], {
+              cwd,
+              repository: repositoryId,
+            }),
+            git.run(
+              [
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                `refs/remotes/origin/${name}`,
+              ],
+              { cwd, repository: repositoryId, ok: [1] },
+            ),
+          ],
+          { concurrency: 2 },
+        );
+        // As the caller saw it: their head, on origin's branch.
+        if (
+          branch.code !== 0 ||
+          (expected !== undefined && name !== expected) ||
+          head.trim() !== reviewed ||
+          origin.code !== 0 ||
+          text(origin.stdout).trim() !== reviewed
+        )
+          return yield* new PrNotPushed();
+        return name;
       }),
-      git.run(
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", `refs/remotes/origin/${name}`],
-        { cwd, repository: repositoryId, ok: [1] },
-      ),
-    ]);
-    // As the caller saw it: their head, on origin's branch.
-    if (
-      branch.code !== 0 ||
-      (expected !== undefined && name !== expected) ||
-      head.trim() !== reviewed ||
-      origin.code !== 0 ||
-      text(origin.stdout).trim() !== reviewed
-    )
-      return yield* new PrNotPushed();
-    return name;
+    );
   });
 
   /** The pull request from the worktree's branch, pushed at `head`, into the

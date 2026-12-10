@@ -56,7 +56,9 @@ export const settingsTrust = Effect.gen(function* () {
     );
     const own = [
       ...new Map(
-        (yield* Effect.forEach([paths.clone(id), ...worktrees], (cwd) => git.settings(cwd, id)))
+        (yield* Effect.forEach([paths.clone(id), ...worktrees], (cwd) => git.settings(cwd, id), {
+          concurrency: 4,
+        }))
           .flat()
           .map((each) => [each.digest, each] as const),
       ).values(),

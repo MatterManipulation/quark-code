@@ -14,7 +14,15 @@ import { Git } from "../git/git.ts";
 import { GitInputInvalid, objectId, type Worktree } from "../thread.ts";
 import { startRef } from "../worktrees/start.ts";
 import { authoredPaths, brought } from "./authored.ts";
-import { hunksOf, isTestPath, kindOf, parseNumstat, parseRaw, type RawEntry } from "./parse.ts";
+import {
+  hunksOf,
+  isTestPath,
+  kindOf,
+  parseNumstat,
+  parseRaw,
+  parseRawAndNumstat,
+  type RawEntry,
+} from "./parse.ts";
 import {
   BRANCH_COMMITS,
   type BranchCommit,
@@ -25,6 +33,8 @@ import {
   SHOWN_BYTES,
   type Whitespace,
 } from "./shapes.ts";
+
+const decoder = new TextDecoder();
 
 /** Immutable tree comparisons need an object database, even after a worktree goes. */
 type DiffFolder = Pick<Worktree, "repositoryId" | "path">;
@@ -181,39 +191,59 @@ export class Diffs extends Context.Service<
         whitespace: Whitespace,
       ) {
         const sides = [comparison.from, comparison.to];
-        const [raw, numstat] = yield* Effect.all(
-          [
-            git.read(rawArgs(comparison.from, comparison.to), {
-              cwd: worktree.path,
-              repository: worktree.repositoryId,
-            }),
-            git.read(
-              [
-                "diff",
-                "--numstat",
-                "-z",
-                ...FLAGS,
-                ...IGNORING[whitespace],
-                "--end-of-options",
-                ...sides,
-              ],
-              {
-                cwd: worktree.path,
-                repository: worktree.repositoryId,
-              },
-            ),
-          ],
-          { concurrency: 2 },
-        );
-        const counts = parseNumstat(numstat);
+        const call = { cwd: worktree.path, repository: worktree.repositoryId };
+        const { entries, counts } =
+          whitespace === "shown"
+            ? parseRawAndNumstat(
+                yield* git.read(
+                  [
+                    "diff",
+                    "--raw",
+                    "--numstat",
+                    "-z",
+                    "--no-abbrev",
+                    ...FLAGS,
+                    "--end-of-options",
+                    ...sides,
+                  ],
+                  call,
+                ),
+              )
+            : yield* git.inLook(
+                Effect.map(
+                  Effect.all(
+                    [
+                      git.read(rawArgs(comparison.from, comparison.to), call),
+                      git.read(
+                        [
+                          "diff",
+                          "--numstat",
+                          "-z",
+                          ...FLAGS,
+                          ...IGNORING[whitespace],
+                          "--end-of-options",
+                          ...sides,
+                        ],
+                        call,
+                      ),
+                    ],
+                    { concurrency: 2 },
+                  ),
+                  ([raw, numstat]) => ({
+                    entries: parseRaw(raw),
+                    counts: parseNumstat(numstat),
+                  }),
+                ),
+              );
         // A turn's: what a pull or merge brought in isn't the agent's work.
+        // Separate from the diff listing above so settings written meanwhile are checked.
         const authored =
           comparison.points === true
             ? yield* authoredPaths(worktree, comparison.from, comparison.to).pipe(
                 Effect.provide(context),
               )
             : null;
-        return parseRaw(raw)
+        return entries
           .filter((entry) => !brought(entry, authored))
           .map((entry): DiffFile => {
             const counted = counts.get(entry.path);
@@ -260,11 +290,7 @@ export class Diffs extends Context.Service<
       const sizeOf = (cwd: string, repository: string, side: string, path: string) =>
         git
           .run(["cat-file", "-s", `${side}:${path}`], { cwd, repository, ok: [128] })
-          .pipe(
-            Effect.map((ran) =>
-              ran.code === 0 ? Number(new TextDecoder().decode(ran.stdout)) : 0,
-            ),
-          );
+          .pipe(Effect.map((ran) => (ran.code === 0 ? Number(decoder.decode(ran.stdout)) : 0)));
 
       const file = Effect.fn("Diffs.file")(function* (
         worktree: Worktree,
@@ -277,11 +303,23 @@ export class Diffs extends Context.Service<
         if (found.kind !== "text") return { kind: found.kind } as const;
         const cwd = worktree.path;
         const repository = worktree.repositoryId;
-        const bytes = Math.max(
-          yield* sizeOf(cwd, repository, comparison.from, found.from ?? path),
-          yield* sizeOf(cwd, repository, comparison.to, path),
+        const [oldSide = "", newSide = ""] = found.pair.split(">");
+        const oldAbsent = oldSide.split(":")[0] === "0";
+        const newAbsent = newSide.split(":")[0] === "0";
+        const [fromBytes, toBytes] = yield* git.inLook(
+          Effect.all(
+            [
+              oldAbsent
+                ? Effect.succeed(0)
+                : sizeOf(cwd, repository, comparison.from, found.from ?? path),
+              newAbsent ? Effect.succeed(0) : sizeOf(cwd, repository, comparison.to, path),
+            ],
+            { concurrency: 2 },
+          ),
         );
+        const bytes = Math.max(fromBytes, toBytes);
         if (bytes > SHOWN_BYTES) return { kind: "large", bytes } as const;
+        // Patch diff runs outside the size look so settings written since are checked fresh.
         const text = yield* git.read(fileDiffArgs(comparison, whitespace, path, found.from), {
           cwd,
           repository,
@@ -312,16 +350,20 @@ export class Diffs extends Context.Service<
 
       /** Where the worktree's branch left the branch it started from. */
       const forkPoint = Effect.fn("Diffs.forkPoint")(function* (worktree: Worktree) {
-        // Origin's branch it started from: by default origin's default
-        // branch, or a repository made here its clone's own.
-        const main = yield* startRef(worktree);
-        const ran = yield* git.run(["merge-base", "--end-of-options", "HEAD", main], {
-          cwd: worktree.path,
-          repository: worktree.repositoryId,
-          ok: [1],
-        });
-        if (ran.code === 1) return yield* new NoMergeBase({ branch: worktree.branch });
-        return new TextDecoder().decode(ran.stdout).trim();
+        return yield* git.inLook(
+          Effect.gen(function* () {
+            // Origin's branch it started from: by default origin's default
+            // branch, or a repository made here its clone's own.
+            const main = yield* startRef(worktree);
+            const ran = yield* git.run(["merge-base", "--end-of-options", "HEAD", main], {
+              cwd: worktree.path,
+              repository: worktree.repositoryId,
+              ok: [1],
+            });
+            if (ran.code === 1) return yield* new NoMergeBase({ branch: worktree.branch });
+            return decoder.decode(ran.stdout).trim();
+          }),
+        );
       }, Effect.provide(context));
 
       const thread = Effect.fn("Diffs.thread")(function* (worktree: Worktree) {
@@ -334,54 +376,60 @@ export class Diffs extends Context.Service<
       }, Effect.provide(context));
 
       const commits = Effect.fn("Diffs.commits")(function* (worktree: Worktree) {
-        const from = yield* forkPoint(worktree);
-        const out = yield* git.read(
-          [
-            "log",
-            "-z",
-            "--no-notes",
-            "--no-show-signature",
-            "--format=%H%x00%ct%x00%s",
-            `--max-count=${BRANCH_COMMITS + 1}`,
-            "--end-of-options",
-            `${from}..HEAD`,
-          ],
-          { cwd: worktree.path, repository: worktree.repositoryId },
+        return yield* git.inLook(
+          Effect.gen(function* () {
+            const from = yield* forkPoint(worktree);
+            const out = yield* git.read(
+              [
+                "log",
+                "-z",
+                "--no-notes",
+                "--no-show-signature",
+                "--format=%H%x00%ct%x00%s",
+                `--max-count=${BRANCH_COMMITS + 1}`,
+                "--end-of-options",
+                `${from}..HEAD`,
+              ],
+              { cwd: worktree.path, repository: worktree.repositoryId },
+            );
+            const listed = branchCommitsOf(out);
+            return {
+              commits: listed.slice(0, BRANCH_COMMITS),
+              truncated: listed.length > BRANCH_COMMITS,
+            };
+          }),
         );
-        const listed = branchCommitsOf(out);
-        return {
-          commits: listed.slice(0, BRANCH_COMMITS),
-          truncated: listed.length > BRANCH_COMMITS,
-        };
       });
 
       const commit = Effect.fn("Diffs.commit")(function* (worktree: Worktree, sha: string) {
         yield* objectId(sha);
         const cwd = worktree.path;
         const repository = worktree.repositoryId;
-        const parent = yield* git.run(
-          ["rev-parse", "--verify", "--quiet", "--end-of-options", `${sha}^1^{commit}`],
-          {
-            cwd,
-            repository,
-            ok: [1],
-          },
+        return yield* git.inLook(
+          Effect.gen(function* () {
+            const [parent, verified] = yield* Effect.all(
+              [
+                git.run(
+                  ["rev-parse", "--verify", "--quiet", "--end-of-options", `${sha}^1^{commit}`],
+                  { cwd, repository, ok: [1] },
+                ),
+                git.read(["rev-parse", "--verify", "--end-of-options", `${sha}^{commit}`], {
+                  cwd,
+                  repository,
+                }),
+              ],
+              { concurrency: 2 },
+            );
+            return {
+              repository: worktree.repositoryId,
+              from:
+                parent.code === 0
+                  ? decoder.decode(parent.stdout).trim()
+                  : EMPTY_TREE[sha.length === 64 ? "sha256" : "sha1"],
+              to: verified.trim(),
+            } satisfies Comparison;
+          }),
         );
-        const format = (yield* git.read(["rev-parse", "--show-object-format"], {
-          cwd,
-          repository,
-        })).trim();
-        return {
-          repository: worktree.repositoryId,
-          from:
-            parent.code === 0
-              ? new TextDecoder().decode(parent.stdout).trim()
-              : EMPTY_TREE[format === "sha256" ? "sha256" : "sha1"],
-          to: (yield* git.read(["rev-parse", "--verify", "--end-of-options", `${sha}^{commit}`], {
-            cwd,
-            repository,
-          })).trim(),
-        } satisfies Comparison;
       });
 
       return Diffs.of({ thread, commits, commit, files, file, lines });
