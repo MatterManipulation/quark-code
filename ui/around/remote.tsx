@@ -64,19 +64,20 @@ function Ways({ thread, found }: { thread: Thread; found: (way: Way | undefined)
   return null;
 }
 
-/** Gives the thread's page its way to open files from another computer. */
+/** Gives the thread's page its way to open files from another computer:
+ * none while it shows no thread. */
 export function RemoteFiles({
   thread,
   client,
   children,
 }: {
-  thread: Thread;
+  thread: Thread | undefined;
   client: QuarkClient;
   children: ReactNode;
 }) {
   const here = useHere();
   const [way, setWay] = useState<Way>();
-  const away = !here && !onPhone();
+  const away = !here && !onPhone() && thread !== undefined;
   const open: OpenRemote | undefined =
     !away || way === undefined
       ? undefined

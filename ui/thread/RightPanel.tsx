@@ -2,8 +2,9 @@
 // its Changes, when it has a repository; its folder's Files, where a path in
 // the agent's answer shows with no editor chosen; then each item the thread
 // holds (a page of Browser's, a device, a terminal), drawn by its owner at
-// the panel's size, or a video file, which Code plays; and + for adding one. Changes and Files stay drawn while
-// hidden, so a diff read keeps its place; a held item is drawn while shown,
+// the panel's size, or a video file, which Code plays; and + for adding one. Changes stays drawn while
+// hidden, so a diff read keeps its place, and so does Files once first shown
+// on the thread, not read before; a held item is drawn while shown,
 // its owner keeping its own state. An item newly held, by the person or an
 // agent, comes forward, bringing the panel into view. The panel owns the
 // calls that change what the thread holds (`hold-changes.tsx`), so they
@@ -18,7 +19,14 @@ import {
   useCompact,
   useSidebar,
 } from "@matter/ui";
-import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   type Held,
   type HeldItem,
@@ -76,6 +84,10 @@ export function RightPanel({
   const first = has ? "changes" : "files";
   useComingForward(held, forward);
   const compact = useCompact();
+  // Files reads its folder once first shown, then stays drawn behind the
+  // other tabs, keeping its folders open.
+  const [filesShown, setFilesShown] = useState(showing === "files");
+  if (showing === "files" && !filesShown) setFilesShown(true);
   return (
     <div className="code-right" data-compact={compact || undefined}>
       <Strip thread={thread} held={held} showing={showing} pick={pick} prs={numbers} />
@@ -95,9 +107,11 @@ export function RightPanel({
           <PrPanel thread={thread} />
         </div>
       )}
-      <div className="code-right-body" hidden={showing !== "files"}>
-        <FilesPanel thread={thread} shown={showing === "files" ? shown : null} />
-      </div>
+      {filesShown && (
+        <div className="code-right-body" hidden={showing !== "files"}>
+          <FilesPanel thread={thread} shown={showing === "files" ? shown : null} />
+        </div>
+      )}
       {showing === "add" && (
         <div className="code-right-body code-right-scrolls">
           <Part fallback={<ListState tone="loading">Looking for what can go beside…</ListState>}>
