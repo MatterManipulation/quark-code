@@ -839,24 +839,34 @@ export class Worktrees extends Context.Service<
         claim: Claim<E>,
         use: (port: number) => Effect.Effect<A, E2, R>,
       ) =>
-        Effect.acquireUseRelease(
-          making.withPermit(
+        Effect.gen(function* () {
+          let reserved: number | null = null;
+          return yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const held = yield* claim.heldPorts;
-              const unavailable =
-                reservedPorts.size === 0 ? held : new Set([...held, ...reservedPorts]);
-              const port = yield* freePort(unavailable);
-              if (port === null) return yield* new PortsExhausted();
-              reservedPorts.add(port);
-              return port;
-            }),
-          ),
-          use,
-          (port) =>
-            Effect.sync(() => {
-              reservedPorts.delete(port);
-            }),
-        );
+              const port = yield* restore(
+                making.withPermit(
+                  Effect.gen(function* () {
+                    const held = yield* claim.heldPorts;
+                    const unavailable =
+                      reservedPorts.size === 0 ? held : new Set([...held, ...reservedPorts]);
+                    const free = yield* freePort(unavailable);
+                    if (free === null) return yield* new PortsExhausted();
+                    reservedPorts.add(free);
+                    reserved = free;
+                    return free;
+                  }),
+                ),
+              );
+              return yield* restore(use(port));
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (reserved !== null) reservedPorts.delete(reserved);
+                }),
+              ),
+            ),
+          );
+        });
 
       /** Adds a worktree and has its owner keep it. One that can't be kept
        * is removed again, and `undo` takes back what the add made beside it,

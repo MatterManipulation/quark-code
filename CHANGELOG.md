@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Faster Git reads, store publishing, pull request polling, and UI rendering across diffs, thread switching, the sidebar, and Worktrees; fixes side-by-side diff column overlap with Wrap off, Go to a file landing at line 1, and narrow Worktrees title clipping. Version 0.13.1.
 - From another computer, Open in offers the editors that open a thread over SSH on yours, as T3 Code does: VS Code and its family, Zed and JetBrains IDEs, your chosen editor first, else VS Code, reaching the thread's computer by its Tailscale name, else its `.local` name, as its own account. A file's **Open in editor** in Files and Changes opens the same way. It needs the Matter that opens editor links.
 - The conversation scrolls at the window's edge when the details card is docked, as T3 Code's does; its words and the message box stay clear of the card.
 - The docked details card rests at the window's right in the middle of its height, there as the window or the card changes size; too narrow for it beside the conversation, it hides, and Thread details opens it under the button, as T3 Code's does.
