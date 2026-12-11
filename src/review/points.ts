@@ -192,7 +192,7 @@ export class Points extends Context.Service<
       const pointAt = (key: string, edge: Edge) =>
         Effect.gen(function* () {
           // From the rows, not the windows' copy, which holds only the last settled.
-          const thread = (yield* threads.all).find((each) => each.agentKey === key);
+          const thread = yield* threads.findByAgentKey(key);
           if (thread !== undefined)
             yield* pointOf(thread, key, edge).pipe(Effect.ensuring(checks(thread.id)));
         }).pipe(logged("A thread's checkpoint wasn't kept"));

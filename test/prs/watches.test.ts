@@ -259,7 +259,7 @@ describe("Watch PR", () => {
         // Its Undo time waits on Matter's clock from whenever its wait began.
         for (let steps = 0; steps < 30 && !(yield* Deferred.isDone(hold.held)); steps += 1) {
           yield* TestClock.adjust("1 second");
-          yield* Effect.promise(() => new Promise((done) => setTimeout(done, 20)));
+          yield* Effect.promise(() => new Promise((done) => setTimeout(done, 2)));
         }
         yield* Deferred.await(hold.held);
         Object.assign(answers, {

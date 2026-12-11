@@ -4,7 +4,7 @@
 // each time Show more opens), and in the order of what waits on the person.
 // The Changes overview marks each repository as its row here does.
 import { useLive, useRead } from "@matter/sdk/window";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { gitService, type Standing } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { Membership, Thread } from "../../src/stored/threads.ts";
@@ -25,18 +25,29 @@ interface Read {
 /** Every present repository's standing, read from Git in one call for the
  * thread. Each read also writes down the branch Git has the worktree on. A
  * repository keeps its last standing beside a failure. */
-function useStandings(thread: Thread, asked: number): Readonly<Record<string, Read>> | undefined {
+function useStandings(
+  thread: Thread,
+  asked: number,
+  shown: boolean,
+): Readonly<Record<string, Read>> | undefined {
+  // Keep local Git standing reads active even when the card is collapsed so
+  // stored branches follow agent checkouts; host discovery stays gated on `shown`.
   const read = useRead(gitService.standings, { threadId: thread.id, localOnly: true });
   const { again } = read;
+  const onAsked = useEffectEvent(() => {
+    if (shown && read.kind !== "loading") again();
+  });
   useEffect(() => {
-    if (asked > 0) again();
-  }, [asked, again]);
-  useReadAgainAt(useThreadMoves(thread), read);
-  // Read as the thread opens: a read kept from an earlier look is read again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it is drawn
+    if (asked > 0) onAsked();
+  }, [asked]);
+  useReadAgainAt(useThreadMoves(thread), read, true);
+  // Read as the card first opens: a read kept from an earlier look is read again.
+  const refreshedOnce = useRef(false);
   useEffect(() => {
+    if (!shown || refreshedOnce.current) return;
+    refreshedOnce.current = true;
     if (read.kind === "ready") again();
-  }, []);
+  }, [shown, read.kind, again]);
   const held = useHeld(read);
   const [last, setLast] = useState<Readonly<Record<string, Standing>>>({});
   useEffect(() => {
@@ -73,14 +84,14 @@ export interface Listed {
 
 /** The thread's repositories, the ones waiting on the person first, with the
  * names' shared start; `asked` reads them all again as it grows. */
-export function useRepositoryRows(thread: Thread, asked: number) {
+export function useRepositoryRows(thread: Thread, asked: number, shown = true) {
   const titles = useLive(repositoriesService.repositories);
   const settingUp = useLive(threadsService.settingUp);
   const kept = useLive(gitService.pullRequests);
   const statuses = useLive(gitService.prStatuses);
-  const reads = useStandings(thread, asked);
+  const reads = useStandings(thread, asked, shown);
   // The Git act's look for each repository's pull request, shared.
-  const discovery = useRead(gitService.discoverPrs, { threadId: thread.id });
+  const discovery = useRead(gitService.discoverPrs, shown ? { threadId: thread.id } : undefined);
   const looked = discovery.kind === "ready" ? discovery.value : undefined;
   const titleOf = (membership: Membership) =>
     titles.find((row) => row.id === membership.repositoryId)?.title ?? "";

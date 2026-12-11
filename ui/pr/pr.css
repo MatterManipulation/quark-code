@@ -780,19 +780,11 @@
   align-items: center;
   padding-right: 12px;
 }
-/* A heading held over the words scrolling under it covers them in the
- * panel's own colour. Without glass that is the window's; with glass the
- * window is clear and the sunken role is the panel's tone at half, so it is
- * laid six deep under the clear window, nearly whole. */
+/* A heading held over the words scrolling under it covers them in a single
+ * solid surface (window tone when opaque, raised panel surface on glass),
+ * avoiding stacked gradient layers and backdrop-filter readback. */
 .code-pr-section-head[data-stuck] {
-  background:
-    linear-gradient(var(--matter-window), var(--matter-window)),
-    linear-gradient(var(--matter-sunken), var(--matter-sunken)),
-    linear-gradient(var(--matter-sunken), var(--matter-sunken)),
-    linear-gradient(var(--matter-sunken), var(--matter-sunken)),
-    linear-gradient(var(--matter-sunken), var(--matter-sunken)),
-    linear-gradient(var(--matter-sunken), var(--matter-sunken)), var(--matter-sunken);
-  backdrop-filter: blur(18px);
+  background: linear-gradient(var(--matter-window), var(--matter-window)), var(--matter-raised);
   box-shadow: 0 1px 0 var(--matter-border-subtle);
 }
 .code-pr-section-sentinel {

@@ -54,8 +54,30 @@ function useInView(body: RefObject<HTMLElement | null>, several: boolean) {
     };
     look();
     scroller.addEventListener("scroll", again, { passive: true });
-    // Sections come as they are read.
-    const changed = new MutationObserver(again);
+    // Sections come as they are read: react only when sections or their
+    // container mount/unmount rather than on every diff or comment mutation.
+    const changed = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (
+            node instanceof Element &&
+            (node.hasAttribute("data-section") || node.classList.contains("code-review-sections"))
+          ) {
+            again();
+            return;
+          }
+        }
+        for (const node of record.removedNodes) {
+          if (
+            node instanceof Element &&
+            (node.hasAttribute("data-section") || node.classList.contains("code-review-sections"))
+          ) {
+            again();
+            return;
+          }
+        }
+      }
+    });
     changed.observe(scroller, { childList: true, subtree: true });
     return () => {
       scroller.removeEventListener("scroll", again);

@@ -187,22 +187,33 @@ export class Holds extends Context.Service<
         "DELETE FROM thread_holds WHERE thread_id = ? AND gluon_key = ?",
       );
       const rows = (db: Reading): HeldByThread => {
-        const by: Record<ThreadId, HoldRow[]> = {};
-        for (const row of db.all(all)) by[row.thread_id] = [...(by[row.thread_id] ?? []), row];
+        const by = new Map<ThreadId, HoldRow[]>();
+        for (const row of db.all(all)) {
+          let list = by.get(row.thread_id);
+          if (list === undefined) {
+            list = [];
+            by.set(row.thread_id, list);
+          }
+          list.push(row);
+        }
         return Object.fromEntries(
-          Object.entries(by).map(([thread, held]) => [
+          [...by.entries()].map(([thread, held]) => [
             thread,
             {
               items: held.map((row) => stored.decode(row.gluon)),
-              shown: shows.get(thread as ThreadId) ?? null,
+              shown: shows.get(thread) ?? null,
             },
           ]),
         );
       };
-      const { state, change } = yield* published(holdsService.holds, rows);
+      const { state, change, sync } = yield* published(holdsService.holds, rows);
       // A thread deleted takes its rows (the cascade): the copy follows.
-      yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+      yield* threads.deleted.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach((ids) => {
+          for (const id of ids) shows.delete(id);
+          return sync.pipe(Effect.ignore);
+        }),
         Effect.forkScoped,
       );
 

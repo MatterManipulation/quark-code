@@ -108,83 +108,151 @@ export function languageOf(path: string): Language | undefined {
   return dot > 0 ? LANGUAGES[name.slice(dot + 1).toLowerCase()] : undefined;
 }
 
-const NUMBER = /^(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/;
-const IDENTIFIER = /^[A-Za-z_$][\w$]*/;
-const TAG = /^<\/?[A-Za-z][\w.:-]*/;
+const NUMBER = /(?:0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
+const TAG = /<\/?[A-Za-z][\w.:-]*/y;
+
+const isIdentStart = (code: number) =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 36;
+
+const isWordChar = (code: number) => (code >= 48 && code <= 57) || isIdentStart(code);
+
+function nextNonSpace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12) {
+      i += 1;
+    } else if (code >= 0xa0 && /\s/.test(text[i] as string)) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
 
 /** A line's tokens; without a language, the line as one plain token. */
 export function highlight(text: string, language: Language | undefined): Token[] {
   if (!language) return text ? [{ text, kind: "plain" }] : [];
+  const len = text.length;
+  if (len === 0) return [];
   const tokens: Token[] = [];
   const push = (part: string, kind: TokenKind) => {
     if (!part) return;
-    const last = tokens.at(-1);
-    if (last?.kind === kind) last.text += part;
+    const last = tokens.length > 0 ? tokens[tokens.length - 1] : undefined;
+    if (last !== undefined && last.kind === kind) last.text += part;
     else tokens.push({ text: part, kind });
   };
   let at = 0;
-  const { block } = language;
+  let plainStart = -1;
+  const flushPlain = () => {
+    if (plainStart >= 0) {
+      push(text.slice(plainStart, at), "plain");
+      plainStart = -1;
+    }
+  };
+  const { block, lineComments, quotes, tags, keywords, anyCase } = language;
+  const lineComment0 = lineComments[0];
+  const lineCommentFirst = lineComment0 !== undefined ? lineComment0.charCodeAt(0) : -1;
+  const blockStart = block?.[0];
+  const blockEnd = block?.[1];
+  const blockFirst = blockStart !== undefined ? blockStart.charCodeAt(0) : -1;
+  const hasDoubleQuote = quotes.includes('"');
+  const hasSingleQuote = quotes.includes("'");
+  const hasBacktick = quotes.includes("`");
   // A line inside a block comment, as its `*` says.
-  if (block?.[0] === "/*" && /^\s*\*/.test(text)) {
+  if (blockStart === "/*" && text.charCodeAt(nextNonSpace(text, 0)) === 42) {
     const end = text.indexOf("*/");
-    at = end < 0 ? text.length : end + 2;
+    at = end < 0 ? len : end + 2;
     push(text.slice(0, at), "comment");
   }
-  while (at < text.length) {
-    const rest = text.slice(at);
-    if (language.lineComments.some((mark) => rest.startsWith(mark))) {
-      push(rest, "comment");
+  while (at < len) {
+    const code = text.charCodeAt(at);
+    if (
+      lineCommentFirst >= 0 &&
+      (code === lineCommentFirst || lineComments.length > 1) &&
+      (lineComments.length === 1
+        ? text.startsWith(lineComment0 as string, at)
+        : lineComments.some((mark) => text.startsWith(mark, at)))
+    ) {
+      flushPlain();
+      push(text.slice(at), "comment");
       break;
     }
-    if (block && rest.startsWith(block[0])) {
-      const end = text.indexOf(block[1], at + block[0].length);
-      const stop = end < 0 ? text.length : end + block[1].length;
+    if (
+      blockStart !== undefined &&
+      blockEnd !== undefined &&
+      code === blockFirst &&
+      text.startsWith(blockStart, at)
+    ) {
+      flushPlain();
+      const end = text.indexOf(blockEnd, at + blockStart.length);
+      const stop = end < 0 ? len : end + blockEnd.length;
       push(text.slice(at, stop), "comment");
       at = stop;
       continue;
     }
-    const char = text[at] as string;
-    if (language.quotes.includes(char)) {
+    if (
+      (code === 34 && hasDoubleQuote) ||
+      (code === 39 && hasSingleQuote) ||
+      (code === 96 && hasBacktick)
+    ) {
+      flushPlain();
       let end = at + 1;
-      while (end < text.length && text[end] !== char) end += text[end] === "\\" ? 2 : 1;
-      end = Math.min(end + 1, text.length);
+      while (end < len) {
+        const ch = text.charCodeAt(end);
+        if (ch === code) break;
+        end += ch === 92 ? 2 : 1;
+      }
+      end = Math.min(end + 1, len);
       push(text.slice(at, end), "string");
       at = end;
       continue;
     }
-    const previous = text[at - 1];
-    const number = previous && /[\w$]/.test(previous) ? null : NUMBER.exec(rest);
-    if (number) {
-      push(number[0], "number");
-      at += number[0].length;
+    if (code >= 48 && code <= 57 && (at === 0 || !isWordChar(text.charCodeAt(at - 1)))) {
+      NUMBER.lastIndex = at;
+      const number = NUMBER.exec(text);
+      if (number !== null) {
+        flushPlain();
+        push(number[0], "number");
+        at += number[0].length;
+        continue;
+      }
+    }
+    if (tags && code === 60) {
+      TAG.lastIndex = at;
+      const tag = TAG.exec(text);
+      if (tag !== null) {
+        flushPlain();
+        push(tag[0], "tag");
+        at += tag[0].length;
+        continue;
+      }
+    }
+    if (isIdentStart(code)) {
+      let end = at + 1;
+      while (end < len && isWordChar(text.charCodeAt(end))) end += 1;
+      const word = text.slice(at, end);
+      const keyword = keywords.has(anyCase ? word.toLowerCase() : word);
+      const kind: TokenKind = keyword
+        ? "keyword"
+        : text.charCodeAt(nextNonSpace(text, end)) === 40
+          ? "function"
+          : code >= 65 && code <= 90
+            ? "type"
+            : "plain";
+      if (kind === "plain") {
+        if (plainStart < 0) plainStart = at;
+      } else {
+        flushPlain();
+        push(word, kind);
+      }
+      at = end;
       continue;
     }
-    const tag = language.tags ? TAG.exec(rest) : null;
-    if (tag) {
-      push(tag[0], "tag");
-      at += tag[0].length;
-      continue;
-    }
-    const identifier = IDENTIFIER.exec(rest);
-    if (identifier) {
-      const word = identifier[0];
-      const after = text.slice(at + word.length).trimStart();
-      const keyword = language.keywords.has(language.anyCase ? word.toLowerCase() : word);
-      push(
-        word,
-        keyword
-          ? "keyword"
-          : after.startsWith("(")
-            ? "function"
-            : /^[A-Z]/.test(word)
-              ? "type"
-              : "plain",
-      );
-      at += word.length;
-      continue;
-    }
-    push(char, "plain");
+    if (plainStart < 0) plainStart = at;
     at += 1;
   }
+  flushPlain();
   return tokens;
 }

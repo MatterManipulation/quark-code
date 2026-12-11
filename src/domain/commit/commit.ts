@@ -127,19 +127,22 @@ export class Commits extends Context.Service<
 
       /** Each picked path's entry in `tree`, absent where it has none. */
       const entriesIn = (cwd: string, repository: string, tree: string, paths: readonly string[]) =>
-        Effect.forEach(pathBatches(paths), (some) =>
-          git.read(
-            [
-              "ls-tree",
-              "-z",
-              "--full-tree",
-              "--end-of-options",
-              tree,
-              "--",
-              ...some.map((path) => `:(literal)${path}`),
-            ],
-            { cwd, repository },
-          ),
+        Effect.forEach(
+          pathBatches(paths),
+          (some) =>
+            git.read(
+              [
+                "ls-tree",
+                "-z",
+                "--full-tree",
+                "--end-of-options",
+                tree,
+                "--",
+                ...some.map((path) => `:(literal)${path}`),
+              ],
+              { cwd, repository },
+            ),
+          { concurrency: 4 },
         ).pipe(Effect.map((outs) => entries(outs.join(""))));
 
       /** Puts each picked file into an index (the private one `env` names, or
@@ -173,10 +176,13 @@ export class Commits extends Context.Service<
             return yield* new CommitStale({ moved: null, branch: now.branch });
           const cwd = worktree.path;
           const repository = worktree.repositoryId;
-          const [then, current] = yield* Effect.all([
-            entriesIn(cwd, repository, shown.tree, shown.files),
-            entriesIn(cwd, repository, now.tree, shown.files),
-          ]);
+          const [then, current] = yield* Effect.all(
+            [
+              entriesIn(cwd, repository, shown.tree, shown.files),
+              entriesIn(cwd, repository, now.tree, shown.files),
+            ],
+            { concurrency: 2 },
+          );
           for (const path of shown.files)
             if (
               then.get(path)?.object !== current.get(path)?.object ||
@@ -206,77 +212,87 @@ export class Commits extends Context.Service<
           }).pipe(Effect.mapError(() => new GitInputInvalid()));
           const cwd = worktree.path;
           const repository = worktree.repositoryId;
-          const wanted = yield* unchanged(
-            worktree,
-            shown,
-            yield* capture(cwd, worktree.repositoryId),
-            shown.branch,
+          const wanted = yield* git.inLook(
+            Effect.gen(function* () {
+              const checked = yield* unchanged(
+                worktree,
+                shown,
+                yield* capture(cwd, worktree.repositoryId),
+                shown.branch,
+              );
+              if (request.newBranch !== undefined) {
+                // Taken as Git takes a branch name, and never as an option of `switch`.
+                const valid = yield* git.run(["check-ref-format", "--branch", request.newBranch], {
+                  cwd,
+                  repository,
+                  ok: [1, 128],
+                });
+                if (valid.code !== 0 || request.newBranch.startsWith("-"))
+                  return yield* new BranchInvalid({ branch: request.newBranch });
+              }
+              if (request.newBranch === undefined && shown.branch === null)
+                return yield* new CommitDetached();
+              // Where the commit lands, the branch it's on or a new one: never
+              // origin's default branch (a repository made here its clone's own),
+              // nor the branch the worktree started from, which a new branch of
+              // that name would otherwise make locally.
+              const onto = request.newBranch ?? shown.branch;
+              const [main, ...started] = yield* keptBranches(worktree);
+              if (onto !== null && (onto === main || started.includes(onto)))
+                return yield* new CommitOnDefault({ branch: onto, started: onto !== main });
+              return checked;
+            }),
           );
-          if (request.newBranch !== undefined) {
-            // Taken as Git takes a branch name, and never as an option of `switch`.
-            const valid = yield* git.run(["check-ref-format", "--branch", request.newBranch], {
-              cwd,
-              repository,
-              ok: [1, 128],
-            });
-            if (valid.code !== 0 || request.newBranch.startsWith("-"))
-              return yield* new BranchInvalid({ branch: request.newBranch });
-          }
-          if (request.newBranch === undefined && shown.branch === null)
-            return yield* new CommitDetached();
-          // Where the commit lands, the branch it's on or a new one: never
-          // origin's default branch (a repository made here its clone's own),
-          // nor the branch the worktree started from, which a new branch of
-          // that name would otherwise make locally.
-          const onto = request.newBranch ?? shown.branch;
-          const [main, ...started] = yield* keptBranches(worktree);
-          if (onto !== null && (onto === main || started.includes(onto)))
-            return yield* new CommitOnDefault({ branch: onto, started: onto !== main });
           // Refused before the branch or the person's index changes, so an untrusted
           // repository's worktree stays on its branch;
           // read again just before Git commits.
           yield* trusted(worktree, shown.branch);
-          const gitDir = (yield* git.read(["rev-parse", "--absolute-git-dir"], {
-            cwd,
-            repository,
-          })).trim();
-          const env = { GIT_INDEX_FILE: join(gitDir, `code-index-${randomUUID()}`) };
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              rmSync(env.GIT_INDEX_FILE, { force: true });
-              // A commit ended midway may leave its index's lock behind.
-              rmSync(`${env.GIT_INDEX_FILE}.lock`, { force: true });
+          const { env, tree, branch, before } = yield* git.inLook(
+            Effect.gen(function* () {
+              const gitDir = (yield* git.read(["rev-parse", "--absolute-git-dir"], {
+                cwd,
+                repository,
+              })).trim();
+              const env = { GIT_INDEX_FILE: join(gitDir, `code-index-${randomUUID()}`) };
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  rmSync(env.GIT_INDEX_FILE, { force: true });
+                  // A commit ended midway may leave its index's lock behind.
+                  rmSync(`${env.GIT_INDEX_FILE}.lock`, { force: true });
+                }),
+              );
+              yield* git.run(["read-tree", "--end-of-options", shown.head], {
+                cwd,
+                repository,
+                env,
+                kind: "write",
+              });
+              yield* stage(cwd, repository, wanted, shown.files, env);
+              const tree = (yield* git.read(["write-tree"], {
+                cwd,
+                repository,
+                env,
+                kind: "write",
+              })).trim();
+              const headTree = (yield* git.read(
+                ["rev-parse", "--verify", "--end-of-options", `${shown.head}^{tree}`],
+                { cwd, repository },
+              )).trim();
+              if (tree === headTree) return yield* new NothingToCommit();
+              if (request.newBranch !== undefined)
+                yield* git.run(["switch", "--quiet", "-c", request.newBranch], {
+                  cwd,
+                  repository,
+                  kind: "write",
+                });
+              yield* stage(cwd, repository, wanted, shown.files);
+              const branch = request.newBranch ?? shown.branch;
+              const before = yield* headOf(cwd, repository);
+              if (before.head !== shown.head || before.branch !== branch)
+                return yield* new CommitStale({ moved: null, branch: before.branch });
+              return { env, tree, branch, before };
             }),
           );
-          yield* git.run(["read-tree", "--end-of-options", shown.head], {
-            cwd,
-            repository,
-            env,
-            kind: "write",
-          });
-          yield* stage(cwd, repository, wanted, shown.files, env);
-          const tree = (yield* git.read(["write-tree"], {
-            cwd,
-            repository,
-            env,
-            kind: "write",
-          })).trim();
-          const headTree = (yield* git.read(
-            ["rev-parse", "--verify", "--end-of-options", `${shown.head}^{tree}`],
-            { cwd, repository },
-          )).trim();
-          if (tree === headTree) return yield* new NothingToCommit();
-          if (request.newBranch !== undefined)
-            yield* git.run(["switch", "--quiet", "-c", request.newBranch], {
-              cwd,
-              repository,
-              kind: "write",
-            });
-          yield* stage(cwd, repository, wanted, shown.files);
-          const branch = request.newBranch ?? shown.branch;
-          const before = yield* headOf(cwd, repository);
-          if (before.head !== shown.head || before.branch !== branch)
-            return yield* new CommitStale({ moved: null, branch: before.branch });
           yield* trusted(worktree, before.branch);
           if (request.ready !== undefined && !(yield* request.ready))
             return yield* new CommitHeld();
@@ -323,72 +339,83 @@ export class Commits extends Context.Service<
                   ),
             ),
           );
-          const after = yield* headOf(cwd, repository);
-          // Ended at its deadline with HEAD where it was: Git may still have
-          // committed (a hook can move HEAD back), so the words don't claim.
-          if (answer === null && after.head === shown.head)
-            return yield* new CommitTimedOut({ branch: after.branch });
-          /** `commit` as Git names it in full, or none. */
-          const full = (commit: string) =>
-            Effect.map(
-              git.run(["rev-parse", "--verify", "--quiet", "--end-of-options", commit], {
-                cwd,
-                repository,
-                ok: [1],
-              }),
-              (ran) => (ran.code === 0 ? text(ran.stdout).trim() : null),
-            );
-          // The commit Git made, from its own answer ("[branch abc1234] message");
-          // ended at its deadline, HEAD if it is one commit on the one shown.
-          const said = commitNamed(answer);
-          const made =
-            said !== undefined && said !== null
-              ? yield* full(`${said}^{commit}`)
-              : after.head !== null && (yield* full(`${after.head}^1`)) === shown.head
-                ? after.head
-                : null;
-          // Looked at again after Git wrote: Code holds no program outside it,
-          // so a branch moved in the instant before the write is said, never kept quiet.
-          if (made === null)
-            return yield* new CommitLandedElsewhere({
-              commit: null,
-              branch: after.branch,
-              expected: branch,
-            });
-          const tips = (yield* git.read(
-            ["for-each-ref", "--format=%(refname:short)", "--points-at", made, "refs/heads/"],
-            { cwd, repository },
-          ))
-            .split("\n")
-            .filter(Boolean);
-          if (
-            branch === null ||
-            !tips.includes(branch) ||
-            (yield* full(`${made}^1`)) !== shown.head
-          )
+          const made = yield* git.inLook(
+            Effect.gen(function* () {
+              const after = yield* headOf(cwd, repository);
+              // Ended at its deadline with HEAD where it was: Git may still have
+              // committed (a hook can move HEAD back), so the words don't claim.
+              if (answer === null && after.head === shown.head)
+                return yield* new CommitTimedOut({ branch: after.branch });
+              /** `commit` as Git names it in full, or none. */
+              const full = (commit: string) =>
+                Effect.map(
+                  git.run(["rev-parse", "--verify", "--quiet", "--end-of-options", commit], {
+                    cwd,
+                    repository,
+                    ok: [1],
+                  }),
+                  (ran) => (ran.code === 0 ? text(ran.stdout).trim() : null),
+                );
+              // The commit Git made, from its own answer ("[branch abc1234] message");
+              // ended at its deadline, HEAD if it is one commit on the one shown.
+              const said = commitNamed(answer);
+              const made =
+                said !== undefined && said !== null
+                  ? yield* full(`${said}^{commit}`)
+                  : after.head !== null && (yield* full(`${after.head}^1`)) === shown.head
+                    ? after.head
+                    : null;
+              // Looked at again after Git wrote: Code holds no program outside it,
+              // so a branch moved in the instant before the write is said, never kept quiet.
+              if (made === null)
+                return yield* new CommitLandedElsewhere({
+                  commit: null,
+                  branch: after.branch,
+                  expected: branch,
+                });
+              const tips = (yield* git.read(
+                ["for-each-ref", "--format=%(refname:short)", "--points-at", made, "refs/heads/"],
+                { cwd, repository },
+              ))
+                .split("\n")
+                .filter(Boolean);
+              if (
+                branch === null ||
+                !tips.includes(branch) ||
+                (yield* full(`${made}^1`)) !== shown.head
+              )
+                return yield* new CommitLandedElsewhere({
+                  commit: made,
+                  branch: tips[0] ?? null,
+                  expected: branch,
+                });
+              // Each path the commit changed, a hook's additions included, takes the commit's entry.
+              const changed = (yield* git.read(
+                ["diff", "--name-only", "-z", "--no-renames", "--end-of-options", shown.head, made],
+                { cwd, repository },
+              ))
+                .split("\0")
+                .filter(Boolean);
+              // The person's index is set to the commit only while HEAD is on it.
+              if (after.head === made)
+                for (const some of pathBatches([...new Set([...shown.files, ...changed])]))
+                  yield* git.run(
+                    ["reset", "--quiet", "HEAD", "--", ...some.map((path) => `:(literal)${path}`)],
+                    {
+                      cwd,
+                      repository,
+                      kind: "write",
+                    },
+                  );
+              return made;
+            }),
+          );
+          if (branch === null)
             return yield* new CommitLandedElsewhere({
               commit: made,
-              branch: tips[0] ?? null,
+              branch: null,
               expected: branch,
             });
-          // Each path the commit changed, a hook's additions included, takes the commit's entry.
-          const changed = (yield* git.read(
-            ["diff", "--name-only", "-z", "--no-renames", "--end-of-options", shown.head, made],
-            { cwd, repository },
-          ))
-            .split("\0")
-            .filter(Boolean);
-          // The person's index is set to the commit only while HEAD is on it.
-          if (after.head === made)
-            for (const some of pathBatches([...new Set([...shown.files, ...changed])]))
-              yield* git.run(
-                ["reset", "--quiet", "HEAD", "--", ...some.map((path) => `:(literal)${path}`)],
-                {
-                  cwd,
-                  repository,
-                  kind: "write",
-                },
-              );
           yield* offer({
             kind: "committed",
             commit: made,

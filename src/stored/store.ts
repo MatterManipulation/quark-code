@@ -142,8 +142,12 @@ const open = (dataDir: string) =>
       try: () => {
         const db = new Database(join(dataDir, STORE_FILE));
         try {
+          db.pragma("busy_timeout = 5000");
           db.pragma("journal_mode = WAL");
           db.pragma("foreign_keys = ON");
+          db.pragma("synchronous = NORMAL");
+          db.pragma("temp_store = MEMORY");
+          db.pragma("cache_size = -16000");
           return db;
         } catch (cause) {
           db.close();
@@ -179,7 +183,8 @@ export class Store extends Context.Service<
           const file = join(dataDir, STORE_FILE);
           const header = readFormat(file);
           if (header === "new") return "everything";
-          if (header !== undefined && header !== 0 && header !== FORMAT)
+          if (header === FORMAT) return "checkCopies";
+          if (header !== undefined && header !== 0)
             throw new StoreFormatUnknown({ format: header });
           const check = new Database(file, { readonly: true, fileMustExist: true });
           try {
@@ -204,11 +209,14 @@ export class Store extends Context.Service<
           catch: unreadable,
         });
       // Another that opens it at once may have made it since the check.
-      if (lacks === "copies")
+      if (lacks === "copies" || lacks === "checkCopies")
         yield* Effect.try({
-          try: db.transaction(() => {
-            if (!db.prepare(HAS_COPIES).get()) db.exec(COPIES_SQL);
-          }).immediate,
+          try: () => {
+            if (db.prepare(HAS_COPIES).get()) return;
+            db.transaction(() => {
+              if (!db.prepare(HAS_COPIES).get()) db.exec(COPIES_SQL);
+            }).immediate();
+          },
           catch: unreadable,
         });
       return Store.of({
@@ -224,22 +232,166 @@ export class Store extends Context.Service<
 type AnyStateRef = StateRef<any>;
 type ValueOf<Ref> = Ref extends StateRef<infer A> ? A : never;
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Structural equality for JSON state values (and Matter draft proxies). */
+export const jsonEqual = (left: unknown, right: unknown): boolean => {
+  if (left === right) return true;
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null)
+    return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) if (!jsonEqual(left[i], right[i])) return false;
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const keys = Object.keys(leftObj);
+  if (keys.length !== Object.keys(rightObj).length) return false;
+  for (const key of keys)
+    if (!Object.hasOwn(rightObj, key) || !jsonEqual(leftObj[key], rightObj[key])) return false;
+  return true;
+};
+
+const uniqueIds = (items: readonly unknown[]): Map<string, number> | null => {
+  const ids = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (!isPlainObject(item) || typeof item.id !== "string" || ids.has(item.id)) return null;
+    ids.set(item.id, i);
+  }
+  return ids;
+};
+
+const reconcileObject = (draft: Record<string, unknown>, next: Record<string, unknown>): void => {
+  for (const key of Object.keys(draft)) {
+    if (!Object.hasOwn(next, key) || next[key] === undefined) delete draft[key];
+  }
+  for (const [key, value] of Object.entries(next)) {
+    if (value === undefined) continue;
+    if (!Object.hasOwn(draft, key)) {
+      draft[key] = value;
+      continue;
+    }
+    const cur = draft[key];
+    if (Object.is(cur, value)) continue;
+    if (isPlainObject(cur) && isPlainObject(value) && cur._tag === value._tag)
+      reconcileObject(cur, value);
+    else if (Array.isArray(cur) && Array.isArray(value)) reconcileArray(cur, value);
+    else draft[key] = value;
+  }
+};
+
+const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
+  const draftIds = uniqueIds(draft);
+  const nextIds = uniqueIds(next);
+  if (draftIds !== null && nextIds !== null) {
+    if (
+      draft.length === next.length &&
+      draft.every((item, i) => (item as { id: string }).id === (next[i] as { id: string }).id)
+    ) {
+      for (let i = 0; i < next.length; i++) {
+        const cur = draft[i] as Record<string, unknown>;
+        const item = next[i] as Record<string, unknown>;
+        if (Object.is(cur, item)) continue;
+        if (cur._tag === item._tag) reconcileObject(cur, item);
+        else draft[i] = item;
+      }
+      return;
+    }
+    for (let i = draft.length - 1; i >= 0; i--) {
+      if (!nextIds.has((draft[i] as { id: string }).id)) draft.splice(i, 1);
+    }
+    let inOrder = true;
+    let prevRank = -1;
+    for (let i = 0; i < draft.length; i++) {
+      const rank = nextIds.get((draft[i] as { id: string }).id) ?? -1;
+      if (rank < prevRank) {
+        inOrder = false;
+        break;
+      }
+      prevRank = rank;
+    }
+    if (!inOrder)
+      draft.sort(
+        (a, b) =>
+          (nextIds.get((a as { id: string }).id) ?? 0) -
+          (nextIds.get((b as { id: string }).id) ?? 0),
+      );
+    for (let i = 0; i < next.length; i++) {
+      const item = next[i] as Record<string, unknown>;
+      if (i >= draft.length || (draft[i] as { id: string }).id !== item.id) {
+        draft.splice(i, 0, item);
+      } else {
+        const cur = draft[i] as Record<string, unknown>;
+        if (Object.is(cur, item)) continue;
+        if (cur._tag === item._tag) reconcileObject(cur, item);
+        else draft[i] = item;
+      }
+    }
+    return;
+  }
+  const shared = Math.min(draft.length, next.length);
+  for (let i = 0; i < shared; i++) {
+    const cur = draft[i];
+    const item = next[i];
+    if (Object.is(cur, item)) continue;
+    if (isPlainObject(cur) && isPlainObject(item) && cur._tag === item._tag)
+      reconcileObject(cur, item);
+    else if (Array.isArray(cur) && Array.isArray(item)) reconcileArray(cur, item);
+    else draft[i] = item;
+  }
+  if (draft.length > next.length) draft.splice(next.length, draft.length - next.length);
+  else if (draft.length < next.length) draft.push(...next.slice(draft.length));
+};
+
+/** Reconciles a Matter state draft to `next` in place so only changed entries
+ * and fields travel as delta ops and untouched entries keep object identity. */
+export const reconcile = (draft: unknown, next: unknown): void => {
+  if (Array.isArray(draft) && Array.isArray(next)) reconcileArray(draft, next);
+  else if (isPlainObject(draft) && isPlainObject(next)) reconcileObject(draft, next);
+};
+
 /** Rows of the store with the copy of them every window reads, which never
- * part: `change` runs one transaction, reads the rows it left and sets the
- * copy, as one step that an interruption can't split. Whoever calls this for
- * a table is its one owner: nothing else writes it. */
+ * part: `change` runs one transaction, reads the rows it left and reconciles
+ * the copy via delta ops, as one step that an interruption can't split.
+ * Whoever calls this for a table is its one owner: nothing else writes it. */
 export const published = <Ref extends AnyStateRef>(ref: Ref, rows: (db: Reading) => ValueOf<Ref>) =>
   Effect.gen(function* () {
     const store = yield* Store;
     const state = yield* State.memory(ref, yield* store.read(rows));
-    const change = <Answer>(work: (db: Writing) => Answer) =>
+    const publish = (left: ValueOf<Ref>) =>
+      typeof left === "object" && left !== null
+        ? state.change((draft) => {
+            reconcile(draft, left);
+          })
+        : Effect.flatMap(state.get, (current) =>
+            Object.is(current, left) ? Effect.void : state.set(left),
+          );
+    const changeIf = <Answer>(
+      work: (db: Writing) => { readonly changed: boolean; readonly answer: Answer },
+    ) =>
       store
-        .write((db) => ({ answer: work(db), left: rows(db) }))
+        .write((db) => {
+          const { changed, answer } = work(db);
+          return changed
+            ? { changed: true as const, answer, left: rows(db) }
+            : { changed: false as const, answer };
+        })
         .pipe(
-          Effect.flatMap(({ answer, left }) => Effect.as(state.set(left), answer)),
+          Effect.flatMap((result) =>
+            result.changed
+              ? Effect.as(publish(result.left), result.answer)
+              : Effect.succeed(result.answer),
+          ),
           Effect.uninterruptible,
         );
-    return { state, change };
+    const change = <Answer>(work: (db: Writing) => Answer) =>
+      changeIf((db) => ({ changed: true, answer: work(db) }));
+    const sync = store.read(rows).pipe(Effect.flatMap(publish), Effect.uninterruptible);
+    return { state, change, changeIf, sync };
   });
 
 /** A column its table's CHECKs say is there. */

@@ -31,6 +31,8 @@ import { AppUnavailable, OpenFailed, OpenUnavailable, type Reached } from "./ser
 
 /** How long a look or a launch may take; past it, it is ended. */
 const LOOK = "10 seconds";
+/** How long discovered editors and SSH host name stay cached. */
+const CACHE_TTL = "60 seconds";
 /** Tailscale's own program in its Mac app, for a Mac with none on the PATH. */
 const MAC_TAILSCALE = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 /** What of a launcher's words a failure keeps. */
@@ -238,7 +240,7 @@ export class OpenIn extends Context.Service<
         return found;
       });
 
-      const found: Effect.Effect<readonly Found[]> =
+      const foundUncached: Effect.Effect<readonly Found[]> =
         platform === "darwin"
           ? macEditors
           : platform === "linux"
@@ -246,6 +248,10 @@ export class OpenIn extends Context.Service<
             : platform === "win32"
               ? windowsEditors
               : Effect.succeed([]);
+      const found = yield* Effect.cachedWithTTL(foundUncached, CACHE_TTL);
+      const systemdVersion = yield* Effect.cached(
+        Effect.map(printed("systemd-run", ["--version"]), systemdRelease),
+      );
 
       /** What launches `target` with the app, through the system. */
       const launcher = (app: Found, target: Target) =>
@@ -256,7 +262,7 @@ export class OpenIn extends Context.Service<
             return yield* new OpenUnavailable({
               why: "On Windows Matter can't yet start an app that outlives Code: open the editor from the Start menu.",
             });
-          const systemd = systemdRelease(yield* printed("systemd-run", ["--version"]));
+          const systemd = yield* systemdVersion;
           const launch = linuxLaunch(
             [...app.command, ...linuxArgs(app.editor, target)],
             env,
@@ -286,14 +292,19 @@ export class OpenIn extends Context.Service<
         );
       };
 
-      return OpenIn.of({
-        reached: Effect.gen(function* () {
+      const reached = yield* Effect.cachedWithTTL(
+        Effect.gen(function* () {
           const program = tailscale();
           const tailnet =
             program === null ? null : tailnetNameOf(yield* printed(program, ["status", "--json"]));
           const host = tailnet ?? localNameOf(hostname);
           return host === null ? null : { host, ...(user === "" ? {} : { user }) };
         }),
+        CACHE_TTL,
+      );
+
+      return OpenIn.of({
+        reached,
         files: FILES[platform] ?? "File manager",
         editors: Effect.map(found, (all) => all.map((each) => each.editor)),
         open: Effect.fn(function* (id, target) {

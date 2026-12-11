@@ -9,6 +9,7 @@
 import type { AgentEntry, AgentNews } from "@matter/sdk";
 import { Poller, type QuarkState } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { logged } from "../jobs.ts";
 import type { Thread } from "../stored/threads.ts";
@@ -63,6 +64,16 @@ export const localChanges = (
   Effect.gen(function* () {
     let revision = 0;
     const moved = Effect.suspend(() => state.set(++revision));
+    const burst = yield* Queue.make<void>({ capacity: 1, strategy: "sliding" });
+    yield* Effect.forever(
+      Effect.gen(function* () {
+        yield* Queue.take(burst);
+        // Coalesce rapid stepEnded bursts queued in the same turn without delaying TestClock tests.
+        yield* Effect.yieldNow;
+        yield* Queue.clear(burst);
+        yield* moved;
+      }),
+    ).pipe(Effect.forkScoped);
     const now = later.pipe(Stream.takeWhile((each): each is Thread => each !== undefined));
     // Each tool call of the agent the thread names as it shows: after an
     // Edit from here, the new agent's once the thread is shown again.
@@ -72,7 +83,7 @@ export const localChanges = (
           // Its first comes with the news that last changed it: a call that
           // ended as the thread showed is heard, at worst read twice.
           Stream.filter(({ news }) => stepEnded(news)),
-          Stream.runForEach(() => moved),
+          Stream.runForEach(() => Queue.offer(burst, undefined).pipe(Effect.asVoid)),
         ),
       )
       .pipe(logged("A shown thread stopped following its agent's tool calls"), Effect.forkScoped);

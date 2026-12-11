@@ -58,16 +58,19 @@ describe("A clone's own settings", () => {
   });
 
   it.effect(
-    "are listed once for the capture in the whole thread's comparison of a worktree",
+    "are listed once per folder in the whole thread's comparison while config bytes stay unchanged, and re-listed if config changes",
     () => {
       const { listed, layer } = counted();
       return Effect.gen(function* () {
         const at = yield* worktreeOf(yield* repo({ "a.txt": "one\n" }), yield* tempDir);
         yield* write(at.path, { "a.txt": "two\n" });
         yield* (yield* Diffs).thread(at);
-        // The capture's five commands once; where its branch left the default
-        // branch, each command on its own.
-        assert.sameMembers(listed, [at.path, at.clone, at.path]);
+        // Each folder's config is listed once; unchanged config bytes reuse that listing.
+        assert.sameMembers(listed, [at.path, at.clone]);
+        // Any change to the clone's config file invalidates the digest and re-lists via Git.
+        yield* sh(at.clone, "config", "user.name", "Changed");
+        yield* (yield* Diffs).thread(at);
+        assert.sameMembers(listed, [at.path, at.clone, at.path, at.clone]);
       }).pipe(Effect.provide(layer));
     },
   );
@@ -143,4 +146,22 @@ describe("A clone's own settings", () => {
       assert.deepInclude(refused, { _tag: "GIT_SETTINGS_UNTRUSTED", keys: ["core.pager"] });
     }).pipe(Effect.provide(gitLayer)),
   );
+
+  it.effect("re-lists when a .git directory gains a commondir pointing elsewhere", () => {
+    const { listed, layer } = counted();
+    return Effect.gen(function* () {
+      const at = yield* clone(yield* repo({ "a.txt": "one\n" }));
+      const other = yield* clone(yield* repo({ "a.txt": "one\n" }));
+      const git = yield* Git;
+      yield* git.read(["rev-parse", "HEAD"], { cwd: at, repository: "app" });
+      assert.deepStrictEqual(listed, [at]);
+      // Second read with unchanged config hits the byte-verified cache.
+      yield* git.read(["rev-parse", "HEAD"], { cwd: at, repository: "app" });
+      assert.deepStrictEqual(listed, [at]);
+      // Adding a commondir pointer inside `.git` invalidates the fingerprint.
+      writeFileSync(join(at, ".git", "commondir"), `${join(other, ".git")}\n`);
+      yield* git.read(["rev-parse", "HEAD"], { cwd: at, repository: "app" });
+      assert.deepStrictEqual(listed, [at, at]);
+    }).pipe(Effect.provide(layer));
+  });
 });

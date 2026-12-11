@@ -44,6 +44,7 @@ const without = <A>(all: Readonly<Record<string, A>>, key: string) => {
   const { [key]: _gone, ...rest } = all;
   return rest;
 };
+
 const listeners = new Set<() => void>();
 const publish = (next: Reviews) => {
   reviews = next;

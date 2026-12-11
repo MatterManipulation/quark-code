@@ -55,7 +55,7 @@ import { failureAt } from "../failure.ts";
 import { hostRepo } from "../git/acts.ts";
 import { Connections } from "../repositories/connections.ts";
 import { Repositories } from "../repositories/repositories.ts";
-import type { RepositoryNotFound } from "../repositories/service.ts";
+import { RepositoryNotFound } from "../repositories/service.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import { type Connection, type Failure, hostOf, type Repository } from "../stored/repositories.ts";
 import {
@@ -322,13 +322,16 @@ export class PrLists extends Context.Service<
         cursors: ListCursors | null,
       ) {
         const ask = askOf(scope);
-        const picked =
-          scope.repositoryId === undefined
-            ? null
-            : hostRepo(yield* repositories.find(scope.repositoryId));
+        const allRepos = yield* repositories.state.get;
+        let picked: HostRepo | null = null;
+        if (scope.repositoryId !== undefined) {
+          const found = allRepos.find((each) => each.id === scope.repositoryId);
+          if (found === undefined) return yield* new RepositoryNotFound();
+          picked = hostRepo(found);
+        }
         const byHost =
           scope.repositoryId === undefined
-            ? reposOf(yield* repositories.all)
+            ? reposOf(allRepos)
             : new Map(picked === null ? [] : [[picked.host, new Map([[repoKey(picked), picked]])]]);
         return (["github.com", "bitbucket.org"] as const).flatMap((host): HostPart[] => {
           const repos = byHost.get(host);
@@ -625,7 +628,11 @@ export class PrLists extends Context.Service<
         Effect.gen(function* () {
           const key = listKey(scope);
           // Refused before it is held: a repository that isn't Code's.
-          yield* partsOf(scope, null);
+          if (
+            scope.repositoryId !== undefined &&
+            !(yield* repositories.state.get).some((each) => each.id === scope.repositoryId)
+          )
+            return yield* new RepositoryNotFound();
           yield* Effect.acquireRelease(
             Effect.all([
               Ref.update(held, (all) => {
@@ -743,6 +750,7 @@ export class PrLists extends Context.Service<
             );
             const repos = parts.flatMap((part) => (part.host === "github.com" ? part.repos : []));
             const connection = signInOf(yield* connections.state.get, "github.com");
+            const needle = query.toLowerCase();
             const read = yield* Effect.forEach(
               repos,
               (repo) => {
@@ -759,22 +767,31 @@ export class PrLists extends Context.Service<
                       )
                     : Effect.map(hosts.labelCandidates(ref, new Set()), ({ candidates }) => ({
                         authors: [],
-                        labels: candidates
-                          .filter((label) => label.name.toLowerCase().includes(query.toLowerCase()))
-                          .map(({ name, color, description }) => ({ name, color, description })),
+                        labels: candidates.map(({ name, color, description }) => ({
+                          name,
+                          color,
+                          description,
+                        })),
                         failure: null,
                       }));
+                // Label candidates are repository-wide and filtered locally: omit `query` from their cache key.
+                const cacheKey =
+                  kind === "labels"
+                    ? JSON.stringify([connection, kind, repoKey(repo)])
+                    : JSON.stringify([connection, kind, query, repoKey(repo)]);
                 return lane
-                  .kept(
-                    "options",
-                    JSON.stringify([connection, kind, query, repoKey(repo)]),
-                    "github.com",
-                    work,
-                    "paced",
-                    () => STATS_GAP,
-                  )
+                  .kept("options", cacheKey, "github.com", work, "paced", () => STATS_GAP)
                   .pipe(
-                    Effect.map(({ value }) => value),
+                    Effect.map(({ value }) =>
+                      kind === "labels" && needle.length > 0
+                        ? {
+                            ...value,
+                            labels: value.labels.filter((label) =>
+                              label.name.toLowerCase().includes(needle),
+                            ),
+                          }
+                        : value,
+                    ),
                     Effect.catch((failure) =>
                       Effect.map(
                         now,
@@ -805,14 +822,23 @@ export class PrLists extends Context.Service<
           }),
         stats: (refs) =>
           Effect.gen(function* () {
-            const ours = reposOf(yield* repositories.all.pipe(Effect.orElseSucceed(() => [])));
-            const github = refs.filter(
-              (ref) =>
-                ref.repo.host === "github.com" &&
-                ours.get("github.com")?.has(repoKey(ref.repo)) === true,
-            );
+            const ours = reposOf(yield* repositories.state.get);
+            const seen = new Set<string>();
+            const github: PrRef[] = [];
+            for (const ref of refs) {
+              if (
+                ref.repo.host !== "github.com" ||
+                ours.get("github.com")?.has(repoKey(ref.repo)) !== true
+              )
+                continue;
+              const key = prKey(ref);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              github.push(ref);
+            }
             if (github.length === 0) return { stats: [], failure: null };
             const connection = signInOf(yield* connections.state.get, "github.com");
+            const epoch = epochs.get("github.com") ?? 0;
             const batches: PrRef[][] = [];
             for (let from = 0; from < github.length; from += STATS_PER_REQUEST)
               batches.push(github.slice(from, from + STATS_PER_REQUEST));
@@ -822,7 +848,7 @@ export class PrLists extends Context.Service<
                 lane
                   .kept(
                     "stats",
-                    JSON.stringify([connection, epochs.get("github.com") ?? 0, batch.map(prKey)]),
+                    JSON.stringify([connection, epoch, batch.map(prKey)]),
                     "github.com",
                     hosts.prStats(batch),
                     "paced",

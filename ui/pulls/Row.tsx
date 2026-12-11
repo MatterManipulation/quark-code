@@ -19,7 +19,7 @@ import {
   useNow,
   usePopover,
 } from "@matter/ui";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, useCallback, useEffect, useRef, useState } from "react";
 import { hostName } from "../../src/domain/hosts/repo.ts";
 import type { ListEntry } from "../../src/domain/prs/list.ts";
 import { prPage } from "../../src/domain/prs/model.ts";
@@ -219,28 +219,34 @@ function Labels({ labels }: { labels: ListEntry["labels"] }) {
   );
 }
 
-export function Row({
+function RelativeAge({ at }: { at: number }) {
+  const now = useNow();
+  return <span className="code-pr-row-time code-pulls-time">{relativeTime(at, now)}</span>;
+}
+
+export const Row = memo(function Row({
   entry,
+  entryKey,
   selected,
   spans,
   size,
-  open,
-  intent,
-  seen,
+  onOpen,
+  onIntent,
+  onObserve,
 }: {
   entry: ListEntry;
+  entryKey: string;
   selected: boolean;
   /** The list spans both hosts: the row says its own. */
   spans: boolean;
   /** Its lines, once GitHub's stats were read. */
   size: { readonly additions: number; readonly deletions: number } | undefined;
-  open: () => void;
+  onOpen: (entry: ListEntry) => void;
   /** The pointer or the focus rests on it, or leaves. */
-  intent: (resting: boolean) => void;
+  onIntent: (entry: ListEntry, resting: boolean) => void;
   /** Where the page watches which rows are near the screen. */
-  seen: (node: HTMLElement | null) => void;
+  onObserve: (key: string, node: HTMLElement | null) => void;
 }) {
-  const now = useNow();
   const go = useOpen();
   const page = prPage(entry.ref);
   const menu = useActionMenu();
@@ -268,26 +274,26 @@ export function Row({
   );
   const resting = () => {
     calm();
-    rest.current = setTimeout(() => intent(true), 150);
+    rest.current = setTimeout(() => onIntent(entry, true), 150);
   };
   const leaving = () => {
     calm();
-    intent(false);
+    onIntent(entry, false);
   };
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      row.current = node;
+      onObserve(entryKey, node);
+    },
+    [entryKey, onObserve],
+  );
   return (
-    <div
-      ref={(node) => {
-        row.current = node;
-        seen(node);
-      }}
-      className="code-pulls-row"
-      data-selected={selected || undefined}
-    >
+    <div ref={setRowRef} className="code-pulls-row" data-selected={selected || undefined}>
       <button
         type="button"
         className="code-pr-row code-pulls-row-button"
         aria-current={selected ? "true" : undefined}
-        onClick={open}
+        onClick={() => onOpen(entry)}
         onPointerEnter={resting}
         onPointerLeave={(event) => {
           if (event.currentTarget !== document.activeElement) leaving();
@@ -349,9 +355,7 @@ export function Row({
               {entry.ref.repo.owner}/{entry.ref.repo.name}
             </span>
             <Labels labels={entry.labels} />
-            {Number.isFinite(updated) && (
-              <span className="code-pr-row-time code-pulls-time">{relativeTime(updated, now)}</span>
-            )}
+            {Number.isFinite(updated) && <RelativeAge at={updated} />}
           </span>
         </span>
       </button>
@@ -359,16 +363,21 @@ export function Row({
       <ActionMenu
         menu={menu}
         label={`#${entry.ref.number}`}
-        groups={[
-          [
-            {
-              label: "Copy link",
-              onSelect: () => void navigator.clipboard?.writeText(page).catch(() => undefined),
-            },
-            { label: `Open on ${host}`, onSelect: () => go(page) },
-          ],
-        ]}
+        groups={
+          menu.open
+            ? [
+                [
+                  {
+                    label: "Copy link",
+                    onSelect: () =>
+                      void navigator.clipboard?.writeText(page).catch(() => undefined),
+                  },
+                  { label: `Open on ${host}`, onSelect: () => go(page) },
+                ],
+              ]
+            : []
+        }
       />
     </div>
   );
-}
+});

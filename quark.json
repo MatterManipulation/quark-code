@@ -1,7 +1,7 @@
 {
   "id": "code",
   "title": "Code",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "kit": "2026.12.04.15",
   "platforms": ["macos", "linux", "windows"],
   "description": "Give a coding task its own thread and review changes beside the conversation. Code keeps your repositories cloned and current for agents to read in place.",

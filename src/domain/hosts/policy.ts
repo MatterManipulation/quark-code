@@ -37,8 +37,9 @@ export const fallbackCooldownMs = (attempt: number): number =>
 
 /** The share of each GitHub quota background reads leave to the person. */
 export const RESERVE_RATIO = 0.1;
-/** ETags kept, and for how long: a read polled less often pays for itself again. */
+/** ETags kept, their byte budget, and for how long: a read polled less often pays for itself again. */
 const VALIDATORS = 512;
+const VALIDATOR_MAX_BYTES = 32 * 1024 * 1024;
 const VALIDATOR_MS = 60 * 60_000;
 
 /** When a host's `Retry-After` says to ask again: seconds, or an HTTP date. */
@@ -71,6 +72,9 @@ export interface Validator {
   /** Its next page's link: a 304 need not repeat it. */
   readonly link: string | undefined;
   readonly at: number;
+  readonly bytes: number;
+  readonly json?: unknown;
+  readonly decoded?: WeakMap<object, unknown>;
 }
 
 const quotaOf = (headers: Readonly<Record<string, string | undefined>>) => {
@@ -120,10 +124,17 @@ export class HostPolicy extends Context.Service<
       headers: Readonly<Record<string, string | undefined>>,
     ) => Effect.Effect<void>;
     readonly validator: (scope: string, url: string) => Effect.Effect<Validator | undefined>;
+    readonly touch: (scope: string, url: string) => Effect.Effect<void>;
     readonly keep: (
       scope: string,
       url: string,
-      answer: { readonly etag: string; readonly text: string; readonly link: string | undefined },
+      answer: {
+        readonly etag: string;
+        readonly text: string;
+        readonly link: string | undefined;
+        readonly json?: unknown;
+        readonly decoded?: WeakMap<object, unknown>;
+      },
     ) => Effect.Effect<void>;
   }
 >()("@matter/code/HostPolicy") {
@@ -136,7 +147,10 @@ export class HostPolicy extends Context.Service<
       } satisfies Record<Host, Semaphore.Semaphore>;
       const pauses = yield* Ref.make<ReadonlyMap<string, Pause>>(new Map());
       const quotas = yield* Ref.make<ReadonlyMap<string, Quota>>(new Map());
-      const validators = yield* Ref.make<ReadonlyMap<string, Validator>>(new Map());
+      const validators = yield* Ref.make<{
+        readonly map: ReadonlyMap<string, Validator>;
+        readonly bytes: number;
+      }>({ map: new Map(), bytes: 0 });
       const quotaKey = (scope: string, resource: string) => `${scope}\0${resource}`;
       const validatorKey = (scope: string, url: string) => `${scope}\0${url}`;
 
@@ -203,20 +217,48 @@ export class HostPolicy extends Context.Service<
         validator: (scope, url) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;
-            const kept = (yield* Ref.get(validators)).get(validatorKey(scope, url));
+            const kept = (yield* Ref.get(validators)).map.get(validatorKey(scope, url));
             return kept !== undefined && now - kept.at < VALIDATOR_MS ? kept : undefined;
+          }),
+        touch: (scope, url) =>
+          Effect.gen(function* () {
+            const at = yield* Clock.currentTimeMillis;
+            yield* Ref.update(validators, (current) => {
+              const key = validatorKey(scope, url);
+              const existing = current.map.get(key);
+              if (existing === undefined) return current;
+              const next = new Map(current.map);
+              next.delete(key);
+              next.set(key, { ...existing, at });
+              return { map: next, bytes: current.bytes };
+            });
           }),
         keep: (scope, url, answer) =>
           Effect.gen(function* () {
             const at = yield* Clock.currentTimeMillis;
+            const entryBytes = answer.text.length * 2;
             yield* Ref.update(validators, (current) => {
-              const next = new Map(current);
               const key = validatorKey(scope, url);
+              const previous = current.map.get(key);
+              if (entryBytes > VALIDATOR_MAX_BYTES) {
+                if (previous === undefined) return current;
+                const next = new Map(current.map);
+                next.delete(key);
+                return { map: next, bytes: current.bytes - previous.bytes };
+              }
+              const next = new Map(current.map);
+              let totalBytes = current.bytes - (previous?.bytes ?? 0) + entryBytes;
               next.delete(key);
-              next.set(key, { ...answer, at });
-              // The least recently kept goes first.
-              while (next.size > VALIDATORS) next.delete(next.keys().next().value as string);
-              return next;
+              next.set(key, { ...answer, at, bytes: entryBytes });
+              // The least recently used goes first, within count and byte caps.
+              while (next.size > VALIDATORS || totalBytes > VALIDATOR_MAX_BYTES) {
+                const oldest = next.keys().next().value;
+                if (oldest === undefined) break;
+                const evicted = next.get(oldest);
+                next.delete(oldest);
+                totalBytes -= evicted?.bytes ?? 0;
+              }
+              return { map: next, bytes: totalBytes };
             });
           }),
       });

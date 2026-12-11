@@ -459,8 +459,9 @@ describe("Worktrees.create", () => {
   );
 
   it.effect("two made at once for the same wish take different branches and ports", () => {
-    // The first to look for a free port does so once the other has its
-    // starting commit, the last step before the turn that makes worktrees.
+    // Both wait once they have their starting commit, before either takes the
+    // clone's serial lock, so both race into the worktree-making turn together
+    // without blocking the other's sync.recent -> followDefault.
     const bothBased = Deferred.makeUnsafe<void>();
     let based = 0;
     const runner = Layer.effect(
@@ -470,15 +471,14 @@ describe("Worktrees.create", () => {
         return Git.of({
           ...real,
           run: (args, call) =>
-            real
-              .run(args, call)
-              .pipe(
-                Effect.tap(() =>
-                  args[0] === "rev-parse" && args.includes("--end-of-options") && ++based === 2
-                    ? Deferred.succeed(bothBased, undefined)
-                    : Effect.void,
-                ),
-              ),
+            real.run(args, call).pipe(
+              Effect.tap(() => {
+                if (args[0] !== "rev-parse" || !args.includes("--end-of-options"))
+                  return Effect.void;
+                if (++based === 2) return Deferred.succeed(bothBased, undefined);
+                return Deferred.await(bothBased);
+              }),
+            ),
         });
       }),
     ).pipe(Layer.provideMerge(gitLayer));
@@ -489,8 +489,7 @@ describe("Worktrees.create", () => {
       // so never two, whatever two probes of free ports happen to answer.
       let choosing = 0;
       let most = 0;
-      const heldPorts = Deferred.await(bothBased).pipe(
-        Effect.andThen(owner.heldPorts),
+      const heldPorts = owner.heldPorts.pipe(
         Effect.tap(() =>
           Effect.sync(() => {
             choosing += 1;

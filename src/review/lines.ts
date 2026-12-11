@@ -46,6 +46,7 @@ interface MessageRow {
 }
 
 const callerOfRow = Schema.decodeUnknownSync(Schema.fromJsonString(Caller));
+const decoder = new TextDecoder();
 
 /** A kept message as its schema says it: a caller's with who it was. */
 const messageOf = ({ author, caller, text, at }: MessageRow): LineMessage =>
@@ -78,10 +79,10 @@ const shownOf = (row: ThreadRow, messages: readonly MessageRow[]): LineThreadKep
   quoted: row.quoted,
   resolved: row.resolved_at !== null,
   at: row.at,
-  messages: messages.filter((message) => message.line_thread_id === row.id).map(messageOf),
+  messages: messages.map(messageOf),
 });
 
-const statements = (store: (typeof Store)["Service"]) => ({
+const prepareStatements = (store: (typeof Store)["Service"]) => ({
   threadsOf: store.prepare<[string, number], ThreadRow>(
     "SELECT * FROM line_threads WHERE thread_id = ? ORDER BY at LIMIT ?",
   ),
@@ -118,6 +119,20 @@ const statements = (store: (typeof Store)["Service"]) => ({
     "UPDATE line_threads SET resolved_at = ? WHERE id = ? AND thread_id = ?",
   ),
 });
+
+const statementsCache = new WeakMap<
+  (typeof Store)["Service"],
+  ReturnType<typeof prepareStatements>
+>();
+
+const statements = (store: (typeof Store)["Service"]) => {
+  let cached = statementsCache.get(store);
+  if (cached === undefined) {
+    cached = prepareStatements(store);
+    statementsCache.set(store, cached);
+  }
+  return cached;
+};
 
 /** The line thread, refused unless it is one of `thread`'s. */
 export const lineThreadOf = Effect.fn("lineThreadOf")(function* (
@@ -311,8 +326,18 @@ export const lineThreadsShown = Effect.fn("lineThreadsShown")(function* (thread:
   const store = yield* Store;
   const sql = statements(store);
   const kept = yield* store.read((db) => {
-    const messages = db.all(sql.messagesOf, thread.id);
-    return db.all(sql.threadsOf, thread.id, LINE_THREADS).map((row) => shownOf(row, messages));
+    const byThread = new Map<LineThreadId, MessageRow[]>();
+    for (const message of db.all(sql.messagesOf, thread.id)) {
+      let list = byThread.get(message.line_thread_id);
+      if (list === undefined) {
+        list = [];
+        byThread.set(message.line_thread_id, list);
+      }
+      list.push(message);
+    }
+    return db
+      .all(sql.threadsOf, thread.id, LINE_THREADS)
+      .map((row) => shownOf(row, byThread.get(row.id) ?? []));
   });
   if (kept.length === 0) return [];
   const git = yield* Git;
@@ -331,25 +356,33 @@ export const lineThreadsShown = Effect.fn("lineThreadsShown")(function* (thread:
   ];
   /** Each file asked about, at the latest point: its text, or null where it isn't there. */
   const files = new Map(
-    yield* Effect.forEach(asked, (key) => {
-      const [repositoryId = "", path = ""] = key.split("\0");
-      const commit = latest?.parts.find((part) => part.repository === repositoryId)?.commit;
-      if (commit === undefined) return Effect.succeed([key, undefined] as const);
-      return git
-        .run(["cat-file", "blob", `${commit}:${path}`], {
-          cwd: paths.clone(repositoryId as RepositoryId),
-          repository: repositoryId,
-          ok: [128],
-          limit: SHOWN_BYTES,
-        })
-        .pipe(
-          Effect.map(
-            (ran) => [key, ran.code === 0 ? new TextDecoder().decode(ran.stdout) : null] as const,
+    asked.length === 0
+      ? []
+      : yield* git.inLook(
+          Effect.forEach(
+            asked,
+            (key) => {
+              const [repositoryId = "", path = ""] = key.split("\0");
+              const commit = latest?.parts.find((part) => part.repository === repositoryId)?.commit;
+              if (commit === undefined) return Effect.succeed([key, undefined] as const);
+              return git
+                .run(["cat-file", "blob", `${commit}:${path}`], {
+                  cwd: paths.clone(repositoryId as RepositoryId),
+                  repository: repositoryId,
+                  ok: [128],
+                  limit: SHOWN_BYTES,
+                })
+                .pipe(
+                  Effect.map(
+                    (ran) => [key, ran.code === 0 ? decoder.decode(ran.stdout) : null] as const,
+                  ),
+                  // A file that can't be read now isn't claimed to have changed.
+                  Effect.catch(() => Effect.succeed([key, undefined] as const)),
+                );
+            },
+            { concurrency: 4 },
           ),
-          // A file that can't be read now isn't claimed to have changed.
-          Effect.catch(() => Effect.succeed([key, undefined] as const)),
-        );
-    }),
+        ),
   );
   return kept.map((line) => {
     const file = files.get(`${line.repositoryId}\0${line.path}`);

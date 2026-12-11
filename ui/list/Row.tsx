@@ -58,7 +58,7 @@ import type { Computer } from "./computers.tsx";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 import { HoverCard, useHoverCard } from "./HoverCard.tsx";
 import { useHold } from "./hold.ts";
-import { PrGlyph, RepoMark, WaitingTitle, WorkingDuration } from "./marks.tsx";
+import { PrGlyph, RelativeAge, RepoMark, WaitingTitle, WakeAt, WorkingDuration } from "./marks.tsx";
 import { startsGesture } from "./pointer.ts";
 import { QuickActions, type RowActs, type SweepAct, threadMenu } from "./row-actions.tsx";
 import { SnoozeDialog } from "./SnoozeDialog.tsx";
@@ -70,13 +70,12 @@ import {
   type PrItem,
   prBadgeOf,
   recedes,
-  relativeLabel,
   type Section,
   TOP_WORDS,
   type TopKind,
   type TopStatus,
 } from "./sidebar-logic.ts";
-import { restingAt, wakeWords } from "./thread-list-state.ts";
+import { restingAt } from "./thread-list-state.ts";
 
 /** What the list says went wrong: a call's problem. */
 export type Report = (ran: {
@@ -176,7 +175,6 @@ interface RowProps {
   section: Section;
   agent: AgentLive | undefined;
   top: TopStatus | null;
-  now: number;
   current: boolean;
   /** Picked, to act on with others. */
   picked: boolean;
@@ -205,19 +203,92 @@ interface RowProps {
   handlers: RowHandlers;
 }
 
-/** Props alike by value: the list builds them afresh as it draws, and a
- * row is drawn again only when what it shows changed. The handlers and
+const sameDeep = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || a === null || typeof b !== "object" || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameDeep(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const keys = Object.keys(ao);
+  if (keys.length !== Object.keys(bo).length) return false;
+  for (const k of keys) if (!(k in bo) || !sameDeep(ao[k], bo[k])) return false;
+  return true;
+};
+
+const sameTop = (a: TopStatus | null, b: TopStatus | null): boolean =>
+  a === b ||
+  (a !== null && b !== null && a.kind === b.kind && a.since === b.since && a.why === b.why);
+
+const sameDrag = (a: RowDrag | null, b: RowDrag | null): boolean =>
+  a === b ||
+  (a !== null && b !== null && a.shift === b.shift && a.lifted === b.lifted && a.verb === b.verb);
+
+const sameComputer = (a: RowProps["computer"], b: RowProps["computer"]): boolean =>
+  a === b ||
+  (a.name === b.name &&
+    a.icon === b.icon &&
+    a.own === b.own &&
+    a.away === b.away &&
+    a.said === b.said);
+
+const sameStrings = (a: readonly string[], b: readonly string[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+const samePrs = (a: readonly PrItem[], b: readonly PrItem[]): boolean => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x !== y &&
+      (x === undefined ||
+        y === undefined ||
+        x.key !== y.key ||
+        x.number !== y.number ||
+        x.title !== y.title ||
+        x.tone !== y.tone)
+    )
+      return false;
+  }
+  return true;
+};
+
+/** Props alike by value: fast field comparison without JSON serialization,
+ * so a row is drawn again only when what it shows changed. The handlers and
  * namers are one object for the list's life. */
-const sameProps = (was: RowProps, now: RowProps) =>
-  (Object.keys(now) as (keyof RowProps)[]).every(
-    (key) =>
-      Object.is(was[key], now[key]) ||
-      (typeof now[key] === "object" &&
-        now[key] !== null &&
-        typeof was[key] === "object" &&
-        was[key] !== null &&
-        JSON.stringify(was[key]) === JSON.stringify(now[key])),
-  );
+const sameProps = (was: RowProps, now: RowProps): boolean =>
+  was.rowKey === now.rowKey &&
+  was.section === now.section &&
+  was.current === now.current &&
+  was.picked === now.picked &&
+  was.namers === now.namers &&
+  was.pickedNote === now.pickedNote &&
+  was.twin === now.twin &&
+  was.canUp === now.canUp &&
+  was.canDown === now.canDown &&
+  was.swept === now.swept &&
+  was.dragging === now.dragging &&
+  was.draggable === now.draggable &&
+  was.unreadable === now.unreadable &&
+  was.deletingHere === now.deletingHere &&
+  was.handlers === now.handlers &&
+  sameTop(was.top, now.top) &&
+  sameDrag(was.drag, now.drag) &&
+  sameComputer(was.computer, now.computer) &&
+  sameStrings(was.repositories, now.repositories) &&
+  samePrs(was.prs, now.prs) &&
+  sameDeep(was.agent, now.agent) &&
+  sameDeep(was.thread, now.thread);
 
 export const Row = memo(function Row({
   thread,
@@ -226,7 +297,6 @@ export const Row = memo(function Row({
   section,
   agent,
   top,
-  now,
   current,
   picked,
   namers,
@@ -451,7 +521,6 @@ export const Row = memo(function Row({
       variant={variant}
       working={working}
       current={current}
-      now={now}
       acts={acts}
       onSweep={onSweep}
       onMenu={setSnoozeOpen}
@@ -473,7 +542,7 @@ export const Row = memo(function Row({
 
   const status =
     top === null || top.kind === "woke" ? (
-      <span className="code-trow-time">{relativeLabel(restingAt(thread), now)}</span>
+      <RelativeAge at={restingAt(thread)} className="code-trow-time" />
     ) : compact && top.kind === "working" && top.since !== null ? (
       // Its dot says it works (`code-trow-live`): here, how long.
       <span className="code-trow-status" data-status="working">
@@ -627,13 +696,10 @@ export const Row = memo(function Row({
         {pin}
         {/* No badge on a slim row, as T3's: its hover card names its pull requests. */}
         {slot(
-          place._tag === "snoozed" && place.until > now ? (
-            <span className="code-trow-wake">
-              <Glyph name="alarm" />
-              {wakeWords(place.until, now)}
-            </span>
+          place._tag === "snoozed" ? (
+            <WakeAt until={place.until} />
           ) : (
-            <span className="code-trow-time">{relativeLabel(restingAt(thread), now)}</span>
+            <RelativeAge at={restingAt(thread)} className="code-trow-time" />
           ),
         )}
       </>
@@ -739,7 +805,7 @@ export const Row = memo(function Row({
                 working,
                 snoozable,
                 current,
-                now,
+                now: Date.now(),
                 acts,
                 naming: renaming.entries,
                 steps,

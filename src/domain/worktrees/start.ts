@@ -18,21 +18,25 @@ export const originBranches = Effect.fn("Start.originBranches")(function* (
   clone: string,
 ) {
   const git = yield* Git;
-  const listed = (yield* git.read(["for-each-ref", "--format=%(refname)", ORIGIN_BRANCHES], {
-    cwd: clone,
-    repository,
-  }))
-    .split("\n")
-    .filter((ref) => ref.startsWith(ORIGIN_BRANCHES))
-    .map((ref) => ref.slice(ORIGIN_BRANCHES.length))
-    .filter((name) => name !== "HEAD");
-  if (listed.length === 0) return listed;
-  const main = yield* defaultBranch(repository, clone).pipe(
-    Effect.catch(() => Effect.succeed(null)),
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const listed = (yield* git.read(["for-each-ref", "--format=%(refname)", ORIGIN_BRANCHES], {
+        cwd: clone,
+        repository,
+      }))
+        .split("\n")
+        .filter((ref) => ref.startsWith(ORIGIN_BRANCHES))
+        .map((ref) => ref.slice(ORIGIN_BRANCHES.length))
+        .filter((name) => name !== "HEAD");
+      if (listed.length === 0) return listed;
+      const main = yield* defaultBranch(repository, clone).pipe(
+        Effect.catch(() => Effect.succeed(null)),
+      );
+      return main !== null && listed.includes(main)
+        ? [main, ...listed.filter((name) => name !== main)]
+        : listed;
+    }),
   );
-  return main !== null && listed.includes(main)
-    ? [main, ...listed.filter((name) => name !== main)]
-    : listed;
 });
 
 /** `start` when origin has it as last fetched; else `START_BRANCH_MISSING`,
@@ -60,11 +64,16 @@ export const chosenStart = Effect.fn("Start.chosen")(function* (
   clone: string,
   start: string,
 ) {
-  const name = yield* checkedStart(repository, clone, start);
-  const main = yield* defaultBranch(repository, clone).pipe(
-    Effect.catch(() => Effect.succeed(null)),
+  const git = yield* Git;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const name = yield* checkedStart(repository, clone, start);
+      const main = yield* defaultBranch(repository, clone).pipe(
+        Effect.catch(() => Effect.succeed(null)),
+      );
+      return name === main ? null : name;
+    }),
   );
-  return name === main ? null : name;
 });
 
 /** The commit a worktree starting from `start` starts at: origin's branch
@@ -75,11 +84,15 @@ export const startCommit = Effect.fn("Start.commit")(function* (
   start: string,
 ) {
   const git = yield* Git;
-  const name = yield* checkedStart(repository, clone, start);
-  return (yield* git.read(
-    ["rev-parse", "--verify", "--end-of-options", `${ORIGIN_BRANCHES}${name}^{commit}`],
-    { cwd: clone, repository },
-  )).trim();
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const name = yield* checkedStart(repository, clone, start);
+      return (yield* git.read(
+        ["rev-parse", "--verify", "--end-of-options", `${ORIGIN_BRANCHES}${name}^{commit}`],
+        { cwd: clone, repository },
+      )).trim();
+    }),
+  );
 });
 
 /** The name of the branch the worktree started from: its pull request's base. */
@@ -91,23 +104,36 @@ export const startBranch = (worktree: Worktree) =>
 /** The branch the worktree started from as a ref any worktree of the clone
  * reads: what its changes and its standing are read against. One origin
  * deleted since (a merged branch, pruned at the next fetch) leaves the
- * commit the worktree started from. */
-export const startRef = Effect.fn("Start.ref")(function* (worktree: Worktree) {
-  if (worktree.start === null)
-    return yield* defaultBranchRef(worktree.repositoryId, worktree.clone);
+ * commit the worktree started from. Pass `cwd` when already inside a worktree
+ * look so shared config/ref queries reuse that folder's cached listing. */
+export const startRef = Effect.fn("Start.ref")(function* (
+  worktree: Worktree,
+  cwd: string = worktree.clone,
+) {
   const git = yield* Git;
-  const ref = `${ORIGIN_BRANCHES}${worktree.start}`;
-  const there = yield* git.run(["show-ref", "--verify", "--quiet", ref], {
-    cwd: worktree.clone,
-    repository: worktree.repositoryId,
-    ok: [1],
-  });
-  return there.code === 0 ? ref : worktree.base;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      if (worktree.start === null)
+        return yield* defaultBranchRef(worktree.repositoryId, worktree.clone, cwd);
+      const ref = `${ORIGIN_BRANCHES}${worktree.start}`;
+      const there = yield* git.run(["show-ref", "--verify", "--quiet", ref], {
+        cwd,
+        repository: worktree.repositoryId,
+        ok: [1],
+      });
+      return there.code === 0 ? ref : worktree.base;
+    }),
+  );
 });
 
 /** The branches Code won't commit or push onto from a worktree: the
  * default branch, and the one it started from. */
 export const keptBranches = Effect.fn("Start.kept")(function* (worktree: Worktree) {
-  const main = yield* defaultBranch(worktree.repositoryId, worktree.clone);
-  return worktree.start === null || worktree.start === main ? [main] : [main, worktree.start];
+  const git = yield* Git;
+  return yield* git.inLook(
+    Effect.gen(function* () {
+      const main = yield* defaultBranch(worktree.repositoryId, worktree.clone);
+      return worktree.start === null || worktree.start === main ? [main] : [main, worktree.start];
+    }),
+  );
 });

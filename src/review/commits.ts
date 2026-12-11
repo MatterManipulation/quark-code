@@ -26,14 +26,17 @@ const failed = (failure: CodedFailure) =>
 export const branchCommits = Effect.fn("branchCommits")(function* (thread: Thread) {
   const diffs = yield* Diffs;
   const present = yield* (yield* Points).present(thread);
-  return yield* Effect.forEach(present, ({ membership, worktree }) =>
-    diffs.commits(worktree).pipe(
-      Effect.matchEffect({
-        onSuccess: (listed) => Effect.succeed({ _tag: "listed" as const, ...listed }),
-        onFailure: failed,
-      }),
-      Effect.map((listed): BranchCommits => ({ membershipId: membership.id, listed })),
-    ),
+  return yield* Effect.forEach(
+    present,
+    ({ membership, worktree }) =>
+      diffs.commits(worktree).pipe(
+        Effect.matchEffect({
+          onSuccess: (listed) => Effect.succeed({ _tag: "listed" as const, ...listed }),
+          onFailure: failed,
+        }),
+        Effect.map((listed): BranchCommits => ({ membershipId: membership.id, listed })),
+      ),
+    { concurrency: 4 },
   );
 });
 

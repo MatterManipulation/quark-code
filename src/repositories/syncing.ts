@@ -21,8 +21,9 @@ import {
 } from "../domain/sync/sync.ts";
 import { makeJobs } from "../jobs.ts";
 import type { RepositoryId } from "../stored/ids.ts";
-import { Paths, somethingAt } from "../stored/paths.ts";
+import { exists, Paths, somethingAt } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
+import { jsonEqual } from "../stored/store.ts";
 import { Repositories } from "./repositories.ts";
 import { RepositoryBusy, type RepositoryProgress, repositoriesService } from "./service.ts";
 
@@ -108,7 +109,14 @@ export class Syncing extends Context.Service<
       const ordered = yield* SubscriptionRef.make<readonly RepositoryId[]>([]);
       const cancels = yield* Ref.make(HashSet.empty<RepositoryId>());
 
-      yield* Stream.zipLatestAll(SubscriptionRef.changes(ordered), sync.waiting, sync.running).pipe(
+      const sameLane = (a: readonly (string | null)[], b: readonly (string | null)[]) =>
+        a.length === b.length && a.every((each, i) => each === b[i]);
+
+      yield* Stream.zipLatestAll(
+        SubscriptionRef.changes(ordered),
+        sync.waiting.pipe(Stream.changesWith(sameLane)),
+        sync.running,
+      ).pipe(
         Stream.runForEach(([waiting, lane, running]) =>
           Effect.gen(function* () {
             const working = Option.getOrUndefined(running);
@@ -118,15 +126,14 @@ export class Syncing extends Context.Service<
                 : (yield* repositories.state.get).find(
                     (repository) => repository.id === working.id,
                   );
-            yield* progress.set(
-              progressOf(
-                waiting,
-                lane,
-                working === undefined || found === undefined
-                  ? undefined
-                  : { ...working, id: found.id },
-              ),
+            const next = progressOf(
+              waiting,
+              lane,
+              working === undefined || found === undefined
+                ? undefined
+                : { ...working, id: found.id },
             );
+            if (!jsonEqual(yield* progress.get, next)) yield* progress.set(next);
           }),
         ),
         Effect.forkScoped,
@@ -218,7 +225,21 @@ const repos = Layer.effect(
     return SyncedRepos.of({
       list: repositories.state.get.pipe(
         Effect.flatMap((all) =>
-          Effect.forEach(all.filter(hasRemote), (each) => syncedOf(paths, each)),
+          Effect.forEach(
+            all.filter(hasRemote),
+            (each) =>
+              Effect.map(
+                exists(paths.clone(each.id)),
+                (cloned): Synced => ({
+                  id: each.id,
+                  name: each.title,
+                  source: each.source.url,
+                  clone: paths.clone(each.id),
+                  cloned,
+                }),
+              ),
+            { concurrency: 8 },
+          ),
         ),
       ),
     });

@@ -5,7 +5,7 @@
 // itself. Everything is React's text: HTML in a body is never drawn as HTML
 // (its comments go, its tags give way to their words), and a link opens in
 // the person's browser only when it is http or https.
-import { type ReactNode, useMemo } from "react";
+import { memo, type ReactNode, useCallback, useEffectEvent, useMemo } from "react";
 
 type Block =
   | { readonly kind: "heading"; readonly level: number; readonly text: string }
@@ -241,7 +241,7 @@ export const withoutHtml = (text: string) =>
     .replace(/<br\s*\/?>/gi, BREAK)
     .replace(/<\/?[a-zA-Z][\w-]*(?:\s[^<>\n]*)?\/?>/g, "");
 
-export function Markdown({
+export const Markdown = memo(function Markdown({
   text,
   open,
   breaks,
@@ -255,6 +255,11 @@ export function Markdown({
   /** Ticks or unticks the task box written on the body's `line`; none draws them still. */
   onTask?: ((line: number, checked: boolean) => void) | undefined;
 }) {
+  const openEvent = useEffectEvent(open);
+  const stableOpen = useCallback((url: string) => openEvent(url), []);
+  const taskEvent = useEffectEvent((line: number, checked: boolean) => onTask?.(line, checked));
+  const stableTask = useCallback((line: number, checked: boolean) => taskEvent(line, checked), []);
+  const hasTask = onTask !== undefined;
   const blocks = useMemo(() => {
     // Code blocks keep their HTML as written; elsewhere it gives way to its words.
     const parts = text
@@ -270,81 +275,87 @@ export function Markdown({
       true,
     );
   }, [text]);
-  const draw = (all: readonly Block[], prefix: string): ReactNode[] =>
-    all.map((block, index) => {
-      const key = `${prefix}${index}`;
-      switch (block.kind) {
-        case "heading": {
-          const Tag = `h${Math.min(block.level + 2, 6)}` as "h3";
-          return <Tag key={key}>{inline(block.text, open, false, key)}</Tag>;
-        }
-        case "paragraph":
-          return <p key={key}>{inline(block.text, open, breaks, key)}</p>;
-        case "code":
-          return (
-            <pre key={key}>
-              <code>{block.text}</code>
-            </pre>
-          );
-        case "quote":
-          return <blockquote key={key}>{draw(block.blocks, `${key}q`)}</blockquote>;
-        case "rule":
-          return <hr key={key} />;
-        case "table":
-          return (
-            <div key={key} className="code-md-table">
-              <table>
-                <thead>
-                  <tr>
-                    {block.head.map((cell, column) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: a table's cells are its columns.
-                      <th key={column}>{inline(cell, open, false, `${key}h${column}`)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {block.rows.map((row, line) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: a table's rows hold no state.
-                    <tr key={line}>
-                      {row.map((cell, column) => (
+  const rendered = useMemo(() => {
+    const draw = (all: readonly Block[], prefix: string): ReactNode[] =>
+      all.map((block, index) => {
+        const key = `${prefix}${index}`;
+        switch (block.kind) {
+          case "heading": {
+            const Tag = `h${Math.min(block.level + 2, 6)}` as "h3";
+            return <Tag key={key}>{inline(block.text, stableOpen, false, key)}</Tag>;
+          }
+          case "paragraph":
+            return <p key={key}>{inline(block.text, stableOpen, breaks, key)}</p>;
+          case "code":
+            return (
+              <pre key={key}>
+                <code>{block.text}</code>
+              </pre>
+            );
+          case "quote":
+            return <blockquote key={key}>{draw(block.blocks, `${key}q`)}</blockquote>;
+          case "rule":
+            return <hr key={key} />;
+          case "table":
+            return (
+              <div key={key} className="code-md-table">
+                <table>
+                  <thead>
+                    <tr>
+                      {block.head.map((cell, column) => (
                         // biome-ignore lint/suspicious/noArrayIndexKey: a table's cells are its columns.
-                        <td key={column}>
-                          {inline(cell, open, false, `${key}c${line}.${column}`)}
-                        </td>
+                        <th key={column}>{inline(cell, stableOpen, false, `${key}h${column}`)}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          );
-        case "list": {
-          const Tag = block.ordered ? "ol" : "ul";
-          return (
-            <Tag key={key} data-tasks={block.items.some((item) => item.task !== null) || undefined}>
-              {block.items.map((item, at) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a list's items are its places.
-                <li key={at} data-task={item.task !== null || undefined}>
-                  {item.task !== null && (
-                    <input
-                      type="checkbox"
-                      checked={item.task.checked}
-                      disabled={onTask === undefined || item.task.line < 0}
-                      aria-label={item.task.checked ? "Done" : "To do"}
-                      onChange={(event) => {
-                        if (item.task !== null && item.task.line >= 0)
-                          onTask?.(item.task.line, event.target.checked);
-                      }}
-                    />
-                  )}
-                  {draw(item.blocks, `${key}.${at}.`)}
-                </li>
-              ))}
-            </Tag>
-          );
+                  </thead>
+                  <tbody>
+                    {block.rows.map((row, line) => (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a table's rows hold no state.
+                      <tr key={line}>
+                        {row.map((cell, column) => (
+                          // biome-ignore lint/suspicious/noArrayIndexKey: a table's cells are its columns.
+                          <td key={column}>
+                            {inline(cell, stableOpen, false, `${key}c${line}.${column}`)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            );
+          case "list": {
+            const Tag = block.ordered ? "ol" : "ul";
+            return (
+              <Tag
+                key={key}
+                data-tasks={block.items.some((item) => item.task !== null) || undefined}
+              >
+                {block.items.map((item, at) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a list's items are its places.
+                  <li key={at} data-task={item.task !== null || undefined}>
+                    {item.task !== null && (
+                      <input
+                        type="checkbox"
+                        checked={item.task.checked}
+                        disabled={!hasTask || item.task.line < 0}
+                        aria-label={item.task.checked ? "Done" : "To do"}
+                        onChange={(event) => {
+                          if (item.task !== null && item.task.line >= 0)
+                            stableTask(item.task.line, event.target.checked);
+                        }}
+                      />
+                    )}
+                    {draw(item.blocks, `${key}.${at}.`)}
+                  </li>
+                ))}
+              </Tag>
+            );
+          }
         }
-      }
-      return null;
-    });
-  return <div className="code-md">{draw(blocks, "b")}</div>;
-}
+        return null;
+      });
+    return draw(blocks, "b");
+  }, [blocks, breaks, hasTask, stableOpen, stableTask]);
+  return <div className="code-md">{rendered}</div>;
+});
