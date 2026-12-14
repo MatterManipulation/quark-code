@@ -61,6 +61,21 @@ vi.mock("../../ui/thread/TerminalDrawer.tsx", () => ({
 vi.mock("../../ui/thread/panel-tabs.ts", () => ({ panelLabel: () => "Changes" }));
 vi.mock("../../ui/thread/RightPanel.tsx", async () => {
   const { History } = await import("../../ui/review/History.tsx");
+  const { useHoldChanges } = await import("../../ui/thread/hold-changes.tsx");
+  const docs = {
+    quark: { id: "browser", installation: "i1", title: "Browser" },
+    kind: "tab",
+    id: "docs",
+    title: "Docs",
+  };
+  const Hold = () => {
+    const changes = useHoldChanges();
+    return (
+      <button type="button" onClick={() => changes.hold(docs)}>
+        Hold Docs
+      </button>
+    );
+  };
   const { SinceReview } = await import("../../ui/review/SinceReview.tsx");
   const view = {
     layout: "stacked",
@@ -92,6 +107,7 @@ vi.mock("../../ui/thread/RightPanel.tsx", async () => {
         <button type="button" onClick={() => pick("held:kept")}>
           Pick held
         </button>
+        <Hold />
         <History thread={thread} />
         <SinceReview thread={thread} view={view} />
       </>
@@ -216,6 +232,22 @@ test("opening one thread doesn't keep the next from opening", async () => {
   // A's open is still running (it may be making a worktree again) when B is shown.
   await page.show(B.id);
   expect(opened(code.calls)).toEqual([{ threadId: A.id }, { threadId: B.id }]);
+});
+
+// Fails if a call one thread's page asked keeps the next thread's from going.
+test("a hold still running for one thread keeps none in the next from starting", async () => {
+  const code = backend((member, threadId) =>
+    member === "hold" && threadId === A.id
+      ? new Promise<Answer>(() => {})
+      : { ok: true, value: member === "history" || member === "turns" ? [] : null },
+  );
+  const page = await drawn(code.run);
+  await press(page.element, "Hold Docs");
+  await page.show(B.id);
+  await press(page.element, "Hold Docs");
+  expect(
+    code.calls.filter(([member]) => member === "hold").map(([, input]) => input),
+  ).toMatchObject([{ threadId: A.id }, { threadId: B.id }]);
 });
 
 // Fails if the sidebar is drawn anew for each thread, or the panel isn't.

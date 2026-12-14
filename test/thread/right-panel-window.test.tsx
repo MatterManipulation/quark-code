@@ -1,15 +1,24 @@
 // @vitest-environment jsdom
 // The panel beside a thread reads its Files only once they are first shown,
-// then keeps them drawn behind the other tabs. Changes and the reads under it
-// are stand-ins here; each has tests of its own.
+// then keeps them drawn behind the other tabs, and Beside on an item in the
+// conversation opens it there. Changes and the reads under it are stand-ins
+// here; each has tests of its own.
+import { gluonKey } from "@matter/sdk";
+import { useLive } from "@matter/sdk/window";
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { holdsService } from "../../src/around/holds-service.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { type HoldChanges, HoldChangesContext } from "../../ui/thread/hold-changes.tsx";
+import { type ThreadBeside, useBesideThread } from "../../ui/thread/Chat.tsx";
+import {
+  type HoldChanges,
+  HoldChangesContext,
+  useHoldChangesOf,
+} from "../../ui/thread/hold-changes.tsx";
 import type { PanelTab } from "../../ui/thread/panel-tabs.ts";
 import { RightPanel } from "../../ui/thread/RightPanel.tsx";
-import { backend, drawn, PAGE_STATES, setLive } from "./window-testing.tsx";
+import { backend, drawn, PAGE_STATES, ref, setLive } from "./window-testing.tsx";
 
 vi.mock("../../ui/review/ReviewPanel.tsx", () => ({ ReviewPanel: () => <p>Changes here</p> }));
 
@@ -80,4 +89,64 @@ test("Files reads the folder once first shown, then stays drawn behind Changes",
   await act(async () => pick("changes"));
   expect(drawnFiles?.isConnected).toBe(true);
   expect(drawnFiles?.closest("[hidden]")).not.toBeNull();
+});
+
+// Fails if Beside holds an item the thread holds already, or leaves its tab
+// behind another.
+test("Beside on an item in the conversation holds it and brings its tab to the front; one held already only comes to the front", async () => {
+  const code = backend(() => ({ ok: true, value: null }));
+  for (const [member, value] of Object.entries(PAGE_STATES)) setLive(code.port, member, value);
+  const page = ref("tab", "Docs");
+  let beside: ThreadBeside | undefined;
+  const given: (ThreadBeside | undefined)[] = [];
+  let pick: (tab: PanelTab) => void = () => {};
+  const Conversation = ({ tab, changes }: { tab: PanelTab | null; changes: HoldChanges }) => {
+    const held = useLive(holdsService.holds, (all) => all[thread.id] ?? NOTHING_HELD);
+    beside = useBesideThread({ held, tab, pick, hold: changes.hold });
+    given.push(beside);
+    return null;
+  };
+  const Page = () => {
+    const [tab, setTab] = useState<PanelTab | null>(null);
+    pick = setTab;
+    const held = useLive(holdsService.holds, (all) => all[thread.id] ?? NOTHING_HELD);
+    const pageChanges = useHoldChangesOf(thread.id, null);
+    return (
+      <HoldChangesContext.Provider value={pageChanges}>
+        <Conversation tab={tab} changes={pageChanges} />
+        <RightPanel
+          thread={thread}
+          held={held}
+          tab={tab}
+          pick={setTab}
+          forward={setTab}
+          shown={null}
+        />
+      </HoldChangesContext.Provider>
+    );
+  };
+  const drawnPage = await drawn(code.port, Page);
+  gone = drawnPage.gone;
+  const holds = () => code.calls.filter(([member]) => member === "hold");
+  const front = () =>
+    drawnPage.element.querySelector("section.code-held")?.getAttribute("aria-label");
+  await act(async () => beside?.open(page));
+  expect(holds()).toEqual([["hold", { threadId: thread.id, gluon: page }]]);
+  // Code holds it and shows it: its tab comes to the front.
+  await code.set("holds", {
+    [thread.id]: { items: [page], shown: { key: gluonKey(page), count: 1, run: "r" } },
+  });
+  expect(front()).toBe("Docs");
+  await act(async () => pick("changes"));
+  expect(front()).toBeUndefined();
+  await act(async () => beside?.open(page));
+  expect(front()).toBe("Docs");
+  expect(holds()).toHaveLength(1);
+  // Drawn again with the same tab in front, it is the same Beside.
+  const before = given.length;
+  await code.set("holds", {
+    [thread.id]: { items: [page], shown: { key: gluonKey(page), count: 1, run: "r" } },
+  });
+  expect(given.length).toBeGreaterThan(before);
+  expect(given.at(-1)).toBe(given[before - 1]);
 });
