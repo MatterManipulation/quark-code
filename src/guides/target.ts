@@ -62,7 +62,7 @@ export const locator = Effect.gen(function* () {
   const threads = yield* Threads;
   const pulls = yield* PullRequests;
 
-  const remotes = Effect.map(repositories.all, (all) =>
+  const remotes = Effect.map(repositories.state.get, (all) =>
     all.flatMap((each) => {
       if (!hasRemote(each)) return [];
       const repo = hostRepoOf(each.source.url);

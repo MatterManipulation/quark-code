@@ -162,6 +162,7 @@ export const readPr = (
   ref: PrRef,
   memberships: Memberships = new Map(),
   signIn = "",
+  options?: { readonly standing?: boolean; readonly viewerId?: string | undefined },
 ): Effect.Effect<PrStatus, HostFailure, Http> =>
   Effect.gen(function* () {
     const path = pullPath(ref);
@@ -174,10 +175,28 @@ export const readPr = (
         (page) => page.values,
         (page) => page.next,
       );
-    const checks = yield* checksOf(credential, ref);
-    const comments = yield* list("comments", CommentItem);
-    const tasks = yield* list("tasks", Task);
     const open = stateOf(pull) === "open" || stateOf(pull) === "draft";
+    const readConflicting: Effect.Effect<boolean, HostFailure, Http> = open
+      ? send(credential, "GET", `${path}/mergeability/checks`, Mergeability).pipe(
+          Effect.map(({ body }) => {
+            const reason = body.values.find(
+              (each) => each.type === "git_mergeability_check",
+            )?.reason;
+            return reason === "conflicts" || reason === "merge_impossible";
+          }),
+          Effect.catchTag("HOST_REFUSED", () => Effect.succeed(false)),
+        )
+      : Effect.succeed(false);
+    // Whether it conflicts is Git's check, as the detail reads it; a check that fails on Bitbucket's side says nothing.
+    const [checks, comments, tasks, conflicting] = yield* Effect.all(
+      [
+        checksOf(credential, ref),
+        list("comments", CommentItem),
+        list("tasks", Task),
+        readConflicting,
+      ],
+      { concurrency: 4 },
+    );
     // A vote is a verdict with no words, one a participant, as it stands now:
     // Watch's alone, so read while it is open.
     const votes = (open ? pull.participants : []).flatMap((each) => {
@@ -191,43 +210,49 @@ export const readPr = (
         ? []
         : [{ user: each.user, verdict, at: each.participated_on ?? null }];
     });
-    // Whether it conflicts is Git's check, as the detail reads it; a check that fails on Bitbucket's side says nothing.
-    const conflicting = open
-      ? yield* send(credential, "GET", `${path}/mergeability/checks`, Mergeability).pipe(
-          Effect.map(({ body }) => {
-            const reason = body.values.find(
-              (each) => each.type === "git_mergeability_check",
-            )?.reason;
-            return reason === "conflicts" || reason === "merge_impossible";
-          }),
-          Effect.catchTag("HOST_REFUSED", () => Effect.succeed(false)),
-        )
-      : false;
-    // These requests stay inside the PR lane's read, sequential with its other reads.
     const standing = new Map<string, boolean>();
-    const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-    const speakers = [
-      ...comments.filter((each) => !each.deleted && !each.pending).map((each) => each.user),
-      ...votes.map((each) => each.user),
-    ];
-    for (const user of speakers) {
-      const item = { user };
-      const key = `${signIn}/${ref.repo.owner}/${item.user.uuid}`;
-      const known = memberships.get(key);
-      let member = known !== undefined && now - known.at < MEMBERSHIP_MS ? known.member : undefined;
-      if (member === undefined) {
-        member = yield* send(
-          credential,
-          "GET",
-          `/workspaces/${enc(ref.repo.owner)}/members/${enc(item.user.uuid)}`,
-          Schema.Struct({ user: User }),
-        ).pipe(
-          Effect.map(({ body }) => body.user.uuid === item.user.uuid),
-          Effect.catchTag("NOT_ON_HOST", () => Effect.succeed(false)),
-        );
-        memberships.set(key, { member, at: now });
+    if (options?.standing !== false) {
+      const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+      for (const [key, value] of memberships)
+        if (now - value.at >= MEMBERSHIP_MS) memberships.delete(key);
+      const speakers = new Map<string, typeof User.Type>();
+      for (const user of [
+        ...comments.filter((each) => !each.deleted && !each.pending).map((each) => each.user),
+        ...votes.map((each) => each.user),
+      ]) {
+        if (user.uuid === options?.viewerId || speakers.has(user.uuid)) continue;
+        speakers.set(user.uuid, user);
       }
-      standing.set(item.user.uuid, member);
+      const uncached: (readonly [string, string, typeof User.Type])[] = [];
+      for (const [uuid, user] of speakers) {
+        const key = `${signIn}/${ref.repo.owner}/${uuid}`;
+        const known = memberships.get(key);
+        if (known !== undefined) standing.set(uuid, known.member);
+        else uncached.push([uuid, key, user]);
+      }
+      if (uncached.length > 0) {
+        const resolved = yield* Effect.forEach(
+          uncached,
+          ([uuid, key, user]) =>
+            send(
+              credential,
+              "GET",
+              `/workspaces/${enc(ref.repo.owner)}/members/${enc(user.uuid)}`,
+              Schema.Struct({ user: User }),
+            ).pipe(
+              Effect.map(({ body }) => body.user.uuid === user.uuid),
+              Effect.catchTag("NOT_ON_HOST", () => Effect.succeed(false)),
+              Effect.map((member) => [uuid, key, member] as const),
+            ),
+          { concurrency: 4 },
+        );
+        for (const [uuid, key, member] of resolved) {
+          if (memberships.size >= 1000)
+            memberships.delete(memberships.keys().next().value as string);
+          memberships.set(key, { member, at: now });
+          standing.set(uuid, member);
+        }
+      }
     }
     const state = stateOf(pull);
     return {
@@ -479,26 +504,44 @@ export const detailOf = (
 ): Effect.Effect<HostDetail, HostFailure, Http> =>
   Effect.gen(function* () {
     const path = pullPath(ref);
-    const pull = (yield* send(credential, "GET", path, DetailPull)).body;
-    const base = pull.destination.commit?.hash;
-    const stats =
-      base === undefined
-        ? null
-        : yield* all(
-            credential,
-            `${repoPath(ref.repo)}/diffstat/${enc(pull.source.commit.hash)}..${enc(base)}?pagelen=50`,
-            paged(DiffStat),
-            (page) => page.values,
-            (page) => page.next,
-          );
+    const readPullAndStats: Effect.Effect<
+      {
+        readonly pull: typeof DetailPull.Type;
+        readonly stats: readonly (typeof DiffStat.Type)[] | null;
+      },
+      HostFailure,
+      Http
+    > = Effect.gen(function* () {
+      const pull = (yield* send(credential, "GET", path, DetailPull)).body;
+      const base = pull.destination.commit?.hash;
+      const stats =
+        base === undefined
+          ? null
+          : yield* all(
+              credential,
+              `${repoPath(ref.repo)}/diffstat/${enc(pull.source.commit.hash)}..${enc(base)}?pagelen=50`,
+              paged(DiffStat),
+              (page) => page.values,
+              (page) => page.next,
+            );
+      return { pull, stats };
+    });
     // A secondary read that fails on Bitbucket's side leaves it unknown, as T3's `recoverRead`.
-    const git = yield* send(credential, "GET", `${path}/mergeability/checks`, Mergeability).pipe(
+    const readGit: Effect.Effect<string | undefined, HostFailure, Http> = send(
+      credential,
+      "GET",
+      `${path}/mergeability/checks`,
+      Mergeability,
+    ).pipe(
       Effect.map(
         ({ body }) => body.values.find((each) => each.type === "git_mergeability_check")?.reason,
       ),
       Effect.catchTag("HOST_REFUSED", () => Effect.succeed(undefined)),
     );
-    const standing = yield* standingOf(credential, ref);
+    const [{ pull, stats }, git, standing] = yield* Effect.all(
+      [readPullAndStats, readGit, standingOf(credential, ref)],
+      { concurrency: 3 },
+    );
     const state = stateOf({ ...pull, participants: [] });
     return {
       ref,
@@ -610,16 +653,14 @@ export const threadsOf = (
   });
 };
 
-/** What has been said and done on a pull request, read from Bitbucket now.
- * A verdict is a participant's vote, with no words of its own. */
-export const activityOf = (
+/** What has been said and done on a pull request, read from Bitbucket now, resolving `viewer` concurrently. */
+export const activityWith = (
   credential: Credential,
   ref: PrRef,
-  me: Account,
+  viewerEffect: Effect.Effect<Account, HostFailure, Http>,
 ): Effect.Effect<PrActivity, HostFailure, Http> =>
   Effect.gen(function* () {
     const path = pullPath(ref);
-    const pull = (yield* send(credential, "GET", path, DetailPull)).body;
     const list = <A, I>(what: string, item: Schema.Codec<A, I>) =>
       all(
         credential,
@@ -628,10 +669,19 @@ export const activityOf = (
         (page) => page.values,
         (page) => page.next,
       );
-    const said = (yield* list("comments?pagelen=100", ThreadComment)).filter(
+    const [pullAnswer, rawComments, commits, me] = yield* Effect.all(
+      [
+        send(credential, "GET", path, DetailPull),
+        list("comments?pagelen=100", ThreadComment),
+        list("commits?pagelen=50", PullCommit),
+        viewerEffect,
+      ],
+      { concurrency: 4 },
+    );
+    const pull = pullAnswer.body;
+    const said = rawComments.filter(
       (each) => !each.deleted && !each.pending && each.content.raw.trim() !== "",
     );
-    const commits = yield* list("commits?pagelen=50", PullCommit);
     const threads = threadsOf(said, me);
     const inThreads = new Set(threads.flatMap((thread) => thread.comments.map((each) => each.id)));
     const comments: PrComment[] = [
@@ -685,6 +735,15 @@ export const activityOf = (
       threadsTruncated: false,
     };
   }).pipe(Effect.withSpan("Bitbucket.activityOf"));
+
+/** What has been said and done on a pull request, read from Bitbucket now.
+ * A verdict is a participant's vote, with no words of its own. */
+export const activityOf = (
+  credential: Credential,
+  ref: PrRef,
+  me: Account,
+): Effect.Effect<PrActivity, HostFailure, Http> =>
+  activityWith(credential, ref, Effect.succeed(me));
 
 // The acts on a pull request's words and people, as T3's
 // `BitbucketPullRequestApi` sends them.

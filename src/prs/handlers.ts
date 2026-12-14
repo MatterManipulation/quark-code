@@ -29,7 +29,14 @@ import {
   PrHostCannot,
   PrNotAllowed,
 } from "../domain/prs/failures.ts";
-import { type DetailRead, MERGED_GAP, type Part, PrLane, READ_GAP } from "../domain/prs/lane.ts";
+import {
+  type DetailRead,
+  MERGED_GAP,
+  type Part,
+  PrLane,
+  READ_GAP,
+  samePart,
+} from "../domain/prs/lane.ts";
 import {
   isGitHub,
   type MergeMethod,
@@ -181,7 +188,7 @@ export const prHandlers = (acts: GitActs) =>
     const detailOf = (ref: PrRef, asked: "paced" | "now" = "paced") =>
       prLane
         .kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, (detail) =>
-          detail.state === "merged" ? MERGED_GAP : READ_GAP,
+          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
         )
         .pipe(Effect.map(({ value }) => value));
     /** The head read now that `given` names, else refused: the one a write
@@ -271,11 +278,16 @@ export const prHandlers = (acts: GitActs) =>
         if (comments.some((comment) => comment.start !== undefined))
           yield* acts.support(ref, "range-comment");
       }
-      yield* checked(
+      const { detail: checkedDetail } = yield* checked(
         ref,
         "review",
         (known) => known.viewer.permissions.comment || comments.length === 0,
       );
+      if (
+        !checkedDetail.capabilities.review.verdicts.includes("comment") ||
+        !checkedDetail.viewer.permissions.verdicts.includes("comment")
+      )
+        return yield* new PrVerdictNotAllowed({ verdict: "comment" });
       yield* code.onLines(ref, detail.head, comments);
       return { detail, comments };
     });
@@ -538,7 +550,12 @@ export const prHandlers = (acts: GitActs) =>
           prLane.details.pipe(
             Stream.map((all) => all.get(prKey(ref))),
             Stream.filter((read) => read !== undefined),
-            Stream.changes,
+            Stream.changesWith(
+              (one, other) =>
+                samePart(one.detail, other.detail) &&
+                samePart(one.activity, other.activity) &&
+                samePart(one.breakdown, other.breakdown),
+            ),
             Stream.map(shownOf),
           ),
         ),
@@ -628,10 +645,21 @@ export const prHandlers = (acts: GitActs) =>
               Effect.as(
                 pr.mergedAt === null ? prLane.show(pr.ref) : Effect.void,
                 prLane.reads.pipe(
-                  Stream.map((all) => {
-                    const read = all.get(key);
-                    return read === undefined ? null : liveOf(read);
-                  }),
+                  Stream.map((all) => all.get(key) ?? null),
+                  Stream.changesWith(
+                    (one, other) =>
+                      one === other ||
+                      (one !== null &&
+                        other !== null &&
+                        one.readAt === other.readAt &&
+                        one.checksAt === other.checksAt &&
+                        one.retryAt === other.retryAt &&
+                        one.askedAt === other.askedAt &&
+                        Option.getOrUndefined(one.status) === Option.getOrUndefined(other.status) &&
+                        Option.getOrUndefined(one.failure) ===
+                          Option.getOrUndefined(other.failure)),
+                  ),
+                  Stream.map((read) => (read === null ? null : liveOf(read))),
                 ),
               ),
             );
@@ -1064,7 +1092,15 @@ export const prHandlers = (acts: GitActs) =>
         commentOnPullRequestLines: Effect.fn(function* (given) {
           const { at, pr } = yield* named(given);
           const { detail, comments } = yield* reviewing(pr.ref, given.head, given.comments);
-          return yield* posting(at, pr.ref, detail.head, "comment", given.summary ?? "", comments);
+          return yield* posting(
+            at,
+            pr.ref,
+            detail.head,
+            "comment",
+            given.summary ?? "",
+            comments,
+            detail.head,
+          );
         }, refusedForAgents),
         markPullRequestFilesViewed: Effect.fn(function* (given) {
           const paths = [...new Set(given.files)];

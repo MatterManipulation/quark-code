@@ -20,7 +20,7 @@ export const ofCode = (repositories: (typeof Repositories)["Service"], ref: PrRe
 export const repositoryOf = (repositories: (typeof Repositories)["Service"], ref: PrRef) =>
   Effect.gen(function* () {
     const same = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
-    const found = (yield* repositories.all).find((repository) => {
+    const found = (yield* repositories.state.get).find((repository) => {
       const repo = hostRepo(repository);
       return (
         repo !== null &&

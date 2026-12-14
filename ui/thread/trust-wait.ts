@@ -10,6 +10,8 @@ import { reviewService } from "../../src/review/service.ts";
 import type { RepositoryId, ThreadId } from "../../src/stored/ids.ts";
 import { waitsForTrust } from "../trust.ts";
 
+const MAX_REFUSED = 200;
+
 /** Each thread's repository a read was refused for, by `<thread>:<repository>`,
  * at the thread's `checked` count then. */
 const refused = new Map<string, number>();
@@ -33,7 +35,10 @@ export function useRefusedForTrust(
   const checked = useChecked(thread);
   const code = failure?.code ?? failure?._tag;
   const keep = useEffectEvent(() => {
-    refused.set(keyOf(thread, repository), checked);
+    const key = keyOf(thread, repository);
+    refused.delete(key);
+    refused.set(key, checked);
+    if (refused.size > MAX_REFUSED) refused.delete(refused.keys().next().value as string);
     for (const hear of hearing) hear();
   });
   useEffect(() => {

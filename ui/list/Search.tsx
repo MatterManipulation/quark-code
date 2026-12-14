@@ -32,8 +32,8 @@ import { threadsService } from "../../src/threads/service.ts";
 import type { views } from "../views.ts";
 import { type Computer, rowKey } from "./computers.tsx";
 import { HoverCard, useHoverCard } from "./HoverCard.tsx";
-import { RepoMark } from "./marks.tsx";
-import { branchesOf, prItemsOf, relativeLabel } from "./sidebar-logic.ts";
+import { RelativeAge, RepoMark } from "./marks.tsx";
+import { branchesOf, prItemsOf } from "./sidebar-logic.ts";
 import { restingAt } from "./thread-list-state.ts";
 
 function Item({
@@ -43,10 +43,8 @@ function Item({
   picked,
   computer,
   query,
-  now,
 }: {
   query: string;
-  now: number;
   found: Found;
   current: boolean;
   navigate: Navigate<typeof views>;
@@ -132,7 +130,7 @@ function Item({
               </span>
             )}
             {thread !== undefined && (
-              <span className="code-search-time">{relativeLabel(restingAt(thread), now)}</span>
+              <RelativeAge at={restingAt(thread)} className="code-search-time" />
             )}
           </span>
           {detail !== "" && (
@@ -216,9 +214,7 @@ export function SearchResults({
   current,
   navigate,
   picked,
-  now,
 }: {
-  now: number;
   query: string;
   computers: readonly Searched[];
   /** The open thread's key in the list (`rowKey`). */
@@ -288,7 +284,6 @@ export function SearchResults({
           <Item
             found={each}
             query={query}
-            now={now}
             current={key === current}
             navigate={navigate}
             picked={picked}

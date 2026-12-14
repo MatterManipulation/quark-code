@@ -13,25 +13,36 @@ const CONNECT_MS = 1_000;
 const answers = (host: string, port: number) =>
   Effect.callback<boolean>((resume) => {
     const socket = connect({ host, port });
+    let settled = false;
     const done = (up: boolean) => {
+      if (settled) return;
+      settled = true;
       socket.destroy();
       resume(Effect.succeed(up));
     };
     socket.setTimeout(CONNECT_MS, () => done(false));
     socket.once("connect", () => done(true));
     socket.once("error", () => done(false));
-    return Effect.sync(() => socket.destroy());
+    return Effect.sync(() => {
+      settled = true;
+      socket.destroy();
+    });
   });
+
+const requireUp = (host: string, port: number) =>
+  Effect.flatMap(answers(host, port), (up) =>
+    up ? Effect.succeed(true) : Effect.fail(false as const),
+  );
 
 export class Ports extends Context.Service<
   Ports,
   { readonly up: (port: number) => Effect.Effect<boolean> }
 >()("@matter/code/Ports") {
-  /** IPv4's loopback, then IPv6's: a dev server listens on either. */
+  /** IPv4 and IPv6 loopbacks concurrently: first answer wins, false if both refuse or time out. */
   static readonly layer = Layer.succeed(Ports, {
     up: (port) =>
-      Effect.flatMap(answers("127.0.0.1", port), (up) =>
-        up ? Effect.succeed(true) : answers("::1", port),
+      Effect.race(requireUp("127.0.0.1", port), requireUp("::1", port)).pipe(
+        Effect.catch(() => Effect.succeed(false)),
       ),
   });
 }

@@ -8,7 +8,7 @@
 // part for: rows past the first hundred mount as the person scrolls to them,
 // and each skips its layout while off screen.
 import { Button, Tooltip } from "@matter/ui";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Glyph } from "./glyphs.tsx";
 import {
   buildTimeline,
@@ -320,7 +320,7 @@ const rowKey = (row: TimelineRow) =>
     : // A thread's resolution remounts it, so its fold starts in the new state.
       `${row.event.id}:${row.event.thread?.resolved ?? ""}`;
 
-export function Timeline({
+export const Timeline = memo(function Timeline({
   order,
   scroller,
 }: {
@@ -330,8 +330,18 @@ export function Timeline({
   const { detail, activity } = usePrScope();
   const [mounted, setMounted] = useState(ROWS_AT_ONCE);
   const end = useRef<HTMLDivElement>(null);
-  const events = activity === null ? [] : buildTimeline(detail, activity);
-  const rows = groupTimeline(order === "newest" ? events : events.toReversed());
+  const events = useMemo(
+    () => (activity === null ? [] : buildTimeline(detail, activity)),
+    [detail, activity],
+  );
+  const rows = useMemo(
+    () => groupTimeline(order === "newest" ? events : events.toReversed()),
+    [events, order],
+  );
+  const newest = useMemo(
+    () => (activity === null ? null : newestCommitAt(activity.commits)),
+    [activity],
+  );
   const more = rows.length > mounted;
   useEffect(() => {
     const node = end.current;
@@ -346,7 +356,6 @@ export function Timeline({
     return () => observer.disconnect();
   }, [more]);
   if (activity === null) return null;
-  const newest = newestCommitAt(activity.commits);
   if (
     events.length <= 1 &&
     activity.comments.length === 0 &&
@@ -371,7 +380,7 @@ export function Timeline({
       </div>
     </div>
   );
-}
+});
 
 /** The timeline ghost, while the activity is first read. */
 export function TimelineGhost() {

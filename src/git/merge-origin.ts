@@ -16,18 +16,27 @@ export const mergeOrigin = (
     const git = yield* Git;
     const cwd = worktree.path;
     const repository = worktree.repositoryId;
-    const now = yield* headOf(cwd, repository);
-    const remote = (yield* git.read(
-      ["rev-parse", "--verify", "--end-of-options", `refs/remotes/origin/${shown.branch}`],
-      { cwd, repository },
-    )).trim();
-    if (now.head !== shown.head || now.branch !== shown.branch || remote !== shown.remote)
-      return yield* new MergeOriginStale();
-    yield* asPersonTrusted(worktree, shown.branch);
-    const before = yield* git.settings(cwd, repository);
-    const latest = yield* headOf(cwd, repository);
-    if (latest.head !== shown.head || latest.branch !== shown.branch)
-      return yield* new MergeOriginStale();
+    yield* git.inLook(
+      Effect.gen(function* () {
+        const now = yield* headOf(cwd, repository);
+        const remote = (yield* git.read(
+          ["rev-parse", "--verify", "--end-of-options", `refs/remotes/origin/${shown.branch}`],
+          { cwd, repository },
+        )).trim();
+        if (now.head !== shown.head || now.branch !== shown.branch || remote !== shown.remote)
+          return yield* new MergeOriginStale();
+      }),
+    );
+    const before = yield* git.listingOnce(
+      Effect.gen(function* () {
+        yield* asPersonTrusted(worktree, shown.branch);
+        const before = yield* git.settings(cwd, repository);
+        const latest = yield* headOf(cwd, repository);
+        if (latest.head !== shown.head || latest.branch !== shown.branch)
+          return yield* new MergeOriginStale();
+        return before;
+      }),
+    );
     const result = yield* Effect.exit(
       git.run(["merge", "--no-edit", "--no-stat", "--no-autostash", "--", shown.remote], {
         cwd,

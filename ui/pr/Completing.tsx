@@ -175,12 +175,17 @@ export function CompletingField({
     if (at === null || element.current === null) return;
     pendingCaret.current = null;
     element.current.setSelectionRange(at, at);
-  });
+  }, [value]);
 
-  const syncCaret = (target: HTMLTextAreaElement) => {
-    const rect = target.getBoundingClientRect();
+  // Only measure viewport room when the completion popover actually opens.
+  useLayoutEffect(() => {
+    if (!open || element.current === null) return;
+    const rect = element.current.getBoundingClientRect();
     const below = window.innerHeight - rect.bottom;
     setSide(below < LIST_HEIGHT && rect.top > below ? "top" : "bottom");
+  }, [open]);
+
+  const syncCaret = (target: HTMLTextAreaElement) => {
     setCaret(target.selectionStart === target.selectionEnd ? target.selectionStart : null);
   };
   const pick = (completion: Completion) => {

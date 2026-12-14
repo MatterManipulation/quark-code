@@ -42,10 +42,11 @@ export class Chosen extends Context.Service<
       );
       const rows = (db: Reading): ChosenRepositories =>
         Object.fromEntries(db.all(all).map((row) => [row.thread_id, row.thread_repository_id]));
-      const { state, change } = yield* published(gitService.chosen, rows);
-      // A thread or membership gone takes its row (the cascade): the copy follows.
-      yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+      const { state, change, sync } = yield* published(gitService.chosen, rows);
+      // A thread gone takes its row (the cascade): the copy follows.
+      yield* threads.deleted.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => sync.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
       return Chosen.of({

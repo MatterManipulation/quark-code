@@ -3,13 +3,14 @@
 // found by its real path, looked at again after the read, and anything
 // that leads outside the thread's folder, a link to elsewhere or a `..`, is
 // refused by name.
-import { lstat } from "node:fs/promises";
+import type { Dirent, Stats } from "node:fs";
+import { lstat, readdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { implement } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import { Caught } from "../domain/coded.ts";
 import { Paths } from "../stored/paths.ts";
-import { kindOf, listed, realInside, regularBytes } from "../threads/folder.ts";
+import { kindOf, realInside, regularBytes, sniffedRegularBytes } from "../threads/folder.ts";
 import { Threads } from "../threads/threads.ts";
 import {
   type Entry,
@@ -36,15 +37,17 @@ const IMAGES: Readonly<Record<string, string>> = {
 /** Bytes read to tell text from binary. */
 const SNIFF = 8000;
 
-/** Whether `bytes` are a binary file's: a NUL among their first, or bytes
- * UTF-8 can't read. A window cut short of the end is read as a stream, so a
- * character its end cuts in two isn't a failure. */
-const looksBinary = (bytes: Buffer) => {
-  const sniff = bytes.subarray(0, SNIFF);
-  if (sniff.includes(0)) return true;
+/** Hoisted collator for folder sorting: avoids constructing one per comparison. */
+const nameCollator = new Intl.Collator(undefined, { numeric: true });
+
+/** Whether `head` (up to `SNIFF` bytes) looks like a binary file: a NUL among
+ * its bytes, or bytes UTF-8 can't read. A prefix cut short of the file's end
+ * is read as a stream, so a character its end cuts in two isn't a failure. */
+const looksBinary = (head: Buffer, size: number, eof: boolean) => {
+  if (head.includes(0)) return true;
   try {
-    new TextDecoder("utf-8", { fatal: true }).decode(sniff, {
-      stream: sniff.length < bytes.length,
+    new TextDecoder("utf-8", { fatal: true }).decode(head, {
+      stream: !eof && head.length < size,
     });
     return false;
   } catch {
@@ -56,13 +59,35 @@ const looksBinary = (bytes: Buffer) => {
 const reasonOf = (cause: unknown) =>
   (cause as NodeJS.ErrnoException | undefined)?.code ?? String(cause);
 
+const direntKind = (dirent: Dirent): Entry["kind"] | "unknown" =>
+  dirent.isDirectory()
+    ? "folder"
+    : dirent.isFile()
+      ? "file"
+      : dirent.isSymbolicLink()
+        ? "link"
+        : dirent.isFIFO() ||
+            dirent.isSocket() ||
+            dirent.isBlockDevice() ||
+            dirent.isCharacterDevice()
+          ? "other"
+          : "unknown";
+
+const statEntry = (name: string, stat: Stats): Entry =>
+  stat.isDirectory()
+    ? { name, kind: "folder", size: 0 }
+    : stat.isFile()
+      ? { name, kind: "file", size: stat.size }
+      : stat.isSymbolicLink()
+        ? { name, kind: "link", size: 0 }
+        : { name, kind: "other", size: 0 };
+
 /** The folder's entries in the order shown: folders, then the rest by name. */
-const ordered = (entries: readonly Entry[]) =>
-  [...entries].sort(
-    (a, b) =>
-      Number(b.kind === "folder") - Number(a.kind === "folder") ||
-      a.name.localeCompare(b.name, undefined, { numeric: true }),
-  );
+const compareEntries = (
+  a: { readonly name: string; readonly kind: Entry["kind"] },
+  b: { readonly name: string; readonly kind: Entry["kind"] },
+) =>
+  Number(b.kind === "folder") - Number(a.kind === "folder") || nameCollator.compare(a.name, b.name);
 
 export const filesHandlers = Effect.gen(function* () {
   const threads = yield* Threads;
@@ -91,36 +116,61 @@ export const filesHandlers = Effect.gen(function* () {
 
   return implement(filesService, {
     folder: Effect.fn(function* ({ threadId, path, hidden }) {
-      const entries = yield* inside(
+      return yield* inside(
         threadId,
         path,
         Effect.fn(function* (real) {
-          const names = (yield* listed(real)).filter((name) => hidden || !name.startsWith("."));
-          return yield* Effect.forEach(
-            names,
-            Effect.fn(function* (name): Effect.fn.Return<Entry, Caught> {
-              // Not followed: a link is listed as one.
+          const dirents = yield* Effect.tryPromise({
+            try: () => readdir(real, { withFileTypes: true }),
+            catch: (cause) => new Caught({ cause }),
+          }).pipe(
+            Effect.catchIf(
+              ({ cause }) => (cause as NodeJS.ErrnoException).code === "ENOENT",
+              () => Effect.succeed([] as Dirent[]),
+            ),
+          );
+          const visible = dirents.filter((dirent) => hidden || !dirent.name.startsWith("."));
+          // Classify from d_type; fall back to lstat only on filesystems reporting DT_UNKNOWN.
+          const prelim = yield* Effect.forEach(
+            visible,
+            Effect.fn(function* (dirent): Effect.fn.Return<
+              { readonly name: string; readonly kind: Entry["kind"]; readonly size?: number },
+              Caught
+            > {
+              const kind = direntKind(dirent);
+              if (kind !== "unknown") return { name: dirent.name, kind };
               const stat = yield* Effect.tryPromise({
-                try: () => lstat(join(real, name)),
+                try: () => lstat(join(real, dirent.name)),
                 catch: (cause) => new Caught({ cause }),
               });
-              return stat.isDirectory()
-                ? { name, kind: "folder", size: 0 }
-                : stat.isFile()
-                  ? { name, kind: "file", size: stat.size }
-                  : stat.isSymbolicLink()
-                    ? { name, kind: "link", size: 0 }
-                    : { name, kind: "other", size: 0 };
+              return statEntry(dirent.name, stat);
             }),
             { concurrency: 16 },
           );
+          prelim.sort(compareEntries);
+          const top = prelim.slice(0, FOLDER_SHOWN);
+          const entries = yield* Effect.forEach(
+            top,
+            Effect.fn(function* (item): Effect.fn.Return<Entry, Caught> {
+              if (item.size !== undefined)
+                return { name: item.name, kind: item.kind, size: item.size };
+              if (item.kind === "folder" || item.kind === "other")
+                return { name: item.name, kind: item.kind, size: 0 };
+              // Regular files (for size) and symlinks are lstat'd only after slicing to FOLDER_SHOWN.
+              const stat = yield* Effect.tryPromise({
+                try: () => lstat(join(real, item.name)),
+                catch: (cause) => new Caught({ cause }),
+              });
+              return statEntry(item.name, stat);
+            }),
+            { concurrency: 16 },
+          );
+          return {
+            entries,
+            more: Math.max(0, prelim.length - FOLDER_SHOWN),
+          };
         }),
       );
-      const shown = ordered(entries);
-      return {
-        entries: shown.slice(0, FOLDER_SHOWN),
-        more: Math.max(0, shown.length - FOLDER_SHOWN),
-      };
     }),
     file: Effect.fn(function* ({ threadId, path }) {
       return yield* inside(
@@ -147,11 +197,10 @@ export const filesHandlers = Effect.gen(function* () {
                   size: read.size,
                 };
           }
-          // UTF-8 takes at most four bytes a character: enough for what is shown.
-          const read = yield* regularBytes(real, TEXT_SHOWN * 4);
+          // Sniff SNIFF bytes first; only read up to TEXT_SHOWN * 4 for text files.
+          const read = yield* sniffedRegularBytes(real, SNIFF, TEXT_SHOWN * 4, looksBinary);
           if ("kind" in read) return { _tag: "other", kind: read.kind, size: 0 };
-          if (looksBinary(read.bytes))
-            return { _tag: "other", kind: "binary file", size: read.size };
+          if (read.binary) return { _tag: "other", kind: "binary file", size: read.size };
           const text = read.bytes.toString("utf8");
           const cut = text.length > TEXT_SHOWN || read.size > read.bytes.length;
           return { _tag: "text", text: text.slice(0, TEXT_SHOWN), size: read.size, cut };

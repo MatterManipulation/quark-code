@@ -125,7 +125,20 @@ export function FileDiff({
   // Away from the view its lines aren't drawn, in the room they took, unless
   // lines are picked or talked on there, whose boxes keep what is typed, or
   // whoever shows it keeps it (a file a link names, until its line is shown).
-  const [away, setAway] = useState<number | null>(null);
+  // When a real IntersectionObserver is available and lines are already loaded,
+  // start with an estimated placeholder height so offscreen files don't eagerly
+  // highlight and mount thousands of DOM nodes before the first observation fires.
+  const [away, setAway] = useState<number | null>(() =>
+    !folded &&
+    onNear !== undefined &&
+    !kept &&
+    replaced === undefined &&
+    diff.kind === "ready" &&
+    diff.value.kind === "text" &&
+    hasRealObserver()
+      ? estimateHeight(diff.value)
+      : null,
+  );
   const keepsDrawn = commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
   useNear(
     section,
@@ -134,7 +147,11 @@ export function FileDiff({
         onNear(near, element);
         // The focus stays where it is, drawn.
         const focused = element.contains(document.activeElement);
-        setAway(near || focused || height === undefined || height <= 0 ? null : height);
+        setAway((before) => {
+          if (near || focused) return null;
+          if (height !== undefined && height > 0) return height;
+          return before;
+        });
       }),
     !folded,
   );
@@ -184,6 +201,69 @@ export function FileDiff({
   );
 }
 
+const hasRealObserver = () =>
+  typeof IntersectionObserver === "function" &&
+  typeof IntersectionObserver.prototype?.unobserve === "function";
+
+function estimateHeight(diff: Extract<FileLines, { kind: "text" }>): number {
+  let lines = 0;
+  for (const hunk of diff.hunks) lines += hunk.lines.length + (hunk.folded > 0 ? 1 : 0);
+  // Header (~36px) + 20px per line, clamped to avoid runaway scrollbar estimates.
+  return Math.max(56, Math.min(2_400, 36 + lines * 20));
+}
+
+type NearListener = (near: boolean, height?: number) => void;
+
+interface SharedNearPool {
+  readonly observer: IntersectionObserver;
+  readonly listeners: Map<Element, NearListener>;
+  observing: Element | null;
+}
+
+const nearPools = new WeakMap<typeof IntersectionObserver, SharedNearPool>();
+
+function observeNear(target: Element, listener: NearListener): () => void {
+  const Ctor = globalThis.IntersectionObserver;
+  if (typeof Ctor !== "function") return () => {};
+  let pool = nearPools.get(Ctor);
+  if (pool === undefined) {
+    const listeners = new Map<Element, NearListener>();
+    const created: SharedNearPool = {
+      listeners,
+      observing: null,
+      observer: new Ctor(
+        (entries) => {
+          for (const entry of entries) {
+            const node = entry.target ?? created.observing;
+            if (node !== null) {
+              listeners.get(node)?.(entry.isIntersecting, entry.boundingClientRect?.height);
+            } else {
+              for (const fn of listeners.values())
+                fn(entry.isIntersecting, entry.boundingClientRect?.height);
+            }
+          }
+        },
+        { rootMargin: "900px 0px" },
+      ),
+    };
+    pool = created;
+    nearPools.set(Ctor, pool);
+  }
+  pool.listeners.set(target, listener);
+  pool.observing = target;
+  pool.observer.observe(target);
+  pool.observing = null;
+  const activePool = pool;
+  return () => {
+    activePool.listeners.delete(target);
+    if (typeof activePool.observer.unobserve === "function") activePool.observer.unobserve(target);
+    if (activePool.listeners.size === 0) {
+      activePool.observer.disconnect();
+      if (nearPools.get(Ctor) === activePool) nearPools.delete(Ctor);
+    }
+  };
+}
+
 /** Calls `near` while the element is within a screen or so of the view,
  * with its height as last laid out. */
 function useNear(
@@ -199,18 +279,9 @@ function useNear(
   useEffect(() => {
     const target = element.current;
     if (!watching || !target) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        onNear(
-          entries.some((entry) => entry.isIntersecting),
-          entries.at(-1)?.boundingClientRect?.height,
-        );
-      },
-      { rootMargin: "900px 0px" },
-    );
-    observer.observe(target);
+    const stop = observeNear(target, (value, height) => onNear(value, height));
     return () => {
-      observer.disconnect();
+      stop();
       onNear(false);
     };
   }, [element, watching]);

@@ -5,7 +5,7 @@
 // now, by what was shown.
 import { type PlaceProps, useCall, useNavigate, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, TextField, Tooltip } from "@matter/ui";
-import { useContext, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { threadsService, type WorktreeRow } from "../../src/threads/service.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
@@ -13,9 +13,28 @@ import { Frame } from "../Frame.tsx";
 import type { views } from "../views.ts";
 import { deletable, matchingWorktrees, settlingWords, sizeWords, statusWords } from "./words.ts";
 
-/** A worktree's size, which a large one takes a while to say: read after its row shows. */
-function Size({ row }: { row: WorktreeRow }) {
-  const size = useRead(threadsService.worktreeSize, { membershipId: row.membershipId });
+/** Maximum concurrent worktree size disk-walk reads at once. */
+const SIZES_AT_ONCE = 4;
+
+/** A worktree's size, which a large one takes a while to say: read after its
+ * row shows, bounded so opening a long list doesn't walk every worktree at once. */
+function Size({
+  row,
+  active,
+  onSettled,
+}: {
+  row: WorktreeRow;
+  active: boolean;
+  onSettled?: ((membershipId: string) => void) | undefined;
+}) {
+  const size = useRead(
+    threadsService.worktreeSize,
+    active ? { membershipId: row.membershipId } : undefined,
+  );
+  const settled = active && (size.kind === "ready" || size.kind === "failed");
+  useEffect(() => {
+    if (settled) onSettled?.(row.membershipId);
+  }, [settled, onSettled, row.membershipId]);
   const words =
     size.kind === "ready" && size.value !== null
       ? sizeWords(size.value.bytes, size.value.complete)
@@ -27,10 +46,14 @@ export function Row({
   row,
   open,
   again,
+  readSize = true,
+  onSizeSettled,
 }: {
   row: WorktreeRow;
   open: () => void;
   again: () => void;
+  readSize?: boolean;
+  onSizeSettled?: (membershipId: string) => void;
 }) {
   const remove = useCall(threadsService.removeKeptWorktree);
   const { facts } = row;
@@ -55,7 +78,7 @@ export function Row({
                 {statusWords(row.kept, facts)}
               </span>
             )}
-            <Size row={row} />
+            <Size row={row} active={readSize} onSettled={onSizeSettled} />
           </p>
         </div>
         {facts._tag === "read" && deletable(row.kept, facts, row.subagent !== undefined) && (
@@ -99,7 +122,28 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
   const list = useRead(threadsService.worktrees);
   const [query, setQuery] = useState("");
   const rows = list.kind === "ready" ? list.value : "last" in list ? list.last : undefined;
-  const shown = rows === undefined ? undefined : matchingWorktrees(rows, query);
+  const shown = useMemo(
+    () => (rows === undefined ? undefined : matchingWorktrees(rows, query)),
+    [rows, query],
+  );
+  const [sized, setSized] = useState<ReadonlySet<string>>(() => new Set());
+  const onSizeSettled = useCallback((membershipId: string) => {
+    setSized((was) => (was.has(membershipId) ? was : new Set([...was, membershipId])));
+  }, []);
+  const reading = useMemo(() => {
+    const allowed = new Set<string>();
+    if (shown === undefined) return allowed;
+    let inFlight = 0;
+    for (const row of shown) {
+      if (sized.has(row.membershipId)) {
+        allowed.add(row.membershipId);
+      } else if (inFlight < SIZES_AT_ONCE) {
+        allowed.add(row.membershipId);
+        inFlight++;
+      }
+    }
+    return allowed;
+  }, [shown, sized]);
   return (
     <Frame at={{ place: "worktrees" }} navigate={navigate}>
       <header className="code-head">
@@ -151,6 +195,8 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
               key={row.membershipId}
               row={row}
               again={list.again}
+              readSize={reading.has(row.membershipId)}
+              onSizeSettled={onSizeSettled}
               open={() => navigate("thread", { id: row.threadId })}
             />
           ))}

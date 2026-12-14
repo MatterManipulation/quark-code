@@ -49,6 +49,7 @@ export function Sections({
   view,
   again,
   nothing,
+  active = true,
 }: {
   thread: Thread;
   sections: readonly Shown[];
@@ -57,6 +58,8 @@ export function Sections({
   again(): void;
   /** What a repository with no changed files says. */
   nothing: string;
+  /** Whether the Changes tab is currently visible in front. */
+  active?: boolean;
 }) {
   const titles = useLive(repositoriesService.repositories);
   const titleOf = (membership: Membership) =>
@@ -97,7 +100,7 @@ export function Sections({
   // A repository with conversations on its lines keeps its section, where
   // they show, even once its changes are put back.
   const input = { threadId: thread.id };
-  const lineThreads = useRead(reviewService.lineThreads, input);
+  const lineThreads = useRead(reviewService.lineThreads, active ? input : undefined);
   const conversations = useReviewValue(reviewService.lineThreads, input, lineThreads);
   const discussed = new Set((conversations ?? []).map((each) => each.repositoryId));
   const changed: Changed[] = shown.flatMap(({ section, membership }) =>
@@ -127,7 +130,7 @@ export function Sections({
   ).length;
   const marks = useMarks(thread.id);
   const { membership: chosen } = useChosen(thread);
-  const viewedRead = useRead(reviewService.viewed, input);
+  const viewedRead = useRead(reviewService.viewed, active ? input : undefined);
   const viewed = new Set(
     (useReviewValue(reviewService.viewed, input, viewedRead) ?? []).map((mark) =>
       viewedKey(mark.repositoryId, mark),
@@ -154,7 +157,7 @@ export function Sections({
     takePick(thread.id, picked);
   });
   return (
-    <LineThreadsRead thread={thread}>
+    <LineThreadsRead thread={thread} active={active}>
       {many &&
         reading.length === 0 &&
         countSlot !== null &&
@@ -255,6 +258,7 @@ export function Sections({
                 again={again}
                 nothing={nothing}
                 many={many}
+                active={active}
               />
             </section>
           );
@@ -298,6 +302,7 @@ function SectionBody({
   again,
   nothing,
   many,
+  active,
 }: {
   threadId: ThreadId;
   membership: Membership;
@@ -307,6 +312,7 @@ function SectionBody({
   nothing: string;
   /** One of several: its header says how many files are viewed. */
   many: boolean;
+  active: boolean;
 }) {
   const restore = useCall(threadsService.runSetup);
   const state = (() => {
@@ -320,6 +326,7 @@ function SectionBody({
             view={view}
             nothing={nothing}
             counted={!many}
+            active={active}
           />
         );
       case "reading":

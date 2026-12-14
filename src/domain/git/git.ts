@@ -1,12 +1,13 @@
 // Git, as every service of Code runs it: exact arguments, no shell, no
 // terminal, a deadline, an output limit, and a coded failure for each way it
 // can fail. Ported from Code's `src/git.ts` and `src/git-errors.ts`.
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { lstat, readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -30,7 +31,14 @@ import {
   GitUnavailable,
 } from "./failures.ts";
 import { folderOf, hooksArePersons, hooksIn, shownFolder } from "./hooks.ts";
-import { LIST_SETTINGS, namesOf, type OwnSetting, originsIn, ownSettings } from "./settings.ts";
+import {
+  LIST_SETTINGS,
+  namesOf,
+  type OwnSetting,
+  originsFrom,
+  ownSettingsFrom,
+  parseOwn,
+} from "./settings.ts";
 
 const isWindows = process.platform === "win32";
 
@@ -313,17 +321,99 @@ const collect = (stream: Stream.Stream<Uint8Array>, limit: number, command: stri
     return Buffer.concat(chunks);
   });
 
-/** Each folder's settings as Git listed them for the work of one
- * `Git.listingOnce`, by the folder: kept for that work alone. */
-class Listings extends Context.Service<
-  Listings,
-  Ref.Ref<HashMap.HashMap<string, Effect.Effect<Ran, GitFailure>>>
->()("@matter/code/GitListings") {}
+/** Each folder's settings as Git listed them and each gate verdict for the
+ * work of one `Git.listingOnce`, kept for that work alone. */
+interface LookCache {
+  readonly listings: Ref.Ref<HashMap.HashMap<string, Effect.Effect<Ran, GitFailure>>>;
+  readonly gates: Ref.Ref<HashMap.HashMap<string, Effect.Effect<void, GitFailure>>>;
+}
+
+class Listings extends Context.Service<Listings, LookCache>()("@matter/code/GitListings") {}
+
+const CONFIG_CACHE_MAX = 256;
+const CONFIG_MAX_BYTES = 64 * 1024;
+/** Conservative guard: any config containing `include` (including `[include]` /
+ * `[includeIf]`) bypasses the byte-verified digest cache and runs Git directly. */
+const MAY_INCLUDE = /include/i;
+
+/** Reads a plain non-symlink file up to `limit` bytes; `null` if absent (`ENOENT`),
+ * `undefined` if symlink, directory, oversized, or unreadable (fail-closed). */
+async function readPlainFile(
+  path: string,
+  limit: number,
+  optional: boolean,
+): Promise<Buffer | null | undefined> {
+  try {
+    const stat = await lstat(path);
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > limit) return undefined;
+    return await readFile(path);
+  } catch (error) {
+    if (optional && error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    return undefined;
+  }
+}
+
+/** Byte-verified SHA-256 fingerprint of a clone or worktree's own local and
+ * worktree Git config files. Returns `null` (forcing a real `git config --list`
+ * spawn) on any symlink, missing `.git`, `include` directive, or read error. */
+async function configFingerprint(cwd: string): Promise<string | null> {
+  try {
+    const dotGitPath = join(cwd, ".git");
+    const dotGitStat = await lstat(dotGitPath);
+    if (dotGitStat.isSymbolicLink()) return null;
+    let gitDir: string;
+    if (dotGitStat.isDirectory()) {
+      gitDir = dotGitPath;
+    } else if (dotGitStat.isFile() && dotGitStat.size <= 4096) {
+      const pointer = (await readFile(dotGitPath, "utf8")).trim();
+      const match = /^gitdir:\s*(.+)$/.exec(pointer);
+      if (match === null || match[1] === undefined) return null;
+      gitDir = resolve(cwd, match[1].trim());
+      const gitDirStat = await lstat(gitDir);
+      if (gitDirStat.isSymbolicLink() || !gitDirStat.isDirectory()) return null;
+    } else {
+      return null;
+    }
+    const commonBytes = await readPlainFile(join(gitDir, "commondir"), 4096, true);
+    if (commonBytes === undefined) return null;
+    let commonDir: string;
+    if (commonBytes === null) {
+      commonDir = gitDir;
+    } else {
+      const raw = commonBytes.toString("utf8").replace(/\r?\n$/, "");
+      // Git strips only trailing newlines from `commondir`, preserving spaces; fail closed on whitespace edges.
+      if (raw.length === 0 || raw !== raw.trim()) return null;
+      commonDir = resolve(gitDir, raw);
+    }
+    if (commonDir !== gitDir) {
+      const commonStat = await lstat(commonDir);
+      if (commonStat.isSymbolicLink() || !commonStat.isDirectory()) return null;
+    }
+    const [commonConfig, worktreeConfig] = await Promise.all([
+      readPlainFile(join(commonDir, "config"), CONFIG_MAX_BYTES, false),
+      readPlainFile(join(gitDir, "config.worktree"), CONFIG_MAX_BYTES, true),
+    ]);
+    if (commonConfig === undefined || commonConfig === null || worktreeConfig === undefined)
+      return null;
+    if (
+      MAY_INCLUDE.test(commonConfig.toString("latin1")) ||
+      (worktreeConfig !== null && MAY_INCLUDE.test(worktreeConfig.toString("latin1")))
+    )
+      return null;
+    const hash = createHash("sha256");
+    hash.update(gitDir).update("\0").update(commonDir).update("\0").update(commonConfig);
+    if (worktreeConfig !== null) hash.update("\0w\0").update(worktreeConfig);
+    return hash.digest("hex");
+  } catch {
+    return null;
+  }
+}
 
 export class Git extends Context.Service<
   Git,
   {
-    /** Read once at service startup; a failed probe remains a visible failure. */
+    /** Read lazily on first access and cached; a failed probe remains a visible failure. */
     readonly version: Effect.Effect<GitVersion, GitFailure>;
     /** What the person trusts of the clone or worktree at `cwd`, as it is
      * now: its settings of its own beyond the plain ones, and the hook files
@@ -399,9 +489,6 @@ export class Git extends Context.Service<
                 },
               })
               .pipe(Effect.mapError((cause) => notStarted(command, cause)));
-            const activity = yield* Queue.make<void>({ capacity: 1, strategy: "sliding" });
-            const heard = (stream: Stream.Stream<Uint8Array>) =>
-              stream.pipe(Stream.tap(() => Queue.offer(activity, undefined)));
             const limit = call.limit ?? OUTPUT_LIMIT;
             const { progress } = call;
             // Git ends a progress line with a carriage return to write over it.
@@ -413,30 +500,42 @@ export class Git extends Context.Service<
                       Effect.forEach(text(chunk).split(/[\r\n]+/), progress, { discard: true }),
                     ),
                   );
-            const output = Effect.all(
-              [
-                collect(heard(program.stdout), limit, command),
-                collect(heard(said), OUTPUT_LIMIT, command),
-                program.exited,
-              ],
-              { concurrency: "unbounded" },
-            );
             const [stdout, stderr, ended] = yield* silence === undefined
-              ? output
-              : Effect.raceFirst(
-                  output,
-                  Effect.forever(
-                    Queue.take(activity).pipe(
-                      Effect.timeoutOrElse({
-                        duration: silence,
-                        orElse: () =>
-                          Effect.fail(
-                            new GitTimeout({ command, seconds: Duration.toSeconds(silence) }),
-                          ),
-                      }),
+              ? Effect.all(
+                  [
+                    collect(program.stdout, limit, command),
+                    collect(said, OUTPUT_LIMIT, command),
+                    program.exited,
+                  ],
+                  { concurrency: "unbounded" },
+                )
+              : Effect.gen(function* () {
+                  const activity = yield* Queue.make<void>({ capacity: 1, strategy: "sliding" });
+                  const heard = (stream: Stream.Stream<Uint8Array>) =>
+                    stream.pipe(Stream.tap(() => Queue.offer(activity, undefined)));
+                  const output = Effect.all(
+                    [
+                      collect(heard(program.stdout), limit, command),
+                      collect(heard(said), OUTPUT_LIMIT, command),
+                      program.exited,
+                    ],
+                    { concurrency: "unbounded" },
+                  );
+                  return yield* Effect.raceFirst(
+                    output,
+                    Effect.forever(
+                      Queue.take(activity).pipe(
+                        Effect.timeoutOrElse({
+                          duration: silence,
+                          orElse: () =>
+                            Effect.fail(
+                              new GitTimeout({ command, seconds: Duration.toSeconds(silence) }),
+                            ),
+                        }),
+                      ),
                     ),
-                  ),
-                );
+                  );
+                });
             const code = ended.kind === "exited" ? ended.code : -1;
             if (code === 0 || call.ok?.includes(code)) return { code, stdout, stderr };
             const words = reasonOf(text(stderr)).slice(-FAILURE_OUTPUT);
@@ -467,23 +566,57 @@ export class Git extends Context.Service<
         return kind.interruptible ? timed : Effect.uninterruptible(timed);
       };
 
+      const configCache = new Map<string, { readonly fingerprint: string; readonly ran: Ran }>();
+
+      /** Runs `LIST_SETTINGS`, or reuses the last verified listing for `cwd`
+       * when `useCache` is true (non-`asPerson` checks that inspect only local
+       * and worktree scopes) and every local/worktree config file is byte-for-byte
+       * identical with no `include` directive. */
+      const listConfig = (cwd: string, useCache: boolean) =>
+        Effect.gen(function* () {
+          if (!useCache) return yield* unchecked(LIST_SETTINGS, { cwd, repository: null });
+          const fpBefore = yield* Effect.promise(() => configFingerprint(cwd));
+          if (fpBefore !== null) {
+            const cached = configCache.get(cwd);
+            if (cached !== undefined && cached.fingerprint === fpBefore) {
+              configCache.delete(cwd);
+              configCache.set(cwd, cached);
+              return cached.ran;
+            }
+          }
+          const ran = yield* unchecked(LIST_SETTINGS, { cwd, repository: null });
+          if (fpBefore !== null && ran.code === 0) {
+            const fpAfter = yield* Effect.promise(() => configFingerprint(cwd));
+            if (fpAfter === fpBefore) {
+              configCache.delete(cwd);
+              configCache.set(cwd, { fingerprint: fpBefore, ran });
+              if (configCache.size > CONFIG_CACHE_MAX) {
+                const oldest = configCache.keys().next().value;
+                if (oldest !== undefined) configCache.delete(oldest);
+              }
+            }
+          }
+          return ran;
+        });
+
       /** What Git lists of the settings at `cwd`: listed now, or once for
        * the look under way (`listingOnce`). */
-      const listing = (cwd: string) =>
+      const listing = (cwd: string, useCache: boolean) =>
         Effect.flatMap(
           Effect.serviceOption(Listings),
           Option.match({
-            onNone: () => unchecked(LIST_SETTINGS, { cwd, repository: null }),
-            onSome: (listings) =>
+            onNone: () => listConfig(cwd, useCache),
+            onSome: ({ listings }) =>
               Effect.gen(function* () {
-                const fresh = yield* Effect.cached(
-                  unchecked(LIST_SETTINGS, { cwd, repository: null }),
-                );
+                const key = useCache ? cwd : `fresh\0${cwd}`;
+                const existing = HashMap.get(yield* Ref.get(listings), key);
+                if (Option.isSome(existing)) return yield* existing.value;
+                const fresh = yield* Effect.cached(listConfig(cwd, useCache));
                 // The first to ask lists them; whoever asks after it shares that listing.
                 return yield* yield* Ref.modify(listings, (all) =>
-                  Option.match(HashMap.get(all, cwd), {
+                  Option.match(HashMap.get(all, key), {
                     onSome: (listed) => [listed, all],
-                    onNone: () => [fresh, HashMap.set(all, cwd, fresh)],
+                    onNone: () => [fresh, HashMap.set(all, key, fresh)],
                   }),
                 );
               }),
@@ -491,11 +624,13 @@ export class Git extends Context.Service<
         );
 
       /** The settings of its own beyond the plain ones, from `listed`. */
-      const configured = (repository: string, listed: Uint8Array) =>
-        Effect.map(
-          Effect.filter(originsIn(listed), (address) => trust.madeFrom(repository, address)),
-          (made) => ownSettings(listed, (address) => made.includes(address)),
+      const configured = (repository: string, listed: Uint8Array) => {
+        const parsed = parseOwn(listed);
+        return Effect.map(
+          Effect.filter(originsFrom(parsed), (address) => trust.madeFrom(repository, address)),
+          (made) => ownSettingsFrom(parsed, (address) => made.includes(address)),
         );
+      };
 
       /** The hook files Git would run as the person in the worktree at
        * `cwd`, in the folder Git itself says it runs them from (every form
@@ -518,15 +653,15 @@ export class Git extends Context.Service<
 
       const settings = Effect.fn("Git.settings")(function* (cwd: string, repository: string) {
         // As bytes: two values that differ only in bytes that aren't text are two settings.
-        const listed = (yield* listing(cwd)).stdout;
+        const listed = (yield* listing(cwd, false)).stdout;
         return [...(yield* configured(repository, listed)), ...(yield* hooksAt(cwd, listed))];
       });
 
       /** Refuses where the clone's own settings, and for the person's own
        * command its hooks too, aren't trusted as they are now. */
-      const gate = (cwd: string, repository: string, asPerson: boolean) =>
+      const gateNow = (cwd: string, repository: string, asPerson: boolean) =>
         Effect.gen(function* () {
-          const listed = (yield* listing(cwd)).stdout;
+          const listed = (yield* listing(cwd, !asPerson)).stdout;
           // Hooks run only in the person's own commands: those also answer for them.
           const own = [
             ...(yield* configured(repository, listed)),
@@ -538,6 +673,30 @@ export class Git extends Context.Service<
           if (untrusted.length > 0)
             return yield* new GitSettingsUntrusted({ keys: namesOf(untrusted) });
         });
+
+      /** Gate check, cached per `(cwd, repository, asPerson)` inside an active look. */
+      const gate = (cwd: string, repository: string, asPerson: boolean) =>
+        Effect.flatMap(
+          Effect.serviceOption(Listings),
+          Option.match({
+            onNone: () => gateNow(cwd, repository, asPerson),
+            onSome: (cache) =>
+              Effect.gen(function* () {
+                const key = `${asPerson ? "1" : "0"}\0${repository}\0${cwd}`;
+                const existing = HashMap.get(yield* Ref.get(cache.gates), key);
+                if (Option.isSome(existing)) return yield* existing.value;
+                const fresh = yield* Effect.cached(
+                  Effect.provideService(gateNow(cwd, repository, asPerson), Listings, cache),
+                );
+                return yield* yield* Ref.modify(cache.gates, (all) =>
+                  Option.match(HashMap.get(all, key), {
+                    onSome: (verdict) => [verdict, all],
+                    onNone: () => [fresh, HashMap.set(all, key, fresh)],
+                  }),
+                );
+              }),
+          }),
+        );
 
       const run = Effect.fn("Git.run")(function* (args: readonly string[], call: GitCall) {
         const wrong = misuse(args, call);
@@ -552,30 +711,33 @@ export class Git extends Context.Service<
 
       const serial = (gitDir: string) => inLane(lanes, gitDir);
 
-      const probe = yield* Effect.exit(
-        run(["--version"], { cwd: process.cwd(), repository: null }),
-      );
-      const version = Exit.isFailure(probe)
-        ? Effect.failCause(probe.cause)
-        : Effect.suspend(() => {
-            const printed = text(probe.value.stdout).trim();
-            const numbers = /^git version (\d+)\.(\d+)/.exec(printed);
-            if (numbers === null)
-              return Effect.fail(
-                new GitFailed({ command: "git --version", output: printed, exitCode: 0 }),
-              );
-            const major = Number(numbers[1]);
-            const minor = Number(numbers[2]);
-            return Effect.succeed({
-              text: printed,
-              followsRemoteHead: major > 2 || (major === 2 && minor >= 48),
+      const version = yield* Effect.cached(
+        Effect.gen(function* () {
+          const ran = yield* run(["--version"], { cwd: process.cwd(), repository: null });
+          const printed = text(ran.stdout).trim();
+          const numbers = /^git version (\d+)\.(\d+)/.exec(printed);
+          if (numbers === null)
+            return yield* new GitFailed({
+              command: "git --version",
+              output: printed,
+              exitCode: 0,
             });
-          });
+          const major = Number(numbers[1]);
+          const minor = Number(numbers[2]);
+          return {
+            text: printed,
+            followsRemoteHead: major > 2 || (major === 2 && minor >= 48),
+          } satisfies GitVersion;
+        }),
+      );
       const look = <A, E, R>(work: Effect.Effect<A, E, R>) =>
-        Effect.flatMap(
-          Ref.make(HashMap.empty<string, Effect.Effect<Ran, GitFailure>>()),
-          (listings) => Effect.provideService(work, Listings, listings),
-        );
+        Effect.gen(function* () {
+          const cache: LookCache = {
+            listings: yield* Ref.make(HashMap.empty<string, Effect.Effect<Ran, GitFailure>>()),
+            gates: yield* Ref.make(HashMap.empty<string, Effect.Effect<void, GitFailure>>()),
+          };
+          return yield* Effect.provideService(work, Listings, cache);
+        });
       return Git.of({
         settings,
         asPerson: (cwd, repository) => gate(cwd, repository, true),

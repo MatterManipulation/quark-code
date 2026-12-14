@@ -6,7 +6,7 @@
 import { problemOf } from "@matter/sdk";
 import { useCall, useHere, useLive, useRead } from "@matter/sdk/window";
 import { Button, Icon, ListState, ProblemNotice, Switch, Tooltip, useSidebar } from "@matter/ui";
-import { useContext, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { openInService } from "../../src/around/service.ts";
 import { filesService } from "../../src/files/service.ts";
 import { threadListService } from "../../src/list/service.ts";
@@ -33,8 +33,18 @@ export interface ShownFile {
   readonly asked: number;
 }
 
-export function FilesPanel({ thread, shown }: { thread: Thread; shown?: ShownFile | null }) {
+export function FilesPanel({
+  thread,
+  shown,
+  front = true,
+}: {
+  thread: Thread;
+  shown?: ShownFile | null;
+  front?: boolean;
+}) {
   const { change } = useThreadLocation();
+  const { endPanelCollapsed } = useSidebar();
+  const active = front && !endPanelCollapsed;
   const [hidden, setHidden] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   // Each ask shows its file, over whatever the panel showed.
@@ -80,6 +90,7 @@ export function FilesPanel({ thread, shown }: { thread: Thread; shown?: ShownFil
               depth={0}
               hidden={hidden}
               ended={ended}
+              active={active}
               pick={(file) => {
                 setOpen(file);
                 change?.({ panel: "files", file, line: undefined });
@@ -91,6 +102,7 @@ export function FilesPanel({ thread, shown }: { thread: Thread; shown?: ShownFil
             thread={thread}
             path={open}
             ended={ended}
+            active={active}
             at={shown?.path === open ? shown : undefined}
           />
         )}
@@ -105,6 +117,7 @@ function Folder({
   depth,
   hidden,
   ended,
+  active,
   pick,
 }: {
   thread: Thread;
@@ -113,10 +126,11 @@ function Folder({
   hidden: boolean;
   /** When the agent's last turn ended: read again then. */
   ended: string;
+  active: boolean;
   pick(path: string): void;
 }) {
   const listed = useRead(filesService.folder, { threadId: thread.id, path, hidden });
-  useReadAgainAt(ended, listed);
+  useReadAgainAt(ended, listed, active);
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(new Map());
   // A repository's worktree at the top is named as the switcher names it:
   // its own part, cut in its middle so the end that tells it apart stays.
@@ -189,6 +203,7 @@ function Folder({
                 depth={depth + 1}
                 hidden={hidden}
                 ended={ended}
+                active={active}
                 pick={pick}
               />
             )}
@@ -245,20 +260,68 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
   );
 }
 
+const HighlightedFile = memo(function HighlightedFile({
+  text,
+  path,
+  markedAt,
+  markedRef,
+}: {
+  text: string;
+  path: string;
+  markedAt: number | undefined;
+  markedRef: React.RefObject<HTMLSpanElement | null>;
+}) {
+  const lines = useMemo(() => {
+    const language = languageOf(path);
+    return text.split("\n").map((line) => highlight(line, language));
+  }, [text, path]);
+  return (
+    <pre className="code-files-text">
+      {lines.map((tokens, index) => (
+        // Lines have no identity of their own: their place is theirs.
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: a file's lines are its order
+          key={index}
+          className="code-files-line"
+          ref={index + 1 === markedAt ? markedRef : undefined}
+          data-marked={index + 1 === markedAt || undefined}
+        >
+          <span className="code-files-number" aria-hidden="true">
+            {index + 1}
+          </span>
+          {tokens.map((token, at) =>
+            token.kind === "plain" ? (
+              token.text
+            ) : (
+              // biome-ignore lint/suspicious/noArrayIndexKey: tokens are a line's order
+              <span key={at} className={`code-syntax-${token.kind}`}>
+                {token.text}
+              </span>
+            ),
+          )}
+          {"\n"}
+        </span>
+      ))}
+    </pre>
+  );
+});
+
 function FileShown({
   thread,
   path,
   ended,
+  active,
   at,
 }: {
   thread: Thread;
   path: string;
   ended: string;
+  active: boolean;
   /** The ask that showed it, whose line is marked and scrolled to. */
   at: ShownFile | undefined;
 }) {
   const shown = useRead(filesService.file, { threadId: thread.id, path });
-  useReadAgainAt(ended, shown);
+  useReadAgainAt(ended, shown, active);
   const marked = useRef<HTMLSpanElement>(null);
   const ready = shown.kind === "ready";
   // Each ask scrolls to its line once, when the file is there and the panel
@@ -288,33 +351,12 @@ function FileShown({
       )}
       {shown.kind === "ready" && shown.value._tag === "text" && (
         <>
-          <pre className="code-files-text">
-            {shown.value.text.split("\n").map((line, index) => (
-              // Lines have no identity of their own: their place is theirs.
-              <span
-                // biome-ignore lint/suspicious/noArrayIndexKey: a file's lines are its order
-                key={index}
-                className="code-files-line"
-                ref={index + 1 === markedAt ? marked : undefined}
-                data-marked={index + 1 === markedAt || undefined}
-              >
-                <span className="code-files-number" aria-hidden="true">
-                  {index + 1}
-                </span>
-                {highlight(line, languageOf(path)).map((token, at) =>
-                  token.kind === "plain" ? (
-                    token.text
-                  ) : (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: tokens are a line's order
-                    <span key={at} className={`code-syntax-${token.kind}`}>
-                      {token.text}
-                    </span>
-                  ),
-                )}
-                {"\n"}
-              </span>
-            ))}
-          </pre>
+          <HighlightedFile
+            text={shown.value.text}
+            path={path}
+            markedAt={markedAt}
+            markedRef={marked}
+          />
           {shown.value.cut && (
             <p className="code-files-more">
               The file is {sizeWords(shown.value.size)}; the rest is in your editor.

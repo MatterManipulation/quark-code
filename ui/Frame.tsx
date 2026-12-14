@@ -186,7 +186,7 @@ export function Frame({
     <SidebarLayout
       width={SIDEBAR_WIDTH}
       sidebar={sidebar}
-      endPanel={<Kept>{review}</Kept>}
+      endPanel={review}
       endPanelLabel={reviewLabel}
       endPanelWidth={reviewWidth}
     >

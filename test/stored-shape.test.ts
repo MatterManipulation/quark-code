@@ -22,7 +22,7 @@ import {
   ThreadId,
 } from "../src/stored/ids.ts";
 import { Paths } from "../src/stored/paths.ts";
-import { STORE_FILE, Store } from "../src/stored/store.ts";
+import { reconcile, STORE_FILE, Store } from "../src/stored/store.ts";
 import { tempDir } from "./domain/testing.ts";
 
 /** Matter's word on where the quark keeps its data, and nothing else of it. */
@@ -662,3 +662,21 @@ it.effect("opens the current format from WAL when the header holds another one",
     }
   }),
 );
+
+it("reconcile updates keyed arrays and nested objects in place while preserving untouched entries", () => {
+  const untouched = { id: "a", title: "Alpha", nested: { count: 1 } };
+  const updated = { id: "b", title: "Beta", nested: { count: 2 } };
+  const draft = [untouched, updated];
+  reconcile(draft, [
+    { id: "b", title: "Beta edited", nested: { count: 2 } },
+    { id: "a", title: "Alpha", nested: { count: 1 } },
+    { id: "c", title: "Gamma", nested: { count: 3 } },
+  ]);
+  assert.deepStrictEqual(draft, [
+    { id: "b", title: "Beta edited", nested: { count: 2 } },
+    { id: "a", title: "Alpha", nested: { count: 1 } },
+    { id: "c", title: "Gamma", nested: { count: 3 } },
+  ]);
+  assert.strictEqual(draft[1], untouched);
+  assert.strictEqual(draft[0], updated);
+});

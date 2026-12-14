@@ -23,6 +23,7 @@ import { Git } from "../domain/git/git.ts";
 import { pathBatches } from "../domain/git/paths.ts";
 import { Hosts, type MergeOptions } from "../domain/hosts/hosts.ts";
 import { type HostRepo, hostRepoOf, repoSlug } from "../domain/hosts/repo.ts";
+import { inLane, makeLanes } from "../domain/lanes.ts";
 import {
   ACTION_STATES,
   capabilitiesOf,
@@ -124,6 +125,7 @@ export const gitActs = Effect.gen(function* () {
   const outside = yield* Effect.context<Generate | Settings>();
   const domain = yield* Effect.context<Git | Trust>();
   const stillWaiting = yield* State.memory(gitService.stillWaiting, []);
+  const standingLanes = yield* makeLanes<MembershipId>();
   /** Whether a merge leaves agents' Co-Authored-By lines out, as the person set it. */
   const dropAgentCredits = Settings.get(settings.dropAgentCoAuthors).pipe(Effect.provide(outside));
   /** Whether a pull request is made a draft, as the person set it. */
@@ -255,11 +257,15 @@ export const gitActs = Effect.gen(function* () {
 
   /** Where a membership's branch stands, read from Git, with the branch Git
    * has its worktree on written down where it moved (a commit on a new
-   * branch, the agent's own switch; on no branch the last stays). The read,
-   * its capture and the write run in the thread's lane, so two reads write
-   * in the order they read. */
+   * branch, the agent's own switch; on no branch the last stays). Each
+   * membership runs in its own lane, so concurrent reads for the same
+   * membership write in the order they read while distinct repositories of a
+   * thread read in parallel. */
   const readAndKeep = (input: At) =>
-    threads.lane(input.threadId)(
+    inLane(
+      standingLanes,
+      input.membershipId,
+    )(
       Effect.gen(function* () {
         const { worktree, repository, branch: was } = yield* at(input);
         const { standing: read, branch } = yield* readStanding(
@@ -281,16 +287,26 @@ export const gitActs = Effect.gen(function* () {
     const { worktree, repository: row } = yield* at(input);
     const cwd = worktree.path;
     const repository = worktree.repositoryId;
-    const now = yield* capture(cwd, repository).pipe(Effect.provide(domain));
-    // A worktree starts from a commit; in a repository made here, from the empty one Code makes.
-    if (now.head === null) return yield* Effect.die(new Error("A worktree with no commit"));
+    const { head, branch, tree, files, base } = yield* Effect.gen(function* () {
+      const now = yield* capture(cwd, repository).pipe(Effect.provide(domain));
+      // A worktree starts from a commit; in a repository made here, from the empty one Code makes.
+      if (now.head === null) return yield* Effect.die(new Error("A worktree with no commit"));
+      const [files, base] = yield* Effect.all(
+        [
+          changed(worktree, now.head, now.tree),
+          defaultBranch(repository, worktree.clone).pipe(Effect.provide(domain)),
+        ],
+        { concurrency: 2 },
+      );
+      return { head: now.head, branch: now.branch, tree: now.tree, files, base };
+    }).pipe(git.inLook);
     return {
-      head: now.head,
-      branch: now.branch,
-      tree: now.tree,
-      files: yield* changed(worktree, now.head, now.tree),
+      head,
+      branch,
+      tree,
+      files,
       folder: cwd,
-      defaultBranch: yield* defaultBranch(repository, worktree.clone).pipe(Effect.provide(domain)),
+      defaultBranch: base,
       ...(worktree.start === null ? {} : { startBranch: worktree.start }),
       newBranch: branchName(
         yield* Settings.get(settings.branchPrefix).pipe(Effect.provide(outside)),
@@ -363,44 +379,72 @@ export const gitActs = Effect.gen(function* () {
     const { worktree } = yield* at(input);
     const cwd = worktree.path;
     const repository = worktree.repositoryId;
-    const started = yield* startRef(worktree).pipe(Effect.provide(domain));
-    const base = (yield* git.read(["merge-base", "--end-of-options", started, "HEAD"], {
-      cwd,
-      repository,
-    })).trim();
-    const commitsText = yield* git.read(
-      ["rev-list", "--no-commit-header", "--format=%B", "--end-of-options", `${base}..HEAD`],
-      { cwd, repository, limit: DRAFT_DIFF_BYTES },
+    const { base, head, commitsText, files, recentSubjects } = yield* git.inLook(
+      Effect.gen(function* () {
+        const started = yield* startRef(worktree).pipe(Effect.provide(domain));
+        const base = (yield* git.read(["merge-base", "--end-of-options", started, "HEAD"], {
+          cwd,
+          repository,
+        })).trim();
+        const [commitsText, head, recentSubjects] = yield* Effect.all(
+          [
+            git.read(
+              [
+                "rev-list",
+                "--no-commit-header",
+                "--format=%B",
+                "--end-of-options",
+                `${base}..HEAD`,
+              ],
+              { cwd, repository, limit: DRAFT_DIFF_BYTES },
+            ),
+            git.read(["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"], {
+              cwd,
+              repository,
+            }),
+            subjects(cwd, repository),
+          ],
+          { concurrency: 3 },
+        );
+        const headSha = head.trim();
+        const files = yield* changed(worktree, base, headSha);
+        return { base, head: headSha, commitsText, files, recentSubjects };
+      }),
     );
-    const head = (yield* git.read(["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"], {
-      cwd,
-      repository,
-    })).trim();
-    const files = yield* changed(worktree, base, head);
     const following = yield* Settings.get(settings.prTemplate).pipe(Effect.provide(outside));
     const template = following ? Option.getOrNull(yield* prTemplate(cwd)) : null;
     const drafted = yield* draftPr({
       commits: commitsText,
       files: filesText(files),
       template,
-      subjects: yield* subjects(cwd, repository),
+      subjects: recentSubjects,
     }).pipe(Effect.provide(outside));
-    const summary = {
-      branch: (yield* git.read(["symbolic-ref", "--quiet", "--short", "HEAD"], {
-        cwd,
-        repository,
-      })).trim(),
-      base: yield* startBranch(worktree).pipe(Effect.provide(domain)),
-      commits: Number(
-        (yield* git.read(["rev-list", "--count", "--end-of-options", `${base}..${head}`], {
-          cwd,
-          repository,
-        })).trim(),
-      ),
-    };
-    return drafted === null
-      ? { title: yield* prSubject(input), body: template ?? "", drafted: false, ...summary }
-      : { ...drafted, drafted: true, ...summary };
+    return yield* git.inLook(
+      Effect.gen(function* () {
+        const [branch, baseName, commitsCount] = yield* Effect.all(
+          [
+            git.read(["symbolic-ref", "--quiet", "--short", "HEAD"], {
+              cwd,
+              repository,
+            }),
+            startBranch(worktree).pipe(Effect.provide(domain)),
+            git.read(["rev-list", "--count", "--end-of-options", `${base}..${head}`], {
+              cwd,
+              repository,
+            }),
+          ],
+          { concurrency: 3 },
+        );
+        const summary = {
+          branch: branch.trim(),
+          base: baseName,
+          commits: Number(commitsCount.trim()),
+        };
+        return drafted === null
+          ? { title: yield* prSubject(input), body: template ?? "", drafted: false, ...summary }
+          : { ...drafted, drafted: true, ...summary };
+      }),
+    );
   });
 
   /** Commits exactly what was shown, as the person's Git does: their hooks

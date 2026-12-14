@@ -21,7 +21,7 @@ export const RestoreOnTurn = Layer.effectDiscard(
     const setups = yield* Setups;
     const restore = (key: string) =>
       Effect.gen(function* () {
-        const thread = (yield* threads.all).find((each) => each.agentKey === key);
+        const thread = yield* threads.findByAgentKey(key);
         if (thread === undefined) return;
         for (const membership of thread.repositories)
           if (membership.worktree._tag === "removed") yield* setups.start(thread.id, membership);

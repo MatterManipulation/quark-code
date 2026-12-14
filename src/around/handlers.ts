@@ -1,12 +1,10 @@
 // Open in, served: the place a thread opens at comes from Code's one mapping
 // of ids to folders, never from the window.
-import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import { callLine, implement, type Settings } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describedPath } from "../described-path.ts";
-import { Caught } from "../domain/coded.ts";
 import { Git } from "../domain/git/git.ts";
 import { hostName, hostRepoOf } from "../domain/hosts/repo.ts";
 import type { Trust } from "../domain/trust.ts";
@@ -132,17 +130,9 @@ export const openInHandlers = Effect.gen(function* () {
     // A path in full (an agent's answer names one) is read from the folder,
     // so a path elsewhere leads out of it and is refused by the same rule.
     const asked = isAbsolute(path) ? relative(folder, path) : path;
-    const at = yield* realInside(
-      folder,
-      asked,
-      Effect.fn(function* (real) {
-        // Where it is from the folder, as Files names it.
-        const home = yield* Effect.tryPromise({
-          try: () => realpath(folder),
-          catch: (cause) => new Caught({ cause }),
-        });
-        return relative(home, real).split(sep).join("/");
-      }),
+    const at = yield* realInside(folder, asked, (real, home) =>
+      // Where it is from the folder, as Files names it.
+      Effect.succeed(relative(home, real).split(sep).join("/")),
     ).pipe(Effect.catch(() => Effect.succeed("unreadable" as const)));
     if (at === "outside") return yield* new FileOutside({ path });
     if (at === "gone" || at === "unreadable") {
@@ -174,15 +164,23 @@ export const openInHandlers = Effect.gen(function* () {
       targets: Effect.fn(function* ({ threadId, membershipId }) {
         const { thread, folder } = yield* found(threadId, membershipId);
         const known = yield* repositories.all;
-        const [editors, pages, preview, reached] = yield* Effect.all([
-          openIn.editors,
-          Effect.forEach(thread.repositories, (membership) => {
-            const repository = known.find((each) => each.id === membership.repositoryId);
-            return repository === undefined ? Effect.succeed([]) : page(membership, repository);
-          }),
-          previewOf(thread, membershipId),
-          openIn.reached,
-        ]);
+        const repoById = new Map(known.map((each) => [each.id, each]));
+        const [editors, pages, preview, reached] = yield* Effect.all(
+          [
+            openIn.editors,
+            Effect.forEach(
+              thread.repositories,
+              (membership) => {
+                const repository = repoById.get(membership.repositoryId);
+                return repository === undefined ? Effect.succeed([]) : page(membership, repository);
+              },
+              { concurrency: 4 },
+            ),
+            previewOf(thread, membershipId),
+            openIn.reached,
+          ],
+          { concurrency: "unbounded" },
+        );
         return {
           folder,
           files: openIn.files,

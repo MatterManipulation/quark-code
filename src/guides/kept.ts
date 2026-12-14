@@ -42,8 +42,9 @@ export class KeptGuides extends Context.Service<
         `INSERT INTO pull_request_guides (repository_id, number, head, guide) VALUES (?, ?, ?, ?)
          ON CONFLICT (repository_id, number) DO UPDATE SET head = excluded.head, guide = excluded.guide`,
       );
-      /** Counts the writes, so a shown guide reads its row again after each. */
-      const written = yield* SubscriptionRef.make(0);
+      const guideKey = (at: GuideAt) => `${at.repositoryId}:${at.number}`;
+      /** Per-PR write revision so a guide write wakes only subscribers for that PR. */
+      const revisions = yield* SubscriptionRef.make<ReadonlyMap<string, number>>(new Map());
       const get = (at: GuideAt) =>
         store.read((db) => {
           const row = db.get(one, at.repositoryId, at.number);
@@ -51,17 +52,29 @@ export class KeptGuides extends Context.Service<
         });
       return KeptGuides.of({
         get,
-        changes: (at) =>
-          SubscriptionRef.changes(written).pipe(
-            Stream.mapEffect(() => get(at)),
+        changes: (at) => {
+          const key = guideKey(at);
+          return SubscriptionRef.changes(revisions).pipe(
+            Stream.map((all) => all.get(key) ?? 0),
             Stream.changes,
-          ),
+            Stream.mapEffect(() => get(at)),
+          );
+        },
         put: (at, guide) =>
           store
             .write((db) => {
               db.run(keep, at.repositoryId, at.number, guide.headSha, stored.encode(guide));
             })
-            .pipe(Effect.andThen(SubscriptionRef.update(written, (count) => count + 1))),
+            .pipe(
+              Effect.andThen(
+                SubscriptionRef.update(revisions, (all) => {
+                  const key = guideKey(at);
+                  const next = new Map(all);
+                  next.set(key, (all.get(key) ?? 0) + 1);
+                  return next;
+                }),
+              ),
+            ),
       });
     }),
   );

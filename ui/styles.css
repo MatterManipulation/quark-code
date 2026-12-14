@@ -1047,6 +1047,7 @@
   font-weight: 500;
 }
 h3.code-worktree-title > button.code-worktree-open {
+  display: block;
   max-width: 100%;
   padding: 0;
   overflow: hidden;

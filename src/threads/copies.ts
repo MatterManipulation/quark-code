@@ -489,6 +489,10 @@ export class Copies extends Context.Service<
           Effect.fromNullishOr(known.get(row.repositoryId)).pipe(
             Effect.mapError(() => new CopyGone()),
           );
+        const setupInfo = new Map<
+          RepositoryId,
+          { readonly waits: boolean; readonly command: string | null }
+        >();
         const ends = yield* Effect.forEach(
           (yield* rowsOf(copy)).rows,
           (row) =>
@@ -497,23 +501,34 @@ export class Copies extends Context.Service<
               Effect.gen(function* () {
                 const worktree = yield* there(row, yield* repositoryOf(row));
                 if (Option.isNone(worktree)) return;
-                if ((yield* worktrees.setupOf(worktree.value)).waits) yield* setUp(worktree.value);
+                const info = yield* worktrees.setupOf(worktree.value);
+                setupInfo.set(row.repositoryId, info);
+                // `restore`/`ensure` already prepared submodules; skip `setup` when there is no command.
+                if (info.command === null) return;
+                if (info.waits) yield* setUp(worktree.value);
                 else yield* settingUp.start(row.id, setUp(worktree.value));
               }),
             ),
           { concurrency: "unbounded" },
         );
         for (const end of ends) yield* end;
-        const told = yield* Effect.forEach((yield* rowsOf(copy)).rows, (row) =>
-          Effect.gen(function* () {
-            const worktree = copyWorktreeOf(paths, row, yield* repositoryOf(row));
-            if (worktree === undefined) return [];
-            // Words alone: one that can't be read names no command.
-            const { command } = yield* worktrees
-              .setupOf(worktree)
-              .pipe(Effect.orElseSucceed(() => ({ command: null })));
-            return [{ worktree, command }];
-          }),
+        const told = yield* Effect.forEach(
+          (yield* rowsOf(copy)).rows,
+          (row) =>
+            Effect.gen(function* () {
+              const worktree = copyWorktreeOf(paths, row, yield* repositoryOf(row));
+              if (worktree === undefined) return [];
+              const cached = setupInfo.get(row.repositoryId);
+              // Words alone: one that can't be read names no command.
+              const command =
+                cached !== undefined
+                  ? cached.command
+                  : (yield* worktrees
+                      .setupOf(worktree)
+                      .pipe(Effect.orElseSucceed(() => ({ command: null })))).command;
+              return [{ worktree, command }];
+            }),
+          { concurrency: 4 },
         );
         return instructionsOf(told.flat());
       });

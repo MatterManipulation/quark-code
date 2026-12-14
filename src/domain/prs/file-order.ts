@@ -104,21 +104,88 @@ const importedPaths = (
   return imported;
 };
 
+/** Kahn's topological sort with min-heap tie-breaking in lexicographical order. */
 const orderByImports = (
   paths: readonly string[],
   imports: ReadonlyMap<string, ReadonlySet<string>>,
 ): string[] => {
-  const remaining = new Set(paths);
-  const ordered: string[] = [];
   const sorted = [...paths].sort((left, right) => left.localeCompare(right));
-  while (remaining.size > 0) {
-    const candidates = sorted.filter((path) => remaining.has(path));
-    const next =
-      candidates.find((path) =>
-        [...(imports.get(path) ?? [])].every((dependency) => !remaining.has(dependency)),
-      ) ?? (candidates[0] as string);
-    remaining.delete(next);
-    ordered.push(next);
+  const count = sorted.length;
+  const indexOf = new Map<string, number>();
+  for (let i = 0; i < count; i += 1) indexOf.set(sorted[i] as string, i);
+  const inDegree = new Int32Array(count);
+  const dependents: number[][] = Array.from({ length: count }, () => []);
+  for (let i = 0; i < count; i += 1) {
+    const deps = imports.get(sorted[i] as string);
+    if (deps === undefined) continue;
+    for (const dependency of deps) {
+      const depIndex = indexOf.get(dependency);
+      if (depIndex === undefined || depIndex === i) continue;
+      dependents[depIndex]?.push(i);
+      inDegree[i] = (inDegree[i] ?? 0) + 1;
+    }
+  }
+  // Binary min-heap over sorted indices so the lexicographically smallest ready path goes next.
+  const heap: number[] = [];
+  const push = (value: number) => {
+    heap.push(value);
+    let pos = heap.length - 1;
+    while (pos > 0) {
+      const parent = (pos - 1) >> 1;
+      if ((heap[parent] as number) <= (heap[pos] as number)) break;
+      const tmp = heap[parent] as number;
+      heap[parent] = heap[pos] as number;
+      heap[pos] = tmp;
+      pos = parent;
+    }
+  };
+  const pop = (): number => {
+    const top = heap[0] as number;
+    const last = heap.pop() as number;
+    if (heap.length > 0) {
+      heap[0] = last;
+      let pos = 0;
+      const len = heap.length;
+      while (true) {
+        const left = pos * 2 + 1;
+        const right = left + 1;
+        let smallest = pos;
+        if (left < len && (heap[left] as number) < (heap[smallest] as number)) smallest = left;
+        if (right < len && (heap[right] as number) < (heap[smallest] as number)) smallest = right;
+        if (smallest === pos) break;
+        const tmp = heap[pos] as number;
+        heap[pos] = heap[smallest] as number;
+        heap[smallest] = tmp;
+        pos = smallest;
+      }
+    }
+    return top;
+  };
+  for (let i = 0; i < count; i += 1) if (inDegree[i] === 0) heap.push(i);
+
+  const remaining = new Uint8Array(count).fill(1);
+  const ordered: string[] = [];
+  let cycleCursor = 0;
+  while (ordered.length < count) {
+    let next = -1;
+    while (heap.length > 0) {
+      const candidate = pop();
+      if (remaining[candidate] === 1) {
+        next = candidate;
+        break;
+      }
+    }
+    if (next === -1) {
+      while (cycleCursor < count && remaining[cycleCursor] === 0) cycleCursor += 1;
+      next = cycleCursor;
+    }
+    remaining[next] = 0;
+    ordered.push(sorted[next] as string);
+    for (const dependent of dependents[next] ?? []) {
+      const degree = (inDegree[dependent] ?? 0) - 1;
+      inDegree[dependent] = degree;
+      if (degree === 0 && remaining[dependent] === 1) push(dependent);
+    }
   }
   return ordered;
 };

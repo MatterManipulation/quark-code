@@ -32,11 +32,14 @@ const KEY = "hooks/";
 export const isHook = (setting: OwnSetting): setting is OwnHook =>
   setting.key.startsWith(KEY) && "text" in setting;
 
+const loose = new TextDecoder();
+const strict = new TextDecoder("utf-8", { fatal: true });
+
 /** Whether the hooks folder is one the person set themselves: the last
  * `core.hookspath` the listing has outside Code's own command line is from
  * their global or system settings. */
 export const hooksArePersons = (listing: Uint8Array): boolean => {
-  const parts = new TextDecoder().decode(listing).split("\0");
+  const parts = loose.decode(listing).split("\0");
   let persons = false;
   for (let at = 0; at + 1 < parts.length; at += 2) {
     const scope = parts[at];
@@ -62,7 +65,7 @@ export const folderOf = (printed: Uint8Array): Buffer | string | null => {
   if (bytes.includes(0)) return null;
   if (process.platform !== "win32") return bytes;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return strict.decode(bytes);
   } catch {
     return null;
   }

@@ -3,12 +3,17 @@
 // connection (`Credentials`): GitHub with the `gh` CLI's account or with a
 // token of theirs, Bitbucket with an Atlassian API token and its account's
 // email, as Basic. A way that doesn't work is SIGNED_OUT; no other is tried.
-// Code stores no credential: each request asks for it afresh.
+// Code stores no credential on disk: read paths coalesce and hold the `gh` CLI
+// token briefly in memory (60 s, redacted) and clear it on sign-out or account
+// change; every write and account check resolves `gh` afresh.
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import type * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Programs } from "../programs.ts";
@@ -121,7 +126,12 @@ export type PrHostAct =
 export class Hosts extends Context.Service<
   Hosts,
   {
-    readonly read: (ref: PrRef) => Effect.Effect<PrStatus, HostFailure>;
+    readonly read: (
+      ref: PrRef,
+      options?: { readonly standing?: boolean },
+    ) => Effect.Effect<PrStatus, HostFailure>;
+    /** Drops cached in-memory sign-in tokens when access changes. */
+    readonly clearAccess?: (host?: Host) => Effect.Effect<void>;
     /** What each host's sign-in was last refused for lacking, this run: a
      * scope a read needs that the token hasn't. Gone once it signs in again. */
     readonly lacking: Stream.Stream<ReadonlyMap<Host, string>>;
@@ -311,8 +321,96 @@ export class Hosts extends Context.Service<
       const programs = yield* Programs;
       const client = yield* Http;
       const policy = yield* HostPolicy;
+      const layerScope = yield* Effect.scope;
 
-      const credentialOf = Effect.fn("Hosts.credentialOf")(function* (host: Host, signIn: SignIn) {
+      /** Short-TTL in-memory cache + in-flight coalescing for `gh auth token`,
+       * held strictly as `Redacted` and cleared immediately on 401/SignedOut or access change. */
+      const GH_TOKEN_TTL_MS = 60_000;
+      interface GhTokenCache {
+        readonly generation: number;
+        readonly cached: { readonly token: Redacted.Redacted<string>; readonly at: number } | null;
+        readonly inFlight: Deferred.Deferred<Option.Option<Redacted.Redacted<string>>> | null;
+      }
+      const ghCache = yield* Ref.make<GhTokenCache>({
+        generation: 0,
+        cached: null,
+        inFlight: null,
+      });
+      const clearGhToken = Ref.update(ghCache, (state) => ({
+        generation: state.generation + 1,
+        cached: null,
+        inFlight: null,
+      }));
+      const readGhToken = (fresh: boolean) =>
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          if (!fresh) {
+            const state = yield* Ref.get(ghCache);
+            if (state.cached !== null && now - state.cached.at < GH_TOKEN_TTL_MS)
+              return Option.some(state.cached.token);
+            if (state.inFlight !== null) return yield* Deferred.await(state.inFlight);
+          }
+          type GhPick =
+            | { readonly _tag: "hit"; readonly token: Redacted.Redacted<string> }
+            | {
+                readonly _tag: "join";
+                readonly deferred: Deferred.Deferred<Option.Option<Redacted.Redacted<string>>>;
+              }
+            | { readonly _tag: "run"; readonly generation: number };
+          const mine = yield* Deferred.make<Option.Option<Redacted.Redacted<string>>>();
+          const picked = yield* Ref.modify(ghCache, (state): readonly [GhPick, GhTokenCache] => {
+            if (!fresh) {
+              if (state.cached !== null && now - state.cached.at < GH_TOKEN_TTL_MS)
+                return [{ _tag: "hit", token: state.cached.token }, state];
+              if (state.inFlight !== null)
+                return [{ _tag: "join", deferred: state.inFlight }, state];
+            }
+            return [
+              { _tag: "run", generation: state.generation },
+              {
+                generation: state.generation,
+                cached: fresh ? null : state.cached,
+                inFlight: fresh ? state.inFlight : mine,
+              },
+            ];
+          });
+          if (picked._tag === "hit") return Option.some(picked.token);
+          if (picked._tag === "join") return yield* Deferred.await(picked.deferred);
+          const { generation } = picked;
+          const work = Effect.provideService(ghToken, Programs, programs).pipe(
+            Effect.map(Option.map((raw) => Redacted.make(raw))),
+            Effect.flatMap((result) =>
+              Effect.gen(function* () {
+                const ended = yield* Clock.currentTimeMillis;
+                yield* Ref.update(ghCache, (state) => {
+                  const sameGen = state.generation === generation;
+                  const nextInFlight = state.inFlight === mine ? null : state.inFlight;
+                  const nextCached = sameGen
+                    ? Option.isSome(result)
+                      ? { token: result.value, at: ended }
+                      : null
+                    : state.cached;
+                  return { ...state, cached: nextCached, inFlight: nextInFlight };
+                });
+                return result;
+              }),
+            ),
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              Ref.update(ghCache, (state) =>
+                state.inFlight === mine ? { ...state, inFlight: null } : state,
+              ).pipe(Effect.andThen(Deferred.done(mine, exit))),
+            ),
+          );
+          yield* Effect.forkIn(work, layerScope);
+          return yield* Deferred.await(mine);
+        });
+
+      const credentialOf = Effect.fn("Hosts.credentialOf")(function* (
+        host: Host,
+        signIn: SignIn,
+        fresh = false,
+      ) {
         if (signIn.kind === "basic") {
           const token = Redacted.value(signIn.token);
           const basic = Buffer.from(`${signIn.email}:${token}`).toString("base64");
@@ -322,15 +420,13 @@ export class Hosts extends Context.Service<
             secrets: [Redacted.make(token), Redacted.make(basic)],
           } satisfies Credential;
         }
-        const token =
-          signIn.kind === "gh"
-            ? yield* Effect.provideService(ghToken, Programs, programs)
-            : Option.some(Redacted.value(signIn.token));
+        const token = signIn.kind === "gh" ? yield* readGhToken(fresh) : Option.some(signIn.token);
         if (Option.isNone(token)) return yield* new SignedOut({ host });
+        const value = Redacted.value(token.value);
         return {
           host,
-          authorization: Redacted.make(`Bearer ${token.value}`),
-          secrets: [Redacted.make(token.value)],
+          authorization: Redacted.make(`Bearer ${value}`),
+          secrets: [Redacted.make(value)],
         } satisfies Credential;
       });
       const chosen = (host: Host) =>
@@ -353,15 +449,19 @@ export class Hosts extends Context.Service<
         host: Host,
         use: (credential: Credential) => Effect.Effect<A, HostFailure, Http>,
         signIn?: SignIn,
+        fresh = false,
       ): Effect.Effect<A, HostFailure> =>
         (signIn === undefined ? chosen(host) : Effect.succeed(signIn)).pipe(
-          Effect.flatMap((each) => credentialOf(host, each)),
+          Effect.flatMap((each) => credentialOf(host, each, fresh)),
           Effect.flatMap(use),
-          // A refusal for a scope the token lacks is the connection's to show.
+          // A refusal for a scope the token lacks is the connection's to show;
+          // a 401/SignedOut clears any cached gh token immediately.
           Effect.tapError((failure) =>
-            failure instanceof HostRefused && failure.required !== undefined
-              ? lacks(host, failure.required)
-              : Effect.void,
+            failure._tag === "SIGNED_OUT" && host === "github.com"
+              ? clearGhToken
+              : failure instanceof HostRefused && failure.required !== undefined
+                ? lacks(host, failure.required)
+                : Effect.void,
           ),
           Effect.provideService(Http, client),
           Effect.provideService(HostPolicy, policy),
@@ -383,12 +483,23 @@ export class Hosts extends Context.Service<
           .viewer(credential)
           .pipe(
             Effect.tap(({ account }) =>
-              Effect.sync(() => accounts.set(credentialKey(credential), account)),
+              Effect.sync(() => {
+                const key = credentialKey(credential);
+                accounts.delete(key);
+                if (accounts.size >= 256) accounts.delete(accounts.keys().next().value as string);
+                accounts.set(key, account);
+              }),
             ),
             // A sign-in the host no longer takes is no one's account.
             Effect.tapError(() => Effect.sync(() => accounts.delete(credentialKey(credential)))),
           );
-      // A connection being made or checked is the person's own act.
+      const viewerWith = (host: Host, each: Credential) => {
+        const known = accounts.get(credentialKey(each));
+        return known !== undefined
+          ? Effect.succeed(known)
+          : Effect.map(asked(host, each), ({ account }) => account);
+      };
+      // A connection being made or checked is the person's own act: always read gh fresh.
       const identify = (host: Host, signIn: SignIn) =>
         signedIn(
           host,
@@ -401,38 +512,41 @@ export class Hosts extends Context.Service<
                 : Effect.succeed(account),
             ),
           signIn,
+          true,
         ).pipe(
           Effect.tap(() => lacks(host, null)),
           Effect.provideService(Interactive, true),
         );
       const account = (host: Host) => Effect.flatMap(chosen(host), (each) => identify(host, each));
-      const viewer = (host: Host) =>
-        signedIn(host, (each) => {
-          const known = accounts.get(credentialKey(each));
-          return known !== undefined
-            ? Effect.succeed(known)
-            : Effect.map(asked(host, each), ({ account }) => account);
-        });
+      const viewer = (host: Host) => signedIn(host, (each) => viewerWith(host, each));
 
       const reader = (host: Host) => (host === "github.com" ? GitHub : Bitbucket);
 
       return Hosts.of({
         lacking: SubscriptionRef.changes(lacking),
-        read: (ref) =>
-          signedIn(ref.repo.host, (each) =>
-            ref.repo.host === "github.com"
-              ? GitHub.readPr(each, ref, permissions, credentialKey(each), required)
-              : Bitbucket.readPr(each, ref, memberships, credentialKey(each)),
-          ),
+        clearAccess: (host) =>
+          host === undefined || host === "github.com" ? clearGhToken : Effect.void,
+        read: (ref, options) =>
+          signedIn(ref.repo.host, (each) => {
+            const key = credentialKey(each);
+            const readOptions = {
+              ...(options?.standing === undefined ? {} : { standing: options.standing }),
+              viewerId: accounts.get(key)?.id,
+            };
+            return ref.repo.host === "github.com"
+              ? GitHub.readPr(each, ref, permissions, key, required, readOptions)
+              : Bitbucket.readPr(each, ref, memberships, key, readOptions);
+          }),
         detail: (ref) =>
-          Effect.zipWith(
-            signedIn(ref.repo.host, (each) => reader(ref.repo.host).detailOf(each, ref)),
-            viewer(ref.repo.host),
-            (detail, me): PrDetail => ({ ...detail, me }),
+          signedIn(ref.repo.host, (each) =>
+            Effect.all(
+              [reader(ref.repo.host).detailOf(each, ref), viewerWith(ref.repo.host, each)],
+              { concurrency: 2 },
+            ).pipe(Effect.map(([detail, me]): PrDetail => ({ ...detail, me }))),
           ),
         activity: (ref) =>
-          Effect.flatMap(viewer(ref.repo.host), (me) =>
-            signedIn(ref.repo.host, (each) => reader(ref.repo.host).activityOf(each, ref, me)),
+          signedIn(ref.repo.host, (each) =>
+            reader(ref.repo.host).activityWith(each, ref, viewerWith(ref.repo.host, each)),
           ),
         breakdown: (ref) =>
           ref.repo.host === "github.com"
@@ -440,32 +554,56 @@ export class Hosts extends Context.Service<
             : Effect.succeed(null),
         edit: (ref, change) =>
           asAct(
-            signedIn(ref.repo.host, (each) =>
-              ref.repo.host === "github.com"
-                ? GitHub.editPr(each, ref, change)
-                : Bitbucket.editPr(each, ref, change),
+            signedIn(
+              ref.repo.host,
+              (each) =>
+                ref.repo.host === "github.com"
+                  ? GitHub.editPr(each, ref, change)
+                  : Bitbucket.editPr(each, ref, change),
+              undefined,
+              true,
             ),
           ),
         comment: (ref, body) =>
           asAct(
-            signedIn(ref.repo.host, (each) => reader(ref.repo.host).commentOn(each, ref, body)),
+            signedIn(
+              ref.repo.host,
+              (each) => reader(ref.repo.host).commentOn(each, ref, body),
+              undefined,
+              true,
+            ),
           ),
         editComment: (ref, comment, body) =>
           asAct(
-            signedIn(ref.repo.host, (each) =>
-              ref.repo.host === "github.com"
-                ? GitHub.editComment(each, comment, body)
-                : Bitbucket.editComment(each, ref, comment.id, body),
+            signedIn(
+              ref.repo.host,
+              (each) =>
+                ref.repo.host === "github.com"
+                  ? GitHub.editComment(each, comment, body)
+                  : Bitbucket.editComment(each, ref, comment.id, body),
+              undefined,
+              true,
             ),
           ),
         react: (ref, subject, content, on) =>
-          asAct(signedIn(ref.repo.host, (each) => GitHub.react(each, subject, content, on))),
+          asAct(
+            signedIn(
+              ref.repo.host,
+              (each) => GitHub.react(each, subject, content, on),
+              undefined,
+              true,
+            ),
+          ),
         resolve: (ref, thread, resolved) =>
           asAct(
-            signedIn(ref.repo.host, (each) =>
-              ref.repo.host === "github.com"
-                ? GitHub.resolveThread(each, thread, resolved)
-                : Bitbucket.resolveThread(each, ref, thread, resolved),
+            signedIn(
+              ref.repo.host,
+              (each) =>
+                ref.repo.host === "github.com"
+                  ? GitHub.resolveThread(each, thread, resolved)
+                  : Bitbucket.resolveThread(each, ref, thread, resolved),
+              undefined,
+              true,
             ),
           ),
         reviewerCandidates: (ref, search) =>
@@ -479,14 +617,24 @@ export class Hosts extends Context.Service<
         members: (repo) => asAct(signedIn(repo.host, (each) => Bitbucket.members(each, repo))),
         requestReviewers: (ref, reviewers, requested) =>
           asAct(
-            signedIn(ref.repo.host, (each) =>
-              reader(ref.repo.host).requestReviewers(each, ref, reviewers, requested),
+            signedIn(
+              ref.repo.host,
+              (each) => reader(ref.repo.host).requestReviewers(each, ref, reviewers, requested),
+              undefined,
+              true,
             ),
           ),
         labelCandidates: (ref, applied) =>
           asAct(signedIn(ref.repo.host, (each) => GitHub.labelCandidates(each, ref, applied))),
         setLabels: (ref, names, applied) =>
-          asAct(signedIn(ref.repo.host, (each) => GitHub.setLabels(each, ref, names, applied))),
+          asAct(
+            signedIn(
+              ref.repo.host,
+              (each) => GitHub.setLabels(each, ref, names, applied),
+              undefined,
+              true,
+            ),
+          ),
         standing: (ref) =>
           asAct(
             signedIn(
@@ -495,6 +643,8 @@ export class Hosts extends Context.Service<
                 ref.repo.host === "github.com"
                   ? GitHub.standingReadOf(each, ref)
                   : Effect.map(Bitbucket.standingOf(each, ref), (standing) => ({ standing })),
+              undefined,
+              true,
             ),
           ),
         checks: (ref, head) =>
@@ -515,7 +665,14 @@ export class Hosts extends Context.Service<
         identify,
         account,
         create: (repo, draft) =>
-          asAct(signedIn(repo.host, (each) => reader(repo.host).createPr(each, repo, draft))),
+          asAct(
+            signedIn(
+              repo.host,
+              (each) => reader(repo.host).createPr(each, repo, draft),
+              undefined,
+              true,
+            ),
+          ),
         findOpen: (repo, branch) =>
           signedIn(repo.host, (each) => reader(repo.host).findOpen(each, repo, branch)),
         merge: (ref, options) =>
@@ -526,37 +683,52 @@ export class Hosts extends Context.Service<
                 ref.repo.host === "github.com"
                   ? GitHub.mergePr(each, ref, options)
                   : Bitbucket.mergePr(each, ref, options),
+              undefined,
+              true,
             ),
           ),
         act: (ref, act) => {
           if (ref.repo.host !== "github.com")
             return act.action === "close"
-              ? asAct(signedIn(ref.repo.host, (each) => Bitbucket.decline(each, ref)))
+              ? asAct(
+                  signedIn(ref.repo.host, (each) => Bitbucket.decline(each, ref), undefined, true),
+                )
               : Effect.fail(new PrHostCannot({ action: act.action }));
           return asAct(
-            signedIn(ref.repo.host, (each): Effect.Effect<void, HostFailure, Http> => {
-              switch (act.action) {
-                case "disable-auto-merge":
-                case "ready":
-                case "draft":
-                  return GitHub.simpleAct(each, ref, act.action);
-                case "close":
-                case "reopen":
-                  return GitHub.setOpen(each, ref, act.action === "reopen");
-                case "update-branch":
-                  return GitHub.updateBranch(each, ref, act);
-                case "delete-branch":
-                  return GitHub.deleteBranch(each, ref, act.reviewed, act.shown);
-              }
-            }),
+            signedIn(
+              ref.repo.host,
+              (each): Effect.Effect<void, HostFailure, Http> => {
+                switch (act.action) {
+                  case "disable-auto-merge":
+                  case "ready":
+                  case "draft":
+                    return GitHub.simpleAct(each, ref, act.action);
+                  case "close":
+                  case "reopen":
+                    return GitHub.setOpen(each, ref, act.action === "reopen");
+                  case "update-branch":
+                    return GitHub.updateBranch(each, ref, act);
+                  case "delete-branch":
+                    return GitHub.deleteBranch(each, ref, act.reviewed, act.shown);
+                }
+              },
+              undefined,
+              true,
+            ),
           );
         },
-        revert: (ref) => asAct(signedIn(ref.repo.host, (each) => GitHub.revertPr(each, ref))),
+        revert: (ref) =>
+          asAct(signedIn(ref.repo.host, (each) => GitHub.revertPr(each, ref), undefined, true)),
         pendingRuns: (ref, head, branch) =>
           asAct(signedIn(ref.repo.host, (each) => GitHub.pendingRuns(each, ref, head, branch))),
         approveWorkflows: (ref, reviewed, runs) =>
           asAct(
-            signedIn(ref.repo.host, (each) => GitHub.approveWorkflows(each, ref, reviewed, runs)),
+            signedIn(
+              ref.repo.host,
+              (each) => GitHub.approveWorkflows(each, ref, reviewed, runs),
+              undefined,
+              true,
+            ),
           ),
         searchPrs: (input) => signedIn("github.com", (each) => GitHubList.searchPrs(each, input)),
         listRepoPrs: (input) =>
@@ -582,23 +754,38 @@ export class Hosts extends Context.Service<
           ),
         filesViewed: (ref) => signedIn(ref.repo.host, (each) => GitHub.filesViewedOf(each, ref)),
         setFilesViewed: (ref, presses) =>
-          asAct(signedIn(ref.repo.host, (each) => GitHub.setFilesViewed(each, ref, presses))),
+          asAct(
+            signedIn(
+              ref.repo.host,
+              (each) => GitHub.setFilesViewed(each, ref, presses),
+              undefined,
+              true,
+            ),
+          ),
         reviewComments: (ref, review) =>
           signedIn(ref.repo.host, (each) => GitHub.reviewCommentsOf(each, ref, review)),
         submitReview: (ref, review) =>
           asAct(
-            signedIn(ref.repo.host, (each) =>
-              ref.repo.host === "github.com"
-                ? GitHub.submitReview(each, ref, review)
-                : Bitbucket.submitReview(each, ref, review),
+            signedIn(
+              ref.repo.host,
+              (each) =>
+                ref.repo.host === "github.com"
+                  ? GitHub.submitReview(each, ref, review)
+                  : Bitbucket.submitReview(each, ref, review),
+              undefined,
+              true,
             ),
           ),
         replyToThread: (ref, thread, body) =>
           asAct(
-            signedIn(ref.repo.host, (each) =>
-              ref.repo.host === "github.com"
-                ? GitHub.replyToThread(each, thread, body)
-                : Bitbucket.replyToThread(each, ref, thread, body),
+            signedIn(
+              ref.repo.host,
+              (each) =>
+                ref.repo.host === "github.com"
+                  ? GitHub.replyToThread(each, thread, body)
+                  : Bitbucket.replyToThread(each, ref, thread, body),
+              undefined,
+              true,
             ),
           ),
         threadComments: (ref, thread, cursor) =>

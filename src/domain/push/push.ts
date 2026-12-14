@@ -133,19 +133,25 @@ export class Pushes extends Context.Service<
           );
           const cwd = worktree.path;
           const repository = worktree.repositoryId;
-          const now = yield* headOf(cwd, repository);
-          if (now.head !== head || now.branch === null) return yield* new PushStale();
-          const { branch } = now;
           if (address === null) return yield* new NoRemote();
-          yield* unforked({ ...worktree, branch });
-          const [main, ...started] = yield* keptBranches(worktree);
-          if (branch === main || started.includes(branch))
-            return yield* new PushOnDefault({ branch, started: branch !== main });
+          const branch = yield* Effect.gen(function* () {
+            const now = yield* headOf(cwd, repository);
+            if (now.head !== head || now.branch === null) return yield* new PushStale();
+            const { branch } = now;
+            yield* unforked({ ...worktree, branch });
+            const [main, ...started] = yield* keptBranches(worktree);
+            if (branch === main || started.includes(branch))
+              return yield* new PushOnDefault({ branch, started: branch !== main });
+            return branch;
+          }).pipe(git.inLook);
           // In an untrusted clone Git.run refuses these before now; this is what holds in a trusted one.
-          const before = yield* git.settings(cwd, repository);
-          const redirect = before.find(({ key }) => REDIRECTS.test(key));
-          if (redirect !== undefined) return yield* new PushRedirected({ key: redirect.key });
-          yield* asPersonTrusted(worktree, branch);
+          const before = yield* Effect.gen(function* () {
+            const before = yield* git.settings(cwd, repository);
+            const redirect = before.find(({ key }) => REDIRECTS.test(key));
+            if (redirect !== undefined) return yield* new PushRedirected({ key: redirect.key });
+            yield* asPersonTrusted(worktree, branch);
+            return before;
+          }).pipe(git.listingOnce);
           yield* Effect.forkScoped(
             Effect.sleep(STILL_WAITING).pipe(Effect.andThen(offer({ kind: "still waiting" }))),
           );

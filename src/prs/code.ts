@@ -36,7 +36,14 @@ import {
   type PrNotAllowed,
   PrReviewCut,
 } from "../domain/prs/failures.ts";
-import { MERGED_GAP, type Part, type PrLane, READ_GAP, shownName } from "../domain/prs/lane.ts";
+import {
+  MERGED_GAP,
+  type Part,
+  type PrLane,
+  READ_GAP,
+  samePart,
+  shownName,
+} from "../domain/prs/lane.ts";
 import { type GitHubPrRef, type PrRef, prKey, type ReadHead } from "../domain/prs/model.ts";
 import { withoutWhitespace } from "../domain/prs/patch.ts";
 import { failureAt } from "../failure.ts";
@@ -241,7 +248,7 @@ export const codeActs = (deps: CodeDeps) => {
         prLane.shownReads.pipe(
           Stream.map((all) => all.get(name)),
           Stream.filter((part) => part !== undefined),
-          Stream.changes,
+          Stream.changesWith(samePart),
           Stream.map((part) =>
             shownPart(part as Part<HostDiff>, (diff) =>
               pageOf(diff, page, offset, input.whitespace),
@@ -291,7 +298,7 @@ export const codeActs = (deps: CodeDeps) => {
         prLane.shownReads.pipe(
           Stream.map((all) => all.get(name)),
           Stream.filter((part) => part !== undefined),
-          Stream.changes,
+          Stream.changesWith(samePart),
           Stream.map((part) => shownPart(part as Part<PrFilesViewed>, (value) => value)),
         ),
       ),

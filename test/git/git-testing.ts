@@ -2,7 +2,9 @@
 // GitHub address that the person's own Git rewrites to a folder of the
 // test's (a plain bare origin), trusted, with GitHub connected through gh
 // and its answers recorded; and a thread's worktree there.
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
@@ -11,16 +13,7 @@ import { connectionsService, repositoriesService } from "../../src/repositories/
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
 import { fixture, tempDir } from "../domain/testing.ts";
 import { connected, type Outside } from "../harness.ts";
-import {
-  type Code,
-  cloned,
-  folderOf,
-  git,
-  named,
-  originRepo,
-  startedThread,
-  withCode,
-} from "../threads-testing.ts";
+import { type Code, cloned, folderOf, named, startedThread, withCode } from "../threads-testing.ts";
 
 export const SOURCE = "https://github.com/acme/app";
 export const GITHUB_USER = "https://api.github.com/user";
@@ -29,14 +22,49 @@ export const PULLS = "https://api.github.com/repos/acme/app/pulls";
 export const openPulls = (branch: string) =>
   `${PULLS}?state=open&per_page=1&head=${encodeURIComponent(`acme:${branch}`)}`;
 
+const BARE_ORIGIN_TEMPLATE_KEY = Symbol.for("@matter/code/test/bareOriginTemplate");
+const bareOriginTemplates = globalThis as { [BARE_ORIGIN_TEMPLATE_KEY]?: string };
+
+/** Builds one bare three-file origin template per worker and copies it via
+ * `cpSync` for every `withGitHub` / `withBitbucket` test. */
+function getBareOriginTemplate(): string {
+  const existing = bareOriginTemplates[BARE_ORIGIN_TEMPLATE_KEY];
+  if (existing !== undefined) return existing;
+  const work = mkdtempSync(join(tmpdir(), "code-bare-src-"));
+  const bare = mkdtempSync(join(tmpdir(), "code-bare-tpl-"));
+  try {
+    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: work });
+    writeFileSync(join(work, "a.txt"), "one\n");
+    writeFileSync(join(work, "b.txt"), "one\n");
+    writeFileSync(join(work, "c.txt"), "one\n");
+    execFileSync("git", ["add", "--all"], { cwd: work });
+    execFileSync(
+      "git",
+      ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
+      { cwd: work },
+    );
+    execFileSync("git", ["clone", "--quiet", "--bare", work, bare], { cwd: work });
+  } catch (error) {
+    rmSync(bare, { recursive: true, force: true });
+    throw error;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  process.once("exit", () => {
+    rmSync(bare, { recursive: true, force: true });
+  });
+  bareOriginTemplates[BARE_ORIGIN_TEMPLATE_KEY] = bare;
+  return bare;
+}
+
 /** A bare origin with three files, and the person's Git settings that
  * rewrite `source` to it, with their name and email. */
 const originAt = (source: string) =>
   Effect.gen(function* () {
-    const from = yield* originRepo({ "a.txt": "one\n", "b.txt": "one\n", "c.txt": "one\n" });
-    const origin = join(yield* tempDir, "origin.git");
-    git(from, "clone", "--quiet", "--bare", from, origin);
-    const gitConfig = join(yield* tempDir, "gitconfig");
+    const dir = yield* tempDir;
+    const origin = join(dir, "origin.git");
+    cpSync(getBareOriginTemplate(), origin, { recursive: true });
+    const gitConfig = join(dir, "gitconfig");
     writeFileSync(
       gitConfig,
       `[user]\n\tname = Pat\n\temail = pat@example.invalid\n[url "${origin}"]\n\tinsteadOf = ${source}\n`,

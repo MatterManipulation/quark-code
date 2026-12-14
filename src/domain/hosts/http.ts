@@ -7,6 +7,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Caught } from "../coded.ts";
 
+const decoder = new TextDecoder();
+const EMPTY_BYTES = new Uint8Array(0);
+
 export interface HttpRequest {
   readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   readonly url: string;
@@ -107,10 +110,16 @@ export class Http extends Context.Service<
                 },
               );
             }
+            const bytes =
+              chunks.length === 0
+                ? EMPTY_BYTES
+                : chunks.length === 1
+                  ? (chunks[0] as Uint8Array)
+                  : Buffer.concat(chunks);
             return {
               status: response.status,
               headers: Object.fromEntries(response.headers),
-              text: new TextDecoder().decode(Buffer.concat(chunks)),
+              text: decoder.decode(bytes),
               ...(cut ? { cut: true as const } : {}),
             };
           }),

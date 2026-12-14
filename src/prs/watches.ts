@@ -109,7 +109,7 @@ export class Watches extends Context.Service<
               stored.decode(row.state)._tag === "Paused" ? "paused" : "on",
             ]),
         );
-      const { state, change } = yield* published(gitService.watches, faces);
+      const { state, change, sync } = yield* published(gitService.watches, faces);
       /** One step at a time, for every thread: read, step, write. */
       const lock = yield* Semaphore.make(1);
 
@@ -241,13 +241,16 @@ export class Watches extends Context.Service<
           const key = prKey(read.ref);
           const kept = yield* pulls.state.get;
           const now = yield* state.get;
-          for (const thread of yield* watching) {
-            if (now[thread.id] !== "on") continue;
-            // A merged one too: its last read is what ends Watch.
-            if (!keptOf(thread, kept, false).some((ref) => prKey(ref) === key)) continue;
-            const viewer = yield* hosts.viewer(read.ref.repo.host);
+          const matching = (yield* watching).filter(
+            (thread) =>
+              now[thread.id] === "on" &&
+              // A merged one too: its last read is what ends Watch.
+              keptOf(thread, kept, false).some((ref) => prKey(ref) === key),
+          );
+          if (matching.length === 0) return;
+          const viewer = yield* hosts.viewer(read.ref.repo.host);
+          for (const thread of matching)
             yield* stepped(thread.id, { _tag: "Read", status, at: read.readAt, viewer });
-          }
         }).pipe(logged("Watch PR couldn't take a read"));
       yield* Effect.forever(Effect.flatMap(Queue.take(reads), heard)).pipe(Effect.forkScoped);
 
@@ -325,9 +328,10 @@ export class Watches extends Context.Service<
         Effect.forkScoped,
       );
 
-      // A thread deleted takes its row with it (the cascade): the copy follows.
-      yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+      // A thread deleted takes its row with it (the cascade): resync from DB only on deletes.
+      yield* threads.deleted.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => sync.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
 

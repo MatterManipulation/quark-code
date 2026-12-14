@@ -31,27 +31,108 @@ export const middleCut = (
   const whole = measure(text);
   if (whole === null || whole <= room) return text;
   const [head, tail] = middleParts(text);
-  for (let keep = head.length - 1; keep >= 1; keep--) {
-    const cut = `${head.slice(0, keep).replace(/\.$/, "")}…${tail}`;
-    if ((measure(cut) ?? 0) <= room) return cut;
+  // Binary search the longest fitting head prefix (width is monotonically
+  // non-decreasing with `keep`, including trailing-dot stripping).
+  let lo = 1;
+  let hi = head.length - 1;
+  let bestHead: string | null = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cut = `${head.slice(0, mid).replace(/\.$/, "")}…${tail}`;
+    if ((measure(cut) ?? 0) <= room) {
+      bestHead = cut;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
-  // Past a letter of the head, the end is what tells it apart: the head
-  // goes, then the end's start.
-  for (let drop = 0; drop < tail.length; drop++) {
-    const cut = `…${tail.slice(drop)}`;
-    if ((measure(cut) ?? 0) <= room) return cut;
+  if (bestHead !== null) return bestHead;
+  // Past a letter of the head, the end is what tells it apart: binary search
+  // the smallest `drop` from the tail's start that fits.
+  lo = 0;
+  hi = tail.length - 1;
+  let bestTail: string | null = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cut = `…${tail.slice(mid)}`;
+    if ((measure(cut) ?? 0) <= room) {
+      bestTail = cut;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
   }
-  return "…";
+  return bestTail ?? "…";
 };
 
-/** One canvas measures every cut. */
+/** One canvas and cached 2D context measure every cut. */
 let canvas: HTMLCanvasElement | undefined;
+let canvasContext: CanvasRenderingContext2D | null | undefined;
+let lastCanvasFont = "";
 const drawnWidth = (font: string, text: string): number | null => {
-  canvas ??= document.createElement("canvas");
-  const context = canvas.getContext?.("2d") ?? null;
-  if (context === null) return null;
-  context.font = font;
-  return context.measureText(text).width;
+  if (canvasContext === undefined) {
+    canvas ??= document.createElement("canvas");
+    canvasContext = canvas.getContext?.("2d") ?? null;
+  }
+  if (canvasContext === null) return null;
+  if (lastCanvasFont !== font) {
+    canvasContext.font = font;
+    lastCanvasFont = font;
+  }
+  return canvasContext.measureText(text).width;
+};
+
+/** Single shared ResizeObserver per constructor (so tests that stub
+ * globalThis.ResizeObserver get their own pool without leaking). */
+interface SharedResizePool {
+  readonly observer: ResizeObserver;
+  readonly listeners: Map<Element, Set<() => void>>;
+}
+const resizePools = new WeakMap<typeof ResizeObserver, SharedResizePool>();
+
+const observeParentResize = (parent: Element, onResize: () => void): (() => void) => {
+  const Ctor = ResizeObserver;
+  let pool = resizePools.get(Ctor);
+  if (pool === undefined) {
+    const listeners = new Map<Element, Set<() => void>>();
+    const observer = new Ctor((entries) => {
+      if (!Array.isArray(entries) || entries.length === 0) {
+        for (const callbacks of listeners.values()) for (const cb of callbacks) cb();
+        return;
+      }
+      let matched = false;
+      for (const entry of entries) {
+        const target = entry?.target;
+        if (target === undefined) continue;
+        matched = true;
+        const callbacks = listeners.get(target);
+        if (callbacks !== undefined) for (const cb of callbacks) cb();
+      }
+      if (!matched) {
+        for (const callbacks of listeners.values()) for (const cb of callbacks) cb();
+      }
+    });
+    pool = { observer, listeners };
+    resizePools.set(Ctor, pool);
+  }
+  let callbacks = pool.listeners.get(parent);
+  if (callbacks === undefined) {
+    callbacks = new Set();
+    pool.listeners.set(parent, callbacks);
+    pool.observer.observe(parent);
+  }
+  callbacks.add(onResize);
+  const currentPool = pool;
+  return () => {
+    const set = currentPool.listeners.get(parent);
+    if (set === undefined) return;
+    set.delete(onResize);
+    if (set.size === 0) {
+      currentPool.listeners.delete(parent);
+      if (typeof currentPool.observer.unobserve === "function")
+        currentPool.observer.unobserve(parent);
+    }
+  };
 };
 
 /** The room `element` has in its parent: the parent's width less its
@@ -87,30 +168,41 @@ export function MiddleTruncate({
   room?: number;
 }) {
   const span = useRef<HTMLSpanElement>(null);
+  const lastFit = useRef<{ text: string; font: string; available: number } | null>(null);
   const [shown, setShown] = useState(text);
   useLayoutEffect(() => {
     const element = span.current;
     if (element === null) return;
-    const fit = () => {
+    const fit = (force = false) => {
       const font = getComputedStyle(element).font;
-      setShown(middleCut(text, room ?? roomOf(element), (each) => drawnWidth(font, each)));
+      const available = room ?? roomOf(element);
+      const prev = lastFit.current;
+      if (
+        !force &&
+        prev !== null &&
+        prev.text === text &&
+        prev.font === font &&
+        prev.available === available
+      )
+        return;
+      lastFit.current = { text, font, available };
+      setShown(middleCut(text, available, (each) => drawnWidth(font, each)));
     };
     fit();
     // A font still loading measures as its fallback: fit again once it is in.
     let live = true;
     void document.fonts?.ready.then(() => {
-      if (live) fit();
+      if (live) fit(true);
     });
     const parent = element.parentElement;
     if (room !== undefined || parent === null || typeof ResizeObserver === "undefined")
       return () => {
         live = false;
       };
-    const watch = new ResizeObserver(fit);
-    watch.observe(parent);
+    const stop = observeParentResize(parent, () => fit(false));
     return () => {
       live = false;
-      watch.disconnect();
+      stop();
     };
   }, [text, room]);
   return (

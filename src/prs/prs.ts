@@ -71,10 +71,11 @@ export class PullRequests extends Context.Service<
       );
       const rows = (db: Reading): KeptPrs =>
         Object.fromEntries(db.all(all).map((row) => [row.thread_repository_id, keptOf(row)]));
-      const { state, change } = yield* published(gitService.pullRequests, rows);
-      // A thread deleted takes its rows with it (the cascade): the copy follows.
-      yield* threads.state.changes.pipe(
-        Stream.runForEach(() => change(() => undefined).pipe(Effect.ignore)),
+      const { state, change, sync } = yield* published(gitService.pullRequests, rows);
+      // A thread deleted takes its rows with it (the cascade): resync from DB only on deletes.
+      yield* threads.deleted.changes.pipe(
+        Stream.drop(1),
+        Stream.runForEach(() => sync.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
       return PullRequests.of({

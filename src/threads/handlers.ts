@@ -202,10 +202,9 @@ export const threadsHandlers = Effect.gen(function* () {
   // journal.
   const kept = yield* threads.all;
   yield* quark.background(
-    Effect.forEach(
+    agents.openMany(
       kept.filter((thread) => thread.place._tag !== "settled"),
-      agents.open,
-      { concurrency: OPENING_AT_ONCE, discard: true },
+      OPENING_AT_ONCE,
     ),
   );
   // A first message with nothing left to wait for is sent: Code was stopped

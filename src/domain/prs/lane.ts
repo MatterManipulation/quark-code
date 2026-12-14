@@ -57,10 +57,34 @@ const TURNS = 8;
 const TURN_MS = 1_000;
 /** A one-shot consumer cannot evict another PR's active cooldown. */
 const RECENT_READS = 64;
-/** Other reads kept for their pace (a detail, an activity, a lookup). */
-const KEPT_READS = 64;
+/** Other reads kept for their pace (a detail, an activity, a lookup, diffs, lists). */
+const KEPT_READS = 256;
+/** Memory budget for unshown cached reads in `partSlots`. */
+const KEPT_MAX_BYTES = 64 * 1024 * 1024;
 /** Shown pull requests read at once on the shown pace. */
 const SHOWN_AT_ONCE = 4;
+const ALL_HOSTS: readonly Host[] = ["github.com", "bitbucket.org"];
+
+/** Cheap structural byte estimate for LRU cache budgeting (avoids JSON.stringify). */
+const estimateBytes = (value: unknown, depth = 0): number => {
+  if (value === null || value === undefined) return 8;
+  const kind = typeof value;
+  if (kind === "string") return (value as string).length * 2 + 32;
+  if (kind === "number" || kind === "boolean") return 8;
+  if (depth >= 12) return 64;
+  if (Array.isArray(value)) {
+    let total = 32;
+    for (let i = 0; i < value.length; i += 1) total += estimateBytes(value[i], depth + 1);
+    return total;
+  }
+  if (kind === "object") {
+    let total = 48;
+    for (const [k, v] of Object.entries(value as Record<string, unknown>))
+      total += k.length * 2 + estimateBytes(v, depth + 1);
+    return total;
+  }
+  return 16;
+};
 
 export { PrRefreshWait } from "./failures.ts";
 
@@ -79,6 +103,8 @@ export interface PrRead {
   readonly failure: Option.Option<HostFailure>;
   /** When the lane last asked, however it went, or null before it has: never asked goes first, then the stalest. */
   readonly askedAt: number | null;
+  /** When the pull request was first held on the lane, so unasked PRs age fairly. */
+  readonly heldAt?: number;
   /** Failed reads in a row, and when the lane may read it again after them. */
   readonly failures: number;
   readonly retryAt: number;
@@ -93,6 +119,13 @@ export interface Part<A> {
   readonly held: Held<A> | null;
   readonly failure: { readonly failure: HostFailure; readonly at: number } | null;
 }
+
+/** Whether two `Part` snapshots represent the exact same held read and failure. */
+export const samePart = <A>(one: Part<A>, other: Part<A>): boolean =>
+  one.held?.readAt === other.held?.readAt &&
+  one.held?.value === other.held?.value &&
+  one.failure?.at === other.failure?.at &&
+  one.failure?.failure === other.failure?.failure;
 
 /** A pull request a window shows whole (its PR tab): its detail, its
  * activity and its diff stat by kind, each as last read. */
@@ -134,6 +167,8 @@ interface LaneState {
   readonly reads: ReadonlyMap<string, PrRead>;
   /** How many holders each pull request has; the lane reads only held ones. */
   readonly holders: ReadonlyMap<string, number>;
+  /** How many active Watch holds each pull request has, for priority over passive holds. */
+  readonly watched?: ReadonlyMap<string, number>;
   /** How many of those holds are threads' Watches. */
   readonly watches: number;
   /** How many are calls waiting on what a read says (an agent's merge
@@ -173,26 +208,45 @@ const isLive = (read: PrRead): boolean =>
     onSome: (status) => status.state === "open" || status.state === "draft",
   });
 
+/** Watch-held PRs get a bounded priority boost over passive `kept` PRs so
+ * newly kept or older passive PRs are never starved. */
+const WATCH_BOOST_MS = Duration.toMillis(READ_GAP) * 2;
+const UNASKED_BOOST_MS = Duration.toMillis(READ_GAP) * 4;
+
+const readPriority = (read: PrRead, now: number, isWatched: boolean): number => {
+  const base =
+    read.askedAt === null
+      ? Math.max(0, now - (read.heldAt ?? 0)) + UNASKED_BOOST_MS
+      : Math.max(0, now - read.askedAt);
+  return isWatched ? base + WATCH_BOOST_MS : base;
+};
+
 /** The held pull request to read now: live, past its own and its host's
- * wait, asked longest ago. */
-export const nextRead = (state: LaneState, now: number): Option.Option<PrRead> => {
+ * wait, Watch-held prioritized, asked longest ago first. */
+export const nextRead = (state: LaneState, now: number, host?: Host): Option.Option<PrRead> => {
   let next: PrRead | undefined;
+  let best = Number.NEGATIVE_INFINITY;
   for (const [key, count] of state.holders) {
     const read = state.reads.get(key);
     if (count <= 0 || read === undefined || !isLive(read) || read.retryAt > now) continue;
+    if (host !== undefined && read.ref.repo.host !== host) continue;
     if ((state.hosts.get(read.ref.repo.host)?.until ?? 0) > now) continue;
-    if (next === undefined || (read.askedAt ?? -Infinity) < (next.askedAt ?? -Infinity))
+    const priority = readPriority(read, now, (state.watched?.get(key) ?? 0) > 0);
+    if (next === undefined || priority > best) {
       next = read;
+      best = priority;
+    }
   }
   return Option.fromNullishOr(next);
 };
 
-const fresh = (ref: PrRef): PrRead => ({
+const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
   ref,
   status: Option.none(),
   readAt: null,
   failure: Option.none(),
   askedAt: null,
+  heldAt,
   failures: 0,
   retryAt: 0,
 });
@@ -288,10 +342,11 @@ export const afterChecks = (
   return { ...state, reads };
 };
 
-/** How long a read stays the answer for `paced` asks: a merged pull
+/** How long a read stays the answer for `paced` asks: a merged or closed pull
  * request's longer. */
+const isSettled = (state: PrStatus["state"]) => state === "merged" || state === "closed";
 const paceOf = (read: PrRead): number =>
-  Option.isSome(read.status) && read.status.value.state === "merged"
+  Option.isSome(read.status) && isSettled(read.status.value.state)
     ? Duration.toMillis(MERGED_GAP)
     : Duration.toMillis(READ_GAP);
 const expires = (read: PrRead) => Math.max((read.askedAt ?? 0) + paceOf(read), read.retryAt);
@@ -310,14 +365,22 @@ export interface Held<A> {
   readonly readAt: number;
 }
 
-const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1): LaneState => {
+const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1, at = 0): LaneState => {
   const key = prKey(ref);
   const holders = new Map(state.holders);
   const count = (holders.get(key) ?? 0) + by;
   if (count > 0) holders.set(key, count);
   else holders.delete(key);
+  let watched = state.watched;
+  if (holder === "watch") {
+    const nextWatched = new Map(watched);
+    const watchCount = (nextWatched.get(key) ?? 0) + by;
+    if (watchCount > 0) nextWatched.set(key, watchCount);
+    else nextWatched.delete(key);
+    watched = nextWatched;
+  }
   const reads = new Map(state.reads);
-  if (by === 1 && !reads.has(key)) reads.set(key, fresh(ref));
+  if (by === 1 && !reads.has(key)) reads.set(key, fresh(ref, at));
   if (count === 0) {
     const recent = [...reads.keys()].filter((key) => !holders.has(key));
     for (const key of recent.slice(0, Math.max(0, recent.length - RECENT_READS))) reads.delete(key);
@@ -325,6 +388,7 @@ const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1): LaneSta
   return {
     ...state,
     holders,
+    ...(watched === undefined ? {} : { watched }),
     reads,
     watches: state.watches + (holder === "watch" ? by : 0),
     readers: state.readers + (holder === "reader" ? by : 0),
@@ -418,6 +482,7 @@ export class PrLane extends Context.Service<
         const state = yield* SubscriptionRef.make<LaneState>({
           reads: new Map(),
           holders: new Map(),
+          watched: new Map(),
           watches: 0,
           readers: 0,
           hosts: new Map(),
@@ -494,7 +559,8 @@ export class PrLane extends Context.Service<
               return [0, { ...current, reads }] as const;
             });
             if (capacity > 0) return yield* new PrRefreshWait({ retryAt: capacity });
-            const exit = yield* Effect.exit(hosts.read(ref));
+            const isWatched = ((yield* SubscriptionRef.get(state)).watched?.get(key) ?? 0) > 0;
+            const exit = yield* Effect.exit(hosts.read(ref, { standing: isWatched }));
             if (exit._tag === "Failure" && Option.isNone(exitFailure(exit.cause)))
               return yield* Effect.failCause(exit.cause).pipe(Effect.orDie);
             const outcome =
@@ -529,18 +595,38 @@ export class PrLane extends Context.Service<
             ),
           );
 
-        /** One background read, or none: the stalest held pull request. */
-        const lastRead = yield* Ref.make(Number.NEGATIVE_INFINITY);
+        /** One background read per due host: GitHub and Bitbucket poll independently. */
+        const lastReadByHost = yield* Ref.make<ReadonlyMap<Host, number>>(new Map());
         const check = Effect.gen(function* () {
           const at = yield* now;
-          // A pace that starts again (a Watch going on or off) reads no sooner
-          // than a minute after the last read ended.
-          if (at - (yield* Ref.get(lastRead)) < Duration.toMillis(READ_GAP)) return undefined;
-          const next = nextRead(yield* SubscriptionRef.get(state), at);
-          if (Option.isNone(next)) return undefined;
-          // The gap is counted from when a read ends.
-          return yield* statusRead(next.value.ref, false, true).pipe(
-            Effect.ensuring(Effect.flatMap(now, (ended) => Ref.set(lastRead, ended))),
+          const [lastReads, currentState] = yield* Effect.all([
+            Ref.get(lastReadByHost),
+            SubscriptionRef.get(state),
+          ]);
+          const due: PrRead[] = [];
+          for (const host of ALL_HOSTS) {
+            if (
+              at - (lastReads.get(host) ?? Number.NEGATIVE_INFINITY) <
+              Duration.toMillis(READ_GAP)
+            )
+              continue;
+            const picked = nextRead(currentState, at, host);
+            if (Option.isSome(picked)) due.push(picked.value);
+          }
+          if (due.length === 0) return [] as readonly PrRead[];
+          return yield* Effect.forEach(
+            due,
+            (picked) =>
+              statusRead(picked.ref, false, true).pipe(
+                Effect.ensuring(
+                  Effect.flatMap(now, (ended) =>
+                    Ref.update(lastReadByHost, (all) =>
+                      new Map(all).set(picked.ref.repo.host, ended),
+                    ),
+                  ),
+                ),
+              ),
+            { concurrency: due.length },
           );
         });
 
@@ -564,9 +650,13 @@ export class PrLane extends Context.Service<
               check,
               on
                 ? (result) =>
-                    // Only a read that learned something.
-                    result._tag === "Success" && result.value !== undefined && learned(result.value)
-                      ? tell(result.value)
+                    // Only reads that learned something.
+                    result._tag === "Success"
+                      ? Effect.forEach(
+                          result.value,
+                          (each) => (learned(each) ? tell(each) : Effect.void),
+                          { discard: true },
+                        )
                       : Effect.void
                 : undefined,
             )
@@ -669,22 +759,59 @@ export class PrLane extends Context.Service<
         // A write makes the answer ineligible until a read at its revision succeeds.
         interface ReadSlot extends Part<unknown> {
           readonly version?: string;
+          readonly bytes?: number;
           readonly failures?: number;
           readonly retryAt?: number;
           readonly shown?: { readonly read: ShownRead<unknown>; readonly count: number };
         }
         const partSlots = yield* SubscriptionRef.make<ReadonlyMap<string, ReadSlot>>(new Map());
+        let unshownCount = 0;
+        let unshownBytes = 0;
         const empty: ReadSlot = { held: null, failure: null };
         const updatePart = (name: string, update: (slot: ReadSlot) => ReadSlot) =>
           SubscriptionRef.update(partSlots, (all) => {
+            const before = all.get(name);
+            const updated = update(before ?? empty);
+            if (updated === before) return all;
+            const bytes =
+              updated.held === before?.held
+                ? (before?.bytes ?? 0)
+                : updated.held === null
+                  ? 0
+                  : estimateBytes(updated.held.value);
+            const nextSlot: ReadSlot = { ...updated, bytes };
+            const next = new Map(all);
+            if (before !== undefined && before.shown === undefined) {
+              unshownCount -= 1;
+              unshownBytes -= before.bytes ?? 0;
+            }
+            next.delete(name);
+            // Skip retaining an unshown entry that exceeds the entire byte budget on its own.
+            if (nextSlot.shown !== undefined || bytes <= KEPT_MAX_BYTES) {
+              next.set(name, nextSlot);
+              if (nextSlot.shown === undefined) {
+                unshownCount += 1;
+                unshownBytes += bytes;
+              }
+            }
+            if (unshownCount > KEPT_READS || unshownBytes > KEPT_MAX_BYTES) {
+              for (const [key, slot] of next) {
+                if (unshownCount <= KEPT_READS && unshownBytes <= KEPT_MAX_BYTES) break;
+                if (slot.shown !== undefined || key === name) continue;
+                next.delete(key);
+                unshownCount -= 1;
+                unshownBytes -= slot.bytes ?? 0;
+              }
+            }
+            return next;
+          });
+        const touchSlot = (name: string) =>
+          SubscriptionRef.update(partSlots, (all) => {
+            const existing = all.get(name);
+            if (existing === undefined) return all;
             const next = new Map(all);
             next.delete(name);
-            next.set(name, update(all.get(name) ?? empty));
-            if (next.size > KEPT_READS)
-              for (const [key, slot] of next) {
-                if (slot.shown === undefined) next.delete(key);
-                if (next.size <= KEPT_READS) break;
-              }
+            next.set(name, existing);
             return next;
           });
         const visible = (name: string, slot: ReadSlot | undefined): Part<unknown> => ({
@@ -715,8 +842,10 @@ export class PrLane extends Context.Service<
                 held !== null &&
                 slot?.failure == null &&
                 at - held.readAt < Duration.toMillis(paceFor(held.value))
-              )
+              ) {
+                yield* touchSlot(name);
                 return held;
+              }
             }
             const result = yield* shared(
               `${asked}:${version}:${name}`,
@@ -779,7 +908,10 @@ export class PrLane extends Context.Service<
 
         const holdRead = (ref: PrRef, holder: Holder) =>
           Effect.acquireRelease(
-            SubscriptionRef.update(state, (s) => hold(s, ref, holder, 1)).pipe(
+            now.pipe(
+              Effect.flatMap((at) =>
+                SubscriptionRef.update(state, (s) => hold(s, ref, holder, 1, at)),
+              ),
               Effect.andThen(repace),
             ),
             () =>
@@ -860,11 +992,23 @@ export class PrLane extends Context.Service<
         const detailCheck = (ref: PrRef) =>
           Effect.gen(function* () {
             const key = prKey(ref);
-            const before = detailOf(yield* SubscriptionRef.get(partSlots), ref).detail.held;
+            const slotsBefore = yield* SubscriptionRef.get(partSlots);
+            const before = detailOf(slotsBefore, ref).detail.held;
+            if (before === null) {
+              // Cold open: fetch detail, activity, and breakdown concurrently.
+              yield* Effect.all(
+                [
+                  readShown(detailRead(ref, "detail"), "paced"),
+                  readShown(detailRead(ref, "activity"), "paced"),
+                  readShown(detailRead(ref, "breakdown"), "paced"),
+                ],
+                { concurrency: 3, discard: true },
+              );
+              return;
+            }
             const read = (yield* SubscriptionRef.get(state)).reads.get(key);
             const status = read === undefined ? undefined : Option.getOrUndefined(read.status);
             const moved =
-              before !== null &&
               status !== undefined &&
               (read?.readAt ?? 0) >= before.readAt &&
               (status.state !== before.value.state ||
@@ -872,14 +1016,22 @@ export class PrLane extends Context.Service<
                   before.value.head.startsWith(status.head) ||
                   status.head.startsWith(before.value.head)
                 ));
-            const pace = () => (before?.value.state === "merged" ? MERGED_GAP : READ_GAP);
+            const pace = () => (isSettled(before.value.state) ? MERGED_GAP : READ_GAP);
             yield* readShown({ ...detailRead(ref, "detail"), pace }, moved ? "now" : "paced");
-            const after = detailOf(yield* SubscriptionRef.get(partSlots), ref).detail.held;
-            const updated = before !== null && after?.value.updatedAt !== before.value.updatedAt;
+            const slotsAfter = yield* SubscriptionRef.get(partSlots);
+            const afterDetail = detailOf(slotsAfter, ref);
+            const after = afterDetail.detail.held;
+            const updated = after?.value.updatedAt !== before.value.updatedAt;
+            const headChanged =
+              after !== null &&
+              !(
+                before.value.head.startsWith(after.value.head) ||
+                after.value.head.startsWith(before.value.head)
+              );
             yield* Effect.all(
               [
                 readShown({ ...detailRead(ref, "activity"), pace }, updated ? "now" : "paced"),
-                readShown({ ...detailRead(ref, "breakdown"), pace }, "paced"),
+                readShown({ ...detailRead(ref, "breakdown"), pace }, headChanged ? "now" : "paced"),
               ],
               { concurrency: 2, discard: true },
             );
@@ -887,12 +1039,13 @@ export class PrLane extends Context.Service<
         const shownCheck = Effect.gen(function* () {
           const all = yield* SubscriptionRef.get(partSlots);
           yield* Effect.forEach(
-            [...all.values()],
-            (slot) => {
+            [...all],
+            ([, slot]) => {
               const shown = slot.shown?.read;
               if (shown === undefined || shown.kind === "activity" || shown.kind === "breakdown")
                 return Effect.void;
-              return shown.kind === "detail" ? detailCheck(shown.ref) : readShown(shown, "paced");
+              if (shown.kind === "detail") return detailCheck(shown.ref);
+              return readShown(shown, "paced");
             },
             { concurrency: SHOWN_AT_ONCE, discard: true },
           );
@@ -950,6 +1103,7 @@ export class PrLane extends Context.Service<
 
         const accessChanged = (host?: Host) =>
           Effect.gen(function* () {
+            yield* hosts.clearAccess?.(host) ?? Effect.void;
             revisions = { ...emptyPrReadCache, scope: access() + 1 };
             const expired = (failure: HostFailure) =>
               failure.host === host && permissionFailure(failure);
@@ -959,15 +1113,15 @@ export class PrLane extends Context.Service<
                 ? { askedAt: read.askedAt, failures: read.failures, retryAt: read.retryAt }
                 : {}),
             });
-            yield* SubscriptionRef.update(
-              partSlots,
-              (all) =>
-                new Map(
-                  [...all].flatMap(([name, slot]) =>
-                    slot.shown === undefined ? [] : [[name, { ...empty, shown: slot.shown }]],
-                  ),
+            yield* SubscriptionRef.update(partSlots, (all) => {
+              unshownCount = 0;
+              unshownBytes = 0;
+              return new Map(
+                [...all].flatMap(([name, slot]) =>
+                  slot.shown === undefined ? [] : [[name, { ...empty, shown: slot.shown }]],
                 ),
-            );
+              );
+            });
             yield* SubscriptionRef.update(state, (current) => ({
               ...current,
               hosts: new Map([...current.hosts].filter(([, hold]) => !expired(hold.failure))),
@@ -979,18 +1133,21 @@ export class PrLane extends Context.Service<
             yield* showNow.pipe(Effect.ignore, Effect.forkIn(layerScope));
           });
 
-        const staleParts = (ref: PrRef, kinds: readonly string[]) =>
-          Effect.gen(function* () {
-            const names = kinds.map((kind) => `${kind}:${prKey(ref)}`);
-            bump(names);
-            for (const name of names)
-              yield* SubscriptionRef.update(partSlots, (all) => {
-                const slot = all.get(name);
-                return slot === undefined
-                  ? all
-                  : new Map(all).set(name, { ...slot, failure: null, failures: 0, retryAt: 0 });
-              });
+        const staleParts = (ref: PrRef, kinds: readonly string[]) => {
+          if (kinds.length === 0) return Effect.void;
+          const names = kinds.map((kind) => `${kind}:${prKey(ref)}`);
+          bump(names);
+          return SubscriptionRef.update(partSlots, (all) => {
+            let next: Map<string, ReadSlot> | undefined;
+            for (const name of names) {
+              const slot = all.get(name);
+              if (slot === undefined) continue;
+              next ??= new Map(all);
+              next.set(name, { ...slot, failure: null, failures: 0, retryAt: 0 });
+            }
+            return next ?? all;
           });
+        };
 
         return PrLane.of({
           cache: SubscriptionRef.changes(cache),
@@ -1091,23 +1248,15 @@ export class PrLane extends Context.Service<
           refreshInTurn,
           kept,
           reads: SubscriptionRef.changes(state).pipe(
-            Stream.map(
-              (s) =>
-                new Map(
-                  [...s.reads]
-                    .filter(([key]) => s.holders.has(key))
-                    .map(([key, read]) => [
-                      key,
-                      {
-                        ...read,
-                        retryAt: Math.max(
-                          read.retryAt,
-                          s.hosts.get(read.ref.repo.host)?.until ?? 0,
-                        ),
-                      },
-                    ]),
-                ),
-            ),
+            Stream.map((s) => {
+              const out = new Map<string, PrRead>();
+              for (const [key, read] of s.reads) {
+                if (!s.holders.has(key)) continue;
+                const hostUntil = s.hosts.get(read.ref.repo.host)?.until ?? 0;
+                out.set(key, hostUntil > read.retryAt ? { ...read, retryAt: hostUntil } : read);
+              }
+              return out;
+            }),
           ),
         });
       }),

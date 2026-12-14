@@ -6,7 +6,15 @@
 // an address with no answer is a test bug, and dies naming it. `pace`:
 // Matter's `Poller` as it keeps its pace, on the test clock.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Poller } from "@matter/sdk/backend";
@@ -108,10 +116,71 @@ export const write = (root: string, files: Readonly<Record<string, string>>) =>
     }
   });
 
+const DOMAIN_REPO_TEMPLATES_KEY = Symbol.for("@matter/code/test/domainRepoTemplates");
+const domainRepoTemplates = globalThis as { [DOMAIN_REPO_TEMPLATES_KEY]?: Map<string, string> };
+const MAX_DOMAIN_REPO_TEMPLATES = 32;
+
+function getDomainRepoTemplate(files: Readonly<Record<string, string>>): string | null {
+  let cache = domainRepoTemplates[DOMAIN_REPO_TEMPLATES_KEY];
+  if (cache === undefined) {
+    cache = new Map();
+    domainRepoTemplates[DOMAIN_REPO_TEMPLATES_KEY] = cache;
+    const dirs = cache;
+    process.once("exit", () => {
+      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true });
+    });
+  }
+  const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = JSON.stringify(entries);
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  if (cache.size >= MAX_DOMAIN_REPO_TEMPLATES) return null;
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "code-domain-tpl-")));
+  const runGit = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, ...IDENTITY, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+      },
+    );
+  try {
+    runGit("init", "--quiet", "--initial-branch=main");
+    runGit("config", "user.name", "Test");
+    runGit("config", "user.email", "test@example.invalid");
+    for (const [path, content] of entries) {
+      const target = join(dir, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
+    }
+    runGit("add", "--all");
+    runGit("commit", "--quiet", "-m", "first");
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+  cache.set(key, dir);
+  return dir;
+}
+
 /** A repository with one commit of `files` on `main`. */
 export const repo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
   Effect.gen(function* () {
     const dir = yield* tempDir;
+    const template = getDomainRepoTemplate(files);
+    if (template !== null) {
+      cpSync(template, dir, { recursive: true });
+      return dir;
+    }
     yield* sh(dir, "init", "--quiet", "--initial-branch=main");
     yield* sh(dir, "config", "user.name", "Test");
     yield* sh(dir, "config", "user.email", "test@example.invalid");
@@ -125,11 +194,18 @@ export const repo = (files: Readonly<Record<string, string>> = { "README.md": "h
 export const clone = (origin: string) =>
   Effect.gen(function* () {
     const dir = yield* tempDir;
-    yield* sh(dir, "clone", "--quiet", origin, "clone");
-    const at = join(dir, "clone");
-    yield* sh(at, "config", "user.name", "Test");
-    yield* sh(at, "config", "user.email", "test@example.invalid");
-    return at;
+    yield* sh(
+      dir,
+      "clone",
+      "--quiet",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.invalid",
+      origin,
+      "clone",
+    );
+    return join(dir, "clone");
   });
 
 /** Programs that also say when each one has started, for tests that move

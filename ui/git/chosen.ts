@@ -26,11 +26,18 @@ const subscribe = (hear: () => void) => {
   return () => hearing.delete(hear);
 };
 
+const MAX_THREADS = 200;
+const setBounded = <K, V>(map: Map<K, V>, key: K, value: V) => {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_THREADS) map.delete(map.keys().next().value as K);
+};
+
 /** The person chose `membership` in the thread's details card: drawn at once,
  * while the caller keeps it with Code (`gitService.choose`). */
 export const choose = (thread: ThreadId, membership: MembershipId) => {
-  chosen.set(thread, membership);
-  picks.set(thread, { membership });
+  setBounded(chosen, thread, membership);
+  setBounded(picks, thread, { membership });
   for (const hear of hearing) hear();
 };
 

@@ -109,7 +109,11 @@ export function RightPanel({
       )}
       {filesShown && (
         <div className="code-right-body" hidden={showing !== "files"}>
-          <FilesPanel thread={thread} shown={showing === "files" ? shown : null} />
+          <FilesPanel
+            thread={thread}
+            shown={showing === "files" ? shown : null}
+            front={showing === "files"}
+          />
         </div>
       )}
       {showing === "add" && (

@@ -41,6 +41,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -108,7 +109,7 @@ import {
 import {
   latestUndo,
   marksUnread,
-  nextChange,
+  nextListTick,
   SETTLED_FIRST,
   SETTLED_PAGE,
   sectionsOf,
@@ -173,12 +174,12 @@ interface MovedNow {
   readonly undo: () => void;
 }
 
-/** The time now, drawn again when what the list shows next changes by time
- * alone: a resting row's time, a snoozed thread's wake, an Undo's end.
- * Nothing ticks when nothing does; working timers tick on their own. */
+/** The time now, drawn again when the list's structure or Undo changes by
+ * time alone: a snoozed thread's wake or an Undo's end. Working timers and
+ * resting rows' relative ages tick inside their own leaf spans. */
 function useClock(threads: readonly Thread[], also: number) {
   const [now, setNow] = useState(Date.now);
-  const next = Math.min(nextChange(threads, now), also > now ? also : Infinity);
+  const next = Math.min(nextListTick(threads, now), also > now ? also : Infinity);
   useEffect(() => {
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => setNow(Date.now()), Math.max(0, next - Date.now()));
@@ -197,13 +198,21 @@ interface Dragging {
 }
 
 /** What a drag read once as it began: the list's items and boxes, the
- * layout with the row in its own place, and where the press was. */
+ * layout with the row in its own place, cached container coordinates, and
+ * where the press was. */
 interface DragStart {
   readonly items: readonly ListItem[];
   readonly boxes: ReadonlyMap<string, Box>;
   readonly base: ReturnType<typeof layoutOf>;
   readonly own: Target;
   readonly y: number;
+  readonly listTop: number;
+  readonly initialScrollTop: number;
+  readonly scrollerRect: {
+    readonly top: number;
+    readonly bottom: number;
+    readonly height: number;
+  } | null;
   readonly settledOpen: boolean;
 }
 
@@ -417,15 +426,34 @@ export function ThreadList({
   const others = computers.some((computer) => !computer.own);
   const own = computers.find((computer) => computer.own);
   /** Each thread the list holds, by its key: its computer, and the thread
-   * as that computer has it. */
-  const held = new Map<ThreadId, { readonly computer: Computer; readonly thread: Thread }>();
-  const known: Thread[] = [];
-  for (const computer of computers)
-    for (const thread of computer.threads) {
-      const key = rowKey(computer.on, thread.id);
-      held.set(key, { computer, thread });
-      known.push({ ...thread, id: key });
+   * as that computer has it; plus cached per-computer repo titles and badges. */
+  const { held, known, repoTitles, computerBadges } = useMemo(() => {
+    const heldMap = new Map<ThreadId, { readonly computer: Computer; readonly thread: Thread }>();
+    const knownList: Thread[] = [];
+    const titleMaps = new Map<Computer, ReadonlyMap<string, string>>();
+    const badges = new Map<
+      Computer,
+      Pick<Computer, "name" | "icon" | "own" | "away"> & { readonly said: boolean }
+    >();
+    for (const computer of computers) {
+      const titlesByRepo = new Map<string, string>();
+      for (const row of computer.repositories) titlesByRepo.set(row.id, row.title);
+      titleMaps.set(computer, titlesByRepo);
+      badges.set(computer, {
+        name: computer.name,
+        icon: computer.icon,
+        own: computer.own,
+        away: computer.away,
+        said: others,
+      });
+      for (const thread of computer.threads) {
+        const key = rowKey(computer.on, thread.id);
+        heldMap.set(key, { computer, thread });
+        knownList.push({ ...thread, id: key });
+      }
     }
+    return { held: heldMap, known: knownList, repoTitles: titleMaps, computerBadges: badges };
+  }, [computers, others]);
   /** The open thread: the window's own computer's, none while it has no entry. */
   const current =
     own !== undefined && currentId !== undefined ? rowKey(own.on, currentId) : undefined;
@@ -440,15 +468,13 @@ export function ThreadList({
     version.current = { lists, at: version.current.at + 1 };
   const listed = version.current.at;
   const [pending, setPending] = useState<Pending | null>(null);
-  const threads = ordered(known, pending);
-  const byKey = new Map(threads.map((thread) => [thread.id, thread]));
+  const threads = useMemo(() => ordered(known, pending), [known, pending]);
+  const byKey = useMemo(() => new Map(threads.map((thread) => [thread.id, thread])), [threads]);
   const computerOf = (thread: Thread) => held.get(thread.id)?.computer;
   const agentOf = (thread: Thread) => computerOf(thread)?.agents[thread.agentKey];
   const turnOf = (thread: Thread) => computerOf(thread)?.turns[thread.agentKey];
-  const setsUp = (thread: Thread) =>
-    thread.repositories.some((each) => computerOf(thread)?.settingUp[each.id] !== undefined);
   const titleIn = (computer: Computer | undefined, id: string) =>
-    computer?.repositories.find((row) => row.id === id)?.title ?? "";
+    (computer === undefined ? undefined : repoTitles.get(computer)?.get(id)) ?? "";
   const prsOf = (thread: Thread) => {
     const computer = computerOf(thread);
     return computer === undefined ? [] : prItemsOf(thread, computer.kept, computer.live);
@@ -528,7 +554,7 @@ export function ThreadList({
   const report: Report = (ran) =>
     setProblem(ran.ok || ran.problem?.code === "DECLINED" ? undefined : ran.problem);
   // The thread the person is looking at has nothing unseen.
-  const shownThread = threads.find((thread) => thread.id === current);
+  const shownThread = current === undefined ? undefined : byKey.get(current);
   const shownDone = shownThread !== undefined && turnOf(shownThread)?._tag === "done";
   const { run: markSeen } = seen;
   useEffect(() => {
@@ -708,11 +734,24 @@ export function ThreadList({
     },
   };
 
-  const statuses = new Map(
-    threads.map((thread) => [
-      thread.id,
-      shownOf(statusOf(thread, agentOf(thread), turnOf(thread)), setsUp(thread)),
-    ]),
+  const statuses = useMemo(
+    () =>
+      new Map(
+        threads.map((thread) => {
+          const computer = held.get(thread.id)?.computer;
+          const settingUp = thread.repositories.some(
+            (each) => computer?.settingUp[each.id] !== undefined,
+          );
+          return [
+            thread.id,
+            shownOf(
+              statusOf(thread, computer?.agents[thread.agentKey], computer?.turns[thread.agentKey]),
+              settingUp,
+            ),
+          ];
+        }),
+      ),
+    [threads, held],
   );
   const statusFor = (thread: Thread) => statuses.get(thread.id) ?? null;
   // A snoozed thread that woke, on its time or by raising its hand, is seen
@@ -725,7 +764,23 @@ export function ThreadList({
     if (shownWake !== null)
       setWakesSeen((was) => (was.has(shownWake) ? was : new Set([...was, shownWake])));
   }, [shownWake]);
-  const { pinned, active, working, snoozed, settled } = sectionsOf(threads, statusFor, now);
+  const { pinned, active, working, snoozed, settled } = useMemo(
+    () => sectionsOf(threads, (thread) => statuses.get(thread.id) ?? null, now),
+    [threads, statuses, now],
+  );
+  const { pinnedIndex, activeIndex } = useMemo(() => {
+    const p = new Map<ThreadId, number>();
+    for (let i = 0; i < pinned.length; i++) {
+      const t = pinned[i];
+      if (t !== undefined) p.set(t.id, i);
+    }
+    const a = new Map<ThreadId, number>();
+    for (let i = 0; i < active.length; i++) {
+      const t = active[i];
+      if (t !== undefined) a.set(t.id, i);
+    }
+    return { pinnedIndex: p, activeIndex: a };
+  }, [pinned, active]);
   const settledUndo = undoLines(settled, together, now);
   // The latest Undo, the foot's notice: a move, or the threads settled
   // together as one.
@@ -815,7 +870,7 @@ export function ThreadList({
    * for other threads. */
   const forwardOf = (ids: readonly ThreadId[]) => {
     if (current === undefined || !ids.includes(current)) return () => {};
-    const open = threads.find((thread) => thread.id === current);
+    const open = byKey.get(current);
     const awake = [...pinned, ...active, ...working]
       .map((thread) => thread.id)
       .filter((id) => !isAway(id));
@@ -850,7 +905,7 @@ export function ThreadList({
                   working: isWorking(agentOf(thread)),
                   snoozable: canSnooze(statusFor(thread)),
                 }),
-              now,
+              now: Date.now(),
               nameable: picked.filter((thread) => namers.get(thread.id)?.disabled === false),
               unreadable: picked.filter((thread) =>
                 marksUnread(statusFor(thread), thread.id === current),
@@ -901,14 +956,13 @@ export function ThreadList({
       });
   };
 
-  /** Where in the list, in its own coordinates, a point on the page is. */
-  const listY = (clientY: number) => clientY - (list.current?.getBoundingClientRect().top ?? 0);
-
-  /** Lays the rows out for the drag at the pointer's `clientY`. */
+  /** Lays the rows out for the drag at the pointer's `clientY`, using the
+   * list's cached start top adjusted for scroll instead of reading layout. */
   const dragTo = (id: ThreadId, from: Section, clientY: number) => {
     const start = dragStart.current;
     if (start === null) return;
-    const offset = listY(clientY) - start.y;
+    const scrolled = (scroller.current?.scrollTop ?? 0) - start.initialScrollTop;
+    const offset = clientY - (start.listTop - scrolled) - start.y;
     const ownTop = start.base.tops.get(id) ?? 0;
     const ownHeight = start.base.heights.get(id) ?? 0;
     const target = targetAt({
@@ -939,14 +993,16 @@ export function ThreadList({
   const dragPress = (thread: Thread, from: Section) => (event: PointerEvent) => {
     if (gesture.current !== null || pending !== null) return;
     let frame = 0;
+    let moveFrame = 0;
+    let pendingY = 0;
     // As far down as the list went when the drag began: the dragged row,
     // carried along as the list scrolls, would otherwise lengthen it.
     let most = 0;
     const scroll = () => {
       const box = scroller.current;
       const point = gesture.current?.point;
-      if (box !== null && point !== undefined) {
-        const area = box.getBoundingClientRect();
+      const area = dragStart.current?.scrollerRect ?? null;
+      if (box !== null && area !== null && point !== undefined) {
         const edge = area.height * SCROLL_EDGE;
         const step =
           point.y < area.top + edge
@@ -964,6 +1020,10 @@ export function ThreadList({
     };
     const stop = () => {
       cancelAnimationFrame(frame);
+      if (moveFrame !== 0) {
+        cancelAnimationFrame(moveFrame);
+        moveFrame = 0;
+      }
       gesture.current = null;
       dragStart.current = null;
     };
@@ -993,11 +1053,36 @@ export function ThreadList({
         motion.current?.suspend();
         const box = scroller.current;
         most = box === null ? 0 : box.scrollHeight - box.clientHeight;
-        dragStart.current = { items, boxes, base, own, y: listY(y), settledOpen };
+        const listTop = ul.getBoundingClientRect().top;
+        const rect = box?.getBoundingClientRect() ?? null;
+        dragStart.current = {
+          items,
+          boxes,
+          base,
+          own,
+          y: y - listTop,
+          listTop,
+          initialScrollTop: box?.scrollTop ?? 0,
+          scrollerRect:
+            rect === null ? null : { top: rect.top, bottom: rect.bottom, height: rect.height },
+          settledOpen,
+        };
         frame = requestAnimationFrame(scroll);
       },
-      onMove: ({ y }) => dragTo(thread.id, from, y),
+      onMove: ({ y }) => {
+        pendingY = y;
+        if (moveFrame !== 0) return;
+        moveFrame = requestAnimationFrame(() => {
+          moveFrame = 0;
+          dragTo(thread.id, from, pendingY);
+        });
+      },
       onEnd: () => {
+        if (moveFrame !== 0) {
+          cancelAnimationFrame(moveFrame);
+          moveFrame = 0;
+          dragTo(thread.id, from, pendingY);
+        }
         const start = dragStart.current;
         const target = draggingNow.current?.target ?? null;
         // Rows go on from where the drag left them to where they land, in
@@ -1089,29 +1174,45 @@ export function ThreadList({
       },
     });
   };
-  useEffect(() => () => gesture.current?.cancel(), []);
+  const scrollFrame = useRef(0);
+  useEffect(
+    () => () => {
+      gesture.current?.cancel();
+      if (scrollFrame.current !== 0) cancelAnimationFrame(scrollFrame.current);
+    },
+    [],
+  );
 
   // Where rows lie changes only with which rows show, in what order and
   // shape, under which headings, folded or not: the list measures itself
   // again for that alone, never for a push that changed only what a row
   // says (the list is always on screen).
   const folds = `${workingOpen}${snoozedOpen}${settledOpen}${settledShown}`;
-  const byId = new Map(threads.map((thread) => [thread.id, thread]));
-  const geometry = [
-    current ?? "",
-    folds,
-    searching,
-    dragging === null ? "" : "dragging",
-    sweep === null ? "" : "sweeping",
-    ...items.map((item) => {
-      if (item.kind !== "thread") return itemKey(item);
-      const thread = byId.get(item.id);
-      // A card has its third line with a branch or a pull request.
-      const third =
-        thread !== undefined && (branchesOf(thread) !== null || prsOf(thread).length > 0);
-      return `${item.id}:${item.section}:${third ? 3 : 2}`;
-    }),
-  ].join("|");
+  const isDragging = dragging !== null;
+  const isSweeping = sweep !== null;
+  const geometry = useMemo(
+    () =>
+      [
+        current ?? "",
+        folds,
+        searching,
+        isDragging ? "dragging" : "",
+        isSweeping ? "sweeping" : "",
+        ...items.map((item) => {
+          if (item.kind !== "thread") return itemKey(item);
+          const thread = byKey.get(item.id);
+          const computer = thread === undefined ? undefined : held.get(thread.id)?.computer;
+          // A card has its third line with a branch or a pull request.
+          const third =
+            thread !== undefined &&
+            (branchesOf(thread) !== null ||
+              (computer !== undefined &&
+                prItemsOf(thread, computer.kept, computer.live).length > 0));
+          return `${item.id}:${item.section}:${third ? 3 : 2}`;
+        }),
+      ].join("|"),
+    [current, folds, searching, isDragging, isSweeping, items, byKey, held],
+  );
 
   // The open thread's row stays where it was on screen as the rows around it
   // change. Read before the rows' motion moves them, and not while a drag
@@ -1121,6 +1222,10 @@ export function ThreadList({
   useLayoutEffect(() => {
     if (anchoredFor.current === geometry) return;
     anchoredFor.current = geometry;
+    if (scrollFrame.current !== 0) {
+      cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
+    }
     if (dragging !== null) {
       dragged.current = true;
       return;
@@ -1175,8 +1280,11 @@ export function ThreadList({
   });
 
   /** How many threads have each title. */
-  const titles = new Map<string, number>();
-  for (const thread of threads) titles.set(thread.title, (titles.get(thread.title) ?? 0) + 1);
+  const titles = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const thread of threads) map.set(thread.title, (map.get(thread.title) ?? 0) + 1);
+    return map;
+  }, [threads]);
   const titleOf = (key: ThreadId, id: string) => titleIn(held.get(key)?.computer, id);
   const dragVerb =
     dragging === null ? null : dropVerbOf(dragging.from, dragging.target?.section ?? null);
@@ -1187,7 +1295,8 @@ export function ThreadList({
   const stepsFor = (thread: Thread, section: Section) => {
     if (section !== "pinned" && section !== "active") return { up: null, down: null };
     const group = section === "pinned" ? pinned : active;
-    return stepsOf(group, group.indexOf(thread), section);
+    const at = (section === "pinned" ? pinnedIndex : activeIndex).get(thread.id) ?? -1;
+    return stepsOf(group, at, section);
   };
   // What every row asks of the list, read as each is used: one object for
   // the list's life, so a row is drawn again only for its own facts.
@@ -1207,7 +1316,7 @@ export function ThreadList({
     },
     setMenu: () => set,
     step: (id: ThreadId, way: "up" | "down") => {
-      const thread = threads.find((each) => each.id === id);
+      const thread = byKey.get(id);
       const section = sectionOf.get(id);
       if (thread === undefined || section === undefined) return;
       const spot = stepsFor(thread, section)[way];
@@ -1216,11 +1325,11 @@ export function ThreadList({
     titleOf,
     kept: (key: ThreadId) => held.get(key)?.computer.kept ?? {},
     dragPress: (id: ThreadId, section: Section, event: PointerEvent) => {
-      const thread = threads.find((each) => each.id === id);
+      const thread = byKey.get(id);
       if (thread !== undefined) dragPress(thread, section)(event);
     },
     sweep: (id: ThreadId, act: SweepAct, event: PointerEvent) => {
-      const thread = threads.find((each) => each.id === id);
+      const thread = byKey.get(id);
       if (thread !== undefined) sweepPress(thread)(act, event);
     },
     forward: forwardOf,
@@ -1265,18 +1374,19 @@ export function ThreadList({
     const found = held.get(thread.id);
     if (found === undefined) return null;
     const { computer } = found;
+    const badge = computerBadges.get(computer) ?? {
+      name: computer.name,
+      icon: computer.icon,
+      own: computer.own,
+      away: computer.away,
+      said: others,
+    };
     return (
       <On key={thread.id} on={computer.on}>
         <Row
-          thread={{ ...thread, id: found.thread.id }}
+          thread={pending?.id === thread.id ? { ...thread, id: found.thread.id } : found.thread}
           rowKey={thread.id}
-          computer={{
-            name: computer.name,
-            icon: computer.icon,
-            own: computer.own,
-            away: computer.away,
-            said: others,
-          }}
+          computer={badge}
           section={section}
           agent={agentOf(thread)}
           top={topStatusOf(
@@ -1284,7 +1394,6 @@ export function ThreadList({
             turnOf(thread),
             thread.id !== current && wokeOf(thread, statusFor(thread), now, wakesSeen),
           )}
-          now={now}
           current={thread.id === current}
           picked={selection.picked.has(thread.id) && !computer.away}
           namers={namers}
@@ -1314,7 +1423,7 @@ export function ThreadList({
   const anchoredShelf = working.length > 0 ? "working" : snoozed.length > 0 ? "snoozed" : "settled";
   const drawn = items.map((item) => {
     if (item.kind === "thread") {
-      const thread = threads.find((each) => each.id === item.id);
+      const thread = byKey.get(item.id);
       if (thread === undefined) return null;
       return row(thread, item.section);
     }
@@ -1593,11 +1702,15 @@ export function ThreadList({
           setSelection(NOTHING_PICKED);
         }}
         onScroll={() => {
-          const current_ = scroller.current?.querySelector<HTMLElement>(
-            '[data-row][aria-current="page"]',
-          );
-          if (current_ && current !== undefined)
-            anchor.current = { id: current, top: current_.getBoundingClientRect().top };
+          if (scrollFrame.current !== 0) return;
+          scrollFrame.current = requestAnimationFrame(() => {
+            scrollFrame.current = 0;
+            const current_ = scroller.current?.querySelector<HTMLElement>(
+              '[data-row][aria-current="page"]',
+            );
+            if (current_ && current !== undefined)
+              anchor.current = { id: current, top: current_.getBoundingClientRect().top };
+          });
         }}
       >
         {compact && searching === "" && (
@@ -1635,7 +1748,6 @@ export function ThreadList({
             current={current}
             navigate={navigate}
             picked={pickedHere}
-            now={now}
           />
         ) : (
           // The arrow keys walk its rows, as T3's tree does.

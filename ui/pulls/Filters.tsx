@@ -102,14 +102,18 @@ export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
       <ActionMenu
         menu={menu}
         label="Sort pull requests"
-        groups={[
-          (Object.keys(SORT_LABELS) as ListSort[]).map((value) => ({
-            kind: "choice" as const,
-            label: SORT_LABELS[value],
-            checked: value === sort,
-            onSelect: () => change({ sort: value }),
-          })),
-        ]}
+        groups={
+          menu.open
+            ? [
+                (Object.keys(SORT_LABELS) as ListSort[]).map((value) => ({
+                  kind: "choice" as const,
+                  label: SORT_LABELS[value],
+                  checked: value === sort,
+                  onSelect: () => change({ sort: value }),
+                })),
+              ]
+            : []
+        }
       />
     </>
   );
@@ -146,22 +150,26 @@ export function HostMenu({
       <ActionMenu
         menu={menu}
         label="Filter by host"
-        groups={[
-          [
-            {
-              kind: "choice",
-              label: "All",
-              checked: host === undefined,
-              onSelect: () => change({ host: undefined }),
-            },
-            ...hosts.map((each) => ({
-              kind: "choice" as const,
-              label: hostName(each),
-              checked: host === each,
-              onSelect: () => change({ host: each }),
-            })),
-          ],
-        ]}
+        groups={
+          menu.open
+            ? [
+                [
+                  {
+                    kind: "choice",
+                    label: "All",
+                    checked: host === undefined,
+                    onSelect: () => change({ host: undefined }),
+                  },
+                  ...hosts.map((each) => ({
+                    kind: "choice" as const,
+                    label: hostName(each),
+                    checked: host === each,
+                    onSelect: () => change({ host: each }),
+                  })),
+                ],
+              ]
+            : []
+        }
       />
     </>
   );
@@ -186,7 +194,11 @@ export function CompactMenu<V extends string>({
         {labelOf(options, value)}
         <Glyph name="chevronDown" />
       </Button>
-      <ActionMenu menu={menu} label={label} groups={[choices(options, value, pick)]} />
+      <ActionMenu
+        menu={menu}
+        label={label}
+        groups={menu.open ? [choices(options, value, pick)] : []}
+      />
     </>
   );
 }
@@ -488,79 +500,81 @@ export function FiltersMenu({
   const state = params.state ?? "open";
   const involvement = params.involvement ?? "all";
   const repository = repositories.find((each) => each.id === params.repositoryId);
-  const groups: MenuGroups = [
-    [
-      {
-        kind: "submenu",
-        label: `State: ${labelOf(STATES, state)}`,
-        groups: [choices(STATES, state, (value) => change({ state: value }))],
-      },
-      {
-        kind: "submenu",
-        label: `Involvement: ${labelOf(INVOLVEMENTS, involvement)}`,
-        groups: [choices(INVOLVEMENTS, involvement, (value) => change({ involvement: value }))],
-      },
-    ],
-    [
-      {
-        label: `Author: ${params.author ?? "Anyone"}`,
-        onSelect: () => setPicking("author"),
-      },
-      {
-        label: `Labels: ${(params.labels?.length ?? 0) === 0 ? "Any" : `${params.labels?.length} selected`}`,
-        onSelect: () => setPicking("labels"),
-      },
-      {
-        kind: "submenu",
-        label: `Draft: ${labelOf(DRAFTS, params.draft)}`,
-        groups: [choices(DRAFTS, params.draft, (value) => change({ draft: value }))],
-      },
-      {
-        kind: "submenu",
-        label: `Review: ${labelOf(REVIEWS, params.review)}`,
-        groups: [choices(REVIEWS, params.review, (value) => change({ review: value }))],
-      },
-      {
-        kind: "submenu",
-        label: `Checks: ${labelOf(CHECKS, params.checks)}`,
-        groups: [choices(CHECKS, params.checks, (value) => change({ checks: value }))],
-      },
-    ],
-    [
-      ...(hosts.length > 1
-        ? [
-            {
-              kind: "submenu" as const,
-              label: `Host: ${params.host === undefined ? "All" : hostName(params.host)}`,
-              groups: [
-                choices(
-                  [
-                    [undefined, "All"] as const,
-                    ...hosts.map((each) => [each, hostName(each)] as const),
-                  ],
-                  params.host,
-                  (value) => change({ host: value }),
-                ),
-              ],
-            },
-          ]
-        : []),
-      {
-        kind: "submenu",
-        label: `Repository: ${repository?.title ?? "All repositories"}`,
-        groups: [
-          choices(
-            [
-              [undefined, "All repositories"] as const,
-              ...repositories.map((each) => [each.id, each.title] as const),
-            ],
-            params.repositoryId,
-            (value) => change({ repositoryId: value }),
-          ),
+  const groups: MenuGroups = !menu.open
+    ? []
+    : [
+        [
+          {
+            kind: "submenu",
+            label: `State: ${labelOf(STATES, state)}`,
+            groups: [choices(STATES, state, (value) => change({ state: value }))],
+          },
+          {
+            kind: "submenu",
+            label: `Involvement: ${labelOf(INVOLVEMENTS, involvement)}`,
+            groups: [choices(INVOLVEMENTS, involvement, (value) => change({ involvement: value }))],
+          },
         ],
-      },
-    ],
-  ];
+        [
+          {
+            label: `Author: ${params.author ?? "Anyone"}`,
+            onSelect: () => setPicking("author"),
+          },
+          {
+            label: `Labels: ${(params.labels?.length ?? 0) === 0 ? "Any" : `${params.labels?.length} selected`}`,
+            onSelect: () => setPicking("labels"),
+          },
+          {
+            kind: "submenu",
+            label: `Draft: ${labelOf(DRAFTS, params.draft)}`,
+            groups: [choices(DRAFTS, params.draft, (value) => change({ draft: value }))],
+          },
+          {
+            kind: "submenu",
+            label: `Review: ${labelOf(REVIEWS, params.review)}`,
+            groups: [choices(REVIEWS, params.review, (value) => change({ review: value }))],
+          },
+          {
+            kind: "submenu",
+            label: `Checks: ${labelOf(CHECKS, params.checks)}`,
+            groups: [choices(CHECKS, params.checks, (value) => change({ checks: value }))],
+          },
+        ],
+        [
+          ...(hosts.length > 1
+            ? [
+                {
+                  kind: "submenu" as const,
+                  label: `Host: ${params.host === undefined ? "All" : hostName(params.host)}`,
+                  groups: [
+                    choices(
+                      [
+                        [undefined, "All"] as const,
+                        ...hosts.map((each) => [each, hostName(each)] as const),
+                      ],
+                      params.host,
+                      (value) => change({ host: value }),
+                    ),
+                  ],
+                },
+              ]
+            : []),
+          {
+            kind: "submenu",
+            label: `Repository: ${repository?.title ?? "All repositories"}`,
+            groups: [
+              choices(
+                [
+                  [undefined, "All repositories"] as const,
+                  ...repositories.map((each) => [each.id, each.title] as const),
+                ],
+                params.repositoryId,
+                (value) => change({ repositoryId: value }),
+              ),
+            ],
+          },
+        ],
+      ];
   return (
     <span ref={anchor} className="code-pulls-filters">
       <Button icon={<Glyph name="filter" />} {...menu.button}>

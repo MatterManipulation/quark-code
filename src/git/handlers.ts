@@ -105,22 +105,25 @@ export const gitHandlers = Effect.gen(function* () {
   }) {
     const thread = yield* threads.find(threadId);
     const present = thread.repositories.filter((each) => each.worktree._tag === "present");
-    const read = yield* Effect.forEach(present, (membership) =>
-      standingOf({
-        threadId,
-        membershipId: membership.id,
-        ...(localOnly === undefined ? {} : { localOnly }),
-      }).pipe(
-        Effect.matchEffect({
-          onSuccess: (standing) => Effect.succeed({ _tag: "read" as const, standing }),
-          onFailure: (failure) =>
-            Effect.map(Clock.currentTimeMillis, (at) => ({
-              _tag: "failed" as const,
-              failure: failureAt(failure, at),
-            })),
-        }),
-        Effect.map((each) => [membership.id, each] as const),
-      ),
+    const read = yield* Effect.forEach(
+      present,
+      (membership) =>
+        standingOf({
+          threadId,
+          membershipId: membership.id,
+          ...(localOnly === undefined ? {} : { localOnly }),
+        }).pipe(
+          Effect.matchEffect({
+            onSuccess: (standing) => Effect.succeed({ _tag: "read" as const, standing }),
+            onFailure: (failure) =>
+              Effect.map(Clock.currentTimeMillis, (at) => ({
+                _tag: "failed" as const,
+                failure: failureAt(failure, at),
+              })),
+          }),
+          Effect.map((each) => [membership.id, each] as const),
+        ),
+      { concurrency: 4 },
     );
     return Object.fromEntries(read);
   });

@@ -67,6 +67,48 @@ export function parseNumstat(
   return counts;
 }
 
+export function parseRawAndNumstat(combined: string): {
+  readonly entries: RawEntry[];
+  readonly counts: Map<string, { additions: number; deletions: number } | null>;
+} {
+  const fields = combined.split("\0");
+  const entries: RawEntry[] = [];
+  let at = 0;
+  while (at < fields.length) {
+    const head = fields[at];
+    if (!head?.startsWith(":")) break;
+    const [oldMode = "", newMode = "", oldBlob = "", newBlob = "", code = ""] = head
+      .slice(1)
+      .split(" ");
+    const letter = code.charAt(0);
+    const paired = letter === "R" || letter === "C";
+    entries.push({
+      oldMode,
+      newMode,
+      oldBlob: /^0+$/.test(oldBlob) ? null : oldBlob,
+      newBlob: /^0+$/.test(newBlob) ? null : newBlob,
+      status: STATUS[letter] ?? "modified",
+      path: fields[at + (paired ? 2 : 1)] ?? "",
+      from: paired ? (fields[at + 1] ?? "") : null,
+    });
+    at += paired ? 3 : 2;
+  }
+  const counts = new Map<string, { additions: number; deletions: number } | null>();
+  while (at < fields.length) {
+    const line = fields[at];
+    if (!line) break;
+    const first = line.indexOf("\t");
+    const second = line.indexOf("\t", first + 1);
+    const adds = line.slice(0, first);
+    const dels = line.slice(first + 1, second);
+    const path = line.slice(second + 1);
+    const key = path === "" ? (fields[at + 2] ?? "") : path;
+    at += path === "" ? 3 : 1;
+    counts.set(key, adds === "-" ? null : { additions: Number(adds), deletions: Number(dels) });
+  }
+  return { entries, counts };
+}
+
 export function kindOf(
   entry: RawEntry,
   counted: { additions: number; deletions: number } | null | undefined,
@@ -88,10 +130,14 @@ const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
  * with the unchanged lines folded before each hunk counted on the old side.
  */
 export function hunksOf(text: string): Hunk[] {
-  const hunks: Omit<Hunk, "id">[] = [];
-  /** Each hunk's range and rows as Git printed them, which its id digests. */
-  const printed: string[][] = [];
+  const hunks: Hunk[] = [];
   let lines: DiffLine[] | undefined;
+  let folded = 0;
+  let hash: ReturnType<typeof createHash> | undefined;
+  const finish = () => {
+    if (lines === undefined || hash === undefined) return;
+    hunks.push({ id: hash.digest("hex").slice(0, 32), folded, lines });
+  };
   let old = 0;
   let next = 0;
   /** The old side's line after the last hunk's end: what was folded is up to the next start. */
@@ -102,19 +148,22 @@ export function hunksOf(text: string): Hunk[] {
   for (const row of rows) {
     const start = HUNK.exec(row);
     if (start) {
+      finish();
       old = Number(start[1]);
       next = Number(start[3]);
       const oldCount = start[2] === undefined ? 1 : Number(start[2]);
       // A hunk adding to an empty side starts at 0: nothing before it.
       const first = oldCount === 0 ? old + 1 : old;
       lines = [];
-      hunks.push({ folded: Math.max(0, first - after), lines });
-      printed.push([start[0]]);
+      folded = Math.max(0, first - after);
+      hash = createHash("sha256");
+      hash.update(start[0]);
       after = first + oldCount;
       continue;
     }
-    if (!lines) continue;
-    printed.at(-1)?.push(row);
+    if (!lines || !hash) continue;
+    hash.update("\n");
+    hash.update(row);
     const sign = row[0];
     const body = row.slice(1);
     if (sign === " ") lines.push({ kind: "context", text: body, old: old++, new: next++ });
@@ -122,13 +171,8 @@ export function hunksOf(text: string): Hunk[] {
     else if (sign === "+") lines.push({ kind: "add", text: body, old: null, new: next++ });
     // "\ No newline at end of file" says something of the line before; it isn't one.
   }
-  return hunks.map((hunk, index) => ({
-    id: createHash("sha256")
-      .update((printed[index] ?? []).join("\n"))
-      .digest("hex")
-      .slice(0, 32),
-    ...hunk,
-  }));
+  finish();
+  return hunks;
 }
 
 /** Where a hunk sits on each side, as its `@@` line says: a count of 0

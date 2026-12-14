@@ -21,9 +21,16 @@ export const isCloned = (row: Repository, record: SyncRecord | undefined) =>
 export const stateOf = (
   row: Repository,
   record: SyncRecord | undefined,
-  progress: readonly RepositoryProgress[],
+  progress: readonly RepositoryProgress[] | RepositoryProgress | undefined,
 ): RepositoryState => {
-  const stage = progress.find((each) => each.repositoryId === row.id)?.stage;
+  const stage =
+    progress === undefined
+      ? undefined
+      : Array.isArray(progress)
+        ? progress.find((each) => each.repositoryId === row.id)?.stage
+        : (progress as RepositoryProgress).repositoryId === row.id
+          ? (progress as RepositoryProgress).stage
+          : undefined;
   const cloned = isCloned(row, record);
   if (stage?._tag === "waiting") return { kind: "waiting" };
   if (stage?._tag === "cloning")

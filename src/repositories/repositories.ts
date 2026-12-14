@@ -61,7 +61,6 @@ export class Repositories extends Context.Service<
     Effect.gen(function* () {
       const store = yield* Store;
       const every = store.prepare<[], Row>("SELECT * FROM repositories ORDER BY rowid");
-      const one = store.prepare<[RepositoryId], Row>("SELECT * FROM repositories WHERE id = ?");
       const insert = store.prepare<[RepositoryId, string, string | null]>(
         "INSERT INTO repositories (id, title, source, trust) VALUES (?, ?, ?, 'untrusted')",
       );
@@ -74,41 +73,41 @@ export class Repositories extends Context.Service<
       const gone = store.prepare<[RepositoryId]>("DELETE FROM repositories WHERE id = ?");
 
       const rows = (db: Reading) => db.all(every).map(repositoryOf);
-      const { state, change } = yield* published(repositoriesService.repositories, rows);
+      const { state, change, changeIf } = yield* published(repositoriesService.repositories, rows);
 
       return Repositories.of({
         state,
-        all: store.read(rows),
-        // Decoded inside the read: a row that doesn't decode is the store's failure.
+        all: state.get,
         find: (id) =>
-          store
-            .read((db) => {
-              const row = db.get(one, id);
-              return row === undefined ? null : repositoryOf(row);
-            })
-            .pipe(
-              Effect.flatMap((found) =>
-                found === null ? Effect.fail(new RepositoryNotFound()) : Effect.succeed(found),
-              ),
-            ),
+          state.get.pipe(
+            Effect.flatMap((all) => {
+              const found = all.find((each) => each.id === id);
+              return found === undefined
+                ? Effect.fail(new RepositoryNotFound())
+                : Effect.succeed(found);
+            }),
+          ),
         add: ({ id, title, source }) =>
           change(
             (db) => void db.run(insert, id, title, source._tag === "remote" ? source.url : null),
           ),
         setTrust: (id, trust) =>
-          change(
-            (db) =>
-              void db.run(trusted, trust._tag, trust._tag === "commands" ? trust.hash : null, id),
-          ),
+          changeIf((db) => ({
+            changed:
+              db.run(trusted, trust._tag, trust._tag === "commands" ? trust.hash : null, id) > 0,
+            answer: undefined,
+          })),
         trustSettings: (id, trusted) =>
-          change((db) => void db.run(settings, digests.encode(trusted), id)),
+          changeIf((db) => ({
+            changed: db.run(settings, digests.encode(trusted), id) > 0,
+            answer: undefined,
+          })),
         remove: (id) =>
-          change((db) => {
+          changeIf((db) => {
             try {
-              db.run(gone, id);
-              return "removed";
+              return { changed: db.run(gone, id) > 0, answer: "removed" as const };
             } catch (cause) {
-              if (isForeignKey(cause)) return "inUse";
+              if (isForeignKey(cause)) return { changed: false, answer: "inUse" as const };
               throw cause;
             }
           }),

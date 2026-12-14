@@ -74,9 +74,10 @@ const copyAll = Effect.fn(function* (clone: string, worktree: string, paths: rea
         try: () => copyFile(join(clone, path), join(worktree, path), constants.COPYFILE_EXCL),
         catch: (cause) => new Caught({ cause }),
       });
-      copied += 1;
-      return null;
-    }).pipe(Effect.catch((failure) => Effect.succeed(failure)));
+    }).pipe(
+      Effect.as(null as Caught | null),
+      Effect.catch((err) => Effect.succeed(err)),
+    );
     if (failure !== null) {
       const code = (failure.cause as NodeJS.ErrnoException).code;
       return {
@@ -87,6 +88,7 @@ const copyAll = Effect.fn(function* (clone: string, worktree: string, paths: rea
             : `${path} couldn't be copied (${code ?? "unknown"}), nor what follows it`,
       };
     }
+    copied += 1;
   }
   return { copied, problem: null };
 }, Effect.uninterruptible);
@@ -107,57 +109,66 @@ export const includedPaths = Effect.fn("Worktrees.includedPaths")(function* (
   clone: string,
 ) {
   const git = yield* Git;
-  const entry = yield* git.read(
-    ["ls-tree", "-z", "--end-of-options", yield* defaultRef(repository, clone), "--", INCLUDE_FILE],
-    { cwd: clone, repository },
-  );
-  if (entry === "") return { paths: [], problem: null } satisfies Includes;
-  const blob = /^100644 blob ([0-9a-f]+)\t/.exec(entry)?.[1];
-  if (blob === undefined)
-    return { paths: [], problem: `${INCLUDE_FILE} isn't a plain file` } satisfies Includes;
-  const contents = yield* git.read(["cat-file", "blob", blob], {
-    cwd: clone,
-    repository,
-    limit: 64 * 1024,
-  });
-  // Git reads the rules from a file, so they are written out for it. A disk
-  // that refuses that is the copy's own problem, said beside the steps.
-  const unwritten = (cause: unknown) => new Unwritten({ cause });
-  return yield* Effect.acquireUseRelease(
-    Effect.tryPromise({
-      try: () => mkdtemp(join(tmpdir(), "code-include-")),
-      catch: unwritten,
-    }),
-    (temporary) =>
-      Effect.gen(function* () {
-        const rules = join(temporary, INCLUDE_FILE);
-        yield* Effect.tryPromise({ try: () => writeFile(rules, contents), catch: unwritten });
-        const [named, ignored] = yield* Effect.all(
-          [
-            git.read(["ls-files", "-z", "--others", "--ignored", `--exclude-from=${rules}`], {
-              cwd: clone,
-              repository,
-            }),
-            git.read(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], {
-              cwd: clone,
-              repository,
-            }),
-          ],
-          { concurrency: 2 },
-        );
-        const ignoredSet = new Set(listed(ignored));
-        const paths = [...new Set(listed(named))].filter((path) => ignoredSet.has(path)).sort();
-        return { paths, problem: null } satisfies Includes;
+  return yield* Effect.gen(function* () {
+    const entry = yield* git.read(
+      [
+        "ls-tree",
+        "-z",
+        "--end-of-options",
+        yield* defaultRef(repository, clone),
+        "--",
+        INCLUDE_FILE,
+      ],
+      { cwd: clone, repository },
+    );
+    if (entry === "") return { paths: [], problem: null } satisfies Includes;
+    const blob = /^100644 blob ([0-9a-f]+)\t/.exec(entry)?.[1];
+    if (blob === undefined)
+      return { paths: [], problem: `${INCLUDE_FILE} isn't a plain file` } satisfies Includes;
+    const contents = yield* git.read(["cat-file", "blob", blob], {
+      cwd: clone,
+      repository,
+      limit: 64 * 1024,
+    });
+    // Git reads the rules from a file, so they are written out for it. A disk
+    // that refuses that is the copy's own problem, said beside the steps.
+    const unwritten = (cause: unknown) => new Unwritten({ cause });
+    return yield* Effect.acquireUseRelease(
+      Effect.tryPromise({
+        try: () => mkdtemp(join(tmpdir(), "code-include-")),
+        catch: unwritten,
       }),
-    (temporary) => Effect.promise(() => rm(temporary, { recursive: true, force: true })),
-  ).pipe(
-    Effect.catchTag("Unwritten", ({ cause }) =>
-      Effect.succeed<Includes>({
-        paths: [],
-        problem: `${INCLUDE_FILE}'s rules couldn't be written out (${(cause as NodeJS.ErrnoException).code ?? "unknown"}), so none of its files was copied`,
-      }),
-    ),
-  );
+      (temporary) =>
+        Effect.gen(function* () {
+          const rules = join(temporary, INCLUDE_FILE);
+          yield* Effect.tryPromise({ try: () => writeFile(rules, contents), catch: unwritten });
+          const [named, ignored] = yield* Effect.all(
+            [
+              git.read(["ls-files", "-z", "--others", "--ignored", `--exclude-from=${rules}`], {
+                cwd: clone,
+                repository,
+              }),
+              git.read(["ls-files", "-z", "--others", "--ignored", "--exclude-standard"], {
+                cwd: clone,
+                repository,
+              }),
+            ],
+            { concurrency: 2 },
+          );
+          const ignoredSet = new Set(listed(ignored));
+          const paths = [...new Set(listed(named))].filter((path) => ignoredSet.has(path)).sort();
+          return { paths, problem: null } satisfies Includes;
+        }),
+      (temporary) => Effect.promise(() => rm(temporary, { recursive: true, force: true })),
+    ).pipe(
+      Effect.catchTag("Unwritten", ({ cause }) =>
+        Effect.succeed<Includes>({
+          paths: [],
+          problem: `${INCLUDE_FILE}'s rules couldn't be written out (${(cause as NodeJS.ErrnoException).code ?? "unknown"}), so none of its files was copied`,
+        }),
+      ),
+    );
+  }).pipe(git.inLook);
 });
 
 /** Copies into a new worktree the ignored files of its clone that

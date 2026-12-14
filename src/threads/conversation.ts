@@ -259,8 +259,10 @@ export const waitForThread = Effect.fn(function* (thread: Thread) {
       let latest: typeof ThreadWaited.Type | undefined;
       let target: WaitTarget | undefined;
       const ended = Stream.zipLatest(agent.changes, threads.state.changes).pipe(
-        Stream.mapEffect(([{ value }]) =>
-          Effect.map(threads.find(thread.id), (current) => {
+        Stream.mapEffect(([{ value }, shown]) =>
+          Effect.gen(function* () {
+            const current =
+              shown.find((each) => each.id === thread.id) ?? (yield* threads.find(thread.id));
             if (target === undefined || (target !== null && "unstarted" in target))
               target = targetOf(value, thread);
             latest = waitedOf(value, current, target);

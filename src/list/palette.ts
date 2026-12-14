@@ -27,10 +27,9 @@ export const paletteOf = (
       .filter((thread) => thread.place._tag === "settled")
       .toSorted((a, b) => settledAt(b) - settledAt(a)),
   ];
+  const titleById = new Map(repositories.map((row) => [row.id, row.title]));
   return ordered.map((thread) => {
-    const titles = thread.repositories.flatMap(
-      (each) => repositories.find((row) => row.id === each.repositoryId)?.title ?? [],
-    );
+    const titles = thread.repositories.flatMap((each) => titleById.get(each.repositoryId) ?? []);
     const branches = thread.repositories.flatMap(({ worktree }) =>
       worktree._tag === "planned" ? [] : [worktree.branch],
     );

@@ -73,11 +73,11 @@ export class Settling extends Context.Service<
       /** Whether a settled thread has a worktree its settle may still remove,
        * its subagents' own among them. */
       const pending = (thread: Thread) =>
-        Effect.map(
-          copies.of(thread.id),
-          (rows) =>
-            thread.place._tag === "settled" && [...thread.repositories, ...rows].some(isPending),
-        );
+        thread.place._tag !== "settled"
+          ? Effect.succeed(false)
+          : thread.repositories.some(isPending)
+            ? Effect.succeed(true)
+            : Effect.map(copies.of(thread.id), (rows) => rows.some(isPending));
       /** Each thread's settle still to do, until it is done or undone. */
       const settles = yield* FiberMap.make<ThreadId>();
 
@@ -108,10 +108,10 @@ export class Settling extends Context.Service<
       /** Each worktree of the thread there now, settled by the domain's rule. */
       const settleIn = (thread: Thread) =>
         Effect.gen(function* () {
-          const known = yield* repositories.all;
+          const repoById = new Map((yield* repositories.all).map((each) => [each.id, each]));
           for (const membership of thread.repositories) {
             const { worktree } = membership;
-            const repository = known.find((each) => each.id === membership.repositoryId);
+            const repository = repoById.get(membership.repositoryId);
             if (worktree._tag !== "present" || !isPending(membership) || repository === undefined)
               continue;
             const there = worktreeOf(paths, thread, { ...membership, worktree }, repository);
@@ -133,7 +133,7 @@ export class Settling extends Context.Service<
           // Its subagents' own, each by the same rule; one it can't read stays
           // as it is, and holds no other up.
           for (const row of (yield* copies.of(thread.id)).filter(isPending)) {
-            const repository = known.find((each) => each.id === row.repositoryId);
+            const repository = repoById.get(row.repositoryId);
             if (repository !== undefined)
               yield* copies
                 .alone([row], copies.settle(row, repository))
@@ -153,24 +153,27 @@ export class Settling extends Context.Service<
       // thread at once, while a window of Code's is on screen.
       const settleQuiet = Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
+        const cutoff = now - QUIET_MS;
         // In its lane, as every settle: no message is on its way to it meanwhile.
-        for (const id of yield* threads.quietSince(now - QUIET_MS))
-          yield* threads.lane(id)(
-            Effect.gen(function* () {
-              // Quiet still, read in the lane: an act it waited behind is activity.
-              if (!(yield* threads.quietSince(now - QUIET_MS)).includes(id)) return;
-              const thread = yield* threads.find(id);
-              const agent = (yield* agents.state.get)[thread.agentKey];
-              if (
-                agent?._tag === "open" &&
-                (agent.running ||
-                  (agent.standing !== null && AGENT_STANDS_ON_PERSON.has(agent.standing)))
-              )
-                return;
-              if ((yield* threads.settle(id, now, "idle")) === "settled") yield* later(id);
-            }),
-          );
-      }).pipe(Effect.catchTag("THREAD_NOT_FOUND", () => Effect.void));
+        for (const id of yield* threads.quietSince(cutoff))
+          yield* threads
+            .lane(id)(
+              Effect.gen(function* () {
+                const thread = yield* threads.find(id);
+                // Quiet still, read in the lane: an act it waited behind is activity.
+                if (thread.place._tag === "settled" || thread.activeAt > cutoff) return;
+                const agent = (yield* agents.state.get)[thread.agentKey];
+                if (
+                  agent?._tag === "open" &&
+                  (agent.running ||
+                    (agent.standing !== null && AGENT_STANDS_ON_PERSON.has(agent.standing)))
+                )
+                  return;
+                if ((yield* threads.settle(id, now, "idle")) === "settled") yield* later(id);
+              }),
+            )
+            .pipe(Effect.catchTag("THREAD_NOT_FOUND", () => Effect.void));
+      });
       // Cleanup runs in the same check, on the same pace: its rules wait on
       // time (an hour of quiet, days settled), which no event says. Once at
       // start too, so the last run is known after a restart.
@@ -182,8 +185,14 @@ export class Settling extends Context.Service<
       yield* quark.background(checkNow.pipe(logged("Code's hourly check didn't finish")));
 
       // Settles a stop cut short: each goes on from what its rows say.
+      const [allThreads, allCopies] = yield* Effect.all([threads.all, copies.all]);
+      const pendingCopies = new Set(allCopies.filter(isPending).map((row) => row.threadId));
       yield* Effect.forEach(
-        yield* Effect.filter(yield* threads.all, pending),
+        allThreads.filter(
+          (thread) =>
+            thread.place._tag === "settled" &&
+            (thread.repositories.some(isPending) || pendingCopies.has(thread.id)),
+        ),
         (thread) => later(thread.id),
         { discard: true },
       );

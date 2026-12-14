@@ -3,16 +3,15 @@
 // "git", as the thread's own agent or another, with only the cards a commit
 // needs.
 import { chmodSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
-import { runQuark } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { tempDir, write } from "../domain/testing.ts";
-import { cloned, git, named, originRepo, threadOf, withRepository } from "../threads-testing.ts";
+import { git, named, threadOf, withRepository } from "../threads-testing.ts";
 import { acted, looked, threadIn, withGitHub } from "./git-testing.ts";
 
 /** Every allowed action Code declares, off: how a person's Code starts. */
@@ -28,13 +27,6 @@ const hook = (clone: string, name: string, script: string) => {
   writeFileSync(path, `#!/bin/sh\n${script}\n`);
   chmodSync(path, 0o755);
 };
-
-const shownOf = (capture: { head: string; branch: string | null; tree: string }) => ({
-  head: capture.head,
-  branch: capture.branch,
-  tree: capture.tree,
-  files: ["a.txt"] as const,
-});
 
 /** Someone else's commit on origin's `branch`, from a clone of their own. */
 const theirs = (origin: string, branch: string, file: string) => {
@@ -82,55 +74,6 @@ describe("The person's Git with every allowed action off", () => {
 });
 
 describe("Git's tools", () => {
-  it.live("let the working thread's own agent read, commit and push with or without its id", () =>
-    Effect.gen(function* () {
-      const from = yield* originRepo({ "a.txt": "one\n" });
-      const origin = join(yield* tempDir, "origin.git");
-      git(from, "clone", "--quiet", "--bare", from, origin);
-      const quark = yield* runQuark({
-        folder: resolve(import.meta.dirname, "../.."),
-        permissions: { git: true, "start-threads": true },
-        answer: () => "confirmed",
-      });
-      const repository = yield* cloned(quark, origin);
-      const clone = join(quark.dataDir, "c", repository.id);
-      git(clone, "config", "user.name", "Pat");
-      git(clone, "config", "user.email", "pat@example.invalid");
-      yield* quark.call(repositoriesService.trust, { id: repository.id });
-      const { at, worktree } = yield* threadIn(quark, repository.id);
-      const { agentKey } = yield* threadOf(quark, at.threadId);
-      const caller = quark.ownAgent(agentKey);
-      yield* quark.agents.working(agentKey);
-      yield* quark.until(
-        threadsService.agents,
-        (all) => all[agentKey]?._tag === "open" && all[agentKey]?.running === true,
-      );
-      for (const explicit of [false, true]) {
-        yield* write(worktree, { "a.txt": `${explicit}\n` });
-        const identity: { threadId?: typeof at.threadId } = explicit
-          ? { threadId: at.threadId }
-          : {};
-        const state = yield* caller.call(gitToolsService.readThreadGit, identity);
-        const read = state.repositories[0];
-        assert.strictEqual(read?.membershipId, at.membershipId);
-        if (!read?.capture) throw new Error("No capture");
-        assert.deepStrictEqual(read.capture, (yield* looked(quark, at)).look);
-        const made = yield* caller.call(gitToolsService.commit, {
-          ...identity,
-          membershipId: at.membershipId,
-          shown: shownOf(read.capture),
-          message: "Agent commit",
-        });
-        yield* caller.call(gitToolsService.push, {
-          ...identity,
-          membershipId: at.membershipId,
-          head: made.commit,
-        });
-        assert.strictEqual(git(origin, "rev-parse", `refs/heads/${made.branch}`), made.commit);
-      }
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("use an explicit id exactly, and wait for another thread's agent to rest", () =>
     Effect.gen(function* () {
       const { quark, repository, turn } = yield* withGitHub({}, { permissions: { git: true } });

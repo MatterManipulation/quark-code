@@ -306,20 +306,27 @@ export class Starts extends Context.Service<
       const answered = (naming: Fiber.Fiber<Name | null>) =>
         Effect.map(Fiber.await(naming), (exit) => (Exit.isSuccess(exit) ? exit.value : null));
 
-      /** Ends once none of `ids` is a thread of Code's any more: looked up in
-       * the store at each change of the threads, since the windows' copy
-       * leaves out all but the latest settled. */
-      const gone = (ids: readonly ThreadId[]) =>
-        threads.state.changes.pipe(
-          Stream.mapEffect(() =>
-            Effect.map(threads.all, (all) =>
-              ids.every((id) => !all.some((each) => each.id === id)),
-            ),
-          ),
+      /** Ends once none of `ids` is a thread of Code's any more: checked against
+       * the windows' copy first, and only looked up in the store when absent
+       * from it (since the windows' copy leaves out all but the latest settled). */
+      const gone = (ids: readonly ThreadId[]) => {
+        if (ids.length === 0) return Effect.void;
+        const wanted = new Set(ids);
+        return threads.state.changes.pipe(
+          Stream.mapEffect((shown) => {
+            if (shown.some((each) => wanted.has(each.id))) return Effect.succeed(false);
+            return Effect.forEach(ids, (id) =>
+              threads.find(id).pipe(
+                Effect.as(false),
+                Effect.catchTag("THREAD_NOT_FOUND", () => Effect.succeed(true)),
+              ),
+            ).pipe(Effect.map((checks) => checks.every(Boolean)));
+          }),
           Stream.filter((none) => none),
           Stream.runHead,
           Effect.asVoid,
         );
+      };
 
       /** One more, or one fewer, send waiting for `id`'s clone. */
       const counted = (id: RepositoryId, by: 1 | -1) =>

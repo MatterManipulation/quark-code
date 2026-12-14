@@ -80,13 +80,17 @@ export function ReviewPanel({
   const [viewing, setViewing] = useState(false);
   const options = useRef<HTMLDivElement>(null);
   usePopover([options], viewing, () => setViewing(false));
-  const view: View = {
-    layout,
-    wrap,
-    whitespace: hideWhitespace ? "hidden" : "shown",
-    hideTests,
-    colors,
-  };
+  const active = front && !endPanelCollapsed;
+  const view: View = useMemo(
+    () => ({
+      layout,
+      wrap,
+      whitespace: hideWhitespace ? "hidden" : "shown",
+      hideTests,
+      colors,
+    }),
+    [layout, wrap, hideWhitespace, hideTests, colors],
+  );
   const [countSlot, setCountSlot] = useState<HTMLElement | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const [counts, setCounts] = useState<
@@ -108,11 +112,6 @@ export function ReviewPanel({
     [],
   );
   const goTo = useMemo(() => ({ open: tree, offer }), [tree, offer]);
-  const titles = useLive(repositoriesService.repositories, (rows) =>
-    thread.repositories.map(
-      (each) => rows.find((row) => row.id === each.repositoryId)?.title ?? "",
-    ),
-  );
   const viewButton = useRef<HTMLButtonElement>(null);
   const goToFile = (id: string) => {
     setViewing(false);
@@ -158,23 +157,9 @@ export function ReviewPanel({
               checked={colors === "blue-orange"}
               set={(on) => setColors(on ? "blue-orange" : "red-green")}
             />
-            {compact &&
-              thread.repositories.map(
-                (each, at) =>
-                  trees.includes(each.id) && (
-                    <button
-                      key={each.id}
-                      type="button"
-                      className="code-review-go"
-                      aria-expanded={tree === each.id}
-                      onClick={() => goToFile(each.id)}
-                    >
-                      {thread.repositories.length > 1
-                        ? `Go to a file in ${splitName(titles[at] ?? "", sharedPrefix(titles)).own}`
-                        : "Go to a file"}
-                    </button>
-                  ),
-              )}
+            {compact && (
+              <CompactGoToFiles thread={thread} trees={trees} tree={tree} goToFile={goToFile} />
+            )}
           </div>
         )}
       </div>
@@ -190,9 +175,9 @@ export function ReviewPanel({
               {/* On a compact page its line goes with the files. */}
               {compact && bar}
               {endPanelCollapsed ? null : scope === "thread" ? (
-                <WholeThread thread={thread} view={view} />
+                <WholeThread thread={thread} view={view} active={active} />
               ) : scope === "turn" ? (
-                <ThisTurn thread={thread} view={view} />
+                <ThisTurn thread={thread} view={view} active={active} />
               ) : scope === "commit" ? (
                 <OneCommit thread={thread} view={view} />
               ) : scope === "since" ? (
@@ -216,6 +201,46 @@ export function ReviewPanel({
         )}
       </ChangedCountSlot.Provider>
     </FileReadPanel>
+  );
+}
+
+/** On a compact page, the Go to a file buttons inside the View popover:
+ * subscribes to repository titles only while the popover is actually open. */
+function CompactGoToFiles({
+  thread,
+  trees,
+  tree,
+  goToFile,
+}: {
+  thread: Thread;
+  trees: readonly string[];
+  tree: string | null;
+  goToFile(id: string): void;
+}) {
+  const titles = useLive(repositoriesService.repositories);
+  const names = thread.repositories.map(
+    (each) => titles.find((row) => row.id === each.repositoryId)?.title ?? "",
+  );
+  const prefix = sharedPrefix(names);
+  return (
+    <>
+      {thread.repositories.map(
+        (each, at) =>
+          trees.includes(each.id) && (
+            <button
+              key={each.id}
+              type="button"
+              className="code-review-go"
+              aria-expanded={tree === each.id}
+              onClick={() => goToFile(each.id)}
+            >
+              {thread.repositories.length > 1
+                ? `Go to a file in ${splitName(names[at] ?? "", prefix).own}`
+                : "Go to a file"}
+            </button>
+          ),
+      )}
+    </>
   );
 }
 
@@ -259,24 +284,25 @@ export const CHANGES_SPACING = 3000;
 
 /** What the agent's work and Code's checks say has happened, as one key that
  * moves with each: what the whole thread's diff follows. */
-function useNews(thread: Thread): string {
+function useNews(thread: Thread, active: boolean): string {
   const moves = useThreadMoves(thread);
   const running = useLive(threadsService.agents, (agents) => {
     const agent = agents[thread.agentKey];
     return agent?._tag === "open" && agent.running;
   });
-  const local = useRead(gitService.localChanges, { threadId: thread.id });
+  const local = useRead(gitService.localChanges, active ? { threadId: thread.id } : undefined);
   const revision = local.kind === "ready" ? local.value : undefined;
-  // While a turn runs, each tool call that may change files, at most one read
-  // in CHANGES_SPACING; at rest, nothing more, and a turn's end is a check.
+  // While a turn runs and Changes is in front, each tool call that may change
+  // files, at most one read in CHANGES_SPACING; at rest, nothing more, and a
+  // turn's end is a check.
   const [heard, setHeard] = useState(0);
   const seen = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (revision === undefined) return;
+    if (!active || revision === undefined) return;
     if (running && seen.current !== undefined && revision !== seen.current)
       setHeard((count) => count + 1);
     seen.current = revision;
-  }, [running, revision]);
+  }, [active, running, revision]);
   const changed = useSpaced(heard, CHANGES_SPACING);
   return `${moves}:${changed}`;
 }
@@ -299,8 +325,8 @@ interface Landed {
  * time in the order they came due (a repository read and due again goes
  * after those still waiting), and shown in its place as it lands; the rest
  * say they're being read. */
-function WholeThread({ thread, view }: { thread: Thread; view: View }) {
-  const news = useNews(thread);
+function WholeThread({ thread, view, active }: { thread: Thread; view: View; active: boolean }) {
+  const news = useNews(thread, active);
   // Try again: every repository due once more, through the same queue.
   const [tries, setTries] = useState(0);
   const [landed, setLanded] = useState<Readonly<Record<string, Landed>>>({});
@@ -337,6 +363,7 @@ function WholeThread({ thread, view }: { thread: Thread; view: View }) {
           membershipId={membership.id}
           news={`${news}:${tries}`}
           turn={turns.has(membership.id)}
+          active={active}
           land={land}
         />
       ))}
@@ -369,6 +396,7 @@ function WholeThread({ thread, view }: { thread: Thread; view: View }) {
           view={view}
           again={again}
           nothing="No changes yet."
+          active={active}
         />
       )}
     </>
@@ -383,28 +411,30 @@ function RepositoryRead({
   membershipId,
   news,
   turn,
+  active,
   land,
 }: {
   threadId: Thread["id"];
   membershipId: Thread["repositories"][number]["id"];
   news: string;
   turn: boolean;
+  active: boolean;
   land(id: string, landed: Landed): void;
 }) {
-  const [started, setStarted] = useState(false);
+  const [started, setStarted] = useState(active && turn);
+  const [readAt, setReadAt] = useState<string | undefined>(active && turn ? news : undefined);
   const input = { threadId, membershipId };
-  const read = useRead(reviewService.thread, started ? input : undefined);
-  const [readAt, setReadAt] = useState<string>();
+  const read = useRead(reviewService.thread, active && started ? input : undefined);
   const { again } = read;
   // Asked and not yet answered counts as reading, as the read starts.
-  const reading = read.kind === "loading" || (started && read.kind === "idle");
+  const reading = active && (read.kind === "loading" || (started && read.kind === "idle"));
   const due = readAt !== news;
   useEffect(() => {
-    if (!turn || reading || !due) return;
+    if (!active || !turn || reading || !due) return;
     setReadAt(news);
     if (started) again();
     else setStarted(true);
-  }, [turn, reading, due, news, started, again]);
+  }, [active, turn, reading, due, news, started, again]);
   const held = useReviewValue(reviewService.thread, input, read);
   const problem = read.kind === "failed" ? read.problem : undefined;
   // A defect's problem is made anew at each draw: its words say it moved.
@@ -421,10 +451,10 @@ function RepositoryRead({
   return null;
 }
 
-function ThisTurn({ thread, view }: { thread: Thread; view: View }) {
-  const read = useRead(reviewService.turns, { threadId: thread.id });
+function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active: boolean }) {
+  const read = useRead(reviewService.turns, active ? { threadId: thread.id } : undefined);
   // A turn's point lands after Matter says it ended: the list is read again at each check.
-  useReadAgainAt(useThreadMoves(thread), read);
+  useReadAgainAt(useThreadMoves(thread), read, active);
   const turns = useReviewValue(reviewService.turns, { threadId: thread.id }, read);
   const { params, change } = useThreadLocation();
   const [picked, setPicked] = useState<number | null>(null);
@@ -474,15 +504,28 @@ function ThisTurn({ thread, view }: { thread: Thread; view: View }) {
           }))}
         />
       </div>
-      <TurnChanges thread={thread} row={row} view={view} />
+      <TurnChanges thread={thread} row={row} view={view} active={active} />
     </>
   );
 }
 
-function TurnChanges({ thread, row, view }: { thread: Thread; row: TurnRow; view: View }) {
+function TurnChanges({
+  thread,
+  row,
+  view,
+  active,
+}: {
+  thread: Thread;
+  row: TurnRow;
+  view: View;
+  active: boolean;
+}) {
   const point = "point" in row.shown ? row.shown.point : undefined;
   const input = { threadId: thread.id, point };
-  const read = useRead(reviewService.turn, point === undefined ? undefined : { ...input, point });
+  const read = useRead(
+    reviewService.turn,
+    active && point !== undefined ? { ...input, point } : undefined,
+  );
   const sections = useReviewValue(reviewService.turn, input, read);
   return (
     <>
@@ -502,6 +545,7 @@ function TurnChanges({ thread, row, view }: { thread: Thread; row: TurnRow; view
           view={view}
           again={read.again}
           nothing="This turn changed nothing."
+          active={active}
         />
       ) : (
         <ListState tone="loading">Reading the changes…</ListState>

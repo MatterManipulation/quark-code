@@ -69,104 +69,116 @@ export const onlyHere = (
     if (!existsSync(clone))
       return { rows: [], digest: "none", branches: [], rewritten: false } satisfies OnlyHere;
     const git = yield* Git;
-    const call = { cwd: clone, repository: repository.id, kind: "read" } as const;
-    const read = (args: readonly string[]) => git.read(args, call);
-    /** A count Git gives, none where the ref isn't there (exit 128); read
-     * with no replace ref or graft, which could hide a commit only here. */
-    const count = (args: readonly string[]) =>
-      Effect.map(git.run(args, { ...call, env: RAW_HISTORY, ok: [128] }), (ran) =>
-        ran.code === 0 ? Number(text(ran.stdout).trim()) : 0,
-      );
-    const made = repository.source._tag === "created";
-    const carried = replacing ? (yield* includedPaths(repository.id, clone)).paths : [];
-    const refs = (yield* read(["for-each-ref", "--format=%(objectname) %(refname)"]))
-      .split("\n")
-      .filter((line) => line !== "" && !line.split(" ")[1]?.startsWith("refs/remotes/"));
-    const branches = refs.flatMap((line) => {
-      const [tip = "", ref = ""] = line.split(" ");
-      return ref.startsWith("refs/heads/") ? [{ ref, tip }] : [];
-    });
-    const rows: OnlyHereRow[] = [];
-    const counts: string[] = [];
-    const own: string[] = [];
-    let rewritten = false;
-    for (const { ref, tip } of branches) {
-      const ahead = yield* count(["rev-list", "--count", ref, "--not", "--remotes", "--"]);
-      counts.push(`${ref} ${ahead}`);
-      if (tip === fromOrigin) {
-        rewritten ||= ahead > 0;
-        continue;
-      }
-      if (ahead === 0) continue;
-      const name = ref.slice("refs/heads/".length);
-      own.push(name);
-      rows.push({
-        label: name,
-        value: made ? plural(ahead, "commit") : `${plural(ahead, "commit")} not on its remote`,
-        warn: true,
-      });
-    }
-    const stashes = refs.some((line) => line.endsWith(" refs/stash"))
-      ? yield* read(["rev-list", "--walk-reflogs", "refs/stash", "--"])
-      : "";
-    const stashCount = stashes.split("\n").filter(Boolean).length;
-    if (stashCount > 0)
-      rows.push({ label: "Stashes", value: plural(stashCount, "stash"), warn: true });
-    // Every local ref but the stash (counted above) and the remotes': HEAD,
-    // tags, refs of the person's own.
-    const loose = yield* count([
-      "rev-list",
-      "--count",
-      "--exclude=refs/stash",
-      "--exclude=refs/remotes/*",
-      "--all",
-      "--not",
-      "--branches",
-      "--remotes",
-      "--",
-    ]);
-    if (loose > 0) rows.push({ label: "On no branch", value: plural(loose, "commit"), warn: true });
-    // Files only the clone has, changed, untracked or ignored (a .env its
-    // worktrees copy): named, and read as Delete reads a folder.
-    const status = yield* read([
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--untracked-files=all",
-      "--ignored=matching",
-    ]);
-    const changed = statusPaths(status);
-    const files = yield* filesRead(
-      clone,
-      changed.filter((each) => each.there).map((each) => each.path),
-    ).pipe(
-      Effect.mapError(({ cause }) =>
-        cause instanceof TooMuchToRead
-          ? new CloneTooLarge({ folder: clone })
-          : new StoreFailed({ reason: "disk", cause }),
-      ),
+    return yield* git.inLook(
+      Effect.gen(function* () {
+        const call = { cwd: clone, repository: repository.id, kind: "read" } as const;
+        const read = (args: readonly string[]) => git.read(args, call);
+        /** A count Git gives, none where the ref isn't there (exit 128); read
+         * with no replace ref or graft, which could hide a commit only here. */
+        const count = (args: readonly string[]) =>
+          Effect.map(git.run(args, { ...call, env: RAW_HISTORY, ok: [128] }), (ran) =>
+            ran.code === 0 ? Number(text(ran.stdout).trim()) : 0,
+          );
+        const made = repository.source._tag === "created";
+        const carried = replacing ? (yield* includedPaths(repository.id, clone)).paths : [];
+        const refs = (yield* read(["for-each-ref", "--format=%(objectname) %(refname)"]))
+          .split("\n")
+          .filter((line) => line !== "" && !line.split(" ")[1]?.startsWith("refs/remotes/"));
+        const branches = refs.flatMap((line) => {
+          const [tip = "", ref = ""] = line.split(" ");
+          return ref.startsWith("refs/heads/") ? [{ ref, tip }] : [];
+        });
+        const branchCounts = yield* Effect.forEach(
+          branches,
+          ({ ref, tip }) =>
+            count(["rev-list", "--count", ref, "--not", "--remotes", "--"]).pipe(
+              Effect.map((ahead) => ({ ref, tip, ahead })),
+            ),
+          { concurrency: 4 },
+        );
+        const rows: OnlyHereRow[] = [];
+        const counts: string[] = [];
+        const own: string[] = [];
+        let rewritten = false;
+        for (const { ref, tip, ahead } of branchCounts) {
+          counts.push(`${ref} ${ahead}`);
+          if (tip === fromOrigin) {
+            rewritten ||= ahead > 0;
+            continue;
+          }
+          if (ahead === 0) continue;
+          const name = ref.slice("refs/heads/".length);
+          own.push(name);
+          rows.push({
+            label: name,
+            value: made ? plural(ahead, "commit") : `${plural(ahead, "commit")} not on its remote`,
+            warn: true,
+          });
+        }
+        const stashes = refs.some((line) => line.endsWith(" refs/stash"))
+          ? yield* read(["rev-list", "--walk-reflogs", "refs/stash", "--"])
+          : "";
+        const stashCount = stashes.split("\n").filter(Boolean).length;
+        if (stashCount > 0)
+          rows.push({ label: "Stashes", value: plural(stashCount, "stash"), warn: true });
+        // Every local ref but the stash (counted above) and the remotes': HEAD,
+        // tags, refs of the person's own.
+        const loose = yield* count([
+          "rev-list",
+          "--count",
+          "--exclude=refs/stash",
+          "--exclude=refs/remotes/*",
+          "--all",
+          "--not",
+          "--branches",
+          "--remotes",
+          "--",
+        ]);
+        if (loose > 0)
+          rows.push({ label: "On no branch", value: plural(loose, "commit"), warn: true });
+        // Files only the clone has, changed, untracked or ignored (a .env its
+        // worktrees copy): named, and read as Delete reads a folder.
+        const status = yield* read([
+          "status",
+          "--porcelain=v1",
+          "-z",
+          "--untracked-files=all",
+          "--ignored=matching",
+        ]);
+        const changed = statusPaths(status);
+        const files = yield* filesRead(
+          clone,
+          changed.filter((each) => each.there).map((each) => each.path),
+        ).pipe(
+          Effect.mapError(({ cause }) =>
+            cause instanceof TooMuchToRead
+              ? new CloneTooLarge({ folder: clone })
+              : new StoreFailed({ reason: "disk", cause }),
+          ),
+        );
+        const lost = changed.map((each) => each.path).filter((path) => !carried.includes(path));
+        if (lost.length > 0)
+          rows.push({ label: "Only in the clone", value: pathsNamed(lost), warn: true });
+        const index = yield* read(["ls-files", "--stage", "-z"]);
+        const head = yield* git.run(["rev-parse", "--verify", "--quiet", "HEAD"], {
+          ...call,
+          ok: [1, 128],
+        });
+        const digest = createHash("sha256")
+          .update(
+            [
+              ...refs,
+              ...counts,
+              stashes,
+              `loose ${loose}`,
+              `HEAD ${text(head.stdout).trim()}`,
+              status,
+              index,
+              files.digest,
+            ].join("\n"),
+          )
+          .digest("hex");
+        return { rows, digest, branches: own, rewritten } satisfies OnlyHere;
+      }),
     );
-    const lost = changed.map((each) => each.path).filter((path) => !carried.includes(path));
-    if (lost.length > 0)
-      rows.push({ label: "Only in the clone", value: pathsNamed(lost), warn: true });
-    const index = yield* read(["ls-files", "--stage", "-z"]);
-    const head = yield* git.run(["rev-parse", "--verify", "--quiet", "HEAD"], {
-      ...call,
-      ok: [1, 128],
-    });
-    const digest = createHash("sha256")
-      .update(
-        [
-          ...refs,
-          ...counts,
-          stashes,
-          `loose ${loose}`,
-          `HEAD ${text(head.stdout).trim()}`,
-          status,
-          index,
-          files.digest,
-        ].join("\n"),
-      )
-      .digest("hex");
-    return { rows, digest, branches: own, rewritten } satisfies OnlyHere;
   });

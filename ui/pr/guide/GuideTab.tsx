@@ -8,7 +8,7 @@
 import { useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, useWindowInSight } from "@matter/ui";
 import { type ReactNode, useContext, useSyncExternalStore } from "react";
-import { prKey } from "../../../src/domain/prs/model.ts";
+import { type PrRef, prKey } from "../../../src/domain/prs/model.ts";
 import { guidesService } from "../../../src/guides/service.ts";
 import { isStale } from "../../../src/guides/shapes.ts";
 import { ClientContext } from "../../client.ts";
@@ -43,6 +43,16 @@ const pageVisible = {
   now: () => document.visibilityState === "visible",
 };
 
+/** Holds `seen: true` on `guidesService.guide` only while a write is actively
+ * running and the window is in sight/visible, so focus/blur never tears down
+ * or re-subscribes the main `GuideTab` read. */
+function GuideSeen({ pr, revision }: { pr: PrRef; revision: ReturnType<typeof followRevision> }) {
+  const inSight = useWindowInSight();
+  const visible = useSyncExternalStore(pageVisible.subscribe, pageVisible.now);
+  useRead(guidesService.guide, inSight && visible ? { pr, seen: true, ...revision } : undefined);
+  return null;
+}
+
 export function GuideTab({
   active,
   write,
@@ -55,24 +65,25 @@ export function GuideTab({
   onFinishReview: (() => void) | null;
 }) {
   const { ref } = usePrScope();
-  // Read while its tab is chosen; `seen` while the person can see it too
-  // (its window in sight, Matter's page visible). A seen read is what says a
-  // person sees it, so a run that ends then tells no one (T3's `isGuideShown`).
-  const inSight = useWindowInSight();
-  const visible = useSyncExternalStore(pageVisible.subscribe, pageVisible.now);
   const revision = followRevision(usePrReadCache());
+  // Keep the primary read decoupled from `seen` so window focus/blur never
+  // tears down and re-subscribes `guides.shown`.
   const read = useRead(
     guidesService.guide,
-    active ? { pr: ref, seen: inSight && visible, ...revision } : undefined,
+    active ? { pr: ref, seen: false, ...revision } : undefined,
   );
   const kept = useKeptValue(
     prReads,
     prKey(ref),
     readKey(guidesService.guide.member, revision),
     answerOf(read) ?? undefined,
+    undefined,
+    true,
+    guidesService.guide.member,
   );
   const data = read.kind === "failed" ? undefined : kept;
   const running = write.busy || data?.run?._tag === "Running";
+  const seenPresence = active && running ? <GuideSeen pr={ref} revision={revision} /> : null;
   const startFailed =
     write.problem === undefined
       ? undefined
@@ -111,6 +122,7 @@ export function GuideTab({
   if (guide === null)
     return (
       <div className="code-guide-empty">
+        {seenPresence}
         <p className="code-guide-empty-title">
           {running
             ? "Writing a review guide"
@@ -159,13 +171,16 @@ export function GuideTab({
     ) : null;
 
   return (
-    <GuideTour
-      guide={guide}
-      banner={banner}
-      active={active}
-      onOpenFile={onOpenFile}
-      onFinish={onFinishReview}
-    />
+    <>
+      {seenPresence}
+      <GuideTour
+        guide={guide}
+        banner={banner}
+        active={active}
+        onOpenFile={onOpenFile}
+        onFinish={onFinishReview}
+      />
+    </>
   );
 }
 

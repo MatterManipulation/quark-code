@@ -69,7 +69,7 @@ export const viewedMarkStore = Effect.gen(function* () {
   /** The repository Code has that the pull request is of: a named pull
    * request is always of one. */
   const repositoryOf = (ref: PrRef) =>
-    Effect.map(repositories.all, (all) => {
+    Effect.map(repositories.state.get, (all) => {
       const same = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
       return (
         all.find((repository) => {

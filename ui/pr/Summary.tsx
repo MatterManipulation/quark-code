@@ -10,7 +10,15 @@
 
 import { useCall } from "@matter/sdk/window";
 import { ActionMenu, Button, Tooltip, useActionMenu } from "@matter/ui";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { PrReactionContent } from "../../src/domain/prs/detail.ts";
 import type { Check } from "../../src/domain/prs/model.ts";
 import type { Finding } from "../../src/prs/findings.ts";
@@ -485,12 +493,22 @@ function Comments({ failure, retry }: { failure: Failure | null; retry: () => vo
   const [filter, setFilter] = useState<CommentFilter>({ bots: false, resolved: false });
   const [count, setCount] = useState(COMMENT_PAGE);
   const [order, setOrder] = useState<"newest" | "oldest">("newest");
-  const items = activity === null ? [] : conversationItems(activity);
-  const filtered = filterItems(items, filter);
-  const total = items.reduce((sum, item) => sum + itemComments(item).length, 0);
-  const hidden = total - filtered.reduce((sum, item) => sum + itemComments(item).length, 0);
-  const { shown, hidden: older } = pageItems(filtered, count);
-  const visible = order === "newest" ? shown.toReversed() : shown;
+  const { items, filtered, total, hidden, older, visible } = useMemo(() => {
+    const allItems = activity === null ? [] : conversationItems(activity);
+    const filteredItems = filterItems(allItems, filter);
+    const totalCount = allItems.reduce((sum, item) => sum + itemComments(item).length, 0);
+    const hiddenCount =
+      totalCount - filteredItems.reduce((sum, item) => sum + itemComments(item).length, 0);
+    const { shown, hidden: olderCount } = pageItems(filteredItems, count);
+    return {
+      items: allItems,
+      filtered: filteredItems,
+      total: totalCount,
+      hidden: hiddenCount,
+      older: olderCount,
+      visible: order === "newest" ? shown.toReversed() : shown,
+    };
+  }, [activity, filter, count, order]);
   const showOlder =
     older > 0 ? (
       <Button size="sm" fill onClick={() => setCount(count + COMMENT_PAGE)}>
@@ -653,7 +671,8 @@ function Checks({
 }) {
   const open = useOpen();
   const { acts, detail } = usePrScope();
-  if (checks === null)
+  const ordered = useMemo(() => (checks === null ? null : orderedChecks(checks)), [checks]);
+  if (ordered === null)
     return (
       <Section title="Checks" open={false}>
         <span
@@ -674,11 +693,11 @@ function Checks({
           </Button>
         </div>
       )}
-      {checks.length === 0 ? (
+      {ordered.length === 0 ? (
         <p className="code-pr-muted">No checks reported.</p>
       ) : (
         <div className="code-pr-checks">
-          {orderedChecks(checks).map((check, index) => (
+          {ordered.map((check, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: check names and links can repeat; rows hold no state.
             <div key={`${index}:${check.name}`} className="code-pr-check-line">
               <button
@@ -707,7 +726,7 @@ function Checks({
   );
 }
 
-export function Summary({
+export const Summary = memo(function Summary({
   checks,
   checksStale,
   activityFailure,
@@ -722,7 +741,7 @@ export function Summary({
 }) {
   const { ref, detail, activity } = usePrScope();
   const [said, setSaid] = useState<string | null>(null);
-  const reviewers = reviewerEntries(detail, activity);
+  const reviewers = useMemo(() => reviewerEntries(detail, activity), [detail, activity]);
   return (
     <div className="code-pr-scroll" ref={scroller}>
       <section className="code-pr-meta-rows">
@@ -805,4 +824,4 @@ export function Summary({
       <Comments failure={activityFailure} retry={refresh} />
     </div>
   );
-}
+});

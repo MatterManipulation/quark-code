@@ -14,15 +14,28 @@ export function useThreadMoves(thread: Thread): string {
 }
 
 /** Reads `read` again whenever `news` moves, once the read under way ends. */
-export function useReadAgainAt(news: string, read: Read<unknown, unknown> & { again(): void }) {
+export function useReadAgainAt(
+  news: string,
+  read: Read<unknown, unknown> & { again(): void },
+  active = true,
+) {
   const [readAt, setReadAt] = useState(news);
+  const wasActive = useRef(active);
   const reading = read.kind === "loading";
   const { again } = read;
   useEffect(() => {
+    const resumed = active && !wasActive.current;
+    wasActive.current = active;
+    if (!active) return;
+    if (resumed) {
+      // Turning `useRead` from undefined back to an input already starts a fresh read.
+      if (readAt !== news) setReadAt(news);
+      return;
+    }
     if (!readsAgain(readAt, news, reading)) return;
     setReadAt(news);
     again();
-  }, [readAt, news, reading, again]);
+  }, [active, readAt, news, reading, again]);
 }
 
 /** `value`, moving at most once every `ms`: the first move of a burst at

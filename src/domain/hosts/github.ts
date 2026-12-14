@@ -212,17 +212,12 @@ export const checksOf = (
 ): Effect.Effect<readonly Check[], HostFailure, Http> =>
   Effect.gen(function* () {
     const commit = `${repoPath(ref.repo)}/commits/${enc(head)}`;
-    const runs = yield* all(
-      credential,
-      `${commit}/check-runs?per_page=100`,
-      CheckRuns,
-      (page) => page.check_runs,
-    );
-    const statuses = yield* all(
-      credential,
-      `${commit}/status?per_page=100`,
-      CombinedStatus,
-      (page) => page.statuses,
+    const [runs, statuses] = yield* Effect.all(
+      [
+        all(credential, `${commit}/check-runs?per_page=100`, CheckRuns, (page) => page.check_runs),
+        all(credential, `${commit}/status?per_page=100`, CombinedStatus, (page) => page.statuses),
+      ],
+      { concurrency: 2 },
     );
     return [
       ...runs.map((run) => ({
@@ -307,6 +302,7 @@ export const readPr = (
   permissions: Permissions = new Map(),
   signIn = "",
   required: RequiredChecks = new Map(),
+  options?: { readonly standing?: boolean; readonly viewerId?: string | undefined },
 ): Effect.Effect<PrStatus, HostFailure, Http> =>
   Effect.gen(function* () {
     const base = repoPath(ref.repo);
@@ -318,63 +314,87 @@ export const readPr = (
       undefined,
       mergeabilityChanges,
     )).body;
-    const checks = yield* requiredOf(
-      credential,
-      ref,
-      pull.head.sha,
-      yield* checksOf(credential, ref, pull.head.sha),
-      required,
-      signIn,
-    );
-    const issue = yield* all(
-      credential,
-      `${base}/issues/${ref.number}/comments?per_page=100`,
-      Schema.Array(IssueComment),
-      (page) => page,
-    );
-    const inline = yield* all(
-      credential,
-      `${base}/pulls/${ref.number}/comments?per_page=100`,
-      Schema.Array(ReviewComment),
-      (page) => page,
-    );
-    const reviews = yield* allReviews(credential, ref);
-    const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
-    for (const [key, value] of permissions)
-      if (now - value.at >= PERMISSION_MS) permissions.delete(key);
-    const standing = new Map<string, Comment["standing"]>();
-    const authors = new Map(
+    const [checks, issue, inline, reviews] = yield* Effect.all(
       [
+        checksOf(credential, ref, pull.head.sha).pipe(
+          Effect.flatMap((found) =>
+            requiredOf(credential, ref, pull.head.sha, found, required, signIn),
+          ),
+        ),
+        all(
+          credential,
+          `${base}/issues/${ref.number}/comments?per_page=100`,
+          Schema.Array(IssueComment),
+          (page) => page,
+        ),
+        all(
+          credential,
+          `${base}/pulls/${ref.number}/comments?per_page=100`,
+          Schema.Array(ReviewComment),
+          (page) => page,
+        ),
+        allReviews(credential, ref),
+      ],
+      { concurrency: 4 },
+    );
+    const standing = new Map<string, Comment["standing"]>();
+    if (options?.standing !== false) {
+      const now = yield* Effect.clockWith((clock) => clock.currentTimeMillis);
+      for (const [key, value] of permissions)
+        if (now - value.at >= PERMISSION_MS) permissions.delete(key);
+      const authors = new Map<string, typeof User.Type>();
+      for (const item of [
         ...issue,
         ...inline,
         ...reviews.filter(
-          (item) =>
-            item.submitted_at !== undefined && (item.body || VERDICTS[item.state] !== undefined),
+          (review) =>
+            review.submitted_at !== undefined &&
+            (review.body || VERDICTS[review.state] !== undefined),
         ),
-      ].flatMap((item) => (item.user === null ? [] : [[String(item.user.id), item.user] as const])),
-    );
-    for (const [id, user] of authors) {
-      const key = `${signIn}/${base}/${id}`;
-      let known = permissions.get(key);
-      if (known === undefined) {
-        const access = yield* send(
-          credential,
-          "GET",
-          `${base}/collaborators/${enc(user.login)}/permission`,
-          Permission,
-        ).pipe(
-          Effect.map(({ body }) => (body.user.id === user.id ? body.permission : "none")),
-          Effect.catchTag("NOT_ON_HOST", () => Effect.succeed("none")),
-        );
-        known = {
-          standing:
-            access === "admin" ? "maintainer" : access === "write" ? "collaborator" : undefined,
-          at: now,
-        };
-        if (permissions.size >= 1000) permissions.delete(permissions.keys().next().value as string);
-        permissions.set(key, known);
+      ]) {
+        if (item.user === null) continue;
+        const id = String(item.user.id);
+        if (id === options?.viewerId) continue;
+        authors.set(id, item.user);
       }
-      standing.set(id, known.standing);
+      const uncached: (readonly [string, string, typeof User.Type])[] = [];
+      for (const [id, user] of authors) {
+        const key = `${signIn}/${base}/${id}`;
+        const known = permissions.get(key);
+        if (known !== undefined) standing.set(id, known.standing);
+        else uncached.push([id, key, user]);
+      }
+      if (uncached.length > 0) {
+        const resolved = yield* Effect.forEach(
+          uncached,
+          ([id, key, user]) =>
+            send(
+              credential,
+              "GET",
+              `${base}/collaborators/${enc(user.login)}/permission`,
+              Permission,
+            ).pipe(
+              Effect.map(({ body }) => (body.user.id === user.id ? body.permission : "none")),
+              Effect.catchTag("NOT_ON_HOST", () => Effect.succeed("none")),
+              Effect.map((access) => {
+                const value: Comment["standing"] =
+                  access === "admin"
+                    ? "maintainer"
+                    : access === "write"
+                      ? "collaborator"
+                      : undefined;
+                return [id, key, value] as const;
+              }),
+            ),
+          { concurrency: 4 },
+        );
+        for (const [id, key, value] of resolved) {
+          if (permissions.size >= 1000)
+            permissions.delete(permissions.keys().next().value as string);
+          permissions.set(key, { standing: value, at: now });
+          standing.set(id, value);
+        }
+      }
     }
     const state = stateOf(pull);
     const comment = (
@@ -1004,15 +1024,22 @@ export const detailOf = (
 ): Effect.Effect<HostDetail, HostFailure, Http> =>
   Effect.gen(function* () {
     const base = repoPath(ref.repo);
-    const pull = (yield* send(
-      credential,
-      "GET",
-      `${base}/pulls/${ref.number}`,
-      DetailPull,
-      undefined,
-      mergeabilityChanges,
-    )).body;
-    const reviews = latestReviews(yield* allReviews(credential, ref));
+    const [pullAnswer, reviewList] = yield* Effect.all(
+      [
+        send(
+          credential,
+          "GET",
+          `${base}/pulls/${ref.number}`,
+          DetailPull,
+          undefined,
+          mergeabilityChanges,
+        ),
+        allReviews(credential, ref),
+      ],
+      { concurrency: 2 },
+    );
+    const pull = pullAnswer.body;
+    const reviews = latestReviews(reviewList);
     const open = pull.state === "open" && !pull.merged;
     const { standing, behindBy, mergeQueue, fork } = yield* standingRead(
       credential,
@@ -1151,28 +1178,34 @@ export const pendingRuns = (
 ): Effect.Effect<readonly PrWorkflowRun[], HostFailure, Http> =>
   awaitingApproval(credential, ref, head, branch).pipe(Effect.withSpan("GitHub.pendingRuns"));
 
-/** What has been said and done on a pull request, read from GitHub now. */
-export const activityOf = (
+/** What has been said and done on a pull request, read from GitHub now, resolving `viewer` concurrently. */
+export const activityWith = (
   credential: Credential,
   ref: PrRef,
-  me: Account,
+  viewerEffect: Effect.Effect<Account, HostFailure, Http>,
 ): Effect.Effect<PrActivity, HostFailure, Http> =>
   Effect.gen(function* () {
     const base = repoPath(ref.repo);
-    const issue = yield* all(
-      credential,
-      `${base}/issues/${ref.number}/comments?per_page=100`,
-      Schema.Array(IssueComment),
-      (page) => page,
+    const [issue, reviews, commits, { repository }, me] = yield* Effect.all(
+      [
+        all(
+          credential,
+          `${base}/issues/${ref.number}/comments?per_page=100`,
+          Schema.Array(IssueComment),
+          (page) => page,
+        ),
+        allReviews(credential, ref),
+        all(
+          credential,
+          `${base}/pulls/${ref.number}/commits?per_page=100`,
+          Schema.Array(PullCommit),
+          (page) => page,
+        ),
+        query(credential, ref, REVIEW_THREADS, ReviewThreads),
+        viewerEffect,
+      ],
+      { concurrency: 5 },
     );
-    const reviews = yield* allReviews(credential, ref);
-    const commits = yield* all(
-      credential,
-      `${base}/pulls/${ref.number}/commits?per_page=100`,
-      Schema.Array(PullCommit),
-      (page) => page,
-    );
-    const { repository } = yield* query(credential, ref, REVIEW_THREADS, ReviewThreads);
     const pull = repository?.pullRequest;
     const threads = pull?.reviewThreads;
     if (pull == null || threads === undefined) return yield* new NotOnHost({ host: "github.com" });
@@ -1248,6 +1281,14 @@ export const activityOf = (
       threadsTruncated: threads.totalCount > threads.nodes.length,
     };
   }).pipe(Effect.withSpan("GitHub.activityOf"));
+
+/** What has been said and done on a pull request, read from GitHub now. */
+export const activityOf = (
+  credential: Credential,
+  ref: PrRef,
+  me: Account,
+): Effect.Effect<PrActivity, HostFailure, Http> =>
+  activityWith(credential, ref, Effect.succeed(me));
 
 // A pull request's diff stat by kind of file: T3's `PullRequestFileStats`,
 // five pages of a hundred files at most, and none past them.

@@ -2,9 +2,9 @@
 // rows as the window reads them, a setup waited to its end, and Code's
 // database read, or changed while Code is stopped.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { GenerateUnavailable } from "@matter/sdk";
 import type { PersonOptions } from "@matter/testing";
 import Database from "better-sqlite3";
@@ -31,20 +31,36 @@ export const commit = (cwd: string, files: Readonly<Record<string, string>>, mes
     git(cwd, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", message);
   });
 
-const ORIGIN_TEMPLATE_KEY = Symbol.for("@matter/code/test/defaultOriginTemplate");
-const originTemplates = globalThis as { [ORIGIN_TEMPLATE_KEY]?: string };
+const ORIGIN_TEMPLATES_KEY = Symbol.for("@matter/code/test/originTemplates");
+const originTemplates = globalThis as { [ORIGIN_TEMPLATES_KEY]?: Map<string, string> };
+const MAX_ORIGIN_TEMPLATES = 32;
 
-/** Builds one default single-commit Git template per worker and copies it for
- * default `originRepo()` calls (all copies share the same initial commit SHA
- * and are mutated independently). */
-function getDefaultOriginTemplate(): string {
-  if (originTemplates[ORIGIN_TEMPLATE_KEY] !== undefined) {
-    return originTemplates[ORIGIN_TEMPLATE_KEY];
+/** Builds and caches one single-commit Git template per worker for each unique
+ * `files` map so repeated `originRepo(files)` calls copy via `cpSync` instead
+ * of spawning `git init` + `add` + `commit` each time. */
+function getOriginTemplate(files: Readonly<Record<string, string>>): string | null {
+  let cache = originTemplates[ORIGIN_TEMPLATES_KEY];
+  if (cache === undefined) {
+    cache = new Map();
+    originTemplates[ORIGIN_TEMPLATES_KEY] = cache;
+    const dirs = cache;
+    process.once("exit", () => {
+      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true });
+    });
   }
+  const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = JSON.stringify(entries);
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  if (cache.size >= MAX_ORIGIN_TEMPLATES) return null;
   const dir = mkdtempSync(join(tmpdir(), "code-origin-tpl-"));
   try {
     execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: dir });
-    writeFileSync(join(dir, "README.md"), "hello\n");
+    for (const [path, content] of entries) {
+      const target = join(dir, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, content);
+    }
     execFileSync("git", ["add", "--all"], { cwd: dir });
     execFileSync(
       "git",
@@ -55,10 +71,7 @@ function getDefaultOriginTemplate(): string {
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-  process.once("exit", () => {
-    rmSync(dir, { recursive: true, force: true });
-  });
-  originTemplates[ORIGIN_TEMPLATE_KEY] = dir;
+  cache.set(key, dir);
   return dir;
 }
 
@@ -68,9 +81,9 @@ function getDefaultOriginTemplate(): string {
 export const originRepo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
   Effect.gen(function* () {
     const dir = yield* tempDir;
-    const keys = Object.keys(files);
-    if (keys.length === 1 && files["README.md"] === "hello\n") {
-      cpSync(getDefaultOriginTemplate(), dir, { recursive: true });
+    const template = getOriginTemplate(files);
+    if (template !== null) {
+      cpSync(template, dir, { recursive: true });
       return dir;
     }
     git(dir, "init", "--quiet", "--initial-branch=main");
