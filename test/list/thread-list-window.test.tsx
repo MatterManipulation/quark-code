@@ -200,10 +200,10 @@ test("when no model can name it, the row keeps its title and says why", async ()
       ? ({
           ok: false,
           error: {
-            code: "GENERATE_UNAVAILABLE",
-            message: "No agent can give a quick answer right now.",
-            guidance: "Sign in to an agent in Settings → Agent.",
-            detail: { reason: "signed-out" },
+            // No failure of Matter's own, whose words are Matter's to change.
+            code: "NO_NAME",
+            message: "No name came.",
+            guidance: "Name it yourself.",
           },
         } as never)
       : { ok: true, value: null },
@@ -212,7 +212,7 @@ test("when no model can name it, the row keeps its title and says why", async ()
   await click(menuItem("Generate name"));
   expect(
     rowOf(element, "Thread B").closest("li")?.querySelector('[role="alert"]')?.textContent,
-  ).toBe("No agent can give a quick answer right now. Sign in to an agent in Settings → Agent.");
+  ).toBe("No name came. Name it yourself.");
   expect(calls.filter(([member]) => member === "rename")).toEqual([]);
 });
 
