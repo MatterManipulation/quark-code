@@ -164,6 +164,10 @@
 .code-details-quiet {
   color: var(--matter-text-secondary);
 }
+.code-details-standing {
+  flex: none;
+  font-size: 12px;
+}
 .code-details-chevron,
 .code-details-end,
 .code-details-count {
