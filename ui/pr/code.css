@@ -114,7 +114,7 @@
   width: 14px;
   height: 14px;
 }
-.code-pr-tool[aria-pressed="true"] {
+.code-pr-tool[data-icon-only][aria-pressed="true"] {
   background: var(--matter-hover);
   color: var(--matter-text-strong);
 }
