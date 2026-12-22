@@ -45,7 +45,7 @@
 /* A file's name lines up with a folder's beside it, past the chevron. */
 .code-files-spacer {
   flex: none;
-  width: 10px;
+  width: 12px;
 }
 .code-files-name {
   flex: 1 1 auto;
