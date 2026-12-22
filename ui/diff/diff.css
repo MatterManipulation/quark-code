@@ -324,8 +324,9 @@ button.code-unfold:focus-visible {
   position: sticky;
   left: 0;
   box-sizing: border-box;
-  max-width: min(100cqi, 640px);
-  padding: 10px 12px;
+  max-width: 100cqi;
+  /* Its words and its field stay 640 px wide at most. */
+  padding: 10px max(12px, calc(100cqi - 628px)) 10px 12px;
   border-block: 1px solid var(--matter-border-subtle);
   background: var(--matter-raised);
   font-family: var(--matter-font);
