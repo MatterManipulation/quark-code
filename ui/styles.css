@@ -856,9 +856,12 @@
 .code-panel-held[data-selected] .code-panel-tab {
   padding-right: 24px;
 }
+/* As wide as its tab, so its end lies under Remove and a short name never fades. */
 .code-panel-title {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  text-align: start;
   text-overflow: ellipsis;
 }
 .code-panel-remove {
