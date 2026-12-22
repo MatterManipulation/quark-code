@@ -1429,6 +1429,7 @@
 }
 .code-pr-marker .code-pr-marker {
   position: static;
+  z-index: auto;
 }
 .code-pr-group-toggle,
 .code-pr-thread-toggle {
