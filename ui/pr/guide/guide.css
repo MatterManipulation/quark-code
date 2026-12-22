@@ -468,10 +468,10 @@
   margin-left: 0;
 }
 .code-guide-file-stat [data-sign="added"] {
-  color: var(--matter-added);
+  color: var(--matter-ok);
 }
 .code-guide-file-stat [data-sign="removed"] {
-  color: var(--matter-removed);
+  color: var(--matter-danger);
 }
 .code-guide-file-missing {
   margin: 0;
