@@ -1559,7 +1559,6 @@
 .code-pr-verdict[data-outcome="dismissed"],
 .code-pr-verdict[data-stale] {
   color: var(--matter-text-secondary);
-  opacity: 0.7;
 }
 .code-pr-commit,
 .code-pr-lifecycle {
