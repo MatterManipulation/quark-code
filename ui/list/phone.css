@@ -74,9 +74,6 @@
   height: 40px;
   padding-inline: 6px;
 }
-.code-threads[data-compact] .code-trow[data-variant="slim"] .code-trow-title {
-  color: var(--matter-text-secondary);
-}
 .code-threads[data-compact] .code-more {
   padding-inline: 6px;
 }
@@ -112,11 +109,10 @@
   .code-trow-surface:not(:hover, [aria-current="page"], [data-picked]) {
   background: color-mix(in srgb, var(--matter-text) 4.5%, transparent);
 }
-/* At rest a row is drawn whole: what it waits on says itself. Away stays quiet. */
-.code-threads[data-compact] .code-trow-surface:is([data-at-work], [data-away]) {
+.code-threads[data-compact] .code-trow-surface[data-away] {
   opacity: 1;
 }
-/* Its words, not its card's face. */
+/* Away is quiet in its words, not its card's face. */
 .code-threads[data-compact] .code-trow-surface[data-away] > * {
   opacity: 0.7;
 }
@@ -168,4 +164,5 @@
 .code-threads[data-compact] .code-trow-rename {
   top: calc(5px + var(--code-over, 0px));
   inset-inline: 8px 40px;
+  padding: 5px;
 }
