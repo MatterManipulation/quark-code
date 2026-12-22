@@ -162,6 +162,8 @@
   overflow-x: clip;
 }
 .code-lines[data-wrap] .code-text {
+  padding-left: 14px;
+  text-indent: -14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -169,6 +171,7 @@
   content: " ";
   display: inline-block;
   width: 14px;
+  text-indent: 0;
   user-select: none;
 }
 .code-line[data-kind="add"] .code-text::before {
@@ -193,6 +196,10 @@
   }
   .code-text {
     padding-right: 8px;
+  }
+  .code-lines[data-wrap] .code-text {
+    padding-left: 10px;
+    text-indent: -10px;
   }
   .code-text::before {
     width: 10px;
