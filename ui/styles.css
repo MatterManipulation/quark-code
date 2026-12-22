@@ -246,6 +246,10 @@
 .code-connection-note > p {
   margin: 0;
 }
+.code-connection-note > .code-row-status {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
 .code-connection-help {
   color: var(--matter-text-secondary);
   font-size: 0.86rem;

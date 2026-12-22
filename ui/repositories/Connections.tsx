@@ -136,7 +136,9 @@ function Account({
             {actions}
           </>
         )}
-        {lacks === undefined && authentication._tag === "bitbucket" && replacement}
+        {lacks === undefined && authentication._tag === "bitbucket" && (
+          <div className="code-actions">{replacement}</div>
+        )}
       </>
     );
   return (
