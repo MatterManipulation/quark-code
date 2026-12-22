@@ -1974,7 +1974,13 @@
 }
 .code-pr-check-line > .code-pr-fix {
   flex: none;
-  margin-top: 4px;
+  margin-top: 7px;
+}
+/* A finger's button is 40 px tall. */
+@media (pointer: coarse) {
+  .code-pr-check-line > .code-pr-fix {
+    margin-top: -3px;
+  }
 }
 
 /* A state badge in the header: its glyph smaller than an act's, after every glyph rule above. */
