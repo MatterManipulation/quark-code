@@ -1056,7 +1056,7 @@ button.code-quick[aria-disabled="true"] {
   color: var(--matter-text-secondary);
 }
 .code-search-row mark {
-  color: inherit;
+  color: var(--matter-text-strong);
   background: color-mix(in srgb, var(--matter-accent) 28%, transparent);
   border-radius: 2px;
 }
