@@ -820,10 +820,14 @@
   background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
   color: var(--matter-text-strong);
 }
-.code-panel-tab:focus-visible,
 .code-panel-remove:focus-visible {
   outline: none;
   box-shadow: var(--matter-focus-ring);
+}
+/* Drawn inside: the strip the tabs scroll in clips what is outside. */
+.code-panel-tab:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
 }
 .code-panel-tab[data-add] {
   width: 26px;
