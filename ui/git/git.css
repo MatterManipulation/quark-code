@@ -128,7 +128,7 @@
 }
 .code-git-file > input {
   flex: none;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 /* A tick takes the theme's accent, as Matter's own controls do. */
 .code-git-file > input,
