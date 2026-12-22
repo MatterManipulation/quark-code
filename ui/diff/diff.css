@@ -57,6 +57,7 @@
 }
 .code-file-where {
   /* Room for its ellipsis, so a shortened folder reads as one. */
+  flex-shrink: 1000;
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -66,8 +67,8 @@
   display: none;
 }
 .code-file-name {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -162,6 +163,8 @@
   overflow-x: clip;
 }
 .code-lines[data-wrap] .code-text {
+  padding-left: 14px;
+  text-indent: -14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -169,6 +172,7 @@
   content: " ";
   display: inline-block;
   width: 14px;
+  text-indent: 0;
   user-select: none;
 }
 .code-line[data-kind="add"] .code-text::before {
@@ -193,6 +197,10 @@
   }
   .code-text {
     padding-right: 8px;
+  }
+  .code-lines[data-wrap] .code-text {
+    padding-left: 10px;
+    text-indent: -10px;
   }
   .code-text::before {
     width: 10px;
@@ -316,8 +324,9 @@ button.code-unfold:focus-visible {
   position: sticky;
   left: 0;
   box-sizing: border-box;
-  max-width: min(100cqi, 640px);
-  padding: 10px 12px;
+  max-width: 100cqi;
+  /* Its words and its field stay 640 px wide at most. */
+  padding: 10px max(12px, calc(100cqi - 628px)) 10px 12px;
   border-block: 1px solid var(--matter-border-subtle);
   background: var(--matter-raised);
   font-family: var(--matter-font);

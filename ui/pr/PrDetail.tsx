@@ -321,25 +321,31 @@ function DetailGhost({
         </div>
         <div className="code-pr-fold-wrap" data-shown="">
           <div className="code-pr-fold">
-            {title !== null ? (
-              <h2 className="code-pr-title">{title}</h2>
-            ) : (
-              <span className="code-pr-ghost-bar" data-width="title" />
-            )}
-            <span className="code-pr-ghost-row">
+            <div className="code-pr-editable code-pr-title-row">
+              {title !== null ? (
+                <h2 className="code-pr-title">{title}</h2>
+              ) : (
+                <span className="code-pr-ghost-bar" data-width="title" />
+              )}
+            </div>
+            <div className="code-pr-line">
               <span className="code-pr-ghost-dot" />
               <span className="code-pr-ghost-bar" data-width="short" />
-            </span>
-            <span className="code-pr-ghost-bar" data-width="mid" />
+            </div>
+            <div className="code-pr-line code-pr-branches">
+              <span className="code-pr-ghost-bar" data-width="mid" />
+            </div>
           </div>
         </div>
         <div className="code-pr-tabbar">
           <Segmented
+            className="code-pr-tabs"
             label="Pull request tabs"
             value="summary"
             disabled
             options={[
               { value: "summary", label: "Summary" },
+              { value: "guide", label: "Guide" },
               { value: "timeline", label: "Timeline" },
               { value: "code", label: "Code" },
             ]}

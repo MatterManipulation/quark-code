@@ -50,6 +50,7 @@
   align-items: center;
   gap: 8px;
   padding: 12px 20px 8px;
+  position: relative;
 }
 .code-pulls-search {
   flex: 1 1 auto;
@@ -63,6 +64,10 @@
   display: inline-flex;
 }
 .code-pulls-picker {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
   font-size: 13px;
 }
 .code-pulls-picker[data-end] {
@@ -181,7 +186,12 @@
   align-items: center;
   gap: 4px;
 }
+.code-pulls-label-wrap {
+  display: inline-flex;
+  min-width: 0;
+}
 .code-pulls-label {
+  min-width: 0;
   height: 16px;
   max-width: 128px;
   padding: 0 6px;
@@ -429,8 +439,9 @@
 .code-pulls-tab-close:focus-visible,
 .code-pulls-checks-button:focus-visible,
 .code-pulls-check-link:focus-visible {
-  outline: 2px solid var(--matter-focus-ring);
-  outline-offset: 1px;
+  border-radius: var(--matter-radius-small);
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
 }
 .code-pulls-maximise {
   margin-left: auto;
@@ -442,5 +453,14 @@
   }
   .code-pulls-controls .code-pulls-search {
     flex-basis: 100%;
+  }
+  /* Too narrow beside Filters: the picker starts at the search's edge. */
+  .code-pulls-filters {
+    position: static;
+  }
+  .code-pulls-filters > .code-pulls-picker {
+    top: 100%;
+    right: auto;
+    left: 20px;
   }
 }

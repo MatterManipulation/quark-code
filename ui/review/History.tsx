@@ -80,6 +80,8 @@ function Facts({ row }: { row: HistoryRow }) {
 function Point({ thread, row }: { thread: Thread; row: HistoryRow & { readonly point: number } }) {
   const restore = useCall(reviewService.restore);
   const titles = useLive(repositoriesService.repositories);
+  // Continue after this turn asks how: its choices take Restore's room.
+  const [choosing, setChoosing] = useState(false);
   const run = (target: RestoreTarget) => void restore.run({ threadId: thread.id, target });
   // With several repositories in it, each can go back alone.
   const alone = row.repositories.length > 1 ? row.repositories : [];
@@ -90,7 +92,7 @@ function Point({ thread, row }: { thread: Thread; row: HistoryRow & { readonly p
         <Facts row={row} />
         {/* The files are already as they were at Now: nothing to restore. */}
         <div className="code-actions code-history-actions">
-          {!row.now && (
+          {!row.now && !choosing && (
             <Button
               size="xs"
               busy={restore.busy}
@@ -99,7 +101,7 @@ function Point({ thread, row }: { thread: Thread; row: HistoryRow & { readonly p
               Restore…
             </Button>
           )}
-          {alone.map((repository) => (
+          {(choosing ? [] : alone).map((repository) => (
             <Button
               key={repository}
               size="xs"
@@ -110,7 +112,14 @@ function Point({ thread, row }: { thread: Thread; row: HistoryRow & { readonly p
               Restore {titles.find((each) => each.id === repository)?.title ?? "it"} only…
             </Button>
           ))}
-          {row.edit && <EditFromHere thread={thread} point={row.point} />}
+          {row.edit && (
+            <EditFromHere
+              thread={thread}
+              point={row.point}
+              choosing={choosing}
+              setChoosing={setChoosing}
+            />
+          )}
         </div>
       </div>
       <ProblemNotice problem={shown(restore.problem)} />
@@ -124,9 +133,18 @@ const shown = <P extends { readonly code?: string }>(problem: P | undefined) =>
 
 /** The conversation back to the end of this turn, with the files or without:
  * Matter's card says which before anything changes. */
-function EditFromHere({ thread, point }: { thread: Thread; point: number }) {
+function EditFromHere({
+  thread,
+  point,
+  choosing,
+  setChoosing,
+}: {
+  thread: Thread;
+  point: number;
+  choosing: boolean;
+  setChoosing: (choosing: boolean) => void;
+}) {
   const edit = useCall(reviewService.editFrom);
-  const [choosing, setChoosing] = useState(false);
   const run = (files: boolean) => void edit.run({ threadId: thread.id, point, files });
   return (
     <>

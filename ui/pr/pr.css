@@ -50,7 +50,6 @@
 .code-pr-number:focus-visible,
 .code-pr-crumb-repo:focus-visible,
 .code-pr-row:focus-visible,
-.code-pr-section-toggle:focus-visible,
 .code-pr-fold-toggle:focus-visible,
 .code-pr-reaction:focus-visible,
 .code-pr-check-row:focus-visible,
@@ -453,6 +452,9 @@
   width: 12px;
   height: 12px;
 }
+.code-pr-armed {
+  gap: 4px;
+}
 
 /* The fold that condenses: title, who and when, the branches. */
 .code-pr-fold-wrap {
@@ -596,7 +598,10 @@
 }
 .code-pr-arrow {
   flex: none;
-  opacity: 0.6;
+}
+/* The branch's own padding is part of the gap. */
+.code-pr-arrow + .code-pr-copy {
+  margin-left: -4px;
 }
 .code-pr-files {
   flex: none;
@@ -766,7 +771,7 @@
 }
 .code-pr-label[data-colored] {
   background: color-mix(in srgb, var(--label) 22%, transparent);
-  color: color-mix(in srgb, var(--label) 55%, var(--matter-text-strong));
+  color: color-mix(in srgb, var(--label) 15%, var(--matter-text-strong));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--label) 40%, transparent);
 }
 .code-pr-section {
@@ -810,6 +815,11 @@
 }
 .code-pr-section-toggle:hover {
   color: var(--matter-text-strong);
+}
+/* Drawn inside: the page clips what is outside its edge. */
+.code-pr-section-toggle:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
 }
 .code-pr-section-chevron {
   width: 14px;
@@ -1425,6 +1435,7 @@
 }
 .code-pr-marker .code-pr-marker {
   position: static;
+  z-index: auto;
 }
 .code-pr-group-toggle,
 .code-pr-thread-toggle {
@@ -1442,13 +1453,6 @@
   font-size: 11px;
   text-align: left;
   cursor: pointer;
-}
-.code-pr-group-toggle {
-  opacity: 0.6;
-}
-.code-pr-group-toggle:hover,
-.code-pr-group-toggle[data-open] {
-  opacity: 1;
 }
 .code-pr-group-toggle > span:first-child {
   flex: 1 1 auto;
@@ -1474,6 +1478,7 @@
 .code-pr-thread-toggle {
   flex: 1 1 auto;
 }
+.code-pr-group-toggle:hover,
 .code-pr-thread-toggle:hover {
   color: var(--matter-text-strong);
 }
@@ -1554,7 +1559,6 @@
 .code-pr-verdict[data-outcome="dismissed"],
 .code-pr-verdict[data-stale] {
   color: var(--matter-text-secondary);
-  opacity: 0.7;
 }
 .code-pr-commit,
 .code-pr-lifecycle {
@@ -1562,7 +1566,7 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 6px 0;
+  padding: 6px 8px;
 }
 .code-pr-commit-title {
   color: var(--matter-text-strong);
@@ -1969,7 +1973,13 @@
 }
 .code-pr-check-line > .code-pr-fix {
   flex: none;
-  margin-top: 4px;
+  margin-top: 7px;
+}
+/* A finger's button is 40 px tall. */
+@media (pointer: coarse) {
+  .code-pr-check-line > .code-pr-fix {
+    margin-top: -3px;
+  }
 }
 
 /* A state badge in the header: its glyph smaller than an act's, after every glyph rule above. */
