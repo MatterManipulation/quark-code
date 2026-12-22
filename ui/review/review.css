@@ -225,6 +225,12 @@
 .code-tree-row[data-kind="folder"] {
   color: var(--matter-text-secondary);
 }
+/* A file starts where its folder's name does, past the chevron's room. */
+.code-tree-row[data-kind="file"]::before {
+  content: "";
+  flex: none;
+  width: 12px;
+}
 .code-tree-row svg {
   flex: none;
   transition: transform 120ms;
