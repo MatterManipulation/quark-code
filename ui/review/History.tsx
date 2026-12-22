@@ -81,7 +81,8 @@ function Point({ thread, row }: { thread: Thread; row: HistoryRow & { readonly p
   const restore = useCall(reviewService.restore);
   const titles = useLive(repositoriesService.repositories);
   // Continue after this turn asks how: its choices take Restore's room.
-  const [choosing, setChoosing] = useState(false);
+  const [asked, setAsked] = useState(false);
+  const choosing = asked && row.edit;
   const run = (target: RestoreTarget) => void restore.run({ threadId: thread.id, target });
   // With several repositories in it, each can go back alone.
   const alone = row.repositories.length > 1 ? row.repositories : [];
@@ -117,7 +118,7 @@ function Point({ thread, row }: { thread: Thread; row: HistoryRow & { readonly p
               thread={thread}
               point={row.point}
               choosing={choosing}
-              setChoosing={setChoosing}
+              setChoosing={setAsked}
             />
           )}
         </div>
@@ -145,16 +146,19 @@ function EditFromHere({
   setChoosing: (choosing: boolean) => void;
 }) {
   const edit = useCall(reviewService.editFrom);
-  const run = (files: boolean) => void edit.run({ threadId: thread.id, point, files });
+  const run = async (files: boolean) => {
+    const ran = await edit.run({ threadId: thread.id, point, files });
+    if (ran.ok) setChoosing(false);
+  };
   return (
     <>
       {choosing ? (
         <>
           <span className="code-hint">Continue after this turn:</span>
-          <Button size="xs" variant="primary" busy={edit.busy} onClick={() => run(true)}>
+          <Button size="xs" variant="primary" busy={edit.busy} onClick={() => void run(true)}>
             With the files…
           </Button>
-          <Button size="xs" busy={edit.busy} onClick={() => run(false)}>
+          <Button size="xs" busy={edit.busy} onClick={() => void run(false)}>
             Conversation only…
           </Button>
           <Button size="xs" variant="ghost" onClick={() => setChoosing(false)}>
