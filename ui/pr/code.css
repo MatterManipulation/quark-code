@@ -14,8 +14,8 @@
   justify-content: space-between;
   gap: 8px;
   flex: none;
-  height: 40px;
-  padding: 0 12px 0 16px;
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
   border-bottom: 1px solid var(--matter-border-subtle);
   color: var(--matter-text-secondary);
   font-size: 12px;
