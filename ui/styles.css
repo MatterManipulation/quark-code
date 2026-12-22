@@ -465,13 +465,13 @@
 .code-start-repository:has([aria-expanded="true"]) {
   z-index: 3;
 }
-.code-also-empty {
+.code-also-menu > .code-also-empty {
   margin: 4px 8px;
   font-size: 12px;
   color: var(--matter-text-faint);
 }
-/* What picking does, on the headings' own inset. */
-.code-also-description {
+/* What picking does, on the headings' own inset (over the page's own p). */
+.code-also-menu > .code-also-description {
   margin: 6px 10px 4px;
   font-size: 12px;
   color: var(--matter-text-faint);
