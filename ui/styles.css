@@ -118,6 +118,15 @@
   color: var(--matter-text-strong);
   flex: 1 1 auto;
 }
+/* A repository's mark after its name, so the name never moves. */
+.code-row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.code-row-name > .code-row-title {
+  flex: 0 1 auto;
+}
 .code-row-source {
   min-width: 0;
   overflow: hidden;
