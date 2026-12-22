@@ -672,6 +672,7 @@
   overflow: hidden;
   white-space: pre-wrap;
   color: var(--matter-text);
+  font-size: 14px;
 }
 
 /* The terminal drawer under the chat: Terminal draws the terminal at its size. */
