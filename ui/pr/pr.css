@@ -50,7 +50,6 @@
 .code-pr-number:focus-visible,
 .code-pr-crumb-repo:focus-visible,
 .code-pr-row:focus-visible,
-.code-pr-section-toggle:focus-visible,
 .code-pr-fold-toggle:focus-visible,
 .code-pr-reaction:focus-visible,
 .code-pr-check-row:focus-visible,
@@ -810,6 +809,11 @@
 }
 .code-pr-section-toggle:hover {
   color: var(--matter-text-strong);
+}
+/* Drawn inside: the page clips what is outside its edge. */
+.code-pr-section-toggle:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
 }
 .code-pr-section-chevron {
   width: 14px;

@@ -231,9 +231,10 @@
 .code-pr-elsewhere h3 button:hover {
   color: var(--matter-text-strong);
 }
+/* Drawn inside: it is as wide as the panel. */
 .code-pr-elsewhere h3 button:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
 }
 .code-pr-count-number {
   font-variant-numeric: tabular-nums;
