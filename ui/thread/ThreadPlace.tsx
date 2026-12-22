@@ -375,12 +375,12 @@ function NotShown({
   // why, with Try again: it is no sign the thread was deleted.
   if (failed !== undefined)
     return (
-      <>
+      <div className="code-chat-problem">
         <ProblemNotice problem={failed.problem} />
-        <div className="code-actions">
-          <Button onClick={failed.again}>Try again</Button>
-        </div>
-      </>
+        <Button size="sm" onClick={failed.again}>
+          Try again
+        </Button>
+      </div>
     );
   if (gone)
     return (
