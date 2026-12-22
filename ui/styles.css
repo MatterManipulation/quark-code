@@ -866,9 +866,9 @@
 .code-panel-held[data-selected] .code-panel-remove {
   opacity: 1;
 }
-.code-panel-held:not([data-selected]) .code-panel-remove {
-  background: var(--matter-window);
-  box-shadow: -8px 0 8px var(--matter-window);
+/* Its name fades out before Remove; the tab keeps its width. */
+.code-panel-held:not([data-selected]):is(:hover, :focus-within) .code-panel-title {
+  mask-image: linear-gradient(to left, transparent 14px, #000 26px);
 }
 /* A Remove asked and not yet done: the tab waits, quieter, until it goes. */
 .code-panel-held[data-removing] {
