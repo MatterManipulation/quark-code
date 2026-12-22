@@ -186,6 +186,11 @@
   font-family: var(--matter-font-mono);
   font-size: 0.78rem;
 }
+/* The tooltip's span holds the two counts: the same gap between them. */
+.code-details-lines > span {
+  display: inline-flex;
+  gap: 6px;
+}
 /* The one Git act: the card's width, Matter's quiet fill. */
 .code-details-act {
   display: flex;
