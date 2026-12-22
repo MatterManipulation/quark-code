@@ -742,6 +742,7 @@
   align-items: flex-start;
   gap: 8px;
   color: var(--matter-text-secondary);
+  font-size: 0.84rem;
 }
 /* The panel beside a thread: its tabs, then the one shown, at the panel's height. */
 .code-right {
