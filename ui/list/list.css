@@ -22,7 +22,7 @@
   color: var(--matter-text-secondary);
 }
 .code-threads-problem {
-  margin: 0 2px 8px;
+  margin: 0 10px 8px;
 }
 .code-thread-list {
   position: relative;
