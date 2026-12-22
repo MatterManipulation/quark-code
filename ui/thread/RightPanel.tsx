@@ -125,8 +125,10 @@ export function RightPanel({
       )}
       {showing === null && (
         <div className="code-right-body code-right-scrolls">
-          <ListState>That item isn't beside this thread any more.</ListState>
-          <div className="code-actions">
+          <div className="code-gone">
+            <ListState className="code-gone-line">
+              That item isn't beside this thread any more.
+            </ListState>
             <Button onClick={() => pick(first)}>Show {LABELS[first]}</Button>
           </div>
         </div>
