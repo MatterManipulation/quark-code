@@ -766,7 +766,7 @@
 }
 .code-pr-label[data-colored] {
   background: color-mix(in srgb, var(--label) 22%, transparent);
-  color: color-mix(in srgb, var(--label) 55%, var(--matter-text-strong));
+  color: color-mix(in srgb, var(--label) 15%, var(--matter-text-strong));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--label) 40%, transparent);
 }
 .code-pr-section {
