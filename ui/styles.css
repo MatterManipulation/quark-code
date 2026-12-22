@@ -1231,6 +1231,8 @@ p.code-worktree-facts {
 }
 /* The search stays put; only the branches scroll under it. */
 .code-from > .code-from-menu {
+  right: auto;
+  left: anchor(left);
   flex-direction: column;
   overflow: hidden;
   max-height: min(360px, 50vh);
