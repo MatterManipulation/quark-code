@@ -302,6 +302,10 @@
 .code-details-row:has(> .code-details-problem) {
   flex-wrap: wrap;
 }
+/* Its first line where a plain row's is, and air before what follows. */
+.code-details-row:has(> .code-details-said:not(:empty)) {
+  padding-block: 5px;
+}
 .code-details-problem {
   flex-basis: 100%;
 }
