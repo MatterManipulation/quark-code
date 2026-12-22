@@ -77,6 +77,12 @@ const repositoryPage = (ref: KeptPr["ref"]) =>
   `https://${ref.repo.host}/${encodeURIComponent(ref.repo.owner)}/${encodeURIComponent(ref.repo.name)}`;
 
 type Tab = "summary" | "guide" | "timeline" | "code";
+const TABS: readonly { value: Tab; label: string }[] = [
+  { value: "summary", label: "Summary" },
+  { value: "guide", label: "Guide" },
+  { value: "timeline", label: "Timeline" },
+  { value: "code", label: "Code" },
+];
 
 /** The crumbs: the repository, then `#n` that opens it on its host; the
  * number and title once condensed. With Back to the thread's list where it
@@ -343,12 +349,7 @@ function DetailGhost({
             label="Pull request tabs"
             value="summary"
             disabled
-            options={[
-              { value: "summary", label: "Summary" },
-              { value: "guide", label: "Guide" },
-              { value: "timeline", label: "Timeline" },
-              { value: "code", label: "Code" },
-            ]}
+            options={TABS}
             onChange={() => {}}
           />
         </div>
@@ -668,12 +669,7 @@ function PrHeader({
           className="code-pr-tabs"
           label="Pull request tabs"
           value={current}
-          options={[
-            { value: "summary", label: "Summary" },
-            { value: "guide", label: "Guide" },
-            { value: "timeline", label: "Timeline" },
-            { value: "code", label: "Code" },
-          ]}
+          options={TABS}
           onChange={(next) => setTab(next === "summary" ? undefined : next)}
         />
         {current === "code" || current === "guide" ? null : current === "summary" ? (

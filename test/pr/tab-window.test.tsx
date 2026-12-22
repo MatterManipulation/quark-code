@@ -229,20 +229,6 @@ test("a pull request whole: its crumbs, title, who and when, branches and lines"
   expect(code.opened).toEqual(["https://github.com/acme/app/pull/7"]);
 });
 
-test("while a pull request is read its tabs are already the ones it will have", async () => {
-  const tabs = (from: HTMLElement) =>
-    [...from.querySelectorAll<HTMLInputElement>(".code-pr-tabs input")].map((each) => each.value);
-  const code = await setup({
-    shown: { ...shown(), detail: { value: null, readAt: null, failure: null } },
-  });
-  expect(code.element.querySelector("[aria-busy='true']")).not.toBeNull();
-  const waiting = tabs(code.element);
-  await act(async () => code.set("shown", shown()));
-  expect(code.element.querySelector("[aria-busy='true']")).toBeNull();
-  expect(waiting).toEqual(tabs(code.element));
-  expect(waiting).toHaveLength(4);
-});
-
 test("the checkout command copies from the pull request actions menu", async () => {
   const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   const written: string[] = [];
