@@ -595,7 +595,10 @@
 }
 .code-pr-arrow {
   flex: none;
-  opacity: 0.6;
+}
+/* The branch's own padding is part of the gap. */
+.code-pr-arrow + .code-pr-copy {
+  margin-left: -4px;
 }
 .code-pr-files {
   flex: none;
