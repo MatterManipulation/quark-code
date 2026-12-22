@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Pull requests, their guide and Changes look right again: Labels and Author open under **Filters** instead of stretching the toolbar, the Code tab shows which views are on, a wrapped line goes on under its code, files sit inside their folders in the tree, coloured labels and folded comments are readable in a light theme, and keyboard focus shows on every row.
 - **Beside** on an item in a thread's conversation opens it in the thread's side panel as a tab in front, as **Add beside the thread** does, with no second pane under the message box; an item the thread holds already only comes to the front. The item shown there is pressed in the chat. On a Matter from before this, Beside opens the chat's own pane as before. Version 0.14.0.
 - Faster Git reads, store publishing, pull request polling, and UI rendering across diffs, thread switching, the sidebar, and Worktrees; fixes side-by-side diff column overlap with Wrap off, Go to a file landing at line 1, and narrow Worktrees title clipping. Version 0.13.1.
 - From another computer, Open in offers the editors that open a thread over SSH on yours, as T3 Code does: VS Code and its family, Zed and JetBrains IDEs, your chosen editor first, else VS Code, reaching the thread's computer by its Tailscale name, else its `.local` name, as its own account. A file's **Open in editor** in Files and Changes opens the same way. It needs the Matter that opens editor links.
