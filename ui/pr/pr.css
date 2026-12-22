@@ -1448,13 +1448,6 @@
   text-align: left;
   cursor: pointer;
 }
-.code-pr-group-toggle {
-  opacity: 0.6;
-}
-.code-pr-group-toggle:hover,
-.code-pr-group-toggle[data-open] {
-  opacity: 1;
-}
 .code-pr-group-toggle > span:first-child {
   flex: 1 1 auto;
   display: flex;
@@ -1479,6 +1472,7 @@
 .code-pr-thread-toggle {
   flex: 1 1 auto;
 }
+.code-pr-group-toggle:hover,
 .code-pr-thread-toggle:hover {
   color: var(--matter-text-strong);
 }
