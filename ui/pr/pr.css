@@ -452,6 +452,9 @@
   width: 12px;
   height: 12px;
 }
+.code-pr-armed {
+  gap: 4px;
+}
 
 /* The fold that condenses: title, who and when, the branches. */
 .code-pr-fold-wrap {
