@@ -57,6 +57,7 @@
 }
 .code-file-where {
   /* Room for its ellipsis, so a shortened folder reads as one. */
+  flex-shrink: 1000;
   min-width: 2ch;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -66,8 +67,8 @@
   display: none;
 }
 .code-file-name {
-  flex: none;
-  max-width: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
