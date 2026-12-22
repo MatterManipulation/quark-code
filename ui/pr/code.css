@@ -162,7 +162,10 @@
 }
 .code-pr-code-tree .code-tree {
   flex: 1 1 auto;
+  max-height: none;
   padding: 8px 4px;
+  border: 0;
+  border-radius: 0;
 }
 .code-pr-code-tree-foot {
   display: flex;
