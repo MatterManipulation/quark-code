@@ -77,6 +77,12 @@ const repositoryPage = (ref: KeptPr["ref"]) =>
   `https://${ref.repo.host}/${encodeURIComponent(ref.repo.owner)}/${encodeURIComponent(ref.repo.name)}`;
 
 type Tab = "summary" | "guide" | "timeline" | "code";
+const TABS: readonly { value: Tab; label: string }[] = [
+  { value: "summary", label: "Summary" },
+  { value: "guide", label: "Guide" },
+  { value: "timeline", label: "Timeline" },
+  { value: "code", label: "Code" },
+];
 
 /** The crumbs: the repository, then `#n` that opens it on its host; the
  * number and title once condensed. With Back to the thread's list where it
@@ -321,28 +327,29 @@ function DetailGhost({
         </div>
         <div className="code-pr-fold-wrap" data-shown="">
           <div className="code-pr-fold">
-            {title !== null ? (
-              <h2 className="code-pr-title">{title}</h2>
-            ) : (
-              <span className="code-pr-ghost-bar" data-width="title" />
-            )}
-            <span className="code-pr-ghost-row">
+            <div className="code-pr-editable code-pr-title-row">
+              {title !== null ? (
+                <h2 className="code-pr-title">{title}</h2>
+              ) : (
+                <span className="code-pr-ghost-bar" data-width="title" />
+              )}
+            </div>
+            <div className="code-pr-line">
               <span className="code-pr-ghost-dot" />
               <span className="code-pr-ghost-bar" data-width="short" />
-            </span>
-            <span className="code-pr-ghost-bar" data-width="mid" />
+            </div>
+            <div className="code-pr-line code-pr-branches">
+              <span className="code-pr-ghost-bar" data-width="mid" />
+            </div>
           </div>
         </div>
         <div className="code-pr-tabbar">
           <Segmented
+            className="code-pr-tabs"
             label="Pull request tabs"
             value="summary"
             disabled
-            options={[
-              { value: "summary", label: "Summary" },
-              { value: "timeline", label: "Timeline" },
-              { value: "code", label: "Code" },
-            ]}
+            options={TABS}
             onChange={() => {}}
           />
         </div>
@@ -662,12 +669,7 @@ function PrHeader({
           className="code-pr-tabs"
           label="Pull request tabs"
           value={current}
-          options={[
-            { value: "summary", label: "Summary" },
-            { value: "guide", label: "Guide" },
-            { value: "timeline", label: "Timeline" },
-            { value: "code", label: "Code" },
-          ]}
+          options={TABS}
           onChange={(next) => setTab(next === "summary" ? undefined : next)}
         />
         {current === "code" || current === "guide" ? null : current === "summary" ? (

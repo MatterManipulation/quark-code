@@ -379,7 +379,7 @@ export function HeaderActs({
   const conflictsKey = handOffKey(ref, detail.head, `conflicts:${detail.base}`);
   const armedBadge = (
     <Tooltip label={AUTO_MERGE_WORDS}>
-      <Pill variant="accent" size="sm" role="img" aria-label={armedLabel}>
+      <Pill className="code-pr-armed" variant="accent" size="md" role="img" aria-label={armedLabel}>
         <Glyph name="merged" />
         <span className="code-pr-narrow-hides">{armedLabel}</span>
       </Pill>

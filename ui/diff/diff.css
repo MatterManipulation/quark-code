@@ -66,8 +66,9 @@
   display: none;
 }
 .code-file-name {
+  /* The folder gives way first; a name wider than the head ends in "…". */
   flex: none;
-  max-width: 100%;
+  max-width: calc(100% - 2ch);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -155,6 +156,7 @@
 }
 .code-text {
   min-width: 0;
+  font-family: inherit;
   padding-right: 16px;
   white-space: pre;
 }
@@ -162,6 +164,8 @@
   overflow-x: clip;
 }
 .code-lines[data-wrap] .code-text {
+  padding-left: 14px;
+  text-indent: -14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -169,6 +173,7 @@
   content: " ";
   display: inline-block;
   width: 14px;
+  text-indent: 0;
   user-select: none;
 }
 .code-line[data-kind="add"] .code-text::before {
@@ -193,6 +198,10 @@
   }
   .code-text {
     padding-right: 8px;
+  }
+  .code-lines[data-wrap] .code-text {
+    padding-left: 10px;
+    text-indent: -10px;
   }
   .code-text::before {
     width: 10px;
@@ -316,8 +325,9 @@ button.code-unfold:focus-visible {
   position: sticky;
   left: 0;
   box-sizing: border-box;
-  max-width: min(100cqi, 640px);
-  padding: 10px 12px;
+  max-width: 100cqi;
+  /* Its words and its field stay 640 px wide at most. */
+  padding: 10px max(12px, calc(100cqi - 628px)) 10px 12px;
   border-block: 1px solid var(--matter-border-subtle);
   background: var(--matter-raised);
   font-family: var(--matter-font);

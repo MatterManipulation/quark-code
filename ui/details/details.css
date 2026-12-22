@@ -149,9 +149,9 @@
 }
 .code-details-press:focus-visible,
 .code-details-link:focus-visible {
-  outline: 2px solid var(--matter-focus-ring);
-  outline-offset: 2px;
-  border-radius: 4px;
+  outline: none;
+  border-radius: var(--matter-radius-small);
+  box-shadow: var(--matter-focus-ring);
 }
 .code-details-strong {
   font-weight: 600;
@@ -163,6 +163,10 @@
 }
 .code-details-quiet {
   color: var(--matter-text-secondary);
+}
+.code-details-standing {
+  flex: none;
+  font-size: 12px;
 }
 .code-details-chevron,
 .code-details-end,
@@ -185,6 +189,11 @@
   gap: 6px;
   font-family: var(--matter-font-mono);
   font-size: 0.78rem;
+}
+/* The tooltip's span holds the two counts: the same gap between them. */
+.code-details-lines > span {
+  display: inline-flex;
+  gap: 6px;
 }
 /* The one Git act: the card's width, Matter's quiet fill. */
 .code-details-act {
@@ -231,7 +240,7 @@
   color: var(--matter-text-secondary);
 }
 .code-details-more {
-  gap: 8px;
+  padding: 0 8px;
   color: var(--matter-text-secondary);
 }
 .code-details-foot {
@@ -248,6 +257,14 @@
   content: "";
   position: absolute;
   inset: 0;
+}
+/* The ring goes round what is pressed, the row, where no clipped line cuts it. */
+.code-details-whole:focus-visible {
+  box-shadow: none;
+}
+.code-details-whole:focus-visible::after {
+  border-radius: var(--matter-radius-small);
+  box-shadow: var(--matter-focus-ring);
 }
 .code-details-short > button:not(.code-details-whole) {
   position: relative;
@@ -284,6 +301,10 @@
 .code-details-row:has(> .code-details-said:not(:empty)),
 .code-details-row:has(> .code-details-problem) {
   flex-wrap: wrap;
+}
+/* Its first line where a plain row's is, and air before what follows. */
+.code-details-row:has(> .code-details-said:not(:empty)) {
+  padding-block: 5px;
 }
 .code-details-problem {
   flex-basis: 100%;

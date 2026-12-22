@@ -257,7 +257,7 @@ export function CommitDialog({
           <fieldset className="code-git-dialog-body" disabled={committing}>
             <FieldRow label="Message">
               <TextAreaField
-                rows={3}
+                rows={5}
                 value={message}
                 placeholder={
                   drafting.busy && !typed ? "Drafting a message…" : "What this commit does"

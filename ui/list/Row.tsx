@@ -725,9 +725,6 @@ export const Row = memo(function Row({
         data-picked={picked || swept !== null || undefined}
         data-recede={recede || undefined}
         data-away={away || undefined}
-        data-at-work={
-          recede && !away && (top?.kind === "working" || top?.kind === "settingUp") ? "" : undefined
-        }
         data-settled={section === "settled" || undefined}
         aria-label={accessible}
         aria-current={current ? "page" : undefined}

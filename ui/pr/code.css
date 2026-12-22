@@ -14,8 +14,8 @@
   justify-content: space-between;
   gap: 8px;
   flex: none;
-  height: 40px;
-  padding: 0 12px 0 16px;
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
   border-bottom: 1px solid var(--matter-border-subtle);
   color: var(--matter-text-secondary);
   font-size: 12px;
@@ -114,7 +114,7 @@
   width: 14px;
   height: 14px;
 }
-.code-pr-tool[aria-pressed="true"] {
+.code-pr-tool[data-icon-only][aria-pressed="true"] {
   background: var(--matter-hover);
   color: var(--matter-text-strong);
 }
@@ -162,7 +162,10 @@
 }
 .code-pr-code-tree .code-tree {
   flex: 1 1 auto;
+  max-height: none;
   padding: 8px 4px;
+  border: 0;
+  border-radius: 0;
 }
 .code-pr-code-tree-foot {
   display: flex;
@@ -228,9 +231,10 @@
 .code-pr-elsewhere h3 button:hover {
   color: var(--matter-text-strong);
 }
+/* Drawn inside: it is as wide as the panel. */
 .code-pr-elsewhere h3 button:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
 }
 .code-pr-count-number {
   font-variant-numeric: tabular-nums;

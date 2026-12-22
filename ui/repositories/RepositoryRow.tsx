@@ -173,9 +173,11 @@ export function RepositoryRow({
       aria-current={current ? "true" : undefined}
     >
       <div className="code-row-main">
-        <StateMark state={state} />
         <div className="code-row-text">
-          <h3 className="code-row-title">{row.title}</h3>
+          <div className="code-row-name">
+            <h3 className="code-row-title">{row.title}</h3>
+            <StateMark state={state} />
+          </div>
           {/* Where it comes from, in a word; the whole address is its tooltip. */}
           <p className="code-row-source" title={sourceOf(row)}>
             {hostLabelOf(row)}
