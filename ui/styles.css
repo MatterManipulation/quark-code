@@ -1029,6 +1029,9 @@
   display: flex;
   gap: 4px;
 }
+.code-servers-row:not(:has(.code-servers-where)) .code-servers-actions {
+  grid-row: 1;
+}
 .code-servers-row > [role="alert"] {
   grid-column: 1 / -1;
 }
