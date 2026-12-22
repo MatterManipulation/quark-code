@@ -164,4 +164,5 @@
 .code-threads[data-compact] .code-trow-rename {
   top: calc(5px + var(--code-over, 0px));
   inset-inline: 8px 40px;
+  padding: 5px;
 }

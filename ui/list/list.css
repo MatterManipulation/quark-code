@@ -613,13 +613,18 @@ button.code-quick[aria-disabled="true"] {
 /* Rename: the title as a field, over where it was. */
 .code-trow-rename {
   position: absolute;
-  top: 31px;
-  inset-inline: 6px;
+  top: 30px;
+  inset-inline: 4px;
   width: auto;
+}
+/* Matter's small field is 11 px: a row's title is 14, and its words
+   stay where they were. */
+.code-trow .code-trow-rename {
+  padding: 2px 5px;
   font-size: 14px;
 }
 .code-trow[data-variant="slim"] .code-trow-rename {
-  top: 4px;
+  top: 6px;
   inset-inline-start: 30px;
 }
 /* Why the agent couldn't name a thread, under its row. */
