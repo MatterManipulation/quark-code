@@ -240,7 +240,7 @@
   color: var(--matter-text-secondary);
 }
 .code-details-more {
-  gap: 8px;
+  padding: 0 8px;
   color: var(--matter-text-secondary);
 }
 .code-details-foot {
