@@ -297,6 +297,12 @@
 .code-project:hover {
   background: color-mix(in srgb, var(--matter-text) 5%, transparent);
 }
+.code-project:focus-visible,
+.code-cleanup-details summary:focus-visible {
+  outline: none;
+  border-radius: var(--matter-radius-small);
+  box-shadow: var(--matter-focus-ring);
+}
 .code-project .code-row-title {
   flex: 0 1 auto;
 }
