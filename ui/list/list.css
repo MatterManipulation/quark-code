@@ -106,21 +106,10 @@
     0 0 0 1px var(--matter-border-subtle),
     0 10px 24px color-mix(in srgb, var(--matter-shadow-color) 28%, transparent);
 }
-/* At work, or at rest with nothing new: quieter until reached for. */
+/* At work, or at rest with nothing new: quieter until reached for, never
+   too pale to read. */
 .code-trow-surface[data-recede] {
   color: var(--matter-text-secondary);
-}
-.code-trow-surface[data-at-work] {
-  opacity: 0.7;
-  transition: opacity var(--matter-motion-quick) var(--matter-ease-out);
-}
-.code-trow-surface[data-at-work]:is(:hover, :focus-within) {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .code-trow-surface[data-at-work] {
-    transition: none;
-  }
 }
 /* Its computer away: as last read, quiet even when reached for. Its pin and
    Woke are said, not pressed. */
@@ -189,10 +178,10 @@
 }
 .code-trow-surface[data-recede] .code-trow-title {
   font-weight: 400;
-  color: color-mix(in srgb, var(--matter-text) 75%, transparent);
+  color: var(--matter-text-secondary);
 }
 .code-trow[data-variant="slim"] .code-trow-title {
-  color: color-mix(in srgb, var(--matter-text-secondary) 70%, transparent);
+  color: var(--matter-text-secondary);
 }
 .code-trow-surface[data-recede]:is(:hover, :focus-visible) .code-trow-title {
   color: var(--matter-text);
