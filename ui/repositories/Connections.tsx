@@ -12,6 +12,7 @@ import {
   SettingsCard,
   SettingsGroup,
   StatusDot,
+  Working,
 } from "@matter/ui";
 import { useContext, useState } from "react";
 import {
@@ -85,7 +86,7 @@ function Account({
   if (checking)
     return (
       <p className="code-row-status" role="status">
-        <StatusDot tone="warn" pulse size="sm" /> Checking…
+        <Working label="Checking" /> Checking…
       </p>
     );
   const replacement = (
@@ -244,7 +245,7 @@ function HostRow({
             )}
             {signIn?._tag === "checking" && (
               <p className="code-row-status" role="status">
-                <StatusDot tone="warn" pulse size="sm" /> Checking…
+                <Working label="Checking" /> Checking…
               </p>
             )}
             <ProblemNotice problem={problem} />
