@@ -854,7 +854,6 @@ button.code-quick[aria-disabled="true"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--matter-text) 75%, transparent);
 }
 /* Several repositories are read whole, every one, the icon at the first. */
 .code-hover-line[data-wrap] {
@@ -868,10 +867,8 @@ button.code-quick[aria-disabled="true"] {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* Fainter than the line around it in every theme, which a theme's own
-   faint text, drawn whole, isn't against the line's 75%. */
 .code-hover-prefix {
-  color: color-mix(in srgb, var(--matter-text) 45%, transparent);
+  color: var(--matter-text-faint);
 }
 .code-hover-line[data-tone="danger"],
 .code-hover-line[data-tone="danger"] .code-hover-text {
@@ -907,7 +904,6 @@ button.code-quick[aria-disabled="true"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: color-mix(in srgb, var(--matter-text) 75%, transparent);
 }
 
 /* The foot's undo notice: what was just done, short, then Undo; a summary
