@@ -56,12 +56,16 @@ function CommentForm({
   done,
   body,
   onBody,
+  onSend,
+  onFailed,
   onSent,
 }: {
   active: boolean;
   done: () => void;
   body: string;
   onBody: (body: string) => void;
+  onSend: () => void;
+  onFailed: () => void;
   onSent: (sent: string) => void;
 }) {
   const { at, acts, detail, ref } = usePrScope();
@@ -81,9 +85,13 @@ function CommentForm({
     const text = body.trim();
     if (text.length === 0 || locked) return;
     setThen(action === "comment" ? null : action);
+    onSend();
     void post.run({ ...at, body: text }).then((ran) => {
       setThen(null);
-      if (!ran.ok) return;
+      if (!ran.ok) {
+        onFailed();
+        return;
+      }
       // Cleared only if nothing more was typed while it posted.
       onSent(text);
       done();
@@ -309,16 +317,17 @@ export function Composer({
   const pending = usePendingComments(key);
   const summary = useSummary(key);
   const [comment, setComment] = useState(() => commentDraft?.initial ?? "");
+  const commentRef = useRef(comment);
+  commentRef.current = comment;
   const changeComment = (next: string) => {
+    commentRef.current = next;
     setComment(next);
     commentDraft?.keep(next);
   };
+  const onSendComment = () => commentDraft?.keep("");
+  const onSendFailed = () => commentDraft?.keep(commentRef.current);
   const clearSentComment = (sent: string) => {
-    setComment((now) => {
-      if (now.trim() !== sent) return now;
-      commentDraft?.keep("");
-      return "";
-    });
+    setComment((now) => (now.trim() === sent ? "" : now));
   };
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
@@ -437,6 +446,8 @@ export function Composer({
               done={close}
               body={comment}
               onBody={changeComment}
+              onSend={onSendComment}
+              onFailed={onSendFailed}
               onSent={clearSentComment}
             />
           </div>

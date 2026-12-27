@@ -151,12 +151,20 @@ afterEach(async () => {
   globalThis.localStorage?.removeItem("code:pulls:beside");
 });
 
-async function setup(initial: PullsParams = {}, { endPanel = true }: { endPanel?: boolean } = {}) {
+async function setup(
+  initial: PullsParams = {},
+  { endPanel = true, onComment }: { endPanel?: boolean; onComment?: () => Promise<boolean> } = {},
+) {
   const Places = ui.View;
   if (!Places) throw new Error("Code has no window");
-  const code = backend((member) =>
-    member === "stats" ? { ok: true, value: { stats: [] } } : { ok: true },
-  );
+  const code = backend(async (member) => {
+    if (member === "stats") return { ok: true, value: { stats: [] } };
+    if (member === "comment" && onComment !== undefined) {
+      const ok = await onComment();
+      if (!ok) return { ok: false, error: { code: "FAILED", message: "Host refused" } as never };
+    }
+    return { ok: true };
+  });
   for (const [member, value] of Object.entries({
     ...PAGE_STATES,
     repositories: [
@@ -363,4 +371,35 @@ test("Show beside the list and opening a row reveal a collapsed right panel", as
   await act(async () => otherRow?.click());
   expect(panel()?.hidden).toBe(false);
   expect(view.location()?.params).toMatchObject({ opened: [url, otherUrl], active: otherUrl });
+});
+
+test("sending clears the kept draft immediately, and a failed post restores it", async () => {
+  let failNext = false;
+  const view = await setup(
+    { opened: [url], active: url },
+    {
+      onComment: () => (failNext ? Promise.resolve(false) : new Promise<boolean>(() => undefined)),
+    },
+  );
+  const box = () =>
+    view.element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on this pull request"]',
+    );
+  await act(async () => button(view.element, "Comment on pull request")?.click());
+  await typeIn(box(), "Already sent");
+  await act(async () => button(view.element, "Comment")?.click());
+  // Leave the pull request mid-post: the kept draft is already cleared.
+  await act(async () => button(view.element, "All pull requests")?.click());
+  await act(async () => button(view.element, "#7 Fix login")?.click());
+  await act(async () => button(view.element, "Comment on pull request")?.click());
+  expect(box()?.value).toBe("");
+
+  // A failed post while staying on the pull request puts the live text back in the map.
+  failNext = true;
+  await typeIn(box(), "Try again");
+  await act(async () => button(view.element, "Comment")?.click());
+  await act(async () => button(view.element, "All pull requests")?.click());
+  await act(async () => button(view.element, "#7 Fix login")?.click());
+  await act(async () => button(view.element, "Comment on pull request")?.click());
+  expect(box()?.value).toBe("Try again");
 });
