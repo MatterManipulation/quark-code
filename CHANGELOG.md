@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The keyboard's focus shows on a link in a pull request's text, on a person shown only by their picture, and on a review from before the latest commits.
-- Repositories, Worktrees and Pull requests have the head Settings has: the page's title and actions on one line over the page, which scrolls under it. "Repositories" is the page's title, with adding one first on the page, and a repository's or worktree's name is set a little smaller than it.
+- Repositories, Worktrees and Pull requests open under one head, as Settings' pages do: the page's title on one line over a hairline, with Repositories' search and Worktrees' actions at its end. Repositories and Worktrees scroll under it, and a repository's or worktree's name is set a little smaller than the title.
 - Two kinds of tabs. The side panel's tabs and opened pull requests have no fill: the one open is in strong words over an accent line, on one quiet line under the row. Summary, Guide, Timeline and Code are Matter's own segmented buttons.
 - The details card, hover cards, and a pull request's pickers, completions, reactions and checks have Matter's menu corners, edge and shadow.
 - "No pull requests" is set no larger than Code's other empty lists.

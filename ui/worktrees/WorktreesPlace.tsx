@@ -156,19 +156,14 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
             <TextField
               type="search"
               size="sm"
-              className="code-worktrees-search"
+              className="code-head-search"
               aria-label="Search worktrees"
               placeholder="Search worktrees"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           )}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="code-head-end"
-            onClick={() => void client?.openSettings("storage")}
-          >
+          <Button size="sm" variant="ghost" onClick={() => void client?.openSettings("storage")}>
             Cleanup settings
           </Button>
           <Tooltip label="Refresh">

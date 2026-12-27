@@ -8,9 +8,10 @@
   align-items: center;
 }
 /* A place's page: its head, as Settings' is, over a column that scrolls under
-   it. The head's words and actions stand over the column; its hairline runs
-   the width. The scrollbar's room is kept on both sides, so the column stays
-   centred under the head. */
+   it. The head's row is the page's column, its sides and the scrollbar's room
+   too, so its words and actions stand over it; its hairline runs the width.
+   Beside a sidebar the scrollbar's room is kept on both sides, so the column
+   stays where it is whether the page scrolls; a phone keeps none. */
 .code-paged {
   display: flex;
   flex-direction: column;
@@ -21,26 +22,36 @@
   overflow-y: auto;
 }
 .code-page-head {
-  display: flex;
+  --code-side: clamp(16px, 4vw, 28px);
+  display: grid;
   flex: none;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: 44px;
-  padding: 6px max(clamp(16px, 4vw, 28px), (100% - 760px) / 2 + clamp(16px, 4vw, 28px));
+  grid-template-columns: minmax(0, calc(760px - 2 * var(--code-side)));
+  justify-content: center;
+  padding: 0 var(--code-side);
+  overflow: hidden;
   border-bottom: 1px solid var(--matter-border-subtle);
 }
-.code-page-head > h2 {
-  flex: 0 1 auto;
+.code-page-head-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  margin: 0;
-  overflow: hidden;
+  min-height: 44px;
+}
+/* The title stays whole; what follows it stands at the head's end. */
+.code-page-head h2 {
+  flex: none;
+  margin: 0 auto 0 0;
   color: var(--matter-text-strong);
   font: 600 15px var(--matter-font);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.code-page-head + .code-page {
+/* A search gives way first in a narrow window. */
+.code-head-search {
+  flex: 0 1 220px;
+  min-width: 0;
+}
+.code-paged:not([data-compact]) > :is(.code-page-head, .code-page) {
   scrollbar-gutter: stable both-edges;
 }
 .code-main {
@@ -77,18 +88,9 @@
 .code-main section {
   min-width: 0;
 }
-.code-worktrees-search {
-  flex: 1 1 0;
-  min-width: 0;
-  width: auto;
-}
 .code-hint {
   color: var(--matter-text-secondary);
   font-size: 0.84rem;
-}
-/* The words that open a list, over it. */
-.code-main section > .code-hint:first-child {
-  margin-bottom: 12px;
 }
 
 .code-form {
@@ -1106,10 +1108,6 @@ h3.code-worktree-title > button.code-worktree-open {
 }
 h3.code-worktree-title > button.code-worktree-open:hover {
   text-decoration: underline;
-}
-/* An action at the head's end, whatever comes before it. */
-.code-head-end {
-  margin-inline-start: auto;
 }
 /* Each fact's dot is in the room before it. A line's first one has that room
    outside the list's edge, where it is cut off. */

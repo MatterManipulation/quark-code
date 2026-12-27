@@ -188,7 +188,7 @@ function Search({ query, setQuery }: { query: string; setQuery(query: string): v
     <TextField
       type="search"
       size="sm"
-      className="code-head-end"
+      className="code-head-search"
       aria-label="Search repositories"
       placeholder="Search"
       value={query}
@@ -219,11 +219,11 @@ function RepositoriesPage({
   }, [toConnections, client, navigate, wanted]);
   return (
     <>
+      <p className="code-hint">
+        Code works in its own copy. Push sends commits to the source you added.
+      </p>
       <Add />
       <section aria-labelledby="code-repositories">
-        <p className="code-hint">
-          Code works in its own copy. Push sends commits to the source you added.
-        </p>
         {rows.length > 0 &&
           (shown.length === 0 ? (
             <ListState>No repository matches “{query.trim()}”.</ListState>

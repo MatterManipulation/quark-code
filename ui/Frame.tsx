@@ -168,6 +168,7 @@ export function Frame({
   const thread = at !== undefined && "thread" in at ? at.thread : undefined;
   const current = at !== undefined && "threadId" in at ? at.threadId : thread?.id;
   const sidebar = <Side place={place} current={current} thread={thread} navigate={navigate} />;
+  const compact = useCompact();
   const waiting = (drawn: ReactNode) => (
     <Suspense fallback={<Waits />}>
       <Kept>{drawn}</Kept>
@@ -181,8 +182,12 @@ export function Frame({
   );
   const main =
     thread === undefined && !stage ? (
-      <main className="code-paged">
-        {head !== undefined && <header className="code-page-head">{head}</header>}
+      <main className="code-paged" data-compact={compact || undefined}>
+        {head !== undefined && (
+          <header className="code-page-head">
+            <div className="code-page-head-row">{head}</div>
+          </header>
+        )}
         {page}
       </main>
     ) : (
