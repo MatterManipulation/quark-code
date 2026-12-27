@@ -11,8 +11,23 @@
 // Code's one pull request lane (`listService.list`, read every 30 s while
 // shown); nothing reads per window. Its filters, sort, words and opened pull
 // requests are its place, as Matter keeps it.
-import { type PlaceProps, useCall, useLive, useNavigate, useRead } from "@matter/sdk/window";
-import { Button, ListState, SearchField, Tooltip, useCompact, useWindowKeys } from "@matter/ui";
+import {
+  type PlaceProps,
+  useCall,
+  useComputer,
+  useLive,
+  useNavigate,
+  useRead,
+} from "@matter/sdk/window";
+import {
+  Button,
+  ListState,
+  SearchField,
+  Tooltip,
+  useCompact,
+  useSidebar,
+  useWindowKeys,
+} from "@matter/ui";
 import {
   type ReactNode,
   type RefObject,
@@ -36,7 +51,7 @@ import { connectionsService, repositoriesService } from "../../src/repositories/
 import { hostOf } from "../../src/stored/repositories.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
-import { Frame, Framed } from "../Frame.tsx";
+import { Frame, Framed, Waits } from "../Frame.tsx";
 import {
   answerOf,
   followRevision,
@@ -780,6 +795,11 @@ function Column({
   );
 }
 
+/** Known scrollable containers inside `PrDetail`: avoids walking every node
+ * of a large diff when reparenting `detailHost`. */
+const DETAIL_SCROLLERS =
+  ".code-pr-scroll, .code-pr-code-scroll, .code-pr-code-tree, .code-guide, .code-guide-empty";
+
 interface SavedDetail {
   readonly scrolls: readonly (readonly [HTMLElement, number, number])[];
   readonly focus: HTMLElement | null;
@@ -787,7 +807,7 @@ interface SavedDetail {
 
 const captureDetail = (host: HTMLDivElement): SavedDetail => ({
   focus: host.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null,
-  scrolls: [...host.querySelectorAll<HTMLElement>("*")]
+  scrolls: [...host.querySelectorAll<HTMLElement>(DETAIL_SCROLLERS)]
     .filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
     .map((el) => [el, el.scrollTop, el.scrollLeft] as const),
 });
@@ -828,6 +848,94 @@ function DetailSlot({
   return <div ref={slot} className="code-pulls-detail-slot" />;
 }
 
+/** Runs inside `Frame` so it sees `SidebarLayout`'s end-panel state: reveals
+ * a collapsed right panel on explicit beside choices/opens, and moves keyboard
+ * focus once the target pane is unhidden. */
+function DesktopEffects({
+  revealEnd,
+  showBeside,
+  active,
+  openedCount,
+  whole,
+  stripRef,
+  listBox,
+  detailBox,
+  openedFrom,
+  focusDetail,
+  focusBack,
+  focusStrip,
+}: {
+  revealEnd: number;
+  showBeside: boolean;
+  active: string | undefined;
+  openedCount: number;
+  whole: boolean;
+  stripRef: RefObject<HTMLDivElement | null>;
+  listBox: RefObject<HTMLDivElement | null>;
+  detailBox: RefObject<HTMLElement | null>;
+  openedFrom: RefObject<string | null>;
+  focusDetail: RefObject<boolean>;
+  focusBack: RefObject<string | null>;
+  focusStrip: RefObject<"toggle" | "active" | null>;
+}) {
+  const { endPanelCollapsed, showEndPanel } = useSidebar();
+  const revealed = useRef(0);
+  useLayoutEffect(() => {
+    if (!showBeside || revealEnd === 0 || revealEnd === revealed.current) return;
+    revealed.current = revealEnd;
+    showEndPanel();
+  }, [revealEnd, showBeside, showEndPanel]);
+  useLayoutEffect(() => {
+    if (showBeside && endPanelCollapsed) return;
+    if (focusStrip.current !== null) {
+      const kind = focusStrip.current;
+      focusStrip.current = null;
+      stripRef.current
+        ?.querySelector<HTMLButtonElement>(
+          kind === "toggle" ? ".code-pulls-maximise" : '[role="tab"][aria-selected="true"]',
+        )
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    if (active !== undefined) {
+      if (focusDetail.current) {
+        focusDetail.current = false;
+        detailBox.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (focusBack.current !== null) {
+      const target = focusBack.current;
+      focusBack.current = null;
+      const rowButton = (key: string | null) =>
+        key === null
+          ? null
+          : ([
+              ...(listBox.current?.querySelectorAll<HTMLButtonElement>(".code-pulls-row-button") ??
+                []),
+            ].find((each) => each.dataset.pr === key) ?? null);
+      (rowButton(target) ?? rowButton(openedFrom.current) ?? listBox.current)?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [
+    active,
+    openedCount,
+    whole,
+    showBeside,
+    endPanelCollapsed,
+    revealEnd,
+    stripRef,
+    listBox,
+    detailBox,
+    openedFrom,
+    focusDetail,
+    focusBack,
+    focusStrip,
+  ]);
+  return null;
+}
+
 /** The strip of opened pull requests: All pull requests (when filling a desktop
  * window), each opened pull request with its Close button, and the layout
  * button while a pull request is active. */
@@ -839,6 +947,7 @@ function PullsStrip({
   titles,
   showAllTab,
   showToggle,
+  toggleLabel,
   maximised,
   toList,
   pickTab,
@@ -852,6 +961,7 @@ function PullsStrip({
   titles: ReadonlyMap<string, string>;
   showAllTab: boolean;
   showToggle: boolean;
+  toggleLabel: string;
   maximised: boolean;
   toList: (keyboard: boolean) => void;
   pickTab: (url: string) => void;
@@ -909,12 +1019,12 @@ function PullsStrip({
         );
       })}
       {showToggle && (
-        <Tooltip label={maximised ? "Show beside the list" : "Fill the window"}>
+        <Tooltip label={toggleLabel}>
           <Button
             size="xs"
             variant="ghost"
             className="code-pulls-maximise"
-            aria-label={maximised ? "Show beside the list" : "Fill the window"}
+            aria-label={toggleLabel}
             aria-pressed={maximised}
             icon={<Glyph name={maximised ? "minimise" : "maximise"} />}
             onClick={(event) => toggle(event.detail === 0)}
@@ -977,7 +1087,11 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const activeRef = active === undefined ? null : prOfUrl(active);
   const hasActive = activeRef !== null;
   const compact = useCompact();
+  const computer = useComputer();
   const [besideKept, keepBeside] = useBesideKept();
+  // Unsent general comment drafts stay local to this window and computer.
+  const [commentDrafts, setCommentDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [revealEnd, setRevealEnd] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
   const [narrowPane, setNarrowPane] = useState(false);
   // Measure the outer SidebarLayout pane (not the stage inside main, which
@@ -1004,9 +1118,11 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const showBeside = !compact && !whole;
   const showStrip = whole ? opened.length > 0 : hasActive;
   const maximised = compact ? params.maximised === true && hasActive : whole && hasActive;
-  // One steady DOM host for desktop PrDetail, portalled once and moved between
-  // the full-window slot and Frame's review panel so nothing in PrDetail unmounts
-  // when the layout changes or the pane crosses 680 px.
+  // On a desktop, `maximised` is only while Guide shows over a beside choice.
+  const unmax = !compact ? { maximised: undefined } : {};
+  // One steady DOM host for desktop PrDetail, portalled once inside Frame and
+  // moved between the full-window slot and Frame's review panel so nothing in
+  // PrDetail unmounts when the layout changes or the pane crosses 680 px.
   const [detailHost] = useState(() => {
     const el = document.createElement("div");
     el.className = "code-pulls-detail-host";
@@ -1020,42 +1136,9 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const focusDetail = useRef(false);
   const focusBack = useRef<string | null>(null);
   const focusStrip = useRef<"toggle" | "active" | null>(null);
-  useLayoutEffect(() => {
-    if (focusStrip.current !== null) {
-      const kind = focusStrip.current;
-      focusStrip.current = null;
-      stripRef.current
-        ?.querySelector<HTMLButtonElement>(
-          kind === "toggle" ? ".code-pulls-maximise" : '[role="tab"][aria-selected="true"]',
-        )
-        ?.focus({ preventScroll: true });
-      return;
-    }
-    if (active !== undefined) {
-      if (focusDetail.current) {
-        focusDetail.current = false;
-        detailBox.current?.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (focusBack.current !== null) {
-      const target = focusBack.current;
-      focusBack.current = null;
-      const rowButton = (key: string | null) =>
-        key === null
-          ? null
-          : ([
-              ...(listBox.current?.querySelectorAll<HTMLButtonElement>(".code-pulls-row-button") ??
-                []),
-            ].find((each) => each.dataset.pr === key) ?? null);
-      (rowButton(target) ?? rowButton(openedFrom.current) ?? listBox.current)?.focus({
-        preventScroll: true,
-      });
-    }
-  }, [active, opened.length, whole]);
   const toList = (keyboard: boolean) => {
     if (keyboard && activeRef !== null) focusBack.current = prKey(activeRef);
-    change({ active: undefined, tab: undefined, commit: undefined });
+    change({ active: undefined, tab: undefined, commit: undefined, ...unmax });
   };
   useWindowKeys((event) => {
     if (
@@ -1077,6 +1160,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     ? () => change({ maximised: maximised ? undefined : true })
     : (keyboard: boolean) => {
         if (keyboard) focusStrip.current = "toggle";
+        if (whole) setRevealEnd((n) => n + 1);
         keepBeside(whole);
         if (params.maximised === true) change({ maximised: undefined });
       };
@@ -1097,9 +1181,10 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
         focusStrip.current = "active";
       }
     }
-    replace(next);
+    replace(url === active ? { ...next, ...unmax } : next);
   };
   const activeKey = activeRef === null ? null : prKey(activeRef);
+  const draftKey = activeKey === null ? null : `${computer?.on ?? ""}\0${activeKey}`;
   const activeRow =
     activeKey === null ? undefined : rows.find((entry) => prKey(entry.ref) === activeKey);
   const repository =
@@ -1107,6 +1192,14 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       ? ""
       : (repositories.find((each) => each.title.toLowerCase() === activeRef.repo.name.toLowerCase())
           ?.title ?? activeRef.repo.name);
+  const stripMaximised = compact ? maximised : whole;
+  const toggleLabel = compact
+    ? stripMaximised
+      ? "Restore panel"
+      : "Maximise panel"
+    : stripMaximised
+      ? "Show beside the list"
+      : "Fill the window";
   const strip = (
     <PullsStrip
       stripRef={stripRef}
@@ -1116,31 +1209,53 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       titles={titles.current}
       showAllTab={whole}
       showToggle={hasActive && (compact || !narrowPane)}
-      maximised={compact ? maximised : whole}
+      toggleLabel={toggleLabel}
+      maximised={stripMaximised}
       toList={toList}
-      pickTab={(url) => change({ active: url, tab: undefined, commit: undefined })}
+      pickTab={(url) => {
+        if (!compact && besideKept && !narrowPane) setRevealEnd((n) => n + 1);
+        change({ active: url, tab: undefined, commit: undefined, ...unmax });
+      }}
       closeTab={closeTab}
       toggle={toggle}
     />
   );
   const detail =
-    activeRef !== null && active !== undefined ? (
+    activeRef !== null && active !== undefined && draftKey !== null ? (
       <PrDetail
         key={active}
         page={{
           pr: activeRef,
           tab: params.tab,
-          // Maximise turns on when the Guide shows, as T3's does.
+          // Maximise turns on while Guide shows; leaving Guide on a desktop restores beside.
           setTab: (tab) =>
             change({
               tab: tab === "summary" ? undefined : tab,
-              ...(tab === "guide" ? { maximised: true } : {}),
+              ...(tab === "guide" ? { maximised: true } : unmax),
             }),
           commit: params.commit,
           setCommit: (commit) => change({ commit }),
-          openCode: (commit) => change(codeAt(commit)),
+          openCode: (commit) => change({ ...codeAt(commit), ...unmax }),
           openThread: (id) => navigate("thread", { id }),
           whole,
+          commentDraft: {
+            body: commentDrafts[draftKey] ?? "",
+            set: (body) =>
+              setCommentDrafts((was) => {
+                if (body.length === 0) {
+                  if (!(draftKey in was)) return was;
+                  const { [draftKey]: _gone, ...rest } = was;
+                  return rest;
+                }
+                return { ...was, [draftKey]: body };
+              }),
+            clearSent: (sent) =>
+              setCommentDrafts((was) => {
+                if ((was[draftKey] ?? "").trim() !== sent) return was;
+                const { [draftKey]: _gone, ...rest } = was;
+                return rest;
+              }),
+          },
         }}
         kept={{
           ref: activeRef,
@@ -1175,11 +1290,12 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
         const key = prKey(entry.ref);
         const url = prPage(entry.ref);
         openedFrom.current = key;
+        if (!compact && besideKept && !narrowPane) setRevealEnd((n) => n + 1);
         if (keyboard) {
-          if (active === url) detailBox.current?.focus({ preventScroll: true });
+          if (active === url && !showBeside) detailBox.current?.focus({ preventScroll: true });
           else focusDetail.current = true;
         }
-        replace(opening(params, url));
+        replace({ ...opening(params, url), ...unmax });
       }}
       connect={() => navigate("repositories", { connections: true })}
     />
@@ -1198,46 +1314,59 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       </div>
     );
   // On a desktop, the list stays in one steady stage and PrDetail renders once
-  // through a portal into detailHost, moved between full-window and Frame's
-  // resizable review panel so nothing in either unmounts. On a phone, the
-  // detail uses the end panel or takes the page when maximised.
+  // through a portal inside Frame into detailHost, moved between full-window
+  // and Frame's resizable review panel so nothing in either unmounts (and
+  // switching computer remounts both with SidebarLayout's installation key).
+  // On a phone, the detail uses the end panel or takes the page when maximised.
   return (
     <ClientContext value={client}>
       {!compact ? (
-        <>
-          <Frame
-            at={{ place: "pulls" }}
-            navigate={navigate}
-            stage
-            {...(desktopBeside === undefined
-              ? {}
-              : { review: desktopBeside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
-          >
-            <div ref={stageRef} className="code-pulls-stage">
-              {whole && showStrip && strip}
-              <div
-                ref={listBox}
-                className="code-pulls-stage-list"
-                tabIndex={-1}
-                inert={whole && hasActive ? true : undefined}
-              >
-                {column}
-              </div>
-              {whole && (
-                <section
-                  ref={detailBox}
-                  className="code-pulls-stage-detail"
-                  aria-label="Pull request"
-                  tabIndex={-1}
-                  hidden={!hasActive}
-                >
-                  <DetailSlot host={detailHost} saved={savedDetail} />
-                </section>
-              )}
+        <Frame
+          at={{ place: "pulls" }}
+          navigate={navigate}
+          stage
+          {...(desktopBeside === undefined
+            ? {}
+            : { review: desktopBeside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
+        >
+          <DesktopEffects
+            revealEnd={revealEnd}
+            showBeside={showBeside}
+            active={active}
+            openedCount={opened.length}
+            whole={whole}
+            stripRef={stripRef}
+            listBox={listBox}
+            detailBox={detailBox}
+            openedFrom={openedFrom}
+            focusDetail={focusDetail}
+            focusBack={focusBack}
+            focusStrip={focusStrip}
+          />
+          <div ref={stageRef} className="code-pulls-stage">
+            {whole && showStrip && strip}
+            <div
+              ref={listBox}
+              className="code-pulls-stage-list"
+              tabIndex={-1}
+              inert={whole && hasActive ? true : undefined}
+            >
+              {column}
             </div>
-          </Frame>
-          {createPortal(<Suspense fallback={null}>{detail}</Suspense>, detailHost)}
-        </>
+            {whole && (
+              <section
+                ref={detailBox}
+                className="code-pulls-stage-detail"
+                aria-label="Pull request"
+                tabIndex={-1}
+                hidden={!hasActive}
+              >
+                <DetailSlot host={detailHost} saved={savedDetail} />
+              </section>
+            )}
+          </div>
+          {createPortal(<Suspense fallback={<Waits />}>{detail}</Suspense>, detailHost)}
+        </Frame>
       ) : maximised ? (
         <Frame at={{ place: "pulls" }} navigate={navigate} stage>
           {phoneBeside}

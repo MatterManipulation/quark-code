@@ -19,7 +19,6 @@ import { can } from "./logic.ts";
 import {
   canSubmitReview,
   reviewStore,
-  useComment,
   usePendingComments,
   useStarted,
   useSummary,
@@ -45,13 +44,30 @@ const sends = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
   !event.shiftKey &&
   !event.altKey;
 
-function CommentForm({ active, done }: { active: boolean; done: () => void }) {
+/** An unsent general comment owned by the enclosing page so it survives
+ * leaving the pull request and coming back without sharing across windows. */
+export interface CommentDraft {
+  readonly body: string;
+  readonly set: (body: string) => void;
+  readonly clearSent: (sent: string) => void;
+}
+
+function CommentForm({
+  active,
+  done,
+  draft,
+}: {
+  active: boolean;
+  done: () => void;
+  draft?: CommentDraft;
+}) {
   const { at, acts, detail, ref } = usePrScope();
-  const key = prKey(ref);
-  const body = useComment(key);
+  const [ownBody, setOwnBody] = useState("");
+  const body = draft ? draft.body : ownBody;
+  const setBody = draft ? draft.set : setOwnBody;
   const [then, setThen] = useState<"close" | "reopen" | null>(null);
   const post = useCall(prService.comment);
-  const confirm = useInlineConfirm(key);
+  const confirm = useInlineConfirm(prKey(ref));
   const open = detail.state === "open" || detail.state === "draft";
   // T3's follow-up: Close where it is open, Reopen where it is closed, as the host and viewer allow.
   const followUp =
@@ -69,7 +85,8 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
       setThen(null);
       if (!ran.ok) return;
       // Cleared only if nothing more was typed while it posted.
-      reviewStore.clearSentComment(key, text);
+      if (draft) draft.clearSent(text);
+      else setOwnBody((now) => (now.trim() === text ? "" : now));
       done();
       if (action !== "comment") acts.act(action);
     });
@@ -83,7 +100,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
         disabled={post.busy}
         placeholder="Leave a comment"
         aria-label="Comment on this pull request"
-        onValue={(next) => reviewStore.setComment(key, next)}
+        onValue={setBody}
         onKeyDown={(event) => {
           if (!sends(event)) return;
           event.preventDefault();
@@ -277,7 +294,13 @@ function ReviewForm({
   );
 }
 
-export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
+export function Composer({
+  reviewAsked = 0,
+  commentDraft,
+}: {
+  reviewAsked?: number;
+  commentDraft?: CommentDraft;
+}) {
   const { detail, ref } = usePrScope();
   const key = prKey(ref);
   const [open, setOpen] = useState(false);
@@ -286,7 +309,7 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
   const [said, setSaid] = useState<string | null>(null);
   const pending = usePendingComments(key);
   const summary = useSummary(key);
-  const comment = useComment(key);
+  const comment = commentDraft?.body ?? "";
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   usePopover(
@@ -399,7 +422,11 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
         )}
         {canComment && (
           <div hidden={mode !== "comment"}>
-            <CommentForm active={open && mode === "comment"} done={close} />
+            <CommentForm
+              active={open && mode === "comment"}
+              done={close}
+              {...(commentDraft === undefined ? {} : { draft: commentDraft })}
+            />
           </div>
         )}
       </div>

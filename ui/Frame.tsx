@@ -103,7 +103,7 @@ function Kept({ children }: { children: ReactNode }) {
 }
 
 /** In a place's room while what it reads hasn't come. */
-function Waits() {
+export function Waits() {
   const computer = useComputer();
   return computer?.reached === false ? (
     <ListState>{`Opens when ${computer.name} is back.`}</ListState>

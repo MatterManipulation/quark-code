@@ -1,11 +1,10 @@
 // Adapted from T3 Code (MIT, © T3 Tools Inc.): apps/web/src/components/pullRequest/pullRequestReviewStore.ts
 //
-// A review or comment being written: the line comments waiting to go with a
-// review, its summary, and an unsent comment draft, for each pull request, in
-// the window's memory alone. They go with a reload, as T3's do, and Code keeps
-// no draft (T3's answer agrees with Code's rule). One store for the window, so
-// the Code tab, the composer, and Pull requests' tabs read the same drafts,
-// and closing the composer or leaving the tab keeps them. Each comment keeps
+// A review being written: the line comments waiting to go with it and its
+// summary, for each pull request, in the window's memory alone. They go with
+// a reload, as T3's do, and Code keeps no draft (T3's answer agrees with
+// Code's rule). One store for the window, so the Code tab and the composer
+// read the same review, and closing the composer keeps it. Each comment keeps
 // the head it was written on: one written before a push is placed again,
 // never sent on lines that may have moved. Drafts stay until a review that
 // sends them succeeds, as T3's do.
@@ -34,14 +33,12 @@ export type Editing = Omit<PendingComment, "id">;
 interface Reviews {
   readonly drafts: Readonly<Record<string, readonly PendingComment[]>>;
   readonly summaries: Readonly<Record<string, string>>;
-  /** Unsent general comments, kept while the window stays open. */
-  readonly comments: Readonly<Record<string, string>>;
   /** The head a review's summary or verdict was begun on. */
   readonly started: Readonly<Record<string, string>>;
   readonly editing: Readonly<Record<string, Editing>>;
 }
 
-let reviews: Reviews = { drafts: {}, summaries: {}, comments: {}, started: {}, editing: {} };
+let reviews: Reviews = { drafts: {}, summaries: {}, started: {}, editing: {} };
 
 const without = <A>(all: Readonly<Record<string, A>>, key: string) => {
   const { [key]: _gone, ...rest } = all;
@@ -98,17 +95,6 @@ export const reviewStore = {
   summary: (key: string) => reviews.summaries[key] ?? "",
   setSummary: (key: string, body: string) =>
     publish({ ...reviews, summaries: { ...reviews.summaries, [key]: body } }),
-  setComment: (key: string, body: string) =>
-    publish({
-      ...reviews,
-      comments:
-        body.length === 0 ? without(reviews.comments, key) : { ...reviews.comments, [key]: body },
-    }),
-  /** Clears an unsent comment that just posted, unless more was typed meanwhile. */
-  clearSentComment: (key: string, sent: string) => {
-    if ((reviews.comments[key] ?? "").trim() !== sent) return;
-    publish({ ...reviews, comments: without(reviews.comments, key) });
-  },
   /** Clears the summary a review sent, unless it was written on since. */
   clearSent: (key: string, sent: string) => {
     if (reviews.summaries[key] !== sent) return;
@@ -144,9 +130,6 @@ export const usePendingComments = (key: string): readonly PendingComment[] =>
 
 export const useSummary = (key: string): string =>
   useSyncExternalStore(subscribe, () => reviews.summaries[key] ?? "");
-
-export const useComment = (key: string): string =>
-  useSyncExternalStore(subscribe, () => reviews.comments[key] ?? "");
 
 export const useStarted = (key: string): string | undefined =>
   useSyncExternalStore(subscribe, () => reviews.started[key]);

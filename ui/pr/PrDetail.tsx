@@ -50,7 +50,7 @@ import { useThreadParam } from "../thread/location.tsx";
 import { ActSaidLine, ApproveWorkflows, HeaderActs, UpdateButtons, usePrActs } from "./Acts.tsx";
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "./BitbucketScopeRecovery.tsx";
 import { CodeTab, type Reveal } from "./Code.tsx";
-import { Composer } from "./Composer.tsx";
+import { type CommentDraft, Composer } from "./Composer.tsx";
 import { Glyph } from "./glyphs.tsx";
 import { GuideTab, type GuideWrite } from "./guide/GuideTab.tsx";
 import { diffLinkOf, digestOfPath } from "./link.ts";
@@ -766,6 +766,8 @@ export interface PageDetail {
   readonly openThread: (id: ThreadId) => void;
   /** It fills the window: Code shows the file tree beside the diff at first. */
   readonly whole?: boolean;
+  /** Per-page general comment draft, kept while the Pull requests page stays open. */
+  readonly commentDraft?: CommentDraft;
 }
 
 export function PrDetail({
@@ -1081,7 +1083,10 @@ export function PrDetail({
                 </div>
               )}
             </div>
-            <Composer reviewAsked={reviewAsked} />
+            <Composer
+              reviewAsked={reviewAsked}
+              {...(page?.commentDraft === undefined ? {} : { commentDraft: page.commentDraft })}
+            />
           </div>
         </PrScopeContext.Provider>
       </InTabContext.Provider>

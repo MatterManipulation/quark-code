@@ -20,7 +20,6 @@ import type { PrList } from "../../src/prs/list-service.ts";
 import type { PrShown } from "../../src/prs/service.ts";
 import type { Connection } from "../../src/stored/repositories.ts";
 import ui from "../../ui/index.tsx";
-import { reviewStore } from "../../ui/pr/review-store.ts";
 import type { PullsParams } from "../../ui/pulls/place.ts";
 import { backend, button, PAGE_STATES } from "../thread/window-testing.tsx";
 
@@ -145,16 +144,14 @@ const typeIn = (field: HTMLTextAreaElement | null | undefined, text: string) =>
 let gone: (() => Promise<void>) | undefined;
 beforeEach(() => {
   globalThis.localStorage?.removeItem("code:pulls:beside");
-  reviewStore.setComment(prKey(ref), "");
 });
 afterEach(async () => {
   await gone?.();
   gone = undefined;
   globalThis.localStorage?.removeItem("code:pulls:beside");
-  reviewStore.setComment(prKey(ref), "");
 });
 
-async function setup(initial: PullsParams = {}) {
+async function setup(initial: PullsParams = {}, { endPanel = true }: { endPanel?: boolean } = {}) {
   const Places = ui.View;
   if (!Places) throw new Error("Code has no window");
   const code = backend((member) =>
@@ -176,7 +173,7 @@ async function setup(initial: PullsParams = {}) {
     live: { status, readAt: 1, failure: null },
   }))
     await code.set(member, value);
-  const frame = testFrame({ compact: false });
+  const frame = testFrame({ compact: false, endPanel });
   const computer = testPeers([{ name: "here", port: code.port, here: true }]);
   const element = document.createElement("div");
   document.body.append(element);
@@ -196,6 +193,7 @@ async function setup(initial: PullsParams = {}) {
   };
   return {
     ...code,
+    frame,
     element,
     location: () => win.location,
   };
@@ -347,4 +345,22 @@ test("Escape in a field or open menu leaves the pull request open; Escape in the
       'textarea[aria-label="Comment on this pull request"]',
     )?.value,
   ).toBe("Check the empty state");
+});
+
+test("Show beside the list and opening a row reveal a collapsed right panel", async () => {
+  const view = await setup({ opened: [url], active: url }, { endPanel: false });
+  await act(async () => button(view.element, "Show beside the list")?.click());
+  const panel = () => view.element.querySelector<HTMLElement>(".matter-end-panel");
+  expect(panel()?.hidden).toBe(false);
+  expect(button(view.element, "Fill the window")).toBeDefined();
+
+  // Collapsing the right panel again, then opening another row, brings it back.
+  await act(async () => view.frame.setEndPanel(false));
+  expect(panel()?.hidden).toBe(true);
+  const otherRow = view.element.querySelector<HTMLButtonElement>(
+    `.code-pulls-row-button[data-pr="${prKey(other)}"]`,
+  );
+  await act(async () => otherRow?.click());
+  expect(panel()?.hidden).toBe(false);
+  expect(view.location()?.params).toMatchObject({ opened: [url, otherUrl], active: otherUrl });
 });
