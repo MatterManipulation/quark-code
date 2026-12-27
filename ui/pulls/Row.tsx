@@ -241,7 +241,7 @@ export const Row = memo(function Row({
   spans: boolean;
   /** Its lines, once GitHub's stats were read. */
   size: { readonly additions: number; readonly deletions: number } | undefined;
-  onOpen: (entry: ListEntry) => void;
+  onOpen: (entry: ListEntry, keyboard: boolean) => void;
   /** The pointer or the focus rests on it, or leaves. */
   onIntent: (entry: ListEntry, resting: boolean) => void;
   /** Where the page watches which rows are near the screen. */
@@ -292,8 +292,9 @@ export const Row = memo(function Row({
       <button
         type="button"
         className="code-pr-row code-pulls-row-button"
+        data-pr={entryKey}
         aria-current={selected ? "true" : undefined}
-        onClick={() => onOpen(entry)}
+        onClick={(event) => onOpen(entry, event.detail === 0)}
         onPointerEnter={resting}
         onPointerLeave={(event) => {
           if (event.currentTarget !== document.activeElement) leaving();

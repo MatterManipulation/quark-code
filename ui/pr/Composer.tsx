@@ -19,6 +19,7 @@ import { can } from "./logic.ts";
 import {
   canSubmitReview,
   reviewStore,
+  useComment,
   usePendingComments,
   useStarted,
   useSummary,
@@ -46,10 +47,11 @@ const sends = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
 
 function CommentForm({ active, done }: { active: boolean; done: () => void }) {
   const { at, acts, detail, ref } = usePrScope();
-  const [body, setBody] = useState("");
+  const key = prKey(ref);
+  const body = useComment(key);
   const [then, setThen] = useState<"close" | "reopen" | null>(null);
   const post = useCall(prService.comment);
-  const confirm = useInlineConfirm(prKey(ref));
+  const confirm = useInlineConfirm(key);
   const open = detail.state === "open" || detail.state === "draft";
   // T3's follow-up: Close where it is open, Reopen where it is closed, as the host and viewer allow.
   const followUp =
@@ -67,7 +69,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
       setThen(null);
       if (!ran.ok) return;
       // Cleared only if nothing more was typed while it posted.
-      setBody((now) => (now.trim() === text ? "" : now));
+      reviewStore.clearSentComment(key, text);
       done();
       if (action !== "comment") acts.act(action);
     });
@@ -81,7 +83,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
         disabled={post.busy}
         placeholder="Leave a comment"
         aria-label="Comment on this pull request"
-        onValue={setBody}
+        onValue={(next) => reviewStore.setComment(key, next)}
         onKeyDown={(event) => {
           if (!sends(event)) return;
           event.preventDefault();
@@ -284,6 +286,7 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
   const [said, setSaid] = useState<string | null>(null);
   const pending = usePendingComments(key);
   const summary = useSummary(key);
+  const comment = useComment(key);
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   usePopover(
@@ -408,7 +411,7 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
           aria-label={label}
           aria-expanded={open}
           aria-haspopup="dialog"
-          data-drafted={started || undefined}
+          data-drafted={started || comment.trim().length > 0 || undefined}
           onClick={() => {
             if (!open) setAsked(started ? "review" : "comment");
             setOpen(!open);

@@ -12,12 +12,13 @@
 // shown); nothing reads per window. Its filters, sort, words and opened pull
 // requests are its place, as Matter keeps it.
 import { type PlaceProps, useCall, useLive, useNavigate, useRead } from "@matter/sdk/window";
-import { Button, ListState, SearchField, Tooltip, useCompact, useEscapeToClose } from "@matter/ui";
+import { Button, ListState, SearchField, Tooltip, useCompact, useWindowKeys } from "@matter/ui";
 import {
   type ReactNode,
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -29,7 +30,6 @@ import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
 import { listKey, listService, type PrList } from "../../src/prs/list-service.ts";
 import { prOfUrl } from "../../src/prs/name.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
-import type { ThreadId } from "../../src/stored/ids.ts";
 import { hostOf } from "../../src/stored/repositories.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
@@ -107,13 +107,20 @@ function useBesideKept() {
   return [beside, keep] as const;
 }
 
-/** Escape in a field is the field's: a draft stays where it is typed. */
-const typing = (): boolean => {
-  const at = document.activeElement;
-  return (
-    at instanceof HTMLElement &&
-    (at.isContentEditable || at.tagName === "TEXTAREA" || at.tagName === "INPUT")
-  );
+/** Whether a key event belongs to this window rather than another Matter window
+ * sharing the page. `document.body`/`window` passes because `useWindowKeys`
+ * already gates on `WindowFrameContext.active`. */
+const inWindow = (stage: HTMLElement | null, target: EventTarget | null): boolean => {
+  if (stage === null) return false;
+  if (
+    target === window ||
+    target === document ||
+    target === document.body ||
+    target === document.documentElement
+  )
+    return true;
+  if (!(target instanceof Node)) return false;
+  return (stage.closest("[data-window-id]") ?? stage).contains(target);
 };
 
 type Change = (patch: Partial<PullsParams>) => void;
@@ -445,7 +452,7 @@ function Column({
   more: () => void;
   loadingMore: boolean;
   connected: ReadonlySet<Host>;
-  open: (entry: ListEntry) => void;
+  open: (entry: ListEntry, keyboard: boolean) => void;
   connect: () => void;
 }) {
   const sort = params.sort ?? "ready";
@@ -476,7 +483,10 @@ function Column({
     [intentStore],
   );
   const openEvent = useEffectEvent(open);
-  const onOpen = useCallback((entry: ListEntry) => openEvent(entry), []);
+  const onOpen = useCallback(
+    (entry: ListEntry, keyboard: boolean) => openEvent(entry, keyboard),
+    [],
+  );
   const [condensed, setCondensed] = useState(false);
   const [searching, setSearching] = useState(false);
   const marker = useRef<HTMLDivElement>(null);
@@ -780,132 +790,78 @@ function Column({
   );
 }
 
-/** The pull requests opened: a strip of them, and the one shown whole. With
- * `list`, they fill the window, the strip leading with All pull requests,
- * which shows `list` as it was left; else they lie beside the list. */
-function Beside({
-  params,
-  change,
-  rows,
+/** The strip of opened pull requests: All pull requests (when filling a desktop
+ * window), each opened pull request with its Close button, and the layout
+ * button while a pull request is active. */
+function PullsStrip({
+  opened,
+  active,
+  activeRef,
+  titles,
+  showAllTab,
   maximised,
+  toList,
+  pickTab,
+  closeTab,
   toggle,
-  list,
-  openThread,
 }: {
-  params: PullsParams;
-  change: Change;
-  rows: readonly ListEntry[];
+  opened: readonly string[];
+  active: string | undefined;
+  activeRef: PrRef | null;
+  titles: ReadonlyMap<string, string>;
+  showAllTab: boolean;
   maximised: boolean;
-  /** The strip's last button: the whole window or beside the list. */
+  toList: (keyboard: boolean) => void;
+  pickTab: (url: string) => void;
+  closeTab: (url: string) => void;
   toggle: () => void;
-  list?: ReactNode;
-  openThread: (id: ThreadId) => void;
 }) {
-  const repositories = useLive(repositoriesService.repositories);
-  // Each title the list has shown, so a tab keeps its own when filters hide its row.
-  const titles = useRef(new Map<string, string>());
-  for (const entry of rows) {
-    const k = prKey(entry.ref);
-    titles.current.delete(k);
-    titles.current.set(k, entry.title);
-  }
-  while (titles.current.size > MAX_TITLES) {
-    titles.current.delete(titles.current.keys().next().value as string);
-  }
-  const opened = params.opened ?? [];
-  const active = params.active;
-  const ref = active === undefined ? null : prOfUrl(active);
-  const toList = () => change({ active: undefined, tab: undefined, commit: undefined });
-  useEscapeToClose(
-    () => {
-      if (!typing()) toList();
-    },
-    list !== undefined && ref !== null,
-  );
-  if (ref === null && list === undefined) return null;
-  const row = ref === null ? undefined : rows.find((entry) => prKey(entry.ref) === prKey(ref));
-  const repository =
-    ref === null
-      ? ""
-      : (repositories.find((each) => each.title.toLowerCase() === ref.repo.name.toLowerCase())
-          ?.title ?? ref.repo.name);
-  const detail = ref !== null && active !== undefined && (
-    <PrDetail
-      key={active}
-      page={{
-        pr: ref,
-        tab: params.tab,
-        // Maximise turns on when the Guide shows, as T3's does.
-        setTab: (tab) =>
-          change({
-            tab: tab === "summary" ? undefined : tab,
-            ...(tab === "guide" ? { maximised: true } : {}),
-          }),
-        commit: params.commit,
-        setCommit: (commit) => change({ commit }),
-        openCode: (commit) => change(codeAt(commit)),
-        openThread,
-        whole: list !== undefined,
-      }}
-      kept={{
-        ref,
-        branch: row?.headBranch ?? "",
-        mergedAt: null,
-        ...(row === undefined
-          ? {}
-          : { summary: { title: row.title, base: row.baseBranch, head: row.headBranch } }),
-      }}
-      repository={repository}
-    />
-  );
-  // Whole, with nothing opened, the list is the page alone.
-  if (list !== undefined && opened.length === 0) return list;
   return (
-    <div className="code-pulls-beside">
-      <div className="code-pulls-strip" role="tablist" aria-label="Pull requests opened">
-        {list !== undefined && (
-          <span className="code-pulls-tab" data-active={ref === null || undefined}>
+    <div className="code-pulls-strip" role="tablist" aria-label="Pull requests opened">
+      {showAllTab && (
+        <span className="code-pulls-tab" data-active={activeRef === null || undefined}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeRef === null}
+            className="code-pulls-tab-name"
+            onClick={(event) => toList(event.detail === 0)}
+          >
+            All pull requests
+          </button>
+        </span>
+      )}
+      {opened.map((url) => {
+        const each = prOfUrl(url);
+        if (each === null) return null;
+        const known = titles.get(prKey(each));
+        const label = `#${each.number}${known === undefined ? "" : ` ${known}`}`;
+        return (
+          <span key={url} className="code-pulls-tab" data-active={url === active || undefined}>
             <button
               type="button"
               role="tab"
-              aria-selected={ref === null}
-              className="code-pulls-tab-name"
-              onClick={toList}
+              aria-selected={url === active}
+              className="code-pulls-tab-name code-truncate"
+              title={label}
+              onClick={() => pickTab(url)}
             >
-              All pull requests
+              {label}
             </button>
-          </span>
-        )}
-        {opened.map((url) => {
-          const each = prOfUrl(url);
-          if (each === null) return null;
-          const known = titles.current.get(prKey(each));
-          const label = `#${each.number}${known === undefined ? "" : ` ${known}`}`;
-          return (
-            <span key={url} className="code-pulls-tab" data-active={url === active || undefined}>
+            <Tooltip label={`Close #${each.number}`}>
               <button
                 type="button"
-                role="tab"
-                aria-selected={url === active}
-                className="code-pulls-tab-name code-truncate"
-                title={label}
-                onClick={() => change({ active: url, tab: undefined, commit: undefined })}
+                className="code-pulls-tab-close"
+                aria-label={`Close #${each.number}`}
+                onClick={() => closeTab(url)}
               >
-                {label}
+                <Glyph name="close" />
               </button>
-              <Tooltip label={`Close #${each.number}`}>
-                <button
-                  type="button"
-                  className="code-pulls-tab-close"
-                  aria-label={`Close #${each.number}`}
-                  onClick={() => change(closing(params, url))}
-                >
-                  <Glyph name="close" />
-                </button>
-              </Tooltip>
-            </span>
-          );
-        })}
+            </Tooltip>
+          </span>
+        );
+      })}
+      {activeRef !== null && (
         <Tooltip label={maximised ? "Show beside the list" : "Fill the window"}>
           <Button
             size="xs"
@@ -917,18 +873,6 @@ function Beside({
             onClick={toggle}
           />
         </Tooltip>
-      </div>
-      {list === undefined ? (
-        detail
-      ) : (
-        // The list stays drawn under the one shown, so its scroll and filters
-        // are as they were left.
-        <div className="code-pulls-whole">
-          <div className="code-pulls-whole-list" inert={ref !== null || undefined}>
-            {list}
-          </div>
-          {detail}
-        </div>
       )}
     </div>
   );
@@ -946,6 +890,7 @@ export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
 function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const navigate = useNavigate<typeof views>();
   const change: Change = (patch) => navigate("pulls", placeOf({ ...params, ...patch }));
+  const replace = (next: PullsParams) => navigate("pulls", placeOf(next));
   const scope = scopeOf(params);
   const revision = followRevision(usePrReadCache());
   const read = useRead(listService.list, { ...scope, ...revision });
@@ -954,6 +899,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const refresh = useCall(listService.refresh);
   const more = useCall(listService.more);
   const connections = useLive(connectionsService.connections);
+  const repositories = useLive(repositoriesService.repositories);
   const list = useKeptValue(
     listReads,
     listKey(scope),
@@ -969,32 +915,152 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       ...(each.list?.authored ?? []),
       ...(each.list?.reviewRequested ?? []),
     ]) ?? [];
+  // Each title the list has shown, so a tab keeps its own when filters hide its row.
+  const titles = useRef(new Map<string, string>());
+  for (const entry of rows) {
+    const k = prKey(entry.ref);
+    titles.current.delete(k);
+    titles.current.set(k, entry.title);
+  }
+  while (titles.current.size > MAX_TITLES) {
+    titles.current.delete(titles.current.keys().next().value as string);
+  }
+  const opened = params.opened ?? [];
+  const active = params.active;
+  const activeRef = active === undefined ? null : prOfUrl(active);
+  const hasActive = activeRef !== null;
   const compact = useCompact();
   const [besideKept, keepBeside] = useBesideKept();
   // A phone keeps the panel's own Maximise; a desktop fills the window but
   // where the person chose beside the list, or the Guide asked for room.
   const whole = !compact && (!besideKept || params.maximised === true);
-  const maximised = compact
-    ? params.maximised === true && params.active !== undefined
-    : whole && params.active !== undefined;
+  const showBeside = !compact && !whole && hasActive;
+  const showStrip = whole ? opened.length > 0 : hasActive;
+  const maximised = compact ? params.maximised === true && hasActive : whole && hasActive;
+  const stageRef = useRef<HTMLDivElement>(null);
+  const listBox = useRef<HTMLDivElement>(null);
+  const detailBox = useRef<HTMLElement>(null);
+  const openedFrom = useRef<string | null>(null);
+  const focusDetail = useRef(false);
+  const focusBack = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (active !== undefined) {
+      if (focusDetail.current) {
+        focusDetail.current = false;
+        detailBox.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (focusBack.current !== null) {
+      const target = focusBack.current;
+      focusBack.current = null;
+      const rowButton = (key: string | null) =>
+        key === null
+          ? null
+          : ([
+              ...(listBox.current?.querySelectorAll<HTMLButtonElement>(".code-pulls-row-button") ??
+                []),
+            ].find((each) => each.dataset.pr === key) ?? null);
+      (rowButton(target) ?? rowButton(openedFrom.current))?.focus({ preventScroll: true });
+    }
+  }, [active, opened.length]);
+  const toList = (keyboard: boolean) => {
+    if (keyboard && activeRef !== null) focusBack.current = prKey(activeRef);
+    change({ active: undefined, tab: undefined, commit: undefined });
+  };
+  useWindowKeys((event) => {
+    if (
+      !whole ||
+      activeRef === null ||
+      event.key !== "Escape" ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      !inWindow(stageRef.current, event.target)
+    )
+      return;
+    event.preventDefault();
+    toList(true);
+  });
   const toggle = compact
     ? () => change({ maximised: maximised ? undefined : true })
     : () => {
         keepBeside(whole);
         if (params.maximised === true) change({ maximised: undefined });
       };
-  const besideOf = (list?: ReactNode) => (
-    <Beside
-      params={params}
-      change={change}
-      rows={rows}
+  const closeTab = (url: string) => {
+    const next = closing(params, url);
+    if (next.active === undefined && (activeRef !== null || next.opened === undefined)) {
+      const closed = prOfUrl(url);
+      focusBack.current =
+        activeRef !== null
+          ? prKey(activeRef)
+          : closed !== null
+            ? prKey(closed)
+            : openedFrom.current;
+    }
+    replace(next);
+  };
+  const activeRow =
+    activeRef === null ? undefined : rows.find((entry) => prKey(entry.ref) === prKey(activeRef));
+  const repository =
+    activeRef === null
+      ? ""
+      : (repositories.find((each) => each.title.toLowerCase() === activeRef.repo.name.toLowerCase())
+          ?.title ?? activeRef.repo.name);
+  const strip = (
+    <PullsStrip
+      opened={opened}
+      active={active}
+      activeRef={activeRef}
+      titles={titles.current}
+      showAllTab={whole}
       maximised={compact ? maximised : whole}
+      toList={toList}
+      pickTab={(url) => change({ active: url, tab: undefined, commit: undefined })}
+      closeTab={closeTab}
       toggle={toggle}
-      {...(list === undefined ? {} : { list })}
-      openThread={(id) => navigate("thread", { id })}
     />
   );
-  const beside = params.active === undefined ? undefined : besideOf();
+  const detail =
+    activeRef !== null && active !== undefined ? (
+      <PrDetail
+        key={active}
+        page={{
+          pr: activeRef,
+          tab: params.tab,
+          // Maximise turns on when the Guide shows, as T3's does.
+          setTab: (tab) =>
+            change({
+              tab: tab === "summary" ? undefined : tab,
+              ...(tab === "guide" ? { maximised: true } : {}),
+            }),
+          commit: params.commit,
+          setCommit: (commit) => change({ commit }),
+          openCode: (commit) => change(codeAt(commit)),
+          openThread: (id) => navigate("thread", { id }),
+          whole,
+        }}
+        kept={{
+          ref: activeRef,
+          branch: activeRow?.headBranch ?? "",
+          mergedAt: null,
+          ...(activeRow === undefined
+            ? {}
+            : {
+                summary: {
+                  title: activeRow.title,
+                  base: activeRow.baseBranch,
+                  head: activeRow.headBranch,
+                },
+              }),
+        }}
+        repository={repository}
+      />
+    ) : null;
   const column = (
     <Column
       params={params}
@@ -1007,30 +1073,70 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       more={() => void more.run(scope)}
       loadingMore={more.busy}
       connected={connected}
-      open={(entry) => change(opening(params, prPage(entry.ref)))}
+      open={(entry, keyboard) => {
+        const key = prKey(entry.ref);
+        const url = prPage(entry.ref);
+        openedFrom.current = key;
+        if (keyboard) {
+          if (active === url) detailBox.current?.focus({ preventScroll: true });
+          else focusDetail.current = true;
+        }
+        replace(opening(params, url));
+      }}
       connect={() => navigate("repositories", { connections: true })}
     />
   );
-  // Whole, the list is the strip's first tab; on a phone, maximised, the
-  // detail takes the page and the list is put away.
+  const phoneBeside =
+    !compact || !hasActive ? undefined : (
+      <div className="code-pulls-beside">
+        {strip}
+        {detail}
+      </div>
+    );
+  // On a desktop, list, strip and detail stay mounted in one grid and the
+  // layout is only a class. On a phone, the detail uses the end panel or
+  // takes the page when maximised.
   return (
     <ClientContext value={client}>
-      {whole ? (
+      {!compact ? (
         <Frame at={{ place: "pulls" }} navigate={navigate} stage>
-          {besideOf(column)}
+          <div
+            ref={stageRef}
+            className="code-pulls-stage"
+            data-layout={showBeside ? "beside" : "whole"}
+            data-active={hasActive || undefined}
+          >
+            {showStrip && strip}
+            <div
+              ref={listBox}
+              className="code-pulls-stage-list"
+              inert={whole && hasActive ? true : undefined}
+            >
+              {column}
+            </div>
+            <section
+              ref={detailBox}
+              className="code-pulls-stage-detail"
+              aria-label="Pull request"
+              tabIndex={-1}
+              hidden={!hasActive}
+            >
+              {detail}
+            </section>
+          </div>
         </Frame>
       ) : maximised ? (
         <Frame at={{ place: "pulls" }} navigate={navigate} stage>
-          {beside}
+          {phoneBeside}
         </Frame>
       ) : (
         <Frame
           at={{ place: "pulls" }}
           navigate={navigate}
           stage
-          {...(beside === undefined
+          {...(phoneBeside === undefined
             ? {}
-            : { review: beside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
+            : { review: phoneBeside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
         >
           {column}
         </Frame>

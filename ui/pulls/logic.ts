@@ -235,13 +235,16 @@ export const closing = (params: PullsParams, url: string): PullsParams => {
   const opened = params.opened ?? [];
   const at = opened.indexOf(url);
   const left = opened.filter((each) => each !== url);
-  const { opened: _opened, active, tab: _tab, commit: _commit, maximised: _max, ...rest } = params;
-  const next = active === url ? (left[Math.min(at, left.length - 1)] ?? undefined) : active;
+  const { opened: _opened, active, tab, commit, maximised, ...rest } = params;
+  const same = active === url;
+  const next = same ? (left[Math.min(at, left.length - 1)] ?? undefined) : active;
   return {
     ...rest,
     ...(left.length === 0 ? {} : { opened: left }),
     ...(next === undefined ? {} : { active: next }),
-    ...(next !== undefined && params.maximised === true ? { maximised: true } : {}),
+    ...(!same && next !== undefined && tab !== undefined ? { tab } : {}),
+    ...(!same && next !== undefined && commit !== undefined ? { commit } : {}),
+    ...(next !== undefined && maximised === true ? { maximised: true } : {}),
   };
 };
 
