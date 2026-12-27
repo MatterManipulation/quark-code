@@ -89,7 +89,7 @@ function CommentForm({
     void post.run({ ...at, body: text }).then((ran) => {
       setThen(null);
       if (!ran.ok) {
-        onFailed();
+        if (ran.problem !== undefined) onFailed();
         return;
       }
       // Cleared only if nothing more was typed while it posted.
