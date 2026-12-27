@@ -832,6 +832,7 @@ function DetailSlot({
  * window), each opened pull request with its Close button, and the layout
  * button while a pull request is active. */
 function PullsStrip({
+  stripRef,
   opened,
   active,
   activeRef,
@@ -844,6 +845,7 @@ function PullsStrip({
   closeTab,
   toggle,
 }: {
+  stripRef?: RefObject<HTMLDivElement | null>;
   opened: readonly string[];
   active: string | undefined;
   activeRef: PrRef | null;
@@ -854,10 +856,15 @@ function PullsStrip({
   toList: (keyboard: boolean) => void;
   pickTab: (url: string) => void;
   closeTab: (url: string, keyboard: boolean) => void;
-  toggle: () => void;
+  toggle: (keyboard: boolean) => void;
 }) {
   return (
-    <div className="code-pulls-strip" role="tablist" aria-label="Pull requests opened">
+    <div
+      ref={stripRef}
+      className="code-pulls-strip"
+      role="tablist"
+      aria-label="Pull requests opened"
+    >
       {showAllTab && (
         <span className="code-pulls-tab" data-active={activeRef === null || undefined}>
           <button
@@ -910,7 +917,7 @@ function PullsStrip({
             aria-label={maximised ? "Show beside the list" : "Fill the window"}
             aria-pressed={maximised}
             icon={<Glyph name={maximised ? "minimise" : "maximise"} />}
-            onClick={toggle}
+            onClick={(event) => toggle(event.detail === 0)}
           />
         </Tooltip>
       )}
@@ -1006,12 +1013,24 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     return el;
   });
   const savedDetail = useRef<SavedDetail | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
   const listBox = useRef<HTMLDivElement>(null);
   const detailBox = useRef<HTMLElement>(null);
   const openedFrom = useRef<string | null>(null);
   const focusDetail = useRef(false);
   const focusBack = useRef<string | null>(null);
+  const focusStrip = useRef<"toggle" | "active" | null>(null);
   useLayoutEffect(() => {
+    if (focusStrip.current !== null) {
+      const kind = focusStrip.current;
+      focusStrip.current = null;
+      stripRef.current
+        ?.querySelector<HTMLButtonElement>(
+          kind === "toggle" ? ".code-pulls-maximise" : '[role="tab"][aria-selected="true"]',
+        )
+        ?.focus({ preventScroll: true });
+      return;
+    }
     if (active !== undefined) {
       if (focusDetail.current) {
         focusDetail.current = false;
@@ -1033,7 +1052,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
         preventScroll: true,
       });
     }
-  }, [active, opened.length]);
+  }, [active, opened.length, whole]);
   const toList = (keyboard: boolean) => {
     if (keyboard && activeRef !== null) focusBack.current = prKey(activeRef);
     change({ active: undefined, tab: undefined, commit: undefined });
@@ -1056,22 +1075,27 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   });
   const toggle = compact
     ? () => change({ maximised: maximised ? undefined : true })
-    : () => {
+    : (keyboard: boolean) => {
+        if (keyboard) focusStrip.current = "toggle";
         keepBeside(whole);
         if (params.maximised === true) change({ maximised: undefined });
       };
   const closeTab = (url: string, keyboard: boolean) => {
     const next = closing(params, url);
-    if (next.active !== undefined && url === active && keyboard) {
-      focusDetail.current = true;
-    } else if (next.active === undefined && (activeRef !== null || next.opened === undefined)) {
-      const closed = prOfUrl(url);
-      focusBack.current =
-        activeRef !== null
-          ? prKey(activeRef)
-          : closed !== null
-            ? prKey(closed)
-            : openedFrom.current;
+    if (keyboard) {
+      if (next.active !== undefined && url === active) {
+        focusDetail.current = true;
+      } else if (next.active === undefined && (activeRef !== null || next.opened === undefined)) {
+        const closed = prOfUrl(url);
+        focusBack.current =
+          activeRef !== null
+            ? prKey(activeRef)
+            : closed !== null
+              ? prKey(closed)
+              : openedFrom.current;
+      } else if (url !== active && next.opened !== undefined) {
+        focusStrip.current = "active";
+      }
     }
     replace(next);
   };
@@ -1085,6 +1109,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           ?.title ?? activeRef.repo.name);
   const strip = (
     <PullsStrip
+      stripRef={stripRef}
       opened={opened}
       active={active}
       activeRef={activeRef}

@@ -232,7 +232,8 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
   expect(detailBox?.contains(document.activeElement)).toBe(true);
   expect(button(view.element, "Show beside the list")).toBeDefined();
 
-  // Switching to beside the list and back keeps an open title editor mounted and focused.
+  // Switching to beside the list and back keeps an open title editor mounted
+  // and moves keyboard focus to the layout toggle in the new strip.
   await act(async () => button(view.element, "Edit title")?.click());
   const titleInput = view.element.querySelector<HTMLInputElement>(
     'input[aria-label="Pull request title"]',
@@ -240,10 +241,12 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
   expect(titleInput).not.toBeNull();
   await act(async () => button(view.element, "Show beside the list")?.click());
   expect(view.element.querySelector('input[aria-label="Pull request title"]')).toBe(titleInput);
+  expect(document.activeElement).toBe(button(view.element, "Fill the window"));
   expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
   expect(scroller.scrollTop).toBe(180);
   await act(async () => button(view.element, "Fill the window")?.click());
   expect(view.element.querySelector('input[aria-label="Pull request title"]')).toBe(titleInput);
+  expect(document.activeElement).toBe(button(view.element, "Show beside the list"));
 
   // Returning to the list restores focus to the row it came from and hides the layout toggle.
   await act(async () => button(view.element, "All pull requests")?.click());
