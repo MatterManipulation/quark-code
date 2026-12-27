@@ -130,7 +130,7 @@
   z-index: 4;
 }
 .code-pulls-row[data-selected] {
-  background: var(--matter-hover);
+  background: var(--matter-selection);
 }
 .code-pulls-row-button {
   padding: 8px 10px;

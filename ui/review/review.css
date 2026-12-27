@@ -495,7 +495,7 @@
   background: var(--matter-hover);
 }
 .code-overview-row[data-chosen] {
-  box-shadow: inset 2px 0 0 var(--matter-accent);
+  background: var(--matter-selection);
 }
 /* Drawn inside: the list and the panel clip what is outside them. */
 .code-overview-row:focus-visible,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The row you are on in Repositories, Pull requests, a pull request's guide and the Changes overview has Matter's one look: a soft tint of your theme's accent, with no bar at its edge.
 - Quiet and working threads' titles, and the words of a thread's hover card, can be read in light themes; the keyboard's focus shows in the thread's details card; and small things line up across the thread list, the details card, Files, New thread, Repositories, Connections and the commit dialog, which shows an ordinary message whole.
 - Pull requests, their guide and Changes look right again: Labels and Author open under **Filters** instead of stretching the toolbar, the Code tab shows which views are on, a wrapped line goes on under its code, files sit inside their folders in the tree, coloured labels and folded comments are readable in a light theme, and keyboard focus shows on every row.
 - **Beside** on an item in a thread's conversation opens it in the thread's side panel as a tab in front, as **Add beside the thread** does, with no second pane under the message box; an item the thread holds already only comes to the front. The item shown there is pressed in the chat. On a Matter from before this, Beside opens the chat's own pane as before. Version 0.14.0.

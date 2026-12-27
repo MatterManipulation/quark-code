@@ -98,8 +98,7 @@
   scroll-margin: 24px;
 }
 .code-row[aria-current="true"] {
-  background: color-mix(in srgb, var(--matter-accent) 9%, transparent);
-  box-shadow: inset 2px 0 0 var(--matter-accent);
+  background: var(--matter-selection);
   padding-inline: 12px;
 }
 .code-row-main {
