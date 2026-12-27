@@ -7,10 +7,10 @@
 - Repositories, Worktrees and Pull requests open under one head, as Settings' pages do: the page's title on one line over a hairline, with Repositories' search and Worktrees' actions at its end. Repositories and Worktrees scroll under it, and a repository's or worktree's name is set a little smaller than the title.
 - Two kinds of tabs. The side panel's tabs and opened pull requests have no fill: the one open is in strong words over an accent line, on one quiet line under the row. Summary, Guide, Timeline and Code are Matter's own segmented buttons.
 - The details card, hover cards, and a pull request's pickers, completions, reactions and checks have Matter's menu corners, edge and shadow.
-- "No pull requests" is set no larger than Code's other empty lists.
+- "No pull requests" is set at the size of Code's other empty lists.
 - Code's tick boxes (Commit's files and new branch, Viewed, and tasks in a pull request's description) are Matter's, in your theme's colours, not the browser's.
 - A page's title is never smaller than what it lists: Pull requests and Repositories are larger, and a repository's or worktree's name a little smaller.
-- Commit, Create pull request, Snooze and Add repository have Matter's dialog title and room, with full-size buttons. In Commit, the filled button is last: Commit and push when there is a remote. Return still commits without pushing.
+- Commit, Create pull request, Snooze and Add repository have Matter's dialog title and room, with full-size buttons. In Commit, the filled button is last: Commit and push when there is a remote. Return in the new branch's field commits without pushing.
 - The row you are on in Repositories, Pull requests, a pull request's guide and the Changes overview has Matter's one look: a soft tint of your theme's accent, with no bar at its edge.
 - Quiet and working threads' titles, and the words of a thread's hover card, can be read in light themes; the keyboard's focus shows in the thread's details card; and small things line up across the thread list, the details card, Files, New thread, Repositories, Connections and the commit dialog, which shows an ordinary message whole.
 - Pull requests, their guide and Changes look right again: Labels and Author open under **Filters** instead of stretching the toolbar, the Code tab shows which views are on, a wrapped line goes on under its code, files sit inside their folders in the tree, coloured labels and folded comments are readable in a light theme, and keyboard focus shows on every row.

@@ -330,7 +330,7 @@
 }
 .code-pulls-empty-title {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--matter-text-strong);
 }
@@ -388,7 +388,7 @@
 .code-pulls-strip {
   display: flex;
   flex: none;
-  align-items: center;
+  align-items: stretch;
   gap: 2px;
   padding: 0 8px;
   overflow-x: auto;
@@ -399,7 +399,7 @@
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  height: 34px;
+  min-height: 34px;
   max-width: 200px;
   min-width: 64px;
   color: var(--matter-text-secondary);
@@ -439,9 +439,11 @@
 }
 /* Drawn inside: the strip the tabs scroll in clips what is outside. */
 .code-pulls-tab-name:focus-visible,
-.code-pulls-tab-close:focus-visible {
+.code-pulls-tab-close:focus-visible,
+.code-pulls-maximise:focus-visible {
   outline: 2px solid var(--matter-accent);
   outline-offset: -2px;
+  box-shadow: none;
 }
 .code-pulls-checks-button:focus-visible,
 .code-pulls-check-link:focus-visible {
@@ -450,6 +452,7 @@
   box-shadow: var(--matter-focus-ring);
 }
 .code-pulls-maximise {
+  align-self: center;
   margin-left: auto;
 }
 /* Narrow: the controls wrap under the search, as T3's header does. */
