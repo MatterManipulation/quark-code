@@ -305,6 +305,7 @@ function ViewedToggle({
     <label className="code-viewed code-pr-viewed" data-stale={stale || undefined}>
       <input
         type="checkbox"
+        className="matter-checkbox"
         checked={viewed}
         disabled={press === undefined}
         aria-label={stale ? `Changed ${path}` : `Viewed ${path}`}

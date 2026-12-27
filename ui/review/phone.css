@@ -161,6 +161,10 @@ button.code-file-path[data-plain]:is(:hover, :focus-visible) > .code-file-name {
   color: inherit;
   rotate: 45deg;
 }
+/* The box is the tick here: none of its own in it. */
+.code-right[data-compact] .code-review .code-viewed > input::after {
+  content: none;
+}
 .code-right[data-compact] .code-review .code-viewed:has(:focus-visible) {
   border-radius: var(--matter-radius-small);
   box-shadow: var(--matter-focus-ring);

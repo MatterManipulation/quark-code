@@ -276,9 +276,6 @@
   font-size: 12px;
   cursor: pointer;
 }
-.code-viewed > input {
-  accent-color: var(--matter-accent);
-}
 /* One conversation on lines: an accent rule and wash beside the code, its
    messages as plain text. A resolved or outdated one folds to a line. */
 .code-line-thread {

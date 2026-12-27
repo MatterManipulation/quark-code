@@ -562,6 +562,7 @@ function ViewedBox({
     <label className="code-viewed" title={mark.problem?.message}>
       <input
         type="checkbox"
+        className="matter-checkbox"
         checked={viewed}
         disabled={mark.busy}
         aria-label={`Viewed ${file.path}`}

@@ -37,6 +37,7 @@ export function DialogFile({
       {onPick !== undefined && (
         <input
           type="checkbox"
+          className="matter-checkbox"
           aria-label={`Commit ${file.path}`}
           checked={picked === true}
           disabled={disabled === true}

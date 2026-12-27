@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Code's tick boxes (Commit's files and new branch, Viewed, and tasks in a pull request's description) are Matter's, in your theme's colours, not the browser's.
 - A page's title is never smaller than what it lists: Pull requests and Repositories are larger, and a repository's or worktree's name a little smaller.
 - Commit, Create pull request, Snooze and Add repository have Matter's dialog title and room, with full-size buttons. In Commit, the filled button is last: Commit and push when there is a remote. Return still commits without pushing.
 - The row you are on in Repositories, Pull requests, a pull request's guide and the Changes overview has Matter's one look: a soft tint of your theme's accent, with no bar at its edge.

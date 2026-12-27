@@ -271,6 +271,7 @@ export function CommitDialog({
             <label className="code-git-new-branch">
               <input
                 type="checkbox"
+                className="matter-checkbox"
                 checked={onNewBranch || branchRefused}
                 onChange={(event) => setOnNewBranch(event.target.checked)}
               />
