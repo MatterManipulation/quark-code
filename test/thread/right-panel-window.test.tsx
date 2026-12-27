@@ -5,12 +5,13 @@
 // here; each has tests of its own.
 import { gluonKey } from "@matter/sdk";
 import { useLive } from "@matter/sdk/window";
+import type { Beside } from "@matter/ui";
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { type ThreadBeside, useBesideThread } from "../../ui/thread/Chat.tsx";
+import { useBesideThread } from "../../ui/thread/Chat.tsx";
 import {
   type HoldChanges,
   HoldChangesContext,
@@ -97,8 +98,8 @@ test("Beside on an item in the conversation holds it and brings its tab to the f
   const code = backend(() => ({ ok: true, value: null }));
   for (const [member, value] of Object.entries(PAGE_STATES)) setLive(code.port, member, value);
   const page = ref("tab", "Docs");
-  let beside: ThreadBeside | undefined;
-  const given: (ThreadBeside | undefined)[] = [];
+  let beside: Beside | undefined;
+  const given: (Beside | undefined)[] = [];
   let pick: (tab: PanelTab) => void = () => {};
   const Conversation = ({ tab, changes }: { tab: PanelTab | null; changes: HoldChanges }) => {
     const held = useLive(holdsService.holds, (all) => all[thread.id] ?? NOTHING_HELD);
