@@ -36,7 +36,7 @@
   color: var(--matter-text-strong);
 }
 .code-main h2 {
-  font-size: 0.95rem;
+  font-size: 15px;
   font-weight: 600;
   color: var(--matter-text-secondary);
   margin-bottom: 12px;
@@ -112,7 +112,7 @@
   min-width: 0;
 }
 .code-row-title {
-  font-size: 0.98rem;
+  font-size: 14px;
   font-weight: 600;
   color: var(--matter-text-strong);
   flex: 1 1 auto;
