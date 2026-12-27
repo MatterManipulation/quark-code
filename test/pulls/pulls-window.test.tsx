@@ -178,7 +178,6 @@ async function setup(initial: PullsParams = {}) {
   const frame = testFrame({ compact: false });
   const computer = testPeers([{ name: "here", port: code.port, here: true }]);
   const element = document.createElement("div");
-  element.setAttribute("data-window-id", "pulls");
   document.body.append(element);
   const root = createRoot(element);
   const win = computer.window(
@@ -248,7 +247,10 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
   expect(document.activeElement).toBe(row);
 });
 
-test("Escape in a field and in another window leaves the pull request open; Escape in the pull request returns to the list", async () => {
+test("Escape in a field or open menu leaves the pull request open; Escape in the pull request returns to the list", async () => {
+  // Cross-window scoping (another Matter window active) is enforced by
+  // `@matter/ui`'s `useWindowKeys` via `WindowFrameContext.active`, which
+  // `testFrame()` hardcodes to `true` (and `@matter/ui/host` is private).
   const view = await setup({ opened: [url], active: url });
   const escapeOn = (target: EventTarget) =>
     act(async () => {
@@ -279,21 +281,13 @@ test("Escape in a field and in another window leaves the pull request open; Esca
   if (titleInput !== null) await escapeOn(titleInput);
   expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
 
-  // Escape in another Matter window on the page does not touch this window.
-  const otherWindow = document.createElement("div");
-  otherWindow.setAttribute("data-window-id", "other");
-  const otherButton = document.createElement("button");
-  otherButton.type = "button";
-  otherButton.textContent = "Other window";
-  otherWindow.append(otherButton);
-  document.body.append(otherWindow);
-  try {
-    otherButton.focus();
-    await escapeOn(otherButton);
-    expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
-  } finally {
-    otherWindow.remove();
-  }
+  // Escape while an actions menu is open closes the menu without leaving the pull request.
+  await act(async () => button(view.element, "More pull request actions")?.click());
+  const menu = document.querySelector('[role="menu"]');
+  expect(menu).not.toBeNull();
+  if (menu !== null) await escapeOn(menu);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
 
   // Escape while focus is in the pull request returns to the list.
   const detailBox = view.element.querySelector<HTMLElement>(".code-pulls-stage-detail");

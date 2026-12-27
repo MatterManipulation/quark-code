@@ -766,6 +766,11 @@ export interface PageDetail {
   readonly openThread: (id: ThreadId) => void;
   /** It fills the window: Code shows the file tree beside the diff at first. */
   readonly whole?: boolean;
+  /** The person's shown/hidden choice for Code's file tree, kept across layout switches. */
+  readonly treeOpen?: boolean;
+  readonly setTreeOpen?: (open: boolean) => void;
+  /** Owned above the layout switch so Write guide and its failure survive beside to whole. */
+  readonly writeGuide?: GuideWrite;
 }
 
 export function PrDetail({
@@ -892,17 +897,21 @@ export function PrDetail({
     [],
   );
   const startGuideEvent = useEffectEvent(() => {
+    if (page?.writeGuide !== undefined) return page.writeGuide.start();
     setTab("guide");
     if (!writeGuide.busy) void writeGuide.run({ pr: kept.ref });
   });
   const startGuide = useCallback(() => startGuideEvent(), []);
+  const guideBusy = page?.writeGuide?.busy ?? writeGuide.busy;
+  const guideProblem =
+    page?.writeGuide !== undefined ? page.writeGuide.problem : writeGuide.problem;
   const guideWrite: GuideWrite = useMemo(
     () => ({
       start: startGuide,
-      busy: writeGuide.busy,
-      problem: writeGuide.problem,
+      busy: guideBusy,
+      problem: guideProblem,
     }),
-    [startGuide, writeGuide.busy, writeGuide.problem],
+    [startGuide, guideBusy, guideProblem],
   );
   const activity = value?.activity?.value ?? null;
   const scope = useMemo(
@@ -1064,6 +1073,8 @@ export function PrDetail({
                     commit={prCommit ?? null}
                     pickCommit={pickCommit}
                     treeFirst={page?.whole === true}
+                    {...(page?.treeOpen === undefined ? {} : { treeChoice: page.treeOpen })}
+                    {...(page?.setTreeOpen === undefined ? {} : { onTreeChoice: page.setTreeOpen })}
                   />
                 </div>
               )}

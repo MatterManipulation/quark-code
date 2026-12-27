@@ -27,6 +27,7 @@ import {
 import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
 import type { ListEntry } from "../../src/domain/prs/list.ts";
 import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
+import { guidesService } from "../../src/guides/service.ts";
 import { listKey, listService, type PrList } from "../../src/prs/list-service.ts";
 import { prOfUrl } from "../../src/prs/name.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
@@ -79,6 +80,9 @@ const GHOST_IDS = Array.from({ length: GHOST_ROWS }, (_, at) => `ghost-${at}`);
 const NEAR_PX = 480;
 /** T3's panel starts at half the window; Code's page starts it here. */
 const BESIDE_WIDTH = 640;
+/** Matches SidebarLayout's narrow end-panel threshold (360 list + 320 panel):
+ * below this a desktop pane draws the pull request whole with All pull requests. */
+const BESIDE_MIN_PANE = 680;
 /** Where the person's choice of a pull request beside the list, over the
  * window's whole, is kept: "true" beside, else whole. */
 const BESIDE_KEPT = "code:pulls:beside";
@@ -106,22 +110,6 @@ function useBesideKept() {
   }, []);
   return [beside, keep] as const;
 }
-
-/** Whether a key event belongs to this window rather than another Matter window
- * sharing the page. `document.body`/`window` passes because `useWindowKeys`
- * already gates on `WindowFrameContext.active`. */
-const inWindow = (stage: HTMLElement | null, target: EventTarget | null): boolean => {
-  if (stage === null) return false;
-  if (
-    target === window ||
-    target === document ||
-    target === document.body ||
-    target === document.documentElement
-  )
-    return true;
-  if (!(target instanceof Node)) return false;
-  return (stage.closest("[data-window-id]") ?? stage).contains(target);
-};
 
 type Change = (patch: Partial<PullsParams>) => void;
 
@@ -799,6 +787,7 @@ function PullsStrip({
   activeRef,
   titles,
   showAllTab,
+  showToggle,
   maximised,
   toList,
   pickTab,
@@ -810,6 +799,7 @@ function PullsStrip({
   activeRef: PrRef | null;
   titles: ReadonlyMap<string, string>;
   showAllTab: boolean;
+  showToggle: boolean;
   maximised: boolean;
   toList: (keyboard: boolean) => void;
   pickTab: (url: string) => void;
@@ -861,7 +851,7 @@ function PullsStrip({
           </span>
         );
       })}
-      {activeRef !== null && (
+      {showToggle && (
         <Tooltip label={maximised ? "Show beside the list" : "Fill the window"}>
           <Button
             size="xs"
@@ -931,13 +921,37 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const hasActive = activeRef !== null;
   const compact = useCompact();
   const [besideKept, keepBeside] = useBesideKept();
-  // A phone keeps the panel's own Maximise; a desktop fills the window but
-  // where the person chose beside the list, or the Guide asked for room.
-  const whole = !compact && (!besideKept || params.maximised === true);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [narrowPane, setNarrowPane] = useState(false);
+  // Measure the outer SidebarLayout pane (not the stage inside main, which
+  // shrinks when beside opens) so narrow desktop panes fall back to full-window
+  // with All pull requests and return to beside when widened again.
+  useLayoutEffect(() => {
+    if (compact) return;
+    const el = stageRef.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const pane = el.closest(".matter-sidebar-layout") ?? el;
+    const measure = (width: number) => {
+      if (width > 0) setNarrowPane(width < BESIDE_MIN_PANE);
+    };
+    measure(pane.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      measure(entries[0]?.contentRect.width ?? pane.getBoundingClientRect().width);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [compact]);
+  // A phone keeps the panel's own Maximise; a desktop fills the window unless
+  // the person chose beside the list and the pane has room for both.
+  const whole = !compact && (!besideKept || params.maximised === true || narrowPane);
   const showBeside = !compact && !whole && hasActive;
   const showStrip = whole ? opened.length > 0 : hasActive;
   const maximised = compact ? params.maximised === true && hasActive : whole && hasActive;
-  const stageRef = useRef<HTMLDivElement>(null);
+  // Kept above the layout switch so Code's file-tree choice and Write guide's
+  // request/failure survive moving between Frame's review panel and whole.
+  const [treeChoices, setTreeChoices] = useState<Readonly<Record<string, boolean>>>({});
+  const writeGuide = useCall(guidesService.write);
+  const [guideFor, setGuideFor] = useState<string | null>(null);
   const listBox = useRef<HTMLDivElement>(null);
   const detailBox = useRef<HTMLElement>(null);
   const openedFrom = useRef<string | null>(null);
@@ -978,8 +992,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
-      event.shiftKey ||
-      !inWindow(stageRef.current, event.target)
+      event.shiftKey
     )
       return;
     event.preventDefault();
@@ -1004,8 +1017,9 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     }
     replace(next);
   };
+  const activeKey = activeRef === null ? null : prKey(activeRef);
   const activeRow =
-    activeRef === null ? undefined : rows.find((entry) => prKey(entry.ref) === prKey(activeRef));
+    activeKey === null ? undefined : rows.find((entry) => prKey(entry.ref) === activeKey);
   const repository =
     activeRef === null
       ? ""
@@ -1018,6 +1032,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       activeRef={activeRef}
       titles={titles.current}
       showAllTab={whole}
+      showToggle={hasActive && (compact || !narrowPane)}
       maximised={compact ? maximised : whole}
       toList={toList}
       pickTab={(url) => change({ active: url, tab: undefined, commit: undefined })}
@@ -1026,7 +1041,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     />
   );
   const detail =
-    activeRef !== null && active !== undefined ? (
+    activeRef !== null && active !== undefined && activeKey !== null ? (
       <PrDetail
         key={active}
         page={{
@@ -1043,6 +1058,18 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           openCode: (commit) => change(codeAt(commit)),
           openThread: (id) => navigate("thread", { id }),
           whole,
+          ...(treeChoices[activeKey] === undefined ? {} : { treeOpen: treeChoices[activeKey] }),
+          setTreeOpen: (open) => setTreeChoices((was) => ({ ...was, [activeKey]: open })),
+          writeGuide: {
+            start: () => {
+              change({ tab: "guide", maximised: true });
+              if (writeGuide.busy) return;
+              setGuideFor(activeKey);
+              void writeGuide.run({ pr: activeRef });
+            },
+            busy: writeGuide.busy && guideFor === activeKey,
+            problem: guideFor === activeKey ? writeGuide.problem : undefined,
+          },
         }}
         kept={{
           ref: activeRef,
@@ -1086,27 +1113,38 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       connect={() => navigate("repositories", { connections: true })}
     />
   );
-  const phoneBeside =
-    !compact || !hasActive ? undefined : (
-      <div className="code-pulls-beside">
-        {strip}
-        {detail}
-      </div>
-    );
-  // On a desktop, list, strip and detail stay mounted in one grid and the
-  // layout is only a class. On a phone, the detail uses the end panel or
-  // takes the page when maximised.
+  const besidePanel = !hasActive ? undefined : (
+    <section
+      ref={showBeside ? detailBox : undefined}
+      className="code-pulls-beside"
+      aria-label="Pull request"
+      tabIndex={-1}
+    >
+      {strip}
+      {detail}
+    </section>
+  );
+  // On a desktop, the list stays mounted in one steady stage under Frame across
+  // full-window and beside-the-list; beside uses Frame's resizable end panel so
+  // its drag handle, keyboard resize, and remembered width stay the kit's own.
+  // On a phone, the detail uses the end panel or takes the page when maximised.
   return (
     <ClientContext value={client}>
       {!compact ? (
-        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
+        <Frame
+          at={{ place: "pulls" }}
+          navigate={navigate}
+          stage
+          {...(showBeside && besidePanel !== undefined
+            ? { review: besidePanel, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH }
+            : {})}
+        >
           <div
             ref={stageRef}
             className="code-pulls-stage"
-            data-layout={showBeside ? "beside" : "whole"}
-            data-active={hasActive || undefined}
+            data-active={(whole && hasActive) || undefined}
           >
-            {showStrip && strip}
+            {whole && showStrip && strip}
             <div
               ref={listBox}
               className="code-pulls-stage-list"
@@ -1114,29 +1152,31 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
             >
               {column}
             </div>
-            <section
-              ref={detailBox}
-              className="code-pulls-stage-detail"
-              aria-label="Pull request"
-              tabIndex={-1}
-              hidden={!hasActive}
-            >
-              {detail}
-            </section>
+            {whole && (
+              <section
+                ref={detailBox}
+                className="code-pulls-stage-detail"
+                aria-label="Pull request"
+                tabIndex={-1}
+                hidden={!hasActive}
+              >
+                {detail}
+              </section>
+            )}
           </div>
         </Frame>
       ) : maximised ? (
         <Frame at={{ place: "pulls" }} navigate={navigate} stage>
-          {phoneBeside}
+          {besidePanel}
         </Frame>
       ) : (
         <Frame
           at={{ place: "pulls" }}
           navigate={navigate}
           stage
-          {...(phoneBeside === undefined
+          {...(besidePanel === undefined
             ? {}
-            : { review: phoneBeside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
+            : { review: besidePanel, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
         >
           {column}
         </Frame>
