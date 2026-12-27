@@ -67,10 +67,8 @@ export function SnoozeDialog({
         />
         <ProblemNotice problem={problem} />
         <div className="code-actions">
-          <Button size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" size="sm" variant="primary">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary">
             Snooze
           </Button>
         </div>

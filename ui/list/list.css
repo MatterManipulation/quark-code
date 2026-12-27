@@ -1166,18 +1166,13 @@ button.code-quick[aria-disabled="true"] {
 }
 
 /* Snooze's Custom…: a day and time, then Snooze. */
-.code-snooze-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .code-snooze-dialog h2 {
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--matter-text-strong);
-  font-size: 1.05rem;
+  font-size: 15px;
   font-weight: 600;
 }
 .code-snooze-dialog p {

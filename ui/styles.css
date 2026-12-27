@@ -510,15 +510,10 @@
   max-height: 12rem;
   overflow: auto;
 }
-.code-thread-add {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .code-thread-add h2 {
   margin: 0;
   color: var(--matter-text-strong);
-  font-size: 1.05rem;
+  font-size: 15px;
   font-weight: 600;
 }
 .code-thread-add p {

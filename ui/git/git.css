@@ -60,11 +60,6 @@
   max-width: min(100%, 320px);
 }
 
-.code-git-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 /* The commit dialog holds diffs: as wide as a code line needs, up to 720 px
    (two of its classes, so it wins over the panel's own medium width). */
 .code-git-dialog.code-commit-dialog,
@@ -74,7 +69,8 @@
 .code-git-dialog h2 {
   margin: 0;
   font-family: var(--matter-font);
-  font-size: 1.05rem;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--matter-text-strong);
 }
 .code-thread-said > div:empty {

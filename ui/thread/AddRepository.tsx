@@ -107,12 +107,11 @@ export function AddRepositoryDialog({ thread, onClose }: { thread: Thread; onClo
         )}
         <ProblemNotice problem={add.problem} />
         <div className="code-actions code-thread-add-actions">
-          <Button size="sm" disabled={add.busy} onClick={onClose}>
+          <Button disabled={add.busy} onClick={onClose}>
             Cancel
           </Button>
           <Button
             type="submit"
-            size="sm"
             variant="primary"
             disabled={repositoryId === undefined || from.gone !== undefined}
             busy={add.busy}
