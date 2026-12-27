@@ -139,6 +139,7 @@ export function Frame({
   reviewLabel = "Changes",
   reviewWidth = REVIEW_WIDTH,
   stage = false,
+  head,
   children,
 }: {
   /** Where the window is: one of Code's places, a thread (by its ID while it
@@ -158,6 +159,9 @@ export function Frame({
   reviewWidth?: number;
   /** A place that is the whole stage, as a thread is, scrolling inside itself. */
   stage?: boolean;
+  /** A page's head, as Settings has: its title and its actions over its
+   * column, on one line that stays while the page scrolls under it. */
+  head?: ReactNode;
   children: ReactNode;
 }) {
   const place = at !== undefined && "place" in at ? at.place : undefined;
@@ -170,10 +174,16 @@ export function Frame({
     </Suspense>
   );
   // A thread is the whole stage; a place is a page of text, which scrolls.
+  const page = (
+    <div className="code-page">
+      <div className="code-main">{waiting(children)}</div>
+    </div>
+  );
   const main =
     thread === undefined && !stage ? (
-      <main className="code-page">
-        <div className="code-main">{waiting(children)}</div>
+      <main className="code-paged">
+        {head !== undefined && <header className="code-page-head">{head}</header>}
+        {page}
       </main>
     ) : (
       <main className="code-stage">{waiting(children)}</main>

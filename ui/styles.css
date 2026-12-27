@@ -7,8 +7,41 @@
   display: inline-flex;
   align-items: center;
 }
+/* A place's page: its head, as Settings' is, over a column that scrolls under
+   it. The head's words and actions stand over the column; its hairline runs
+   the width. The scrollbar's room is kept on both sides, so the column stays
+   centred under the head. */
+.code-paged {
+  display: flex;
+  flex-direction: column;
+}
 .code-page {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+}
+.code-page-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 6px max(clamp(16px, 4vw, 28px), (100% - 760px) / 2 + clamp(16px, 4vw, 28px));
+  border-bottom: 1px solid var(--matter-border-subtle);
+}
+.code-page-head > h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--matter-text-strong);
+  font: 600 15px var(--matter-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-page-head + .code-page {
+  scrollbar-gutter: stable both-edges;
 }
 .code-main {
   box-sizing: border-box;
@@ -36,23 +69,13 @@
   color: var(--matter-text-strong);
 }
 .code-main h2 {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--matter-text-secondary);
   margin-bottom: 12px;
 }
 .code-main section {
   min-width: 0;
-}
-.code-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.code-head > h2 {
-  margin-bottom: 0;
 }
 .code-worktrees-search {
   flex: 1 1 0;
@@ -63,8 +86,8 @@
   color: var(--matter-text-secondary);
   font-size: 0.84rem;
 }
-.code-main h2 + .code-hint {
-  margin-top: -6px;
+/* The words that open a list, over it. */
+.code-main section > .code-hint:first-child {
   margin-bottom: 12px;
 }
 
@@ -112,7 +135,7 @@
   min-width: 0;
 }
 .code-row-title {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--matter-text-strong);
   flex: 1 1 auto;
@@ -1085,7 +1108,7 @@ h3.code-worktree-title > button.code-worktree-open:hover {
   text-decoration: underline;
 }
 /* An action at the head's end, whatever comes before it. */
-button.code-head-end {
+.code-head-end {
   margin-inline-start: auto;
 }
 /* Each fact's dot is in the room before it. A line's first one has that room

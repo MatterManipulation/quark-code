@@ -647,7 +647,7 @@ function Column({
   return (
     <div className="code-pulls-column">
       <AheadHost store={intentStore} />
-      <header className="code-pulls-top" data-condensed={condensed || undefined}>
+      <header className="code-pulls-top">
         {condensed ? (
           <div className="code-pulls-crumbs">
             {!searching && <h1 className="code-pulls-title">Pull requests</h1>}

@@ -145,39 +145,44 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
     return allowed;
   }, [shown, sized]);
   return (
-    <Frame at={{ place: "worktrees" }} navigate={navigate}>
-      <header className="code-head">
-        <h2>Worktrees</h2>
-        {/* A search once the list is longer than a glance. */}
-        {rows !== undefined && rows.length > SEARCHED_FROM && (
-          <TextField
-            type="search"
-            size="sm"
-            className="code-worktrees-search"
-            aria-label="Search worktrees"
-            placeholder="Search worktrees"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          className="code-head-end"
-          onClick={() => void client?.openSettings("storage")}
-        >
-          Cleanup settings
-        </Button>
-        <Tooltip label="Refresh">
+    <Frame
+      at={{ place: "worktrees" }}
+      navigate={navigate}
+      head={
+        <>
+          <h2>Worktrees</h2>
+          {/* A search once the list is longer than a glance. */}
+          {rows !== undefined && rows.length > SEARCHED_FROM && (
+            <TextField
+              type="search"
+              size="sm"
+              className="code-worktrees-search"
+              aria-label="Search worktrees"
+              placeholder="Search worktrees"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          )}
           <Button
+            size="sm"
             variant="ghost"
-            icon={<ChromeIcon name="refresh" />}
-            aria-label="Refresh"
-            busy={list.kind === "loading"}
-            onClick={list.again}
-          />
-        </Tooltip>
-      </header>
+            className="code-head-end"
+            onClick={() => void client?.openSettings("storage")}
+          >
+            Cleanup settings
+          </Button>
+          <Tooltip label="Refresh">
+            <Button
+              variant="ghost"
+              icon={<ChromeIcon name="refresh" />}
+              aria-label="Refresh"
+              busy={list.kind === "loading"}
+              onClick={list.again}
+            />
+          </Tooltip>
+        </>
+      }
+    >
       <p className="code-hint">
         The folder each thread and subagent works in. A clean one goes when its thread settles.
       </p>

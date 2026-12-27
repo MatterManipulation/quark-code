@@ -5,7 +5,7 @@ import { problemOf } from "@matter/sdk";
 import type { PlaceProps } from "@matter/sdk/window";
 import { useCall, useCommand, useHere, useLive, useNavigate } from "@matter/sdk/window";
 import { Button, Icon, ListState, ProblemNotice, TextField, Tooltip } from "@matter/ui";
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useId, useRef, useState } from "react";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { commands } from "../../src/service.ts";
 import { ClientContext } from "../client.ts";
@@ -160,19 +160,50 @@ export function Add() {
 
 export function RepositoriesPlace(props: PlaceProps<typeof views, "repositories">) {
   const navigate = useNavigate<typeof views>();
+  const [query, setQuery] = useState("");
   return (
     <ClientContext value={props.client}>
-      <Frame at={{ place: "repositories" }} navigate={navigate}>
-        <RepositoriesPage {...props} />
+      <Frame
+        at={{ place: "repositories" }}
+        navigate={navigate}
+        head={
+          <>
+            <h2 id="code-repositories">Repositories</h2>
+            <Suspense fallback={null}>
+              <Search query={query} setQuery={setQuery} />
+            </Suspense>
+          </>
+        }
+      >
+        <RepositoriesPage {...props} query={query} />
       </Frame>
     </ClientContext>
   );
 }
 
-function RepositoriesPage({ client, params }: PlaceProps<typeof views, "repositories">) {
+/** At the head's end, once there are enough repositories to look for one. */
+function Search({ query, setQuery }: { query: string; setQuery(query: string): void }) {
+  const rows = useLive(repositoriesService.repositories);
+  return rows.length >= SEARCH_FROM ? (
+    <TextField
+      type="search"
+      size="sm"
+      className="code-head-end"
+      aria-label="Search repositories"
+      placeholder="Search"
+      value={query}
+      onChange={(event) => setQuery(event.target.value)}
+    />
+  ) : null;
+}
+
+function RepositoriesPage({
+  client,
+  params,
+  query,
+}: PlaceProps<typeof views, "repositories"> & { query: string }) {
   const navigate = useNavigate<typeof views>();
   const rows = useLive(repositoriesService.repositories);
-  const [query, setQuery] = useState("");
   const shown = matching(rows, query);
   const wanted = params.repository;
   const there = wanted !== undefined && rows.some((row) => row.id === wanted);
@@ -188,21 +219,8 @@ function RepositoriesPage({ client, params }: PlaceProps<typeof views, "reposito
   }, [toConnections, client, navigate, wanted]);
   return (
     <>
-      {rows.length >= SEARCH_FROM && (
-        <header className="code-head">
-          <TextField
-            type="search"
-            size="sm"
-            aria-label="Search repositories"
-            placeholder="Search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </header>
-      )}
       <Add />
       <section aria-labelledby="code-repositories">
-        <h2 id="code-repositories">Repositories</h2>
         <p className="code-hint">
           Code works in its own copy. Push sends commits to the source you added.
         </p>
