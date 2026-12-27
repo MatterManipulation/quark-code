@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- On a desktop, a pull request opened from Pull requests fills the window. The strip starts with **All pull requests**, the list as you left it, and Escape goes back to it; **Show beside the list** puts them beside it instead, and Code remembers your choice for the next one. Guide, Timeline and Code start with the short header everywhere a pull request shows, and Code shows the file tree beside the diff when the pull request fills the window.
+- On a desktop, a pull request opened from Pull requests fills the window. The strip starts with **All pull requests**, the list as you left it, and Escape goes back to it; **Show beside the list** puts them beside it while the window is wide enough, and Code remembers your choice for the next one. Guide, Timeline and Code start with the short header everywhere a pull request shows, and Code shows the file tree beside the diff when the pull request fills the window.
 - The same act has the same word: Try again in place of Retry, waiting words such as "Loading…" end in one ellipsis, the thread search on a phone is "Search or start a thread", and Commit and Create pull request say Cancel beside their main act.
 - The keyboard's focus shows on a link in a pull request's text, on a person shown only by their picture, and on a review from before the latest commits.
 - Repositories, Worktrees and Pull requests open under one head, as Settings' pages do: the page's title on one line over a hairline, with Repositories' search and Worktrees' actions at its end. Repositories and Worktrees scroll under it, and a repository's or worktree's name is set a little smaller than the title.

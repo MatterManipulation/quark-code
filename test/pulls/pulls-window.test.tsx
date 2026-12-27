@@ -28,6 +28,7 @@ const HEAD = ReadHead.make("a".repeat(40));
 const ref = { repo: { host: "github.com", owner: "acme", name: "app" }, number: 7 } as const;
 const other = { repo: { host: "github.com", owner: "acme", name: "app" }, number: 12 } as const;
 const url = prPage(ref);
+const otherUrl = prPage(other);
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 13, 0, minute)).toISOString();
 
 const entryOf = (target: typeof ref | typeof other, title: string, minute: number): ListEntry => ({
@@ -231,12 +232,42 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
   expect(detailBox?.contains(document.activeElement)).toBe(true);
   expect(button(view.element, "Show beside the list")).toBeDefined();
 
+  // Switching to beside the list and back keeps an open title editor mounted and focused.
+  await act(async () => button(view.element, "Edit title")?.click());
+  const titleInput = view.element.querySelector<HTMLInputElement>(
+    'input[aria-label="Pull request title"]',
+  );
+  expect(titleInput).not.toBeNull();
+  await act(async () => button(view.element, "Show beside the list")?.click());
+  expect(view.element.querySelector('input[aria-label="Pull request title"]')).toBe(titleInput);
+  expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
+  expect(scroller.scrollTop).toBe(180);
+  await act(async () => button(view.element, "Fill the window")?.click());
+  expect(view.element.querySelector('input[aria-label="Pull request title"]')).toBe(titleInput);
+
   // Returning to the list restores focus to the row it came from and hides the layout toggle.
   await act(async () => button(view.element, "All pull requests")?.click());
   expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
   expect(scroller.scrollTop).toBe(180);
   expect(document.activeElement).toBe(row);
   expect(button(view.element, "Show beside the list")).toBeUndefined();
+
+  // Open a second PR, then close the active tab by keyboard: focus goes to the next detail.
+  const otherRow = view.element.querySelector<HTMLButtonElement>(
+    `.code-pulls-row-button[data-pr="${prKey(other)}"]`,
+  );
+  await act(async () => {
+    otherRow?.focus();
+    otherRow?.click();
+  });
+  expect(view.location()?.params).toMatchObject({ opened: [url, otherUrl], active: otherUrl });
+  await act(async () => button(view.element, "Close #12")?.click());
+  expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
+  expect(
+    view.element
+      .querySelector<HTMLElement>(".code-pulls-stage-detail")
+      ?.contains(document.activeElement),
+  ).toBe(true);
 
   // Closing the last opened pull request clears opened/active and drops the strip.
   await act(async () => button(view.element, "Close #7")?.click());
@@ -245,6 +276,15 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
   expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
   expect(scroller.scrollTop).toBe(180);
   expect(document.activeElement).toBe(row);
+
+  // Returning to a list that no longer contains the PR's row focuses the list itself.
+  await act(async () => {
+    row?.focus();
+    row?.click();
+  });
+  await view.set("list", listOf([]));
+  await act(async () => button(view.element, "All pull requests")?.click());
+  expect(document.activeElement).toBe(view.element.querySelector(".code-pulls-stage-list"));
 });
 
 test("Escape in a field or open menu leaves the pull request open; Escape in the pull request returns to the list", async () => {

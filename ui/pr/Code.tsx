@@ -806,8 +806,6 @@ export function CodeTab({
   commit: asked,
   pickCommit,
   treeFirst,
-  treeChoice,
-  onTreeChoice,
 }: {
   /** The tab shows: hidden, it reads nothing and keeps what it had. */
   active: boolean;
@@ -820,19 +818,11 @@ export function CodeTab({
   pickCommit: (commit: string | null) => void;
   /** The file tree shows until the person closes it. */
   treeFirst: boolean;
-  /** The person's shown/hidden choice for the file tree, kept across layout switches. */
-  treeChoice?: boolean;
-  onTreeChoice?: (open: boolean) => void;
 }) {
   const { activity, detail } = usePrScope();
   const access = usePrReadCache().scope;
   const [hideWhitespace] = useSetting(settings.diffWhitespace);
-  const [ownTree, setOwnTree] = useState(treeFirst);
-  const treeOpen = treeChoice ?? ownTree;
-  const setTreeOpen = (open: boolean) => {
-    setOwnTree(open);
-    onTreeChoice?.(open);
-  };
+  const [treeOpen, setTreeOpen] = useState(treeFirst);
   const commits = useMemo(
     () =>
       (activity?.commits ?? []).toSorted((one, other) => Date.parse(other.at) - Date.parse(one.at)),

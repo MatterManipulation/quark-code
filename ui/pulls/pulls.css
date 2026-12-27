@@ -418,13 +418,22 @@
   min-height: 0;
 }
 .code-pulls-stage-list > .code-pulls-column,
-.code-pulls-stage-detail > .code-pr-detail {
+.code-pulls-detail-host > .code-pr-detail {
   flex: 1 1 auto;
+  min-height: 0;
+}
+.code-pulls-detail-slot,
+.code-pulls-detail-host {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
 }
 .code-pulls-stage-detail[hidden] {
   display: none;
 }
+.code-pulls-stage-list:focus,
 .code-pulls-stage-detail:focus,
 .code-pulls-beside:focus {
   outline: none;

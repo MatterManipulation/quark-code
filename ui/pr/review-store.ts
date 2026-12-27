@@ -98,7 +98,6 @@ export const reviewStore = {
   summary: (key: string) => reviews.summaries[key] ?? "",
   setSummary: (key: string, body: string) =>
     publish({ ...reviews, summaries: { ...reviews.summaries, [key]: body } }),
-  comment: (key: string) => reviews.comments[key] ?? "",
   setComment: (key: string, body: string) =>
     publish({
       ...reviews,
