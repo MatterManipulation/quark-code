@@ -805,6 +805,7 @@ export function CodeTab({
   scroller,
   commit: asked,
   pickCommit,
+  treeFirst,
 }: {
   /** The tab shows: hidden, it reads nothing and keeps what it had. */
   active: boolean;
@@ -815,11 +816,13 @@ export function CodeTab({
   scroller: (node: HTMLDivElement | null) => void;
   commit: string | null;
   pickCommit: (commit: string | null) => void;
+  /** The file tree shows until the person closes it. */
+  treeFirst: boolean;
 }) {
   const { activity, detail } = usePrScope();
   const access = usePrReadCache().scope;
   const [hideWhitespace] = useSetting(settings.diffWhitespace);
-  const [treeOpen, setTreeOpen] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(treeFirst);
   const commits = useMemo(
     () =>
       (activity?.commits ?? []).toSorted((one, other) => Date.parse(other.at) - Date.parse(one.at)),

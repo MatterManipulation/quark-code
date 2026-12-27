@@ -444,11 +444,14 @@ function makeHeaderScroll(): HeaderScroll {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    get: (tab) => condensed[tab] ?? false,
+    // Only Summary has the whole header, with its title and branches to edit,
+    // until it scrolls; the others start short.
+    get: (tab) => tab !== "summary" || (condensed[tab] ?? false),
     fold,
     scrollers,
     compensation,
     onScroll: (current, event) => {
+      if (current !== "summary") return;
       const scroller = scrollers[current];
       if (event.target !== scroller || scroller == null) return;
       const top = scroller.scrollTop;
@@ -761,6 +764,8 @@ export interface PageDetail {
   readonly openCode: (commit: string | undefined) => void;
   /** Opens the thread a hand-off went to. */
   readonly openThread: (id: ThreadId) => void;
+  /** It fills the window: Code shows the file tree beside the diff at first. */
+  readonly whole?: boolean;
 }
 
 export function PrDetail({
@@ -1058,6 +1063,7 @@ export function PrDetail({
                     scroller={scrollers.code}
                     commit={prCommit ?? null}
                     pickCommit={pickCommit}
+                    treeFirst={page?.whole === true}
                   />
                 </div>
               )}

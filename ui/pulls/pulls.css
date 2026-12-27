@@ -385,6 +385,21 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* Filling the window, the one shown lies over the list, which keeps its
+   scroll and filters unseen under it. */
+.code-pulls-whole {
+  display: grid;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.code-pulls-whole > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+.code-pulls-whole-list[inert] {
+  visibility: hidden;
+}
 .code-pulls-strip {
   display: flex;
   flex: none;

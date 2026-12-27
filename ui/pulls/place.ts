@@ -30,14 +30,15 @@ export const PullsParams = Schema.Struct({
   ),
   host: Schema.optionalKey(Host),
   repositoryId: Schema.optionalKey(RepositoryId),
-  /** The pull requests opened beside the list, in the strip's order. */
+  /** The pull requests opened, in the strip's order. */
   opened: Schema.optionalKey(Schema.Array(Opened).check(Schema.isMaxLength(20))),
-  /** The one shown of them; left out, none is (the detail beside is shut). */
+  /** The one shown of them; left out, none is, and the list shows. */
   active: Schema.optionalKey(Opened),
   /** The detail's tab and commit, as the thread's PR tab keeps its own. */
   tab: Schema.optionalKey(Schema.Literals(["guide", "timeline", "code"])),
   commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/))),
-  /** The detail takes the whole page, the list put away. */
+  /** The detail takes the whole page: on a phone by Maximise; on a desktop,
+   * where the person keeps pull requests beside the list, while the Guide shows. */
   maximised: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PullsParams = typeof PullsParams.Type;

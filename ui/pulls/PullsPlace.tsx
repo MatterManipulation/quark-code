@@ -4,13 +4,15 @@
 //
 // The Pull requests page: T3's column (the search, Sort, Filters, Host and
 // Refresh; the groups Authored and Review requested; the rows; Load more)
-// and, beside it, a strip of the pull requests opened with the one shown
-// whole, as a thread's PR tab shows its own. Everything it draws comes from
+// and a strip of the pull requests opened with the one shown whole, as a
+// thread's PR tab shows its own. On a desktop one opened fills the window,
+// the strip starting with All pull requests, which is the list as it was
+// left; or, by the person's choice, kept for the next, it lies beside the list. Everything it draws comes from
 // Code's one pull request lane (`listService.list`, read every 30 s while
 // shown); nothing reads per window. Its filters, sort, words and opened pull
 // requests are its place, as Matter keeps it.
 import { type PlaceProps, useCall, useLive, useNavigate, useRead } from "@matter/sdk/window";
-import { Button, ListState, SearchField, Tooltip } from "@matter/ui";
+import { Button, ListState, SearchField, Tooltip, useCompact, useEscapeToClose } from "@matter/ui";
 import {
   type ReactNode,
   useCallback,
@@ -77,6 +79,42 @@ const GHOST_IDS = Array.from({ length: GHOST_ROWS }, (_, at) => `ghost-${at}`);
 const NEAR_PX = 480;
 /** T3's panel starts at half the window; Code's page starts it here. */
 const BESIDE_WIDTH = 640;
+/** Where the person's choice of a pull request beside the list, over the
+ * window's whole, is kept: "true" beside, else whole. */
+const BESIDE_KEPT = "code:pulls:beside";
+
+/** The window's storage, where a page has one: a choice not kept is only
+ * this page's. */
+const storage = (): Storage | null => {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether an opened pull request lies beside the list, as the person last chose. */
+function useBesideKept() {
+  const [beside, setBeside] = useState(() => storage()?.getItem(BESIDE_KEPT) === "true");
+  const keep = useCallback((next: boolean) => {
+    try {
+      storage()?.setItem(BESIDE_KEPT, String(next));
+    } catch {
+      // Storage full or refused: the choice holds for this page alone.
+    }
+    setBeside(next);
+  }, []);
+  return [beside, keep] as const;
+}
+
+/** Escape in a field is the field's: a draft stays where it is typed. */
+const typing = (): boolean => {
+  const at = document.activeElement;
+  return (
+    at instanceof HTMLElement &&
+    (at.isContentEditable || at.tagName === "TEXTAREA" || at.tagName === "INPUT")
+  );
+};
 
 type Change = (patch: Partial<PullsParams>) => void;
 
@@ -742,18 +780,25 @@ function Column({
   );
 }
 
-/** The pull requests opened beside the list: a strip of them, and the one shown whole. */
+/** The pull requests opened: a strip of them, and the one shown whole. With
+ * `list`, they fill the window, the strip leading with All pull requests,
+ * which shows `list` as it was left; else they lie beside the list. */
 function Beside({
   params,
   change,
   rows,
   maximised,
+  toggle,
+  list,
   openThread,
 }: {
   params: PullsParams;
   change: Change;
   rows: readonly ListEntry[];
   maximised: boolean;
+  /** The strip's last button: the whole window or beside the list. */
+  toggle: () => void;
+  list?: ReactNode;
   openThread: (id: ThreadId) => void;
 }) {
   const repositories = useLive(repositoriesService.repositories);
@@ -770,14 +815,67 @@ function Beside({
   const opened = params.opened ?? [];
   const active = params.active;
   const ref = active === undefined ? null : prOfUrl(active);
-  if (ref === null || active === undefined) return null;
-  const row = rows.find((entry) => prKey(entry.ref) === prKey(ref));
+  const toList = () => change({ active: undefined, tab: undefined, commit: undefined });
+  useEscapeToClose(
+    () => {
+      if (!typing()) toList();
+    },
+    list !== undefined && ref !== null,
+  );
+  if (ref === null && list === undefined) return null;
+  const row = ref === null ? undefined : rows.find((entry) => prKey(entry.ref) === prKey(ref));
   const repository =
-    repositories.find((each) => each.title.toLowerCase() === ref.repo.name.toLowerCase())?.title ??
-    ref.repo.name;
+    ref === null
+      ? ""
+      : (repositories.find((each) => each.title.toLowerCase() === ref.repo.name.toLowerCase())
+          ?.title ?? ref.repo.name);
+  const detail = ref !== null && active !== undefined && (
+    <PrDetail
+      key={active}
+      page={{
+        pr: ref,
+        tab: params.tab,
+        // Maximise turns on when the Guide shows, as T3's does.
+        setTab: (tab) =>
+          change({
+            tab: tab === "summary" ? undefined : tab,
+            ...(tab === "guide" ? { maximised: true } : {}),
+          }),
+        commit: params.commit,
+        setCommit: (commit) => change({ commit }),
+        openCode: (commit) => change(codeAt(commit)),
+        openThread,
+        whole: list !== undefined,
+      }}
+      kept={{
+        ref,
+        branch: row?.headBranch ?? "",
+        mergedAt: null,
+        ...(row === undefined
+          ? {}
+          : { summary: { title: row.title, base: row.baseBranch, head: row.headBranch } }),
+      }}
+      repository={repository}
+    />
+  );
+  // Whole, with nothing opened, the list is the page alone.
+  if (list !== undefined && opened.length === 0) return list;
   return (
     <div className="code-pulls-beside">
       <div className="code-pulls-strip" role="tablist" aria-label="Pull requests opened">
+        {list !== undefined && (
+          <span className="code-pulls-tab" data-active={ref === null || undefined}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={ref === null}
+              className="code-pulls-tab-name"
+              onClick={toList}
+            >
+              All pull requests
+            </button>
+          </span>
+        )}
         {opened.map((url) => {
           const each = prOfUrl(url);
           if (each === null) return null;
@@ -808,44 +906,30 @@ function Beside({
             </span>
           );
         })}
-        <Tooltip label={maximised ? "Restore panel size" : "Maximise panel"}>
+        <Tooltip label={maximised ? "Show beside the list" : "Fill the window"}>
           <Button
             size="xs"
             variant="ghost"
             className="code-pulls-maximise"
-            aria-label={maximised ? "Restore panel size" : "Maximise panel"}
+            aria-label={maximised ? "Show beside the list" : "Fill the window"}
             aria-pressed={maximised}
             icon={<Glyph name={maximised ? "minimise" : "maximise"} />}
-            onClick={() => change({ maximised: maximised ? undefined : true })}
+            onClick={toggle}
           />
         </Tooltip>
       </div>
-      <PrDetail
-        key={active}
-        page={{
-          pr: ref,
-          tab: params.tab,
-          // Maximise turns on when the Guide shows, as T3's does.
-          setTab: (tab) =>
-            change({
-              tab: tab === "summary" ? undefined : tab,
-              ...(tab === "guide" ? { maximised: true } : {}),
-            }),
-          commit: params.commit,
-          setCommit: (commit) => change({ commit }),
-          openCode: (commit) => change(codeAt(commit)),
-          openThread,
-        }}
-        kept={{
-          ref,
-          branch: row?.headBranch ?? "",
-          mergedAt: null,
-          ...(row === undefined
-            ? {}
-            : { summary: { title: row.title, base: row.baseBranch, head: row.headBranch } }),
-        }}
-        repository={repository}
-      />
+      {list === undefined ? (
+        detail
+      ) : (
+        // The list stays drawn under the one shown, so its scroll and filters
+        // are as they were left.
+        <div className="code-pulls-whole">
+          <div className="code-pulls-whole-list" inert={ref !== null || undefined}>
+            {list}
+          </div>
+          {detail}
+        </div>
+      )}
     </div>
   );
 }
@@ -885,17 +969,32 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       ...(each.list?.authored ?? []),
       ...(each.list?.reviewRequested ?? []),
     ]) ?? [];
-  const maximised = params.maximised === true && params.active !== undefined;
-  const beside =
-    params.active === undefined ? undefined : (
-      <Beside
-        params={params}
-        change={change}
-        rows={rows}
-        maximised={maximised}
-        openThread={(id) => navigate("thread", { id })}
-      />
-    );
+  const compact = useCompact();
+  const [besideKept, keepBeside] = useBesideKept();
+  // A phone keeps the panel's own Maximise; a desktop fills the window but
+  // where the person chose beside the list, or the Guide asked for room.
+  const whole = !compact && (!besideKept || params.maximised === true);
+  const maximised = compact
+    ? params.maximised === true && params.active !== undefined
+    : whole && params.active !== undefined;
+  const toggle = compact
+    ? () => change({ maximised: maximised ? undefined : true })
+    : () => {
+        keepBeside(whole);
+        if (params.maximised === true) change({ maximised: undefined });
+      };
+  const besideOf = (list?: ReactNode) => (
+    <Beside
+      params={params}
+      change={change}
+      rows={rows}
+      maximised={compact ? maximised : whole}
+      toggle={toggle}
+      {...(list === undefined ? {} : { list })}
+      openThread={(id) => navigate("thread", { id })}
+    />
+  );
+  const beside = params.active === undefined ? undefined : besideOf();
   const column = (
     <Column
       params={params}
@@ -912,10 +1011,15 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       connect={() => navigate("repositories", { connections: true })}
     />
   );
-  // Maximised, the detail takes the page and the list is put away.
+  // Whole, the list is the strip's first tab; on a phone, maximised, the
+  // detail takes the page and the list is put away.
   return (
     <ClientContext value={client}>
-      {maximised ? (
+      {whole ? (
+        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
+          {besideOf(column)}
+        </Frame>
+      ) : maximised ? (
         <Frame at={{ place: "pulls" }} navigate={navigate} stage>
           {beside}
         </Frame>
