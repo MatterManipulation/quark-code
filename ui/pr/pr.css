@@ -58,6 +58,8 @@
 .code-pr-breakdown:focus-visible,
 .code-pr-fresh:focus-visible,
 .code-pr-reviewer:focus-visible,
+.code-pr-actor:focus-visible,
+.code-pr-verdict:focus-visible,
 .code-pr-label:focus-visible,
 .code-pr-preview-line:focus-visible,
 .code-pr-composer-button:focus-visible,
@@ -936,6 +938,11 @@
 }
 .code-md a:hover {
   text-decoration: underline;
+}
+.code-md a:focus-visible {
+  border-radius: var(--matter-radius-small);
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
 }
 .code-md-table {
   overflow-x: auto;
