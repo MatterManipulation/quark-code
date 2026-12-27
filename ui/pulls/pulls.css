@@ -392,7 +392,7 @@
   flex: none;
   align-items: center;
   gap: 2px;
-  padding: 6px 8px;
+  padding: 0 8px;
   overflow-x: auto;
   scrollbar-width: none;
   box-shadow: inset 0 -1px 0 var(--matter-border-subtle);
@@ -401,19 +401,23 @@
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
+  height: 34px;
   max-width: 200px;
   min-width: 64px;
-  border-radius: var(--matter-radius-small);
   color: var(--matter-text-secondary);
 }
+.code-pulls-tab:hover {
+  color: var(--matter-text);
+}
 .code-pulls-tab[data-active] {
-  background: var(--matter-hover);
   color: var(--matter-text-strong);
+  box-shadow: inset 0 -2px var(--matter-accent);
 }
 .code-pulls-tab-name {
   flex: 1 1 auto;
+  align-self: stretch;
   min-width: 0;
-  padding: 3px 4px 3px 8px;
+  padding: 0 4px 0 8px;
   border: 0;
   background: none;
   font: inherit;
@@ -435,8 +439,12 @@
 .code-pulls-tab-close:hover {
   color: var(--matter-text);
 }
+/* Drawn inside: the strip the tabs scroll in clips what is outside. */
 .code-pulls-tab-name:focus-visible,
-.code-pulls-tab-close:focus-visible,
+.code-pulls-tab-close:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
 .code-pulls-checks-button:focus-visible,
 .code-pulls-check-link:focus-visible {
   border-radius: var(--matter-radius-small);

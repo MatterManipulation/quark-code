@@ -763,14 +763,15 @@
   flex-direction: column;
   min-height: 0;
 }
+/* The row stands on one hairline, which the shown tab's accent line covers. */
 .code-right-tabs {
   flex: 0 0 auto;
-  padding: 8px clamp(10px, 2vw, 16px) 0;
+  padding: 0 clamp(10px, 2vw, 16px);
+  box-shadow: inset 0 -1px var(--matter-border-subtle);
 }
-/* The panel's strip, as T3 Code's: small tabs in one row, the one shown in the
-   tint that marks where the person is everywhere in Code; a held item's tab
-   shows Remove on hover, focus or while shown; past the panel's width the
-   strip scrolls. */
+/* The panel's strip: tabs in one row, the one shown in strong words over an
+   accent line; a held item's tab shows Remove on hover, focus or while shown;
+   past the panel's width the strip scrolls. */
 .code-panel-strip {
   display: flex;
   align-items: center;
@@ -792,27 +793,23 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 26px;
+  height: 34px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--matter-radius-small);
   background: transparent;
   color: var(--matter-text-secondary);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
-  transition:
-    background-color var(--matter-motion-quick) var(--matter-ease-move),
-    color var(--matter-motion-quick) var(--matter-ease-move);
+  transition: color var(--matter-motion-quick) var(--matter-ease-move);
 }
 .code-panel-tab:hover {
-  background: var(--matter-hover);
-  color: var(--matter-text-strong);
+  color: var(--matter-text);
 }
 .code-panel-tab[aria-selected="true"] {
-  background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
   color: var(--matter-text-strong);
+  box-shadow: inset 0 -2px var(--matter-accent);
 }
 .code-panel-remove:focus-visible {
   outline: none;

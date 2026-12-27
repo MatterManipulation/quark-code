@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Two kinds of tabs. The side panel's tabs and opened pull requests have no fill: the one open is in strong words over an accent line, on one quiet line under the row. Summary, Guide, Timeline and Code are Matter's own segmented buttons.
 - The details card, hover cards, and a pull request's pickers, completions, reactions and checks have Matter's menu corners, edge and shadow.
 - "No pull requests" is set no larger than Code's other empty lists.
 - Code's tick boxes (Commit's files and new branch, Viewed, and tasks in a pull request's description) are Matter's, in your theme's colours, not the browser's.

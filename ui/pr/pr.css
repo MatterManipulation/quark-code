@@ -2056,38 +2056,3 @@
   background: none;
   color: var(--matter-text-strong);
 }
-
-/* Summary and Timeline as T3 draws them: one muted track, the tab shown raised in it. */
-.code-pr-tabs {
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  /* Below the panel in either theme, as the backdrop is. */
-  background: color-mix(in srgb, var(--matter-backdrop) 70%, transparent);
-}
-.code-pr-tabs > label {
-  padding: 3px 12px;
-  border-color: transparent;
-  border-radius: 6px;
-  background: none;
-  color: var(--matter-text-secondary);
-  font-size: 13px;
-}
-.code-pr-tabs > label:has(input:checked) {
-  border-color: transparent;
-  background: var(--matter-raised);
-  color: var(--matter-text-strong);
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--matter-text) 14%, transparent),
-    inset 0 0 0 1px var(--matter-border-subtle);
-}
-/* Matter's focus ring, kept beside the raised tab's own shadow. */
-.code-pr-tabs > label:has(input:focus-visible) {
-  box-shadow: var(--matter-focus-ring);
-}
-.code-pr-tabs > label:has(input:checked:focus-visible) {
-  box-shadow:
-    var(--matter-focus-ring),
-    0 1px 2px color-mix(in srgb, var(--matter-text) 14%, transparent),
-    inset 0 0 0 1px var(--matter-border-subtle);
-}
