@@ -54,7 +54,8 @@
   .code-pr-narrow-only {
     display: inline-flex;
   }
-  .code-pr-code-tree {
+  /* Two classes: the tree's own display, later in this file, would win. */
+  .code-pr-code .code-pr-code-tree {
     display: none;
   }
   /* The scope keeps room to be read; the drafts' count says the rest. */
