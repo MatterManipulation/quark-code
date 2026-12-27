@@ -336,11 +336,7 @@ export function CommitDialog({
               Read again
             </Button>
           )}
-          {committing ? (
-            <Button onClick={() => setCommitting(false)}>Cancel</Button>
-          ) : (
-            <Button onClick={close}>Close</Button>
-          )}
+          <Button onClick={committing ? () => setCommitting(false) : close}>Cancel</Button>
           <ProblemNotice problem={push.problem} />
           <Button
             type="submit"

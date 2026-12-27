@@ -548,7 +548,7 @@ function Column({
       return (
         <Empty title="Could not load pull requests" line={failure} tone="danger">
           <Button size="sm" busy={refreshing} onClick={refresh}>
-            Retry
+            Try again
           </Button>
         </Empty>
       );
@@ -584,7 +584,7 @@ function Column({
           tone="danger"
         >
           <Button size="sm" busy={refreshing} onClick={refresh}>
-            Retry
+            Try again
           </Button>
         </Empty>
       );
@@ -602,7 +602,7 @@ function Column({
             Clear search
           </Button>
           <Button size="sm" variant="ghost" busy={refreshing} onClick={refresh}>
-            {refreshing ? "Checking..." : "Check again"}
+            {refreshing ? "Checking…" : "Check again"}
           </Button>
         </Empty>
       ) : (
@@ -616,11 +616,11 @@ function Column({
         >
           {hasMore && (
             <Button size="sm" variant="ghost" busy={loadingMore} disabled={pending} onClick={more}>
-              {loadingMore ? "Loading..." : "Load more pull requests"}
+              {loadingMore ? "Loading…" : "Load more pull requests"}
             </Button>
           )}
           <Button size="sm" variant="ghost" busy={refreshing} onClick={refresh}>
-            {refreshing ? "Checking..." : "Check again"}
+            {refreshing ? "Checking…" : "Check again"}
           </Button>
         </Empty>
       );
@@ -720,7 +720,7 @@ function Column({
                 {hostName(each.host)}: {each.failure?.reason} Showing the pull requests last read.
               </span>
               <Button size="xs" variant="ghost" busy={refreshing} onClick={refresh}>
-                Retry
+                Try again
               </Button>
             </div>
           ))}

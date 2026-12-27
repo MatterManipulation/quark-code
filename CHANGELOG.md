@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The same act has the same word: Try again in place of Retry, waiting words such as "Loading…" end in one ellipsis, the thread search on a phone is "Search or start a thread", and Commit and Create pull request say Cancel beside their main act.
 - The keyboard's focus shows on a link in a pull request's text, on a person shown only by their picture, and on a review from before the latest commits.
 - Repositories, Worktrees and Pull requests open under one head, as Settings' pages do: the page's title on one line over a hairline, with Repositories' search and Worktrees' actions at its end. Repositories and Worktrees scroll under it, and a repository's or worktree's name is set a little smaller than the title.
 - Two kinds of tabs. The side panel's tabs and opened pull requests have no fill: the one open is in strong words over an accent line, on one quiet line under the row. Summary, Guide, Timeline and Code are Matter's own segmented buttons.

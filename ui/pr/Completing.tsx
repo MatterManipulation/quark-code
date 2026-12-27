@@ -37,13 +37,13 @@ const LIST_HEIGHT = 320;
 const EMPTY = {
   mention: {
     label: "Mention a user",
-    pending: "Searching users...",
+    pending: "Searching users…",
     failed: "Couldn't search users on the host",
     none: "No matching users",
   },
   reference: {
     label: "Reference an issue or pull request",
-    pending: "Searching...",
+    pending: "Searching…",
     failed: "Couldn't search the host",
     none: "No matching issues or pull requests",
   },

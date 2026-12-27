@@ -427,7 +427,7 @@ export function HeaderActs({
     // The armed control names the commit it merges: the head shown now.
     const short = detail.head.slice(0, 7);
     const asking = auto ? "Confirm auto-merge?" : `Confirm merge at ${short}?`;
-    const running = auto ? "Enabling..." : "Merging...";
+    const running = auto ? "Enabling…" : "Merging…";
     const isArmed = confirm.isArmed(action);
     const now = acts.pending === action ? running : isArmed ? asking : resting;
     control = (
@@ -726,7 +726,7 @@ function ActionsMenu({
     canDeleteBranch(detail)
       ? [
           {
-            label: acts.pending === "delete-branch" ? "Deleting branch..." : "Delete branch",
+            label: acts.pending === "delete-branch" ? "Deleting branch…" : "Delete branch",
             icon: "delete",
             detail: detail.headBranch,
             danger: true,
@@ -776,7 +776,7 @@ export function UpdateButtons({ detail, acts }: { detail: PrDetail; acts: PrActs
     <span className="code-pr-fresh-actions">
       {methods.includes("merge") && (
         <Button size="xs" disabled={busy} onClick={() => acts.updateBranch(detail.head, "merge")}>
-          {acts.pending === "update-branch" ? "Updating..." : "Update branch"}
+          {acts.pending === "update-branch" ? "Updating…" : "Update branch"}
         </Button>
       )}
       {methods.includes("rebase") && (
@@ -798,7 +798,7 @@ export function ApproveWorkflows({ detail, acts }: { detail: PrDetail; acts: PrA
   const confirm = useInlineConfirm(prKey(detail.ref));
   const now =
     acts.pending === "approve-workflows"
-      ? "Approving..."
+      ? "Approving…"
       : confirm.isArmed("approve-workflows")
         ? "Confirm approve?"
         : "Approve workflows to run";

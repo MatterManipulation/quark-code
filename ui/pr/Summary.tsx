@@ -134,7 +134,7 @@ export function Section({
   );
 }
 
-/** A failure of a read, in T3's words, with Retry. */
+/** A failure of a read, in T3's words, with Try again. */
 export function ActivityUnavailable({
   failure,
   retry,
@@ -154,7 +154,7 @@ export function ActivityUnavailable({
         <>
           <p className="code-pr-muted">{failure.reason}</p>
           <Button size="sm" onClick={retry} icon={<Glyph name="refresh" />}>
-            Retry
+            Try again
           </Button>
         </>
       )}
@@ -550,7 +550,7 @@ function Comments({ failure, retry }: { failure: Failure | null; retry: () => vo
             <div className="code-pr-stale" role="status">
               <span>Comments are as last read. {failure.reason}</span>
               <Button size="xs" variant="ghost" onClick={retry}>
-                Retry
+                Try again
               </Button>
             </div>
           )}

@@ -231,7 +231,7 @@ function TitleEditor({ detail, readAt }: { detail: Detail; readAt: number | null
           disabled={draft.trim().length === 0}
           onClick={() => commit(draft)}
         >
-          {save.busy ? "Saving..." : "Save"}
+          {save.busy ? "Saving…" : "Save"}
         </Button>
       </div>
     </div>
@@ -364,7 +364,7 @@ function DetailGhost({
   );
 }
 
-/** What Code can't read of it, in T3's words, with Retry and Open on the host. */
+/** What Code can't read of it, in T3's words, with Try again and Open on the host. */
 function Unavailable({
   kept,
   notFound,
@@ -407,7 +407,7 @@ function Unavailable({
               </Button>
             ) : (
               <Button size="sm" busy={busy} onClick={retry} icon={<Glyph name="refresh" />}>
-                Retry
+                Try again
               </Button>
             )}
             <Button

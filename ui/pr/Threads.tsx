@@ -166,7 +166,7 @@ export function ThreadCard({
                   })
                 }
               >
-                {more.busy ? "Loading..." : "Load more comments"}
+                {more.busy ? "Loading…" : "Load more comments"}
               </Button>
               {more.problem && (
                 <span className="code-pr-said" role="status">

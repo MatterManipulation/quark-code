@@ -523,7 +523,7 @@ test("a read refused for a scope the token lacks says which, and fixes the conne
   expect(code.element.textContent).toContain(
     "Code's GitHub token lacks Pull requests: Read-only, so it can't read this pull request.",
   );
-  expect(button(code.element, "Retry")).toBeUndefined();
+  expect(button(code.element, "Try again")).toBeUndefined();
   await act(async () => button(code.element, "Fix GitHub connection")?.click());
   await act(async () => button(code.element, "Open on GitHub")?.click());
   expect(code.opened).toEqual(["settings:connections", "https://github.com/acme/app/pull/7"]);
@@ -549,7 +549,7 @@ test("the Bitbucket PR tab names the token scopes and opens Connections or the P
     },
   });
   expect(code.element.textContent).toContain(bitbucketTokenNeeds);
-  expect(button(code.element, "Retry")).toBeUndefined();
+  expect(button(code.element, "Try again")).toBeUndefined();
   await act(async () => button(code.element, "Open Connections")?.click());
   await act(async () => button(code.element, "Open on Bitbucket")?.click());
   expect(code.opened).toEqual([
@@ -594,7 +594,7 @@ test.each(["summary", "timeline"] as const)(
     });
     expect(code.element.textContent).toContain(activityText);
     expect(code.element.textContent).toContain(bitbucketTokenNeeds);
-    expect(button(code.element, "Retry")).toBeUndefined();
+    expect(button(code.element, "Try again")).toBeUndefined();
     await act(async () => button(code.element, "Open Connections")?.click());
     expect(code.opened).toEqual(["settings:connections"]);
 
@@ -607,7 +607,7 @@ test.each(["summary", "timeline"] as const)(
   },
 );
 
-test("a pull request the host doesn't have says so, with Retry and Open on GitHub", async () => {
+test("a pull request the host doesn't have says so, with Try again and Open on GitHub", async () => {
   const code = await setup({
     shown: {
       ...shown(),
@@ -619,7 +619,7 @@ test("a pull request the host doesn't have says so, with Retry and Open on GitHu
     },
   });
   expect(code.element.textContent).toContain("Pull request #7 not found");
-  await act(async () => button(code.element, "Retry")?.click());
+  await act(async () => button(code.element, "Try again")?.click());
   expect(code.calls.some(([member]) => member === "refresh")).toBe(true);
   await act(async () => button(code.element, "Open on GitHub")?.click());
   expect(code.opened).toEqual(["https://github.com/acme/app/pull/7"]);

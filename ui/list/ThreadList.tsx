@@ -1665,7 +1665,7 @@ export function ThreadList({
     <>
       {compact ? (
         <WindowDock
-          label="Find or start a thread"
+          label="Search or start a thread"
           lead={{ label: "New thread", icon: "edit", onSelect: () => navigate("start", {}) }}
         >
           {search}

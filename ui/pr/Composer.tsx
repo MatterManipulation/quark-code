@@ -109,7 +109,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
               </span>
               <span className="code-pr-steady-now">
                 {then === "close"
-                  ? "Closing..."
+                  ? "Closing…"
                   : confirm.isArmed("close")
                     ? "Confirm close?"
                     : ref.repo.host === "bitbucket.org"
@@ -126,7 +126,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
             disabled={body.trim().length === 0 || locked}
             onClick={() => send("reopen")}
           >
-            {then === "reopen" ? "Reopening..." : "Reopen with comment"}
+            {then === "reopen" ? "Reopening…" : "Reopen with comment"}
           </Button>
         )}
         <Button
@@ -136,7 +136,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
           disabled={(body.trim().length === 0 && !post.busy) || acts.pending !== null}
           onClick={() => send()}
         >
-          {post.busy && then === null ? "Posting..." : "Comment"}
+          {post.busy && then === null ? "Posting…" : "Comment"}
         </Button>
       </div>
     </div>
@@ -268,7 +268,7 @@ function ReviewForm({
           disabled={!ready && !submit.busy}
           onClick={send}
         >
-          {submit.busy ? "Submitting..." : "Submit review"}
+          {submit.busy ? "Submitting…" : "Submit review"}
         </Button>
       </div>
     </div>

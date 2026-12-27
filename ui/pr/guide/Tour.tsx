@@ -587,7 +587,7 @@ function StopFile({
           />
         ) : (
           <p className="code-pr-muted code-guide-small code-guide-file-missing">
-            {loading ? "Loading the diff..." : "This file is not in the loaded diff."}
+            {loading ? "Loading the diff…" : "This file is not in the loaded diff."}
           </p>
         ))}
     </li>
