@@ -798,7 +798,7 @@ function Column({
 /** Known scrollable containers inside `PrDetail`: avoids walking every node
  * of a large diff when reparenting `detailHost`. */
 const DETAIL_SCROLLERS =
-  ".code-pr-scroll, .code-pr-code-scroll, .code-pr-code-tree, .code-guide, .code-guide-empty";
+  ".code-pr-scroll, .code-pr-code-scroll, .code-pr-code-tree, .code-tree, .code-guide, .code-guide-empty";
 
 interface SavedDetail {
   readonly scrolls: readonly (readonly [HTMLElement, number, number])[];
@@ -885,7 +885,7 @@ function DesktopEffects({
     revealed.current = revealEnd;
     showEndPanel();
   }, [revealEnd, showBeside, showEndPanel]);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (showBeside && endPanelCollapsed) return;
     if (focusStrip.current !== null) {
       const kind = focusStrip.current;
@@ -1090,7 +1090,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const computer = useComputer();
   const [besideKept, keepBeside] = useBesideKept();
   // Unsent general comment drafts stay local to this window and computer.
-  const [commentDrafts, setCommentDrafts] = useState<Readonly<Record<string, string>>>({});
+  const commentDrafts = useRef(new Map<string, string>());
   const [revealEnd, setRevealEnd] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
   const [narrowPane, setNarrowPane] = useState(false);
@@ -1239,22 +1239,11 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           openThread: (id) => navigate("thread", { id }),
           whole,
           commentDraft: {
-            body: commentDrafts[draftKey] ?? "",
-            set: (body) =>
-              setCommentDrafts((was) => {
-                if (body.length === 0) {
-                  if (!(draftKey in was)) return was;
-                  const { [draftKey]: _gone, ...rest } = was;
-                  return rest;
-                }
-                return { ...was, [draftKey]: body };
-              }),
-            clearSent: (sent) =>
-              setCommentDrafts((was) => {
-                if ((was[draftKey] ?? "").trim() !== sent) return was;
-                const { [draftKey]: _gone, ...rest } = was;
-                return rest;
-              }),
+            initial: commentDrafts.current.get(draftKey) ?? "",
+            keep: (body) => {
+              if (body.length === 0) commentDrafts.current.delete(draftKey);
+              else commentDrafts.current.set(draftKey, body);
+            },
           },
         }}
         kept={{

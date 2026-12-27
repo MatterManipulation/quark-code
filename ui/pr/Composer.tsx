@@ -44,27 +44,27 @@ const sends = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
   !event.shiftKey &&
   !event.altKey;
 
-/** An unsent general comment owned by the enclosing page so it survives
- * leaving the pull request and coming back without sharing across windows. */
+/** An unsent general comment kept by the enclosing page across unmounts
+ * without sharing across windows or re-rendering the page on each keystroke. */
 export interface CommentDraft {
-  readonly body: string;
-  readonly set: (body: string) => void;
-  readonly clearSent: (sent: string) => void;
+  readonly initial: string;
+  readonly keep: (body: string) => void;
 }
 
 function CommentForm({
   active,
   done,
-  draft,
+  body,
+  onBody,
+  onSent,
 }: {
   active: boolean;
   done: () => void;
-  draft?: CommentDraft;
+  body: string;
+  onBody: (body: string) => void;
+  onSent: (sent: string) => void;
 }) {
   const { at, acts, detail, ref } = usePrScope();
-  const [ownBody, setOwnBody] = useState("");
-  const body = draft ? draft.body : ownBody;
-  const setBody = draft ? draft.set : setOwnBody;
   const [then, setThen] = useState<"close" | "reopen" | null>(null);
   const post = useCall(prService.comment);
   const confirm = useInlineConfirm(prKey(ref));
@@ -85,8 +85,7 @@ function CommentForm({
       setThen(null);
       if (!ran.ok) return;
       // Cleared only if nothing more was typed while it posted.
-      if (draft) draft.clearSent(text);
-      else setOwnBody((now) => (now.trim() === text ? "" : now));
+      onSent(text);
       done();
       if (action !== "comment") acts.act(action);
     });
@@ -100,7 +99,7 @@ function CommentForm({
         disabled={post.busy}
         placeholder="Leave a comment"
         aria-label="Comment on this pull request"
-        onValue={setBody}
+        onValue={onBody}
         onKeyDown={(event) => {
           if (!sends(event)) return;
           event.preventDefault();
@@ -309,7 +308,18 @@ export function Composer({
   const [said, setSaid] = useState<string | null>(null);
   const pending = usePendingComments(key);
   const summary = useSummary(key);
-  const comment = commentDraft?.body ?? "";
+  const [comment, setComment] = useState(() => commentDraft?.initial ?? "");
+  const changeComment = (next: string) => {
+    setComment(next);
+    commentDraft?.keep(next);
+  };
+  const clearSentComment = (sent: string) => {
+    setComment((now) => {
+      if (now.trim() !== sent) return now;
+      commentDraft?.keep("");
+      return "";
+    });
+  };
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   usePopover(
@@ -425,7 +435,9 @@ export function Composer({
             <CommentForm
               active={open && mode === "comment"}
               done={close}
-              {...(commentDraft === undefined ? {} : { draft: commentDraft })}
+              body={comment}
+              onBody={changeComment}
+              onSent={clearSentComment}
             />
           </div>
         )}
