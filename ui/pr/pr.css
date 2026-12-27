@@ -251,10 +251,10 @@
   display: grid;
   gap: 4px;
   padding: 8px 10px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius-small);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   color: var(--matter-text);
   font-size: 12px;
   white-space: nowrap;
@@ -1178,10 +1178,10 @@
   display: flex;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius-small);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
 .code-pr-reaction-picker > button {
@@ -1190,7 +1190,7 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: var(--matter-radius-small);
+  border-radius: var(--matter-radius);
   background: none;
   font-size: 16px;
   cursor: pointer;
@@ -1212,10 +1212,10 @@
 .code-pr-picker-pop {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
 .code-pr-picker-pop {
@@ -1237,7 +1237,7 @@
   min-height: 28px;
   padding: 4px 8px;
   border: 0;
-  border-radius: var(--matter-radius-small);
+  border-radius: var(--matter-radius);
   background: none;
   color: var(--matter-text);
   font: inherit;
@@ -1636,10 +1636,10 @@
   width: 360px;
   max-width: calc(100vw - 32px);
   padding: 10px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
 .code-pr-composer-head {

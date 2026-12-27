@@ -250,10 +250,10 @@
   width: 320px;
   max-width: calc(100vw - 32px);
   padding: 8px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   font-size: 12px;
   cursor: default;
   text-align: left;

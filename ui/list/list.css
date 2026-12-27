@@ -802,10 +802,10 @@ button.code-quick[aria-disabled="true"] {
   margin: 0;
   padding: 10px 10px 10px 8px;
   overflow: visible;
-  border: 1px solid var(--matter-border-subtle);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   color: var(--matter-text);
   font-size: 12px;
   pointer-events: none;

@@ -419,10 +419,10 @@
   max-height: 320px;
   overflow: auto;
   padding: 4px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
 }
 .code-pr-completions[data-side="bottom"] {
   top: calc(100% + 4px);
@@ -436,7 +436,7 @@
   gap: 8px;
   min-width: 0;
   padding: 4px 8px;
-  border-radius: var(--matter-radius-small);
+  border-radius: var(--matter-radius);
   color: var(--matter-text);
   font-size: 12.5px;
   cursor: pointer;

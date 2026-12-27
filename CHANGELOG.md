@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The details card, hover cards, and a pull request's pickers, completions, reactions and checks have Matter's menu corners, edge and shadow.
 - "No pull requests" is set no larger than Code's other empty lists.
 - Code's tick boxes (Commit's files and new branch, Viewed, and tasks in a pull request's description) are Matter's, in your theme's colours, not the browser's.
 - A page's title is never smaller than what it lists: Pull requests and Repositories are larger, and a repository's or worktree's name a little smaller.
