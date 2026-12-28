@@ -15,7 +15,16 @@ import {
   useCompact,
   useSidebar,
 } from "@matter/ui";
-import { memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { openInService } from "../../src/around/service.ts";
 import { filesService } from "../../src/files/service.ts";
@@ -26,6 +35,7 @@ import { useRemoteFile } from "../around/remote.tsx";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
 import { highlight, languageOf } from "../diff/highlight.ts";
+import { renderPiece } from "../diff/Lines.tsx";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { MiddleTruncate } from "../middle.tsx";
 import { useReadAgainAt } from "../review/reading.ts";
@@ -325,16 +335,10 @@ const HighlightedFile = memo(function HighlightedFile({
           <span className="code-files-number" aria-hidden="true">
             {index + 1}
           </span>
-          {tokens.map((token, at) =>
-            token.kind === "plain" ? (
-              token.text
-            ) : (
-              // biome-ignore lint/suspicious/noArrayIndexKey: tokens are a line's order
-              <span key={at} className={`code-syntax-${token.kind}`}>
-                {token.text}
-              </span>
-            ),
-          )}
+          {tokens.map((token, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: tokens are a line's order
+            <Fragment key={at}>{renderPiece(token.kind, token.text)}</Fragment>
+          ))}
           {"\n"}
         </span>
       ))}
