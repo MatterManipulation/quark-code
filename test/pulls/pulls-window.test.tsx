@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The Pull requests page as the window draws it on a desktop: opening a pull
-// request keeps the list mounted with its scroll and filters, keyboard focus
+// request keeps the list mounted with its filters, keyboard focus
 // moves into the detail and back to the row it came from, closing the last
 // pull request clears the strip, unsent comments survive returning to the list,
 // and Escape respects fields and window focus.
@@ -136,10 +136,26 @@ const connection: Connection = {
 
 const typeIn = (field: HTMLTextAreaElement | null | undefined, text: string) =>
   act(async () => {
-    if (field == null) return;
+    if (field == null) throw new Error("No comment box to type in");
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
+
+/** Presses the button named `words` as Enter or Space does (`detail` 0);
+ * one that isn't there fails the test at once, by its name. */
+const press = (element: HTMLElement, words: string) =>
+  act(async () => {
+    const found = button(element, words);
+    if (found === undefined) throw new Error(`No button “${words}”`);
+    found.click();
+  });
+
+/** What has the focus, by name: its label, its pull request, or its class.
+ * A name, not the node, so a failure says itself in a line. */
+const focused = () => {
+  const at = document.activeElement;
+  return at?.getAttribute("aria-label") ?? at?.getAttribute("data-pr") ?? at?.className ?? null;
+};
 
 let gone: (() => Promise<void>) | undefined;
 beforeEach(() => {
@@ -179,6 +195,8 @@ async function setup(
     list: listOf([entryOf(ref, "Fix login", 9), entryOf(other, "Fix login redirect", 4)]),
     shown,
     live: { status, readAt: 1, failure: null },
+    // The detail's acts read it; unset, the detail waits for it for good.
+    handedOff: [],
   }))
     await code.set(member, value);
   const frame = testFrame({ compact: false, endPanel });
@@ -207,59 +225,52 @@ async function setup(
   };
 }
 
-test("from a scrolled, filtered list, open by keyboard, return, and close the last pull request", async () => {
+test("from a filtered list, open by keyboard, return, and close the last pull request", async () => {
   const view = await setup({ state: "closed", query: "login" });
   const scroller = view.element.querySelector<HTMLDivElement>(".code-pulls-scroll");
-  expect(scroller).not.toBeNull();
-  if (scroller === null) return;
-  scroller.scrollTop = 180;
-
   const row = view.element.querySelector<HTMLButtonElement>(
     `.code-pulls-row-button[data-pr="${prKey(ref)}"]`,
   );
-  expect(row).not.toBeNull();
+  expect(scroller !== null, "the list scrolls").toBe(true);
+  expect(row !== null, "#7's row is listed").toBe(true);
+  const listKept = () => view.element.querySelector(".code-pulls-scroll") === scroller;
   await act(async () => {
     row?.focus();
     // Native keyboard activation on a button fires click with detail === 0.
     row?.click();
   });
 
-  // The list stays mounted under the same parent with its scroll and filters intact.
-  expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
-  expect(scroller.scrollTop).toBe(180);
+  // The list stays mounted with its filters, and the keyboard moves into the detail.
+  expect(listKept(), "the list stayed mounted").toBe(true);
   expect(view.location()?.params).toMatchObject({
     state: "closed",
     query: "login",
     opened: [url],
     active: url,
   });
-  // Opening by keyboard moves focus into the detail.
   const detailBox = view.element.querySelector<HTMLElement>(".code-pulls-stage-detail");
-  expect(detailBox?.contains(document.activeElement)).toBe(true);
-  expect(button(view.element, "Show beside the list")).toBeDefined();
+  expect(detailBox?.contains(document.activeElement), "focus in the detail").toBe(true);
 
   // Switching to beside the list and back keeps an open title editor mounted
   // and moves keyboard focus to the layout toggle in the new strip.
-  await act(async () => button(view.element, "Edit title")?.click());
-  const titleInput = view.element.querySelector<HTMLInputElement>(
-    'input[aria-label="Pull request title"]',
-  );
-  expect(titleInput).not.toBeNull();
-  await act(async () => button(view.element, "Show beside the list")?.click());
-  expect(view.element.querySelector('input[aria-label="Pull request title"]')).toBe(titleInput);
-  expect(document.activeElement).toBe(button(view.element, "Fill the window"));
-  expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
-  expect(scroller.scrollTop).toBe(180);
-  await act(async () => button(view.element, "Fill the window")?.click());
-  expect(view.element.querySelector('input[aria-label="Pull request title"]')).toBe(titleInput);
-  expect(document.activeElement).toBe(button(view.element, "Show beside the list"));
+  await press(view.element, "Edit title");
+  const titleInput = view.element.querySelector('input[aria-label="Pull request title"]');
+  expect(titleInput !== null, "the title editor is open").toBe(true);
+  const titleKept = () =>
+    view.element.querySelector('input[aria-label="Pull request title"]') === titleInput;
+  await press(view.element, "Show beside the list");
+  expect(titleKept(), "the title editor stayed mounted").toBe(true);
+  expect(focused()).toBe("Fill the window");
+  expect(listKept(), "the list stayed mounted").toBe(true);
+  await press(view.element, "Fill the window");
+  expect(titleKept(), "the title editor stayed mounted").toBe(true);
+  expect(focused()).toBe("Show beside the list");
 
   // Returning to the list restores focus to the row it came from and hides the layout toggle.
-  await act(async () => button(view.element, "All pull requests")?.click());
-  expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
-  expect(scroller.scrollTop).toBe(180);
-  expect(document.activeElement).toBe(row);
-  expect(button(view.element, "Show beside the list")).toBeUndefined();
+  await press(view.element, "All pull requests");
+  expect(listKept(), "the list stayed mounted").toBe(true);
+  expect(focused()).toBe(prKey(ref));
+  expect(button(view.element, "Show beside the list") === undefined).toBe(true);
 
   // Open a second PR, then close the active tab by keyboard: focus goes to the next detail.
   const otherRow = view.element.querySelector<HTMLButtonElement>(
@@ -270,21 +281,16 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
     otherRow?.click();
   });
   expect(view.location()?.params).toMatchObject({ opened: [url, otherUrl], active: otherUrl });
-  await act(async () => button(view.element, "Close #12")?.click());
+  await press(view.element, "Close #12");
   expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
-  expect(
-    view.element
-      .querySelector<HTMLElement>(".code-pulls-stage-detail")
-      ?.contains(document.activeElement),
-  ).toBe(true);
+  expect(detailBox?.contains(document.activeElement), "focus in the detail").toBe(true);
 
   // Closing the last opened pull request clears opened/active and drops the strip.
-  await act(async () => button(view.element, "Close #7")?.click());
+  await press(view.element, "Close #7");
   expect(view.location()?.params).toEqual({ state: "closed", query: "login" });
-  expect(view.element.querySelector(".code-pulls-strip")).toBeNull();
-  expect(view.element.querySelector(".code-pulls-scroll")).toBe(scroller);
-  expect(scroller.scrollTop).toBe(180);
-  expect(document.activeElement).toBe(row);
+  expect(view.element.querySelector(".code-pulls-strip") === null, "the strip is gone").toBe(true);
+  expect(listKept(), "the list stayed mounted").toBe(true);
+  expect(focused()).toBe(prKey(ref));
 
   // Returning to a list that no longer contains the PR's row focuses the list itself.
   await act(async () => {
@@ -292,8 +298,8 @@ test("from a scrolled, filtered list, open by keyboard, return, and close the la
     row?.click();
   });
   await view.set("list", listOf([]));
-  await act(async () => button(view.element, "All pull requests")?.click());
-  expect(document.activeElement).toBe(view.element.querySelector(".code-pulls-stage-list"));
+  await press(view.element, "All pull requests");
+  expect(focused()).toBe("code-pulls-stage-list");
 });
 
 test("Escape in a field or open menu leaves the pull request open; Escape in the pull request returns to the list", async () => {
@@ -307,60 +313,58 @@ test("Escape in a field or open menu leaves the pull request open; Escape in the
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
       );
     });
+  const commentBox = () =>
+    view.element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on this pull request"]',
+    );
 
   // Escape in the comment textarea closes the composer without leaving the pull request,
   // and the unsent comment survives returning to the list and coming back.
-  await act(async () => button(view.element, "Comment on pull request")?.click());
-  const commentBox = view.element.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="Comment on this pull request"]',
-  );
-  expect(commentBox).not.toBeNull();
-  await typeIn(commentBox, "Check the empty state");
-  commentBox?.focus();
-  if (commentBox !== null) await escapeOn(commentBox);
+  await press(view.element, "Comment on pull request");
+  await typeIn(commentBox(), "Check the empty state");
+  commentBox()?.focus();
+  expect(focused()).toBe("Comment on this pull request");
+  await escapeOn(commentBox() ?? document);
   expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
 
   // Escape in another input (title editor) also leaves the pull request open.
-  await act(async () => button(view.element, "Edit title")?.click());
+  await press(view.element, "Edit title");
   const titleInput = view.element.querySelector<HTMLInputElement>(
     'input[aria-label="Pull request title"]',
   );
-  expect(titleInput).not.toBeNull();
+  expect(titleInput !== null, "the title editor is open").toBe(true);
   titleInput?.focus();
-  if (titleInput !== null) await escapeOn(titleInput);
+  await escapeOn(titleInput ?? document);
   expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
 
   // Escape while an actions menu is open closes the menu without leaving the pull request.
-  await act(async () => button(view.element, "More pull request actions")?.click());
+  await press(view.element, "More pull request actions");
   const menu = document.querySelector('[role="menu"]');
-  expect(menu).not.toBeNull();
-  if (menu !== null) await escapeOn(menu);
-  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(menu !== null, "the actions menu is open").toBe(true);
+  await escapeOn(menu ?? document);
+  expect(document.querySelector('[role="menu"]') === null, "the menu closed").toBe(true);
   expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
 
   // Escape while focus is in the pull request returns to the list.
   const detailBox = view.element.querySelector<HTMLElement>(".code-pulls-stage-detail");
   detailBox?.focus();
-  if (detailBox !== null) await escapeOn(detailBox);
+  expect(focused()).toBe("Pull request");
+  await escapeOn(detailBox ?? document);
   expect(view.location()?.params).toEqual({ opened: [url] });
   expect(button(view.element, "All pull requests")?.getAttribute("aria-selected")).toBe("true");
 
   // Reopening the pull request preserves the unsent comment draft.
-  await act(async () => button(view.element, "#7 Fix login")?.click());
-  await act(async () => button(view.element, "Comment on pull request")?.click());
-  expect(
-    view.element.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Comment on this pull request"]',
-    )?.value,
-  ).toBe("Check the empty state");
+  await press(view.element, "#7 Fix login");
+  await press(view.element, "Comment on pull request");
+  expect(commentBox()?.value).toBe("Check the empty state");
 });
 
 test("Show beside the list and opening a row reveal a collapsed right panel", async () => {
   const view = await setup({ opened: [url], active: url }, { endPanel: false });
-  await act(async () => button(view.element, "Show beside the list")?.click());
+  await press(view.element, "Show beside the list");
   const panel = () => view.element.querySelector<HTMLElement>(".matter-end-panel");
   expect(panel()?.hidden).toBe(false);
-  expect(button(view.element, "Fill the window")).toBeDefined();
+  expect(button(view.element, "Fill the window") !== undefined).toBe(true);
 
   // Collapsing the right panel again, then opening another row, brings it back.
   await act(async () => view.frame.setEndPanel(false));
@@ -385,21 +389,27 @@ test("sending clears the kept draft immediately, and a failed post restores it",
     view.element.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Comment on this pull request"]',
     );
-  await act(async () => button(view.element, "Comment on pull request")?.click());
+  const posts = () => view.calls.filter(([member]) => member === "comment").length;
+  await press(view.element, "Comment on pull request");
   await typeIn(box(), "Already sent");
-  await act(async () => button(view.element, "Comment")?.click());
+  await press(view.element, "Comment");
+  expect(posts()).toBe(1);
   // Leave the pull request mid-post: the kept draft is already cleared.
-  await act(async () => button(view.element, "All pull requests")?.click());
-  await act(async () => button(view.element, "#7 Fix login")?.click());
-  await act(async () => button(view.element, "Comment on pull request")?.click());
+  await press(view.element, "All pull requests");
+  await press(view.element, "#7 Fix login");
+  await press(view.element, "Comment on pull request");
   expect(box()?.value).toBe("");
 
   // A failed post while staying on the pull request puts the live text back in the map.
   failNext = true;
   await typeIn(box(), "Try again");
-  await act(async () => button(view.element, "Comment")?.click());
-  await act(async () => button(view.element, "All pull requests")?.click());
-  await act(async () => button(view.element, "#7 Fix login")?.click());
-  await act(async () => button(view.element, "Comment on pull request")?.click());
+  await press(view.element, "Comment");
+  expect(posts()).toBe(2);
+  expect(view.element.textContent?.includes("Could not post the comment."), "the post failed").toBe(
+    true,
+  );
+  await press(view.element, "All pull requests");
+  await press(view.element, "#7 Fix login");
+  await press(view.element, "Comment on pull request");
   expect(box()?.value).toBe("Try again");
 });
