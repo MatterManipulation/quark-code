@@ -26,6 +26,7 @@ import {
   cloned,
   commit,
   folderOf,
+  forksOf,
   git,
   inStore,
   membershipOf,
@@ -82,10 +83,7 @@ describe("Deleting a thread", () => {
 
   it.effect("asks with Git's counts now, then takes everything but the branch", () =>
     Effect.gen(function* () {
-      const { quark, repository, deleted, turn } = yield* withRepository(
-        {},
-        { answer: () => "confirmed" },
-      );
+      const { quark, repository, turn } = yield* withRepository({}, { answer: () => "confirmed" });
       const { id, membership } = yield* startedThread(quark, repository.id, "Gone soon");
       const { agentKey } = yield* threadOf(quark, id);
       const clone = join(quark.dataDir, "c", repository.id);
@@ -124,7 +122,7 @@ describe("Deleting a thread", () => {
       );
       assert.isFalse(existsSync(join(quark.dataDir, "t", id)));
       assert.strictEqual(git(clone, "for-each-ref", `refs/code/checkpoints/${id}/`), "");
-      assert.include(deleted, agentKey);
+      assert.include(quark.agents.deleted, agentKey);
       assert.include(git(clone, "branch", "--list"), "code/gone-soon");
       assert.strictEqual(git(clone, "worktree", "list", "--porcelain").split("\n\n").length, 1);
     }),
@@ -133,7 +131,7 @@ describe("Deleting a thread", () => {
   it.effect("is refused when a repository joined the thread after the person was asked", () =>
     Effect.gen(function* () {
       let joining: Effect.Effect<void> = Effect.void;
-      const { quark, repository, deleted } = yield* withRepository(
+      const { quark, repository } = yield* withRepository(
         {},
         // A repository is added, and worked in, while the person reads the card.
         {
@@ -163,14 +161,14 @@ describe("Deleting a thread", () => {
       assert.isTrue(existsSync(join(added, "mine.txt")));
       assert.include(String(answered), "THREAD_CHANGED");
       assert.isTrue(yield* listed(quark, id));
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
     }),
   );
 
   it.effect("is refused when a missing worktree was made again while the card waited (A)", () =>
     Effect.gen(function* () {
       let reopening: Effect.Effect<void> = Effect.void;
-      const { quark, repository, deleted } = yield* withRepository(
+      const { quark, repository } = yield* withRepository(
         {},
         // The thread is shown while the person reads the card: its missing
         // worktree is made again, and the person writes in it.
@@ -196,7 +194,7 @@ describe("Deleting a thread", () => {
       assert.isTrue(existsSync(join(folder, "mine.txt")));
       assert.include(String(answered), "THREAD_CHANGED");
       assert.isTrue(yield* listed(quark, id));
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
     }),
   );
 
@@ -207,7 +205,7 @@ describe("Deleting a thread", () => {
       const reached = yield* Deferred.make<void>();
       const removing = yield* Deferred.make<void>();
       let holding = false;
-      const { quark, repository, deleted, forks, turn } = yield* withRepository(
+      const { quark, repository, turn } = yield* withRepository(
         {},
         {
           // The Edit's card waits for the test; the Delete's is answered at once.
@@ -249,7 +247,7 @@ describe("Deleting a thread", () => {
       // The Edit waited for the Delete, then found no thread: no agent of the
       // deleted thread is left, none being made after its read.
       assert.include(String(edited), "THREAD_NOT_FOUND");
-      for (const fork of forks) assert.include(deleted, fork.key);
+      assert.deepStrictEqual(forksOf(quark), []);
       assert.isFalse(yield* listed(quark, id));
     }),
   );
@@ -258,7 +256,7 @@ describe("Deleting a thread", () => {
     Effect.gen(function* () {
       const making = yield* Deferred.make<void>();
       let finishing: Effect.Effect<void> = Effect.void;
-      const { quark, repository, deleted } = yield* withRepository(
+      const { quark, repository } = yield* withRepository(
         {},
         // The worktree, held as the card opens, is made while the person reads it.
         {
@@ -285,7 +283,7 @@ describe("Deleting a thread", () => {
       );
       assert.isTrue(existsSync(join(folderOf(quark, id, membership), "mine.txt")));
       assert.include(String(answered), "THREAD_CHANGED");
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
     }),
   );
 
@@ -293,7 +291,7 @@ describe("Deleting a thread", () => {
     Effect.gen(function* () {
       let worktree = "";
       let moving = true;
-      const { quark, repository, deleted } = yield* withRepository(
+      const { quark, repository } = yield* withRepository(
         {},
         {
           // The agent moves the worktree to a branch of its own while the person reads.
@@ -312,7 +310,7 @@ describe("Deleting a thread", () => {
       );
       assert.isTrue(existsSync(worktree));
       assert.include(String(answered), "THREAD_CHANGED");
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
       // Asked again, the card names the branch Git says it is on.
       yield* quark.call(threadListService.delete, { threadIds: [id] });
       assert.deepStrictEqual(quark.asked[1]?.input.rows, [
@@ -342,7 +340,7 @@ describe("Deleting a thread", () => {
   it.effect("is refused when a worktree changed after the person was asked", () =>
     Effect.gen(function* () {
       let worktree = "";
-      const { quark, repository, deleted } = yield* withRepository(
+      const { quark, repository } = yield* withRepository(
         {},
         {
           // The agent writes while the person reads the card.
@@ -355,14 +353,14 @@ describe("Deleting a thread", () => {
       assert.strictEqual(refused._tag, "THREAD_CHANGED");
       assert.isTrue(yield* listed(quark, id));
       assert.isTrue(existsSync(join(worktree, "late.txt")));
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
     }),
   );
 
   it.effect("cut short after its agent and worktrees went, deletes cleanly the next time", () =>
     Effect.gen(function* () {
       let refsFail = false;
-      const { quark, repository, deleted } = yield* withRepository(
+      const { quark, repository } = yield* withRepository(
         {},
         { answer: () => "confirmed" },
         {
@@ -377,7 +375,7 @@ describe("Deleting a thread", () => {
       yield* Effect.flip(quark.call(threadListService.delete, { threadIds: [id] }));
       // What went is gone, and the thread is still there to delete.
       assert.isFalse(existsSync(folderOf(quark, id, membership)));
-      assert.lengthOf(deleted, 1);
+      assert.lengthOf(quark.agents.deleted, 1);
       assert.isTrue(yield* listed(quark, id));
       refsFail = false;
       yield* quark.call(threadListService.delete, { threadIds: [id] });
@@ -389,7 +387,7 @@ describe("Deleting a thread", () => {
   it.effect("of a scratch thread is refused when a file in its folder changed on the card", () =>
     Effect.gen(function* () {
       let folder = "";
-      const { quark, deleted } = yield* withRepository(
+      const { quark } = yield* withRepository(
         {},
         {
           // The person edits their notes while the card waits.
@@ -404,7 +402,7 @@ describe("Deleting a thread", () => {
       );
       assert.strictEqual(readFileSync(join(folder, "notes.md"), "utf8"), "edited\n");
       assert.include(String(answered), "THREAD_CHANGED");
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
     }),
   );
 
@@ -413,7 +411,7 @@ describe("Deleting a thread", () => {
     () =>
       Effect.gen(function* () {
         let mine = "";
-        const { quark, repository, deleted } = yield* withRepository(
+        const { quark, repository } = yield* withRepository(
           {},
           { answer: () => Effect.as(write(mine, { "mine.txt": "more\n" }), "confirmed") },
         );
@@ -434,14 +432,14 @@ describe("Deleting a thread", () => {
         );
         assert.strictEqual(readFileSync(join(worktree, "mine.txt"), "utf8"), "more\n");
         assert.include(String(answered), "THREAD_CHANGED");
-        assert.deepStrictEqual(deleted, []);
+        assert.deepStrictEqual(quark.agents.deleted, []);
         assert.include(JSON.stringify(quark.asked[0]?.input.rows), `${repository.title}/mine.txt`);
       }),
   );
 
   it.effect("of a scratch thread takes its folder and everything in it", () =>
     Effect.gen(function* () {
-      const { quark, deleted } = yield* withRepository({}, { answer: () => "confirmed" });
+      const { quark } = yield* withRepository({}, { answer: () => "confirmed" });
       yield* quark.permit("start-threads", true);
       const [started] = yield* quark.call(threadListService.startThread, {
         repositoryId: null,
@@ -456,12 +454,12 @@ describe("Deleting a thread", () => {
       ]);
       assert.isFalse(existsSync(join(quark.dataDir, "t", id)));
       assert.isFalse(yield* listed(quark, id));
-      assert.lengthOf(deleted, 1);
+      assert.lengthOf(quark.agents.deleted, 1);
     }),
   );
   it.effect("is refused while its agent works, before asking, and nothing goes", () =>
     Effect.gen(function* () {
-      const { quark, deleted, turn } = yield* withRepository({}, { answer: () => "confirmed" });
+      const { quark, turn } = yield* withRepository({}, { answer: () => "confirmed" });
       const id = yield* start(quark, null, "Notes");
       const folder = join(quark.dataDir, "t", id);
       yield* write(folder, { "notes.md": "mine\n" });
@@ -474,7 +472,7 @@ describe("Deleting a thread", () => {
       const refused = yield* Effect.flip(quark.call(threadListService.delete, { threadIds: [id] }));
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.lengthOf(quark.asked, 0);
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
       assert.isTrue(existsSync(join(folder, "notes.md")));
       assert.isTrue(yield* listed(quark, id));
     }),
@@ -484,7 +482,7 @@ describe("Deleting a thread", () => {
     Effect.gen(function* () {
       // A turn of the thread's agent begins while the person reads the card.
       let begins: Effect.Effect<unknown> = Effect.void;
-      const { quark, deleted, turn } = yield* withRepository(
+      const { quark, turn } = yield* withRepository(
         {},
         {
           answer: () =>
@@ -510,7 +508,7 @@ describe("Deleting a thread", () => {
       const refused = yield* Effect.flip(quark.call(threadListService.delete, { threadIds: [id] }));
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.lengthOf(quark.asked, 1);
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
       assert.isTrue(existsSync(join(folder, "notes.md")));
       assert.isTrue(yield* listed(quark, id));
     }),
@@ -523,7 +521,7 @@ describe("Deleting a thread", () => {
     "is refused when a folder in the thread's can't be listed, and nothing goes",
     () =>
       Effect.gen(function* () {
-        const { quark, deleted } = yield* withRepository({}, { answer: () => "confirmed" });
+        const { quark } = yield* withRepository({}, { answer: () => "confirmed" });
         const id = yield* start(quark, null, "Notes");
         const locked = join(quark.dataDir, "t", id, "locked");
         yield* write(locked, { "inside.md": "unread\n" });
@@ -534,7 +532,7 @@ describe("Deleting a thread", () => {
         ).pipe(Effect.ensuring(Effect.sync(() => chmodSync(locked, 0o755))));
         assert.strictEqual(refused._tag, "STORE_FAILED");
         assert.lengthOf(quark.asked, 0);
-        assert.deepStrictEqual(deleted, []);
+        assert.deepStrictEqual(quark.agents.deleted, []);
         assert.isTrue(existsSync(join(locked, "inside.md")));
         assert.isTrue(yield* listed(quark, id));
       }),
@@ -544,7 +542,7 @@ describe("Deleting a thread", () => {
     "names a FIFO in the thread's folder without reading it, and takes it",
     () =>
       Effect.gen(function* () {
-        const { quark, deleted } = yield* withRepository({}, { answer: () => "confirmed" });
+        const { quark } = yield* withRepository({}, { answer: () => "confirmed" });
         const id = yield* start(quark, null, "Notes");
         const folder = join(quark.dataDir, "t", id);
         mkdirSync(folder, { recursive: true });
@@ -555,7 +553,7 @@ describe("Deleting a thread", () => {
           { label: "Its folder", value: '"pipe"', warn: true },
         ]);
         assert.isFalse(existsSync(folder));
-        assert.lengthOf(deleted, 1);
+        assert.lengthOf(quark.agents.deleted, 1);
       }),
   );
 });
@@ -566,7 +564,7 @@ describe("Deleting several threads", () => {
     () =>
       Effect.gen(function* () {
         let changing: Effect.Effect<void> = Effect.void;
-        const { quark, repository, deleted } = yield* withRepository(
+        const { quark, repository } = yield* withRepository(
           {},
           {
             answer: () =>
@@ -602,13 +600,13 @@ describe("Deleting several threads", () => {
         assert.isTrue(yield* listed(quark, kept.id));
         assert.isFalse(yield* listed(quark, gone.id));
         assert.isFalse(yield* listed(quark, scratch));
-        assert.lengthOf(deleted, 2);
+        assert.lengthOf(quark.agents.deleted, 2);
       }),
   );
 
   it.effect("a no deletes none of them", () =>
     Effect.gen(function* () {
-      const { quark, deleted } = yield* withRepository({}, { answer: () => "cancelled" });
+      const { quark } = yield* withRepository({}, { answer: () => "cancelled" });
       const a = yield* start(quark, null, "One");
       const b = yield* start(quark, null, "Two");
       const answered = yield* Effect.flip(
@@ -618,7 +616,7 @@ describe("Deleting several threads", () => {
       assert.lengthOf(quark.asked, 1);
       assert.isTrue(yield* listed(quark, a));
       assert.isTrue(yield* listed(quark, b));
-      assert.deepStrictEqual(deleted, []);
+      assert.deepStrictEqual(quark.agents.deleted, []);
     }),
   );
 });

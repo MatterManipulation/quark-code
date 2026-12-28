@@ -6,7 +6,14 @@ import * as Effect from "effect/Effect";
 import { threadListService } from "../../src/list/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
 import { newLineThreadId } from "../../src/stored/ids.ts";
-import { commit, folderOf, startedThread, threadOf, withRepository } from "../threads-testing.ts";
+import {
+  commit,
+  folderOf,
+  forksOf,
+  startedThread,
+  threadOf,
+  withRepository,
+} from "../threads-testing.ts";
 
 /** A diff's added and removed lines, in order. */
 const changedLines = (diff: string) =>
@@ -691,7 +698,6 @@ describe("An agent reviewing a Code thread", () => {
         id,
         folder: at,
         agentKey,
-        forks,
       } = yield* changed({
         answer: () => {
           if (drift) writeFileSync(join(folder, "a.txt"), "person's edit\n");
@@ -712,15 +718,16 @@ describe("An agent reviewing a Code thread", () => {
         (yield* Effect.flip(quark.agent.call(reviewAgentService.continueAfterTurn, input)))._tag,
         "THREAD_CHANGED",
       );
-      assert.lengthOf(forks, 0);
+      assert.lengthOf(forksOf(quark), 0);
       drift = false;
       yield* quark.agent.call(reviewAgentService.continueAfterTurn, {
         threadId: id,
         point: 1,
         files: false,
       });
-      assert.notStrictEqual(forks[0]?.key, agentKey);
-      assert.strictEqual((yield* threadOf(quark, id)).agentKey, forks[0]?.key);
+      const [fork] = forksOf(quark);
+      assert.notStrictEqual(fork?.key, agentKey);
+      assert.strictEqual((yield* threadOf(quark, id)).agentKey, fork?.key);
       assert.include(JSON.stringify(quark.asked.at(-1)?.input), "conversation");
     }),
   );
@@ -764,7 +771,7 @@ describe("An agent reviewing a Code thread", () => {
   // Fails if the thread's own agent can rewind the conversation it speaks in.
   it.effect("continue after a turn is refused to the thread's own agent, with what to do", () =>
     Effect.gen(function* () {
-      const { quark, id, agentKey, forks, turn } = yield* changed({ answer: () => "confirmed" });
+      const { quark, id, agentKey, turn } = yield* changed({ answer: () => "confirmed" });
       yield* turn(agentKey, true);
       const refused = yield* Effect.flip(
         quark.ownAgent(agentKey).call(reviewAgentService.continueAfterTurn, {
@@ -778,7 +785,7 @@ describe("An agent reviewing a Code thread", () => {
         .mcp("matter_quark_continue_after_turn", { point: 1, files: false });
       assert.include(JSON.stringify(told), "restore_files");
       assert.lengthOf(quark.asked, 0);
-      assert.lengthOf(forks, 0);
+      assert.lengthOf(forksOf(quark), 0);
       assert.strictEqual((yield* threadOf(quark, id)).agentKey, agentKey);
     }),
   );

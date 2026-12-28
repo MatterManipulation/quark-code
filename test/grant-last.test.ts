@@ -14,6 +14,7 @@ import { write } from "./domain/testing.ts";
 import type { Outside } from "./harness.ts";
 import {
   folderOf,
+  forksOf,
   settledWorktrees,
   startedThread,
   threadOf,
@@ -119,7 +120,7 @@ describe("An agent's act after the yes, its allowed action turned off at the las
         }),
       );
       assert.strictEqual(refused._tag, "PERMISSION_OFF");
-      assert.lengthOf(code.forks, 0);
+      assert.lengthOf(forksOf(code.quark), 0);
       assert.strictEqual((yield* threadOf(code.quark, id)).agentKey, agentKey);
     }),
   );
@@ -178,7 +179,7 @@ describe("An agent's act after the yes, its allowed action turned off at the las
         code.quark.agent.call(list.deleteThread, { threadId: id }),
       );
       assert.strictEqual(refused._tag, "PERMISSION_OFF");
-      assert.lengthOf(code.deleted, 0);
+      assert.lengthOf(code.quark.agents.deleted, 0);
       assert.strictEqual((yield* threadOf(code.quark, id)).id, id);
     }),
   );

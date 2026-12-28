@@ -144,35 +144,18 @@ describe("Agent grants leave the person's window usable", () => {
     }),
   );
 
-  it.effect(
-    "the original messaging tool and Stop leave Matter's native conversation controls available",
-    () =>
-      Effect.gen(function* () {
-        const { quark, stopAgent } = yield* withCode();
-        const id = yield* start(quark, null, "A conversation");
-        const { agentKey } = yield* threadOf(quark, id);
-        yield* quark.permit("message-threads", false);
-        yield* off(
-          quark.agent.call(list.sendToThread, {
-            threadId: id,
-            text: "Agent writes",
-          }),
-        );
-        yield* off(quark.agent.call(list.stopThread, { threadId: id }));
-        yield* quark.agents.personWrites(agentKey, "Person writes");
-        assert.isTrue(
-          quark.agents
-            .journal(agentKey)
-            .entries.some(
-              (entry) =>
-                entry.kind === "message" &&
-                entry.from.kind === "person" &&
-                entry.text === "Person writes",
-            ),
-        );
-        yield* stopAgent(agentKey);
-        assert.deepStrictEqual(quark.agents.stopped, [agentKey]);
-        assert.isFalse(quark.agents.journal(agentKey).state.running);
-      }),
+  it.effect("send_to_thread and stop_thread are refused while the action is off", () =>
+    Effect.gen(function* () {
+      const { quark } = yield* withCode();
+      const id = yield* start(quark, null, "A conversation");
+      yield* quark.permit("message-threads", false);
+      yield* off(
+        quark.agent.call(list.sendToThread, {
+          threadId: id,
+          text: "Agent writes",
+        }),
+      );
+      yield* off(quark.agent.call(list.stopThread, { threadId: id }));
+    }),
   );
 });

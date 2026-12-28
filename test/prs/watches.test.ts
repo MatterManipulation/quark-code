@@ -277,13 +277,19 @@ describe("Watch PR", () => {
     Effect.gen(function* () {
       const answers = answering();
       const hold = yield* holdingRemoval();
-      const { quark, at } = yield* withPr(answers, { gitWaits: hold.gitWaits });
+      let opens = 0;
+      const { quark, at } = yield* withPr(answers, {
+        gitWaits: hold.gitWaits,
+        openWaits: () => {
+          opens += 1;
+          return undefined;
+        },
+      });
       // Released whatever happens, before Code stops, so a failed test ends.
       yield* Effect.addFinalizer(() => Deferred.succeed(hold.release, undefined));
       yield* readUntil(quark, (state) => state === "open");
       yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
       yield* readAgain(quark);
-      const opened = quark.agents.opened.length;
       const deleting = yield* Effect.forkChild(
         quark.call(threadListService.delete, { threadIds: [at.threadId] }),
       );
@@ -292,8 +298,10 @@ describe("Watch PR", () => {
       yield* readAgain(quark);
       yield* Deferred.succeed(hold.release, undefined);
       yield* Fiber.join(deleting);
+      // Matter refuses an agent whose folder is gone, so a wake shows as an open asked for.
+      opens = 0;
       yield* stillNoWake(quark);
-      assert.strictEqual(quark.agents.opened.length, opened);
+      assert.strictEqual(opens, 0);
     }),
   );
 

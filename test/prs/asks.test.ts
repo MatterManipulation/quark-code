@@ -27,6 +27,7 @@ import { connected } from "../harness.ts";
 import {
   cloned,
   folderOf,
+  forksOf,
   originRepo,
   settledWorktrees,
   startedThread,
@@ -1004,7 +1005,7 @@ const ELSEWHERE: readonly Other[] = [
         call: code.quark.agent.call(threadListService.deleteThread, { threadId: id }),
         state: Effect.all([
           Effect.map(threadOf(code.quark, id), (thread) => thread.id),
-          Effect.sync(() => [...code.deleted]),
+          Effect.sync(() => [...code.quark.agents.deleted]),
           Effect.sync(() => existsSync(folderOf(code.quark, id, membership))),
         ]),
         card: {
@@ -1166,7 +1167,7 @@ const ELSEWHERE: readonly Other[] = [
         }),
         state: Effect.all([
           Effect.map(threadOf(code.quark, id), (thread) => thread.agentKey),
-          Effect.sync(() => code.forks.length),
+          Effect.sync(() => forksOf(code.quark).length),
         ]),
         card: {
           title: "Continue Go after Turn 2?",

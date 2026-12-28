@@ -734,11 +734,8 @@ describe("The engines a thread can start on", () => {
           account: "",
         });
         const { quark } = yield* withCode(
-          {},
-          {
-            engines: [offered("claude", "Claude Code"), offered("pi", "Pi")],
-            models: { claude: ["default", "opus"] },
-          },
+          { engines: [offered("claude", "Claude Code"), offered("pi", "Pi")] },
+          { models: { claude: ["default", "opus"] } },
         );
         // The engine's own default is the engine chosen with no model.
         assert.deepStrictEqual(yield* quark.call(threadsService.engines), [

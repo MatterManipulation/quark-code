@@ -160,6 +160,10 @@ export const threadOf = (quark: Code, id: ThreadId) =>
     return thread;
   });
 
+/** The agents Matter keeps that were made by forking another. */
+export const forksOf = (quark: Code) =>
+  quark.agents.opened.filter((agent) => agent.origin !== undefined);
+
 /** The thread's membership, its first unless said. */
 export const membershipOf = (quark: Code, id: ThreadId, index = 0) =>
   Effect.map(threadOf(quark, id), (thread) => {

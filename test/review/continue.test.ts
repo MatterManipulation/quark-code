@@ -7,7 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { PersonAnswer } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
-import { folderOf, startedThread, threadOf, withRepository } from "../threads-testing.ts";
+import { folderOf, forksOf, startedThread, threadOf, withRepository } from "../threads-testing.ts";
 
 /** Two turns that wrote `a.txt`, and a card answered by `answer`. */
 const twoTurns = (answer: () => PersonAnswer | Effect.Effect<PersonAnswer>) =>
@@ -70,7 +70,7 @@ describe("Continue after an earlier turn", () => {
         }),
       );
       assert.strictEqual(refused._tag, "CONVERSATION_MOVED");
-      assert.lengthOf(code.forks, 0);
+      assert.lengthOf(forksOf(code.quark), 0);
       assert.strictEqual((yield* threadOf(code.quark, code.id)).agentKey, code.agentKey);
     }),
   );
