@@ -381,7 +381,7 @@ function Failed({
   return (
     <div className="code-review-state">
       <ProblemNotice problem={problemOf(failure)} />
-      {/* Code checks the thread again: the header reads with the panels. */}
+      {/* Code checks the thread again: the details card reads with the panels. */}
       <Button
         size="sm"
         onClick={() => {

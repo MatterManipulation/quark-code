@@ -182,7 +182,7 @@ export const durationLabel = (ms: number): string => {
   return `${Math.floor(shown / HOUR)}h ${Math.floor((shown % HOUR) / MINUTE)}m`;
 };
 
-/** A thread's branches as its header says them (`ui/git/switcher.ts`): the
+/** A thread's branches as its card says them (`ui/git/switcher.ts`): the
  * one every repository is on, or how many, with each once; none before a
  * worktree is made. */
 export const branchesOf = (thread: Thread) =>
@@ -211,7 +211,7 @@ const TONE_WORDS: Readonly<Record<Exclude<PrTone, "pending">, string>> = {
 };
 
 /** A thread's pull requests, one per repository that has one shown, in the
- * thread's order: as the switcher reads each (`prOf`), a kept one only
+ * thread's order: as the details card reads each (`prOf`), a kept one only
  * while its worktree is on its branch. */
 export const prItemsOf = (
   thread: Thread,

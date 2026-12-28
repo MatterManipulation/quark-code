@@ -24,7 +24,7 @@ import { asksTrust, pickedAfter, shownPaths } from "./button.ts";
 import { DialogFile } from "./DialogFile.tsx";
 import { Running } from "./Running.tsx";
 
-const STILL_WAITING =
+export const STILL_WAITING =
   "Still waiting on Git. A signing or hook prompt may be open in another window.";
 
 type Committed = {

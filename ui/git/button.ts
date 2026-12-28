@@ -1,7 +1,7 @@
 // The one button's logic, tested without a window: what it says and does for
 // where a branch stands, which failures wait for the person's trust, the
-// words for a push Git couldn't sign in for, the commit as a terminal
-// command, and what stays picked when the dialog reads the worktree again.
+// words for a push Git couldn't sign in for, and what stays picked when the
+// dialog reads the worktree again.
 
 import type { IconName } from "@matter/ui";
 import { type Check, prPage } from "../../src/domain/prs/model.ts";

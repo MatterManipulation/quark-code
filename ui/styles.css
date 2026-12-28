@@ -556,8 +556,8 @@
   color: var(--matter-text-faint);
 }
 
-/* A thread's stage: its header, its worktrees' setup, then the chat, which
-   takes what is left. */
+/* A thread's stage: its worktrees' setup, then the chat, which takes what is
+   left. */
 .code-stage {
   box-sizing: border-box;
   height: 100%;

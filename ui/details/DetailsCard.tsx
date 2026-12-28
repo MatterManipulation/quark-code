@@ -23,7 +23,7 @@ import {
   useSidebar,
   Working,
 } from "@matter/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { openInService } from "../../src/around/service.ts";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
@@ -344,7 +344,7 @@ function ShortRow({
     <div className="code-details-short">
       <button
         type="button"
-        className="code-details-press code-details-short-name code-details-whole"
+        className="code-details-press code-details-words code-details-whole"
         disabled={!known.present || unreached}
         title={known.branch === null ? known.title : `${known.title} · ${known.branch}`}
         aria-description={row.why}
@@ -387,16 +387,6 @@ function Several({ thread, shown, done }: { thread: Thread; shown: boolean; done
   const [more, setMore] = useState(false);
   const { listed, prefix } = useRepositoryRows(thread, asked, shown);
   const { membership: chosen } = useChosen(thread);
-  // Shown again after being closed, the card reads every repository again, as
-  // the switcher did as it opened; the initial `placement: null → docked`
-  // open already triggers the first read without incrementing `asked`.
-  const wasShown = useRef(shown);
-  const shownOnce = useRef(shown);
-  useEffect(() => {
-    if (shown && !wasShown.current && shownOnce.current) setAsked((before) => before + 1);
-    if (shown) shownOnce.current = true;
-    wasShown.current = shown;
-  }, [shown]);
   const others = listed.filter(({ known }) => known.id !== chosen?.id);
   const visible = more ? others : others.slice(0, SHORT_ROWS);
   const hidden = others.length - visible.length;

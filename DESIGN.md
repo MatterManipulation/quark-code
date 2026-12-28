@@ -388,7 +388,7 @@ Windows' 260.
   state. `ui/thread/location-shape.ts` owns saved thread view locations.
 - `ui/acts/` holds the rules of a thread's acts, each once: `place.ts` what
   is offered where the thread is, why one waits, its verb and sign;
-  `head.ts` the Git act's and the scripts' words, waits and failures.
+  `head.ts` the Git act's and the scripts' words and waits.
   Each place that draws an act asks them. `use-place-calls.ts` makes the
   calls of the row and the shortcuts.
 - A thread has no bar of its own across its top. `ui/details/` is its
