@@ -22,13 +22,14 @@ import {
 import { type CSSProperties, memo, useCallback, useEffect, useRef, useState } from "react";
 import { hostName } from "../../src/domain/hosts/repo.ts";
 import type { ListEntry } from "../../src/domain/prs/list.ts";
-import { prPage } from "../../src/domain/prs/model.ts";
+import { type PrRef, prPage } from "../../src/domain/prs/model.ts";
 import { prService } from "../../src/prs/service.ts";
 import { useFloat } from "../floating.ts";
 import { Glyph } from "../pr/glyphs.tsx";
 import { CHECK_LABEL, CHECKS_STATE_LABEL, checksSummary, orderedChecks } from "../pr/logic.ts";
 import { labelColor } from "../pr/Pickers.tsx";
 import { Avatar, CheckGlyph, ChecksGlyph, DiffStat, StateGlyph, useOpen } from "../pr/parts.tsx";
+import { usePrShown } from "../pr/reading.ts";
 import { checksShown, pressingOf } from "./logic.ts";
 
 /** T3's review decision glyphs. */
@@ -216,6 +217,12 @@ function RelativeAge({ at }: { at: number }) {
   return <span className="code-pr-row-time code-pulls-time">{relativeTime(at, now)}</span>;
 }
 
+/** A row's detail read ahead while the pointer or the focus rests on it. */
+function Ahead({ pr }: { pr: PrRef }) {
+  usePrShown({ pr }, pr);
+  return null;
+}
+
 export const Row = memo(function Row({
   entry,
   entryKey,
@@ -223,7 +230,6 @@ export const Row = memo(function Row({
   spans,
   size,
   onOpen,
-  onIntent,
   onObserve,
 }: {
   entry: ListEntry;
@@ -234,8 +240,6 @@ export const Row = memo(function Row({
   /** Its lines, once GitHub's stats were read. */
   size: { readonly additions: number; readonly deletions: number } | undefined;
   onOpen: (entry: ListEntry, keyboard: boolean) => void;
-  /** The pointer or the focus rests on it, or leaves. */
-  onIntent: (entry: ListEntry, resting: boolean) => void;
   /** Where the page watches which rows are near the screen. */
   onObserve: (key: string, node: HTMLElement | null) => void;
 }) {
@@ -253,6 +257,7 @@ export const Row = memo(function Row({
   const [card, setCard] = useState(false);
   const toggle = () => setCard(!card);
   // The rest the pointer takes on a row reads its detail ahead (150 ms, T3's).
+  const [ahead, setAhead] = useState(false);
   const rest = useRef<ReturnType<typeof setTimeout> | null>(null);
   const calm = () => {
     if (rest.current !== null) clearTimeout(rest.current);
@@ -266,11 +271,11 @@ export const Row = memo(function Row({
   );
   const resting = () => {
     calm();
-    rest.current = setTimeout(() => onIntent(entry, true), 150);
+    rest.current = setTimeout(() => setAhead(true), 150);
   };
   const leaving = () => {
     calm();
-    onIntent(entry, false);
+    setAhead(false);
   };
   const setRowRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -352,6 +357,7 @@ export const Row = memo(function Row({
           </span>
         </span>
       </button>
+      {ahead && <Ahead pr={entry.ref} />}
       {card && <ChecksCard entry={entry} trigger={trigger} close={() => setCard(false)} />}
       <ActionMenu
         menu={menu}

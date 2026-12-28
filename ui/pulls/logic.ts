@@ -52,6 +52,13 @@ export const filterCountOf = (params: PullsParams): number =>
     params.author !== undefined,
   ].filter(Boolean).length + (params.labels?.length ?? 0);
 
+/** Every host's rows. */
+export const rowsOf = (list: PrList | undefined): readonly ListEntry[] =>
+  list?.hosts.flatMap((each) => [
+    ...(each.list?.authored ?? []),
+    ...(each.list?.reviewRequested ?? []),
+  ]) ?? [];
+
 /** Each host's rows together, each group newest first. */
 export const together = (hosts: readonly ListHost[]): ListGroups => ({
   authored: hosts.flatMap((each) => each.list?.authored ?? []).toSorted(compareByRecency),
@@ -89,13 +96,7 @@ export const sizedSort = (sort: ListSort) =>
 
 /** Whether the list spans both hosts: a row then says its host. */
 export const spansHosts = (list: PrList) =>
-  new Set(
-    list.hosts.flatMap((each) =>
-      [...(each.list?.authored ?? []), ...(each.list?.reviewRequested ?? [])].map(
-        (entry) => entry.ref.repo.host,
-      ),
-    ),
-  ).size > 1;
+  new Set(rowsOf(list).map((entry) => entry.ref.repo.host)).size > 1;
 
 /** Which of T3's empty states: words searched for, filters, or none. */
 export const emptyKindOf = (params: PullsParams): "search" | "filtered" | "none" =>

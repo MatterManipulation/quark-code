@@ -55,20 +55,11 @@ interface Progress {
   readonly position: number;
   readonly seen: ReadonlySet<number>;
 }
-const MAX_PROGRESS = 100;
 const NO_PROGRESS: Progress = { position: 0, seen: new Set() };
 let progress: Readonly<Record<string, Progress>> = {};
 const listeners = new Set<() => void>();
 const setProgress = (key: string, change: (current: Progress) => Progress) => {
-  const { [key]: current, ...rest } = progress;
-  const next: Record<string, Progress> = { ...rest, [key]: change(current ?? NO_PROGRESS) };
-  const keys = Object.keys(next);
-  if (keys.length > MAX_PROGRESS) {
-    for (let i = 0; i < keys.length - MAX_PROGRESS; i += 1) {
-      delete next[keys[i] as string];
-    }
-  }
-  progress = next;
+  progress = { ...progress, [key]: change(progress[key] ?? NO_PROGRESS) };
   for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => {
@@ -465,10 +456,7 @@ function Excerpt({
   excerpt: GuideExcerpt;
   file: PrDiffFile | null;
   loading: boolean;
-  notes: readonly {
-    readonly line: number;
-    readonly markers: readonly { marker: string; title: string }[];
-  }[];
+  notes: ReturnType<typeof letterStopNotes>["byExcerpt"][number];
   onOpenFile: (path: string, line: number | null) => void;
 }) {
   const [layout] = useSetting(settings.diffLayout);
