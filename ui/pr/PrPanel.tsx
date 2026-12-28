@@ -34,7 +34,7 @@ export function usePullRequests(thread: Thread) {
   return useLive(gitService.pullRequests, (all) => {
     const next: { readonly membership: Membership; readonly kept: KeptPr }[] = [];
     for (const membership of thread.repositories) {
-      // Stage 2's rule for which pull request a repository has, as the header reads it.
+      // Which pull request a repository has, as the details card reads it.
       const kept = prOnBranchNow(all[membership.id], membership.worktree, undefined);
       if (kept !== undefined) next.push({ membership, kept });
     }
@@ -76,7 +76,7 @@ function Row({
   open: () => void;
 }) {
   const now = useNow();
-  // A row on screen holds its pull request on the lane, as the header's does:
+  // A row on screen holds its pull request on the lane, as the details card's does:
   // read at the shown pace, the hold shared with any other reader of it.
   useRead(prService.live, at);
   const status = live?.status ?? null;

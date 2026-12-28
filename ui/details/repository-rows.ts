@@ -4,7 +4,7 @@
 // each time Show more opens), and in the order of what waits on the person.
 // The Changes overview marks each repository as its row here does.
 import { useLive, useRead } from "@matter/sdk/window";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { gitService, type Standing } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { Membership, Thread } from "../../src/stored/threads.ts";
@@ -37,17 +37,10 @@ function useStandings(
   const onAsked = useEffectEvent(() => {
     if (shown && read.kind !== "loading") again();
   });
-  useEffect(() => {
-    if (asked > 0) onAsked();
-  }, [asked]);
+  // Each time the card shows, and as Show more asks: a read kept from an
+  // earlier look is read again.
+  useEffect(() => onAsked(), [asked, shown]);
   useReadAgainAt(useThreadMoves(thread), read, true);
-  // Read as the card first opens: a read kept from an earlier look is read again.
-  const refreshedOnce = useRef(false);
-  useEffect(() => {
-    if (!shown || refreshedOnce.current) return;
-    refreshedOnce.current = true;
-    if (read.kind === "ready") again();
-  }, [shown, read.kind, again]);
   const held = useHeld(read);
   const [last, setLast] = useState<Readonly<Record<string, Standing>>>({});
   useEffect(() => {
@@ -117,9 +110,8 @@ export function useRepositoryRows(thread: Thread, asked: number, shown = true) {
     };
     return { known, row: rowOf(known, now) };
   });
-  const order = GROUPS.map(({ group }) => group);
   const sorted = [...listed].sort(
-    (a, b) => order.indexOf(a.row.group) - order.indexOf(b.row.group),
+    (a, b) => GROUPS.indexOf(a.row.group) - GROUPS.indexOf(b.row.group),
   );
   const markKey = JSON.stringify(listed.map(({ row }) => [row.id, row.mark]));
   // biome-ignore lint/correctness/useExhaustiveDependencies: `markKey` says when the marks changed

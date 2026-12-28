@@ -1,7 +1,5 @@
-// A repository's name or a branch cut in its middle, so the end where names
-// differ stays: the thread list's rule (stage 3's `ui/list/marks.tsx` and
-// `sidebar-logic.ts`, whose `MiddleTruncate` and `middleCut` these are), here
-// for the header's switcher too. One place for the rule once they meet.
+// A repository's name or a branch cut in its middle to the room it has, so
+// the end, where names differ, stays.
 import { useLayoutEffect, useRef, useState } from "react";
 
 /** Where a name or branch differs from its siblings, kept whole by a middle
@@ -82,56 +80,27 @@ const drawnWidth = (font: string, text: string): number | null => {
   return canvasContext.measureText(text).width;
 };
 
-/** Single shared ResizeObserver per constructor (so tests that stub
- * globalThis.ResizeObserver get their own pool without leaking). */
-interface SharedResizePool {
-  readonly observer: ResizeObserver;
-  readonly listeners: Map<Element, Set<() => void>>;
-}
-const resizePools = new WeakMap<typeof ResizeObserver, SharedResizePool>();
+/** The names in each parent, fitted again as it resizes. */
+const fitted = new Map<Element, Set<() => void>>();
+let resizes: ResizeObserver | undefined;
 
+/** Hears of `parent` resizing, through one observer for every name: a list
+ * holds hundreds. */
 const observeParentResize = (parent: Element, onResize: () => void): (() => void) => {
-  const Ctor = ResizeObserver;
-  let pool = resizePools.get(Ctor);
-  if (pool === undefined) {
-    const listeners = new Map<Element, Set<() => void>>();
-    const observer = new Ctor((entries) => {
-      if (!Array.isArray(entries) || entries.length === 0) {
-        for (const callbacks of listeners.values()) for (const cb of callbacks) cb();
-        return;
-      }
-      let matched = false;
-      for (const entry of entries) {
-        const target = entry?.target;
-        if (target === undefined) continue;
-        matched = true;
-        const callbacks = listeners.get(target);
-        if (callbacks !== undefined) for (const cb of callbacks) cb();
-      }
-      if (!matched) {
-        for (const callbacks of listeners.values()) for (const cb of callbacks) cb();
-      }
-    });
-    pool = { observer, listeners };
-    resizePools.set(Ctor, pool);
+  resizes ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) for (const fit of fitted.get(target) ?? []) fit();
+  });
+  const names = fitted.get(parent) ?? new Set();
+  if (names.size === 0) {
+    fitted.set(parent, names);
+    resizes.observe(parent);
   }
-  let callbacks = pool.listeners.get(parent);
-  if (callbacks === undefined) {
-    callbacks = new Set();
-    pool.listeners.set(parent, callbacks);
-    pool.observer.observe(parent);
-  }
-  callbacks.add(onResize);
-  const currentPool = pool;
+  names.add(onResize);
   return () => {
-    const set = currentPool.listeners.get(parent);
-    if (set === undefined) return;
-    set.delete(onResize);
-    if (set.size === 0) {
-      currentPool.listeners.delete(parent);
-      if (typeof currentPool.observer.unobserve === "function")
-        currentPool.observer.unobserve(parent);
-    }
+    names.delete(onResize);
+    if (names.size > 0) return;
+    fitted.delete(parent);
+    resizes?.unobserve(parent);
   };
 };
 
@@ -195,7 +164,7 @@ export function MiddleTruncate({
       if (live) fit(true);
     });
     const parent = element.parentElement;
-    if (room !== undefined || parent === null || typeof ResizeObserver === "undefined")
+    if (room !== undefined || parent === null)
       return () => {
         live = false;
       };

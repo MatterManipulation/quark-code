@@ -13,9 +13,14 @@ import { FileDiff, type Layout } from "../../ui/diff/FileDiff.tsx";
 // IntersectionObserver isn't jsdom's: a file asked to read when near is near at once.
 globalThis.IntersectionObserver = class {
   constructor(private readonly seen: IntersectionObserverCallback) {}
-  observe() {
-    this.seen([{ isIntersecting: true } as IntersectionObserverEntry], this as never);
+  observe(target: Element) {
+    const boundingClientRect = target.getBoundingClientRect();
+    this.seen(
+      [{ target, isIntersecting: true, boundingClientRect } as IntersectionObserverEntry],
+      this as never,
+    );
   }
+  unobserve() {}
   disconnect() {}
 } as unknown as typeof IntersectionObserver;
 

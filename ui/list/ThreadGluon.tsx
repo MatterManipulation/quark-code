@@ -62,10 +62,14 @@ export function ThreadGluon({ id, place, framed, open, client }: GluonProps<type
   return (
     <div className="code-thread-gluon">
       <div className="code-thread-gluon-head">
-        <strong title={thread.title}>{thread.title}</strong>
-        <StatusMark status={status} turn={turn} settled={thread.place._tag === "settled"} />
+        <strong className="code-truncate" title={thread.title}>
+          {thread.title}
+        </strong>
+        <StatusMark status={status} settled={thread.place._tag === "settled"} />
       </div>
-      <p className="code-thread-row-where">{[where, runsOn(agent)].filter(Boolean).join(" · ")}</p>
+      <p className="code-thread-row-where code-truncate">
+        {[where, runsOn(agent)].filter(Boolean).join(" · ")}
+      </p>
       <Button size="sm" onClick={() => open("thread", { id: thread.id })}>
         Open
       </Button>
@@ -77,7 +81,7 @@ export function ThreadGluon({ id, place, framed, open, client }: GluonProps<type
 function ThreadNow({ thread, status }: { thread: Thread; status: Status | null }) {
   if (status?.kind === "failed")
     return (
-      <p className="code-thread-now" data-tone="danger">
+      <p className="code-thread-now code-truncate" data-tone="danger">
         {status.why}
       </p>
     );
@@ -91,7 +95,7 @@ function ThreadNow({ thread, status }: { thread: Thread; status: Status | null }
 function LiveLine({ agentKey, asking }: { agentKey: string; asking: boolean }) {
   const { journal } = useAgentConversation(agentKey);
   const line = journal && (asking ? journal.state.waiting[0]?.title : stepOf(journal.entries));
-  return line ? <p className="code-thread-now">{line}</p> : null;
+  return line ? <p className="code-thread-now code-truncate">{line}</p> : null;
 }
 
 /** The step its agent is on, in the turn under way (after the last turn

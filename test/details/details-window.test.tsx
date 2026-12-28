@@ -25,12 +25,16 @@ beforeEach(() => {
   room = { width: 1012, height: 900 };
   resized.clear();
   globalThis.ResizeObserver = class {
-    constructor(private readonly hear: () => void) {}
-    observe() {
-      resized.add(this.hear);
+    private readonly tell: () => void;
+    constructor(hear: ResizeObserverCallback) {
+      this.tell = () => hear([], this as unknown as ResizeObserver);
     }
+    observe() {
+      resized.add(this.tell);
+    }
+    unobserve() {}
     disconnect() {
-      resized.delete(this.hear);
+      resized.delete(this.tell);
     }
   } as unknown as typeof ResizeObserver;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (

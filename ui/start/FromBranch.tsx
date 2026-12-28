@@ -55,7 +55,7 @@ export function FromBranch({
         onClick={() => setOpen(!open)}
       >
         <span className="code-from-word">From</span>
-        <span className="matter-menu-value code-from-value">{value}</span>
+        <span className="matter-menu-value">{value}</span>
         <Icon name="chevronDown" className="matter-menu-chevron" />
       </button>
       {open && (
@@ -99,7 +99,7 @@ export function FromBranch({
                   {name === value && <Icon name="check" />}
                 </span>
                 <span className="matter-menu-name code-from-name">
-                  <span className="code-from-branch">{name}</span>
+                  <span className="code-from-branch code-truncate">{name}</span>
                   {name === main && <span className="code-from-default">default</span>}
                 </span>
               </button>

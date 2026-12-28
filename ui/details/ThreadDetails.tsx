@@ -35,6 +35,7 @@ import {
 } from "react";
 import { commands } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { useKeptOpen } from "../kept-open.ts";
 import { useThreadPrActs } from "../pr/thread-acts.ts";
 import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
 import { titleButton } from "../thread/title-button.ts";
@@ -50,29 +51,6 @@ export const TERMINAL_ICON = "panelBottom";
 
 /** The person's choice of the docked card, as the shelves keep theirs. */
 const KEPT = "code:thread-details:open";
-
-/** The window's storage, where a page has one: a choice not kept is only
- * this page's. */
-const storage = (): Storage | null => {
-  try {
-    return globalThis.localStorage ?? null;
-  } catch {
-    return null;
-  }
-};
-
-function useKeptOpen() {
-  const [open, setOpen] = useState(() => storage()?.getItem(KEPT) !== "false");
-  const keep = useCallback((next: boolean) => {
-    try {
-      storage()?.setItem(KEPT, String(next));
-    } catch {
-      // Storage full or refused: the choice holds for this page alone.
-    }
-    setOpen(next);
-  }, []);
-  return [open, keep] as const;
-}
 
 /** The title row's Thread details button, found from the card. */
 const buttonOf = (from: HTMLElement) => titleButton(from, "Thread details");
@@ -148,7 +126,7 @@ const placePopover = (holder: HTMLElement, stage: HTMLElement, card: HTMLElement
 
 export function ThreadDetails({ thread, client }: { thread: Thread; client: QuarkClient }) {
   const compact = useCompact();
-  const [kept, keep] = useKeptOpen();
+  const [kept, keep] = useKeptOpen(KEPT, true);
   const [floating, setFloating] = useState(false);
   // None until the main area is measured: nothing shows, or reads, before.
   const [placement, setPlacement] = useState<Placement | null>(null);
@@ -168,8 +146,7 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
   });
 
   // The conversation's box, as wide as the main area, decides docked or
-  // folded, and keeps an open popover aligned under its button using a single
-  // ResizeObserver instead of two.
+  // folded, and keeps an open popover aligned under its button.
   useLayoutEffect(() => {
     const room = holder.current?.parentElement;
     if (!room) return;

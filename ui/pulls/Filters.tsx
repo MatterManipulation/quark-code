@@ -33,7 +33,7 @@ import {
   type LabelFacet,
   labelChoices,
 } from "./logic.ts";
-import type { PullsParams } from "./place.ts";
+import type { Change, PullsParams } from "./place.ts";
 
 /** T3's `OPTION_SEARCH_DEBOUNCE_MS`. */
 const SEARCH_WAIT_MS = 250;
@@ -69,7 +69,13 @@ const CHECKS = [
   ["failing", "Failing"],
 ] as const;
 
-type Change = (patch: Partial<PullsParams>) => void;
+const SORTS = (Object.keys(SORT_LABELS) as ListSort[]).map(
+  (value) => [value, SORT_LABELS[value]] as const,
+);
+const hostOptions = (hosts: readonly Host[]) => [
+  [undefined, "All"] as const,
+  ...hosts.map((each) => [each, hostName(each)] as const),
+];
 
 const choices = <V,>(
   options: readonly (readonly [V, string])[],
@@ -83,8 +89,21 @@ const choices = <V,>(
     onSelect: () => pick(value),
   }));
 
+/** The current choice's words, or the first's where it is none of them (a
+ * repository Code no longer has). */
 const labelOf = <V,>(options: readonly (readonly [V, string])[], current: V) =>
-  options.find(([value]) => value === current)?.[1] ?? "All";
+  (options.find(([value]) => value === current) ?? options[0])?.[1];
+
+const submenu = <V,>(
+  name: string,
+  options: readonly (readonly [V, string])[],
+  current: V,
+  pick: (value: V) => void,
+) => ({
+  kind: "submenu" as const,
+  label: `${name}: ${labelOf(options, current)}`,
+  groups: [choices(options, current, pick)],
+});
 
 /** T3's Sort menu: its seven orders. */
 export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
@@ -93,7 +112,7 @@ export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
     <>
       <Tooltip label={`Sort pull requests: ${SORT_LABELS[sort]}`}>
         <Button
-          icon={<Glyph name="sort" />}
+          icon={<Glyph name="order" />}
           aria-label={`Sort pull requests: ${SORT_LABELS[sort]}`}
           {...menu.button}
         >
@@ -103,18 +122,7 @@ export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
       <ActionMenu
         menu={menu}
         label="Sort pull requests"
-        groups={
-          menu.open
-            ? [
-                (Object.keys(SORT_LABELS) as ListSort[]).map((value) => ({
-                  kind: "choice" as const,
-                  label: SORT_LABELS[value],
-                  checked: value === sort,
-                  onSelect: () => change({ sort: value }),
-                })),
-              ]
-            : []
-        }
+        groups={menu.open ? [choices(SORTS, sort, (value) => change({ sort: value }))] : []}
       />
     </>
   );
@@ -152,24 +160,7 @@ export function HostMenu({
         menu={menu}
         label="Filter by host"
         groups={
-          menu.open
-            ? [
-                [
-                  {
-                    kind: "choice",
-                    label: "All",
-                    checked: host === undefined,
-                    onSelect: () => change({ host: undefined }),
-                  },
-                  ...hosts.map((each) => ({
-                    kind: "choice" as const,
-                    label: hostName(each),
-                    checked: host === each,
-                    onSelect: () => change({ host: each }),
-                  })),
-                ],
-              ]
-            : []
+          menu.open ? [choices(hostOptions(hosts), host, (value) => change({ host: value }))] : []
         }
       />
     </>
@@ -273,7 +264,7 @@ function Picker({
   );
 }
 
-/** The choice the list is narrowed to, as stage 4's pickers mark it. */
+/** The choice the list is narrowed to, marked as the reviewer picker marks its own. */
 const Chosen = () => (
   <span className="code-pr-picker-check" role="img" aria-label="Chosen">
     <Glyph name="check" />
@@ -477,40 +468,17 @@ export function FiltersMenu({
   const phoneSet = count + (phone !== undefined && phone.sort !== "ready" ? 1 : 0);
   const state = params.state ?? "open";
   const involvement = params.involvement ?? "all";
-  const repository = repositories.find((each) => each.id === params.repositoryId);
   const groups: MenuGroups = !menu.open
     ? []
     : [
         ...(phone === undefined
           ? []
-          : [
-              [
-                {
-                  kind: "submenu" as const,
-                  label: `Sort: ${SORT_LABELS[phone.sort]}`,
-                  groups: [
-                    choices(
-                      (Object.keys(SORT_LABELS) as ListSort[]).map(
-                        (value) => [value, SORT_LABELS[value]] as const,
-                      ),
-                      phone.sort,
-                      (value) => change({ sort: value }),
-                    ),
-                  ],
-                },
-              ],
-            ]),
+          : [[submenu("Sort", SORTS, phone.sort, (value) => change({ sort: value }))]]),
         [
-          {
-            kind: "submenu",
-            label: `State: ${labelOf(STATES, state)}`,
-            groups: [choices(STATES, state, (value) => change({ state: value }))],
-          },
-          {
-            kind: "submenu",
-            label: `Involvement: ${labelOf(INVOLVEMENTS, involvement)}`,
-            groups: [choices(INVOLVEMENTS, involvement, (value) => change({ involvement: value }))],
-          },
+          submenu("State", STATES, state, (value) => change({ state: value })),
+          submenu("Involvement", INVOLVEMENTS, involvement, (value) =>
+            change({ involvement: value }),
+          ),
         ],
         [
           {
@@ -521,55 +489,23 @@ export function FiltersMenu({
             label: `Labels: ${(params.labels?.length ?? 0) === 0 ? "Any" : `${params.labels?.length} selected`}`,
             onSelect: () => setPicking("labels"),
           },
-          {
-            kind: "submenu",
-            label: `Draft: ${labelOf(DRAFTS, params.draft)}`,
-            groups: [choices(DRAFTS, params.draft, (value) => change({ draft: value }))],
-          },
-          {
-            kind: "submenu",
-            label: `Review: ${labelOf(REVIEWS, params.review)}`,
-            groups: [choices(REVIEWS, params.review, (value) => change({ review: value }))],
-          },
-          {
-            kind: "submenu",
-            label: `Checks: ${labelOf(CHECKS, params.checks)}`,
-            groups: [choices(CHECKS, params.checks, (value) => change({ checks: value }))],
-          },
+          submenu("Draft", DRAFTS, params.draft, (value) => change({ draft: value })),
+          submenu("Review", REVIEWS, params.review, (value) => change({ review: value })),
+          submenu("Checks", CHECKS, params.checks, (value) => change({ checks: value })),
         ],
         [
           ...(hosts.length > 1
-            ? [
-                {
-                  kind: "submenu" as const,
-                  label: `Host: ${params.host === undefined ? "All" : hostName(params.host)}`,
-                  groups: [
-                    choices(
-                      [
-                        [undefined, "All"] as const,
-                        ...hosts.map((each) => [each, hostName(each)] as const),
-                      ],
-                      params.host,
-                      (value) => change({ host: value }),
-                    ),
-                  ],
-                },
-              ]
+            ? [submenu("Host", hostOptions(hosts), params.host, (value) => change({ host: value }))]
             : []),
-          {
-            kind: "submenu",
-            label: `Repository: ${repository?.title ?? "All repositories"}`,
-            groups: [
-              choices(
-                [
-                  [undefined, "All repositories"] as const,
-                  ...repositories.map((each) => [each.id, each.title] as const),
-                ],
-                params.repositoryId,
-                (value) => change({ repositoryId: value }),
-              ),
+          submenu(
+            "Repository",
+            [
+              [undefined, "All repositories"] as const,
+              ...repositories.map((each) => [each.id, each.title] as const),
             ],
-          },
+            params.repositoryId,
+            (value) => change({ repositoryId: value }),
+          ),
         ],
         ...(phone === undefined ? [] : [[{ label: "Refresh", onSelect: phone.refresh }]]),
       ];

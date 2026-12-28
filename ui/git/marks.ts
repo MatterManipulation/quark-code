@@ -1,7 +1,7 @@
-// Each repository's state mark as the header's switcher draws it, handed to
-// the Changes overview beside it in the same window, so both mark a
-// repository alike from one reading. Kept in this window only, while the
-// header is drawn; nothing is stored.
+// Each repository's state mark as the details card draws it, handed to the
+// Changes overview beside it in the same window, so both mark a repository
+// alike from one reading. Kept in this window only, while the card is drawn;
+// nothing is stored.
 import { useSyncExternalStore } from "react";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import type { Mark } from "./switcher.ts";
@@ -16,7 +16,7 @@ const subscribe = (hear: () => void) => {
   return () => hearing.delete(hear);
 };
 
-/** The header says each repository's mark now; none once it is gone. */
+/** The card says each repository's mark now; none once it is gone. */
 export const tellMarks = (thread: ThreadId, now: Marks | undefined) => {
   const before = marks.get(thread);
   if (now === undefined) marks.delete(thread);

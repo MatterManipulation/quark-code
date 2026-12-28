@@ -71,7 +71,8 @@
   max-width: 16rem;
   flex: 0 1 auto;
 }
-.code-pr-scope-label {
+.code-pr-scope-label,
+.code-pr-code-viewed-word {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -89,27 +90,14 @@
   gap: 4px;
   min-width: 0;
 }
-.code-pr-code-viewed-word {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .code-pr-hint-mark {
   display: inline-flex;
   flex: none;
   color: var(--matter-text-secondary);
   border-radius: var(--matter-radius-small);
 }
-.code-pr-hint-mark .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-}
 .code-pr-hint-mark[data-tone="warn"] {
   color: var(--matter-warn);
-}
-.code-pr-hint-mark:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
 }
 .code-pr-tool .code-pr-glyph {
   width: 14px;
@@ -187,11 +175,6 @@
   background: color-mix(in srgb, var(--matter-warn) 8%, transparent);
   color: var(--matter-warn);
   font-size: 12px;
-}
-.code-pr-withheld > .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-  flex: none;
 }
 .code-pr-viewed[data-stale] .code-viewed-word {
   color: var(--matter-warn);
@@ -287,10 +270,6 @@
 .code-pr-resolved-faces .code-pr-avatar {
   box-shadow: 0 0 0 1px var(--matter-sunken);
 }
-.code-pr-resolved-faces:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
-}
 .code-pr-conv-card,
 .code-pr-pending-card,
 .code-pr-draft-card {
@@ -311,6 +290,7 @@
   padding-block: 4px;
 }
 .code-pr-conv-head,
+.code-pr-conv-meta,
 .code-pr-pending-head {
   display: flex;
   flex-wrap: wrap;
@@ -318,11 +298,6 @@
   gap: 8px;
   color: var(--matter-text-secondary);
   font-size: 12px;
-}
-.code-pr-conv-state .code-pr-glyph,
-.code-pr-pending-head > .code-pr-glyph {
-  width: 14px;
-  height: 14px;
 }
 .code-pr-conv-state[data-resolved] {
   color: var(--matter-ok);
@@ -338,10 +313,6 @@
 }
 .code-pr-conv-toggle:hover {
   color: var(--matter-text-strong);
-}
-.code-pr-conv-toggle:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
 }
 .code-pr-conv-tools {
   display: inline-flex;
@@ -359,14 +330,6 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-}
-.code-pr-conv-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--matter-text-secondary);
-  font-size: 12px;
 }
 .code-pr-conv-reactions {
   margin-left: auto;
@@ -459,19 +422,6 @@
   display: inline-flex;
   flex: none;
 }
-.code-pr-completion-state .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-}
-.code-pr-completion-state[data-tone="open"] {
-  color: var(--matter-ok);
-}
-.code-pr-completion-state[data-tone="merged"] {
-  color: var(--matter-accent);
-}
-.code-pr-completion-state[data-tone="closed"] {
-  color: var(--matter-danger);
-}
 .code-pr-completion-empty {
   margin: 0;
   padding: 4px 8px;
@@ -492,10 +442,6 @@
 .code-pr-commit-open:hover {
   text-decoration: underline;
 }
-.code-pr-commit-open:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
-}
 
 /* A narrow file's head keeps its name: the status and the word Viewed go
    first (T3's `@max-xs:hidden`); Changed stays, as it warns. */
@@ -512,10 +458,8 @@
   background: color-mix(in srgb, var(--matter-accent) 12%, transparent);
 }
 
-/* The folded conversations' chevron, last: its selectors outrank the glyph sizes above. */
+/* The folded conversations' chevron. */
 .code-pr-elsewhere h3 .code-pr-glyph {
-  width: 14px;
-  height: 14px;
   transition: transform var(--matter-motion-quick) var(--matter-ease-move);
 }
 .code-pr-elsewhere[data-open] h3 .code-pr-glyph {

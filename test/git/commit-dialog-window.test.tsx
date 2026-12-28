@@ -11,11 +11,13 @@ import { backend, button, drawn } from "../thread/window-testing.tsx";
 globalThis.IntersectionObserver = class {
   constructor(readonly on: IntersectionObserverCallback) {}
   observe(target: Element) {
+    const boundingClientRect = target.getBoundingClientRect();
     this.on(
-      [{ isIntersecting: true, target } as IntersectionObserverEntry],
+      [{ isIntersecting: true, target, boundingClientRect } as IntersectionObserverEntry],
       this as unknown as IntersectionObserver,
     );
   }
+  unobserve() {}
   disconnect() {}
 } as unknown as typeof IntersectionObserver;
 

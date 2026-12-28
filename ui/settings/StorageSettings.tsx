@@ -2,7 +2,6 @@
 // Storage page, with Code's two rules: settling already does T3's others).
 // "Clean up now" where T3 says "Delete now": Worktrees' Delete now removes
 // one kept worktree changes and all, a different act.
-import type { QuarkViewProps } from "@matter/sdk/window";
 import { useCall, useLive } from "@matter/sdk/window";
 import {
   Button,
@@ -89,7 +88,7 @@ function LastRun() {
   );
 }
 
-export function Storage() {
+export function StorageSettings() {
   const saved = useLive(threadsService.storageRules);
   // A change not saved yet is what the next change goes on from, so two
   // quick changes both land; each save is the whole rules, and the last wins.
@@ -149,8 +148,4 @@ export function Storage() {
       {phone && hint}
     </>
   );
-}
-
-export function StorageSettings(_: QuarkViewProps) {
-  return <Storage />;
 }
