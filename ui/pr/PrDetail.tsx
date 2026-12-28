@@ -838,7 +838,7 @@ export function PrDetail({
   | { page: PageDetail; thread?: undefined; membership?: undefined }
 )) {
   // On a phone: the page laid out for a thumb (`Phone.tsx`).
-  const phone = useCompact() && page !== undefined;
+  const phone = useCompact();
   const [sheet, setSheet] = useState(false);
   const [titleAsked, setTitleAsked] = useState(0);
   const [describeAsked, setDescribeAsked] = useState(0);

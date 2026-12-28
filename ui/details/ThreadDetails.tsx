@@ -37,6 +37,7 @@ import {
 } from "react";
 import { commands } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { useThreadPrActs } from "../pr/thread-acts.ts";
 import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
 import { titleButton } from "../thread/title-button.ts";
 import { DetailsCard } from "./DetailsCard.tsx";
@@ -252,9 +253,11 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
       ]
     : [details];
   const asDialog = mode !== "docked";
+  const prActs = useThreadPrActs();
   return (
     <DetailsReveal.Provider value={reveal}>
-      <WindowActions actions={actions} />
+      {/* On a phone, the pull request in the panel's front adds its acts after these. */}
+      <WindowActions actions={actions} more={prActs} />
       <ProblemNotice problem={terminal.problem} />
       <div
         ref={holder}

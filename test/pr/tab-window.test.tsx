@@ -3,6 +3,7 @@
 // whole, several as rows, and what moved in from the old pull request line
 // (Merge…, Watch, the merge blockers, the checks and the comments).
 import { createHash } from "node:crypto";
+import { testFrame } from "@matter/testing";
 import { act, useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { bitbucketScopes, bitbucketTokenNeeds } from "../../src/domain/hosts/connection-needs.ts";
@@ -18,6 +19,7 @@ import { settings } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { PrPanel } from "../../ui/pr/PrPanel.tsx";
 import { reviewStore } from "../../ui/pr/review-store.ts";
+import { useThreadPrActs } from "../../ui/pr/thread-acts.ts";
 import { ThreadLocation } from "../../ui/thread/location.tsx";
 import type { ThreadParams } from "../../ui/thread/location-shape.ts";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
@@ -154,6 +156,7 @@ async function setup(
   shownThread: Thread = thread,
   answer: (member: string, input: unknown) => unknown = () => null,
   start: Partial<ThreadParams> = {},
+  compact = false,
 ) {
   const code = backend(async (member, input) => ({
     ok: true,
@@ -191,10 +194,12 @@ async function setup(
         }}
       >
         <PrPanel thread={shownThread} />
+        <ThreadMenu />
       </ThreadLocation.Provider>
     );
   }
-  const window = await drawn(code.port, () => <Located />, {
+  const frame = testFrame({ compact });
+  const window = await drawn(code.port, () => frame.wrap(<Located />), {
     openExternal: async (url: string) => {
       opened.push(url);
     },
@@ -203,7 +208,16 @@ async function setup(
     },
   });
   gone = window.gone;
-  return { ...code, ...window, opened, places };
+  return { ...code, ...window, opened, places, frame };
+}
+
+/** What the thread's title menu would add after its own, as words. */
+let threadMenu: readonly string[] = [];
+function ThreadMenu() {
+  threadMenu = useThreadPrActs()
+    .flat()
+    .map((each) => each.label);
+  return null;
 }
 
 // The composer's popover stays in the page, hidden while closed.
@@ -1100,4 +1114,16 @@ test("the drafts waiting for a review show in Code's toolbar, and open the revie
   } finally {
     reviewStore.clear(key);
   }
+});
+
+test("on a phone the thread's pull request has no title of its own, says what holds it up, and its acts join the thread's title menu", async () => {
+  const code = await setup({}, thread, () => null, {}, true);
+  expect(code.element.querySelector(".code-pr-phone-title")).toBeNull();
+  expect(code.element.querySelector(".code-pr-crumbs")).toBeNull();
+  expect(code.element.querySelector(".code-pr-hold")).not.toBeNull();
+  expect(threadMenu).toContain("Edit title");
+  expect(threadMenu).toContain("Copy link");
+  // Its one act is in the dock, beside Write a comment.
+  expect(code.frame.actions().dock).toBeDefined();
+  expect(button(document.body, "Write a comment")).toBeDefined();
 });
