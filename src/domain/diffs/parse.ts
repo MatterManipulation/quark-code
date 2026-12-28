@@ -22,49 +22,13 @@ const STATUS: Record<string, FileStatus> = {
 };
 
 export function parseRaw(raw: string): RawEntry[] {
-  const fields = raw.split("\0");
-  const entries: RawEntry[] = [];
-  for (let at = 0; at < fields.length; ) {
-    const head = fields[at];
-    if (!head?.startsWith(":")) break;
-    const [oldMode = "", newMode = "", oldBlob = "", newBlob = "", code = ""] = head
-      .slice(1)
-      .split(" ");
-    const letter = code.charAt(0);
-    const paired = letter === "R" || letter === "C";
-    entries.push({
-      oldMode,
-      newMode,
-      oldBlob: /^0+$/.test(oldBlob) ? null : oldBlob,
-      newBlob: /^0+$/.test(newBlob) ? null : newBlob,
-      status: STATUS[letter] ?? "modified",
-      path: fields[at + (paired ? 2 : 1)] ?? "",
-      from: paired ? (fields[at + 1] ?? "") : null,
-    });
-    at += paired ? 3 : 2;
-  }
-  return entries;
+  return parseRawAndNumstat(raw).entries;
 }
 
 export function parseNumstat(
   numstat: string,
 ): Map<string, { additions: number; deletions: number } | null> {
-  const counts = new Map<string, { additions: number; deletions: number } | null>();
-  const fields = numstat.split("\0");
-  for (let at = 0; at < fields.length; ) {
-    const line = fields[at];
-    if (!line) break;
-    const first = line.indexOf("\t");
-    const second = line.indexOf("\t", first + 1);
-    const adds = line.slice(0, first);
-    const dels = line.slice(first + 1, second);
-    const path = line.slice(second + 1);
-    // A rename prints an empty path, then its two paths as fields of their own.
-    const key = path === "" ? (fields[at + 2] ?? "") : path;
-    at += path === "" ? 3 : 1;
-    counts.set(key, adds === "-" ? null : { additions: Number(adds), deletions: Number(dels) });
-  }
-  return counts;
+  return parseRawAndNumstat(numstat).counts;
 }
 
 export function parseRawAndNumstat(combined: string): {
@@ -102,6 +66,7 @@ export function parseRawAndNumstat(combined: string): {
     const adds = line.slice(0, first);
     const dels = line.slice(first + 1, second);
     const path = line.slice(second + 1);
+    // A rename prints an empty path, then its two paths as fields of their own.
     const key = path === "" ? (fields[at + 2] ?? "") : path;
     at += path === "" ? 3 : 1;
     counts.set(key, adds === "-" ? null : { additions: Number(adds), deletions: Number(dels) });
