@@ -50,36 +50,90 @@ export interface OnlyHere {
   /** A branch is at `fromOrigin` and no remote holds it any more: the
    * remote's branch was rewritten under a clone holding nothing of its own. */
   readonly rewritten: boolean;
+  /** The commits on no branch that the remote holds by a tag. */
+  readonly kept: readonly string[];
 }
 
 /** How long the person's card waits for a remote that doesn't answer. */
-const REMOTE_WAIT = "15 seconds";
+const REMOTE_WAIT = "5 seconds";
+
+/** As many commits as fit one command line on Windows. */
+const MOST_KEPT = 500;
+
+/** Every local ref but the stash (counted apart) and the remotes': HEAD, tags,
+ * refs of the person's own. */
+const OFF_BRANCH = [
+  "--exclude=refs/stash",
+  "--exclude=refs/remotes/*",
+  "--all",
+  "--not",
+  "--branches",
+  "--remotes",
+];
+
+/** The commits on no branch that the remote holds by a tag, as a release whose
+ * branch was deleted: they aren't only here. The remote is asked only when
+ * there are such commits. What it doesn't say, or is past `MOST_KEPT`, is
+ * counted as only here. */
+const keptByTags = (repository: Repository, clone: string) =>
+  Effect.gen(function* () {
+    if (repository.source._tag === "created") return [];
+    const git = yield* Git;
+    const call = { cwd: clone, repository: repository.id } as const;
+    const loose = yield* git.run(["rev-list", ...OFF_BRANCH, "--"], {
+      ...call,
+      kind: "read",
+      env: RAW_HISTORY,
+      ok: [128],
+    });
+    const commits = text(loose.stdout).split("\n").filter(Boolean);
+    if (commits.length === 0) return [];
+    const tags = yield* git
+      .read(["ls-remote", "--tags", "origin"], { ...call, kind: "fetch" })
+      .pipe(
+        Effect.timeout(REMOTE_WAIT),
+        Effect.catch(() => Effect.succeed("")),
+      );
+    const there = new Set(tags.split("\n").map((line) => line.split("\t")[0]));
+    return commits.filter((commit) => there.has(commit)).slice(0, MOST_KEPT);
+  });
 
 /** What only `clone` holds; none for a clone never made. A branch at
  * `fromOrigin` (the sync record's: a commit Code saw inside the remote's
  * branch) holds only what came from the remote, so it is never listed as
  * the person's, as Clone again's own guard lets it through. For Clone
  * again (`replacing`), the files `.worktreeinclude` takes into the fresh
- * clone aren't listed as lost, though the digest still binds them. */
+ * clone aren't listed as lost, though the digest still binds them. The remote
+ * is asked before the look, which checks the clone's settings once for all it
+ * reads. The last check gives the card's `kept`, so it waits for no remote. */
 export const onlyHere = (
   repository: Repository,
   clone: string,
-  fromOrigin?: string,
-  replacing = false,
+  {
+    fromOrigin,
+    replacing = false,
+    kept: known,
+  }: {
+    readonly fromOrigin?: string | undefined;
+    readonly replacing?: boolean;
+    readonly kept?: readonly string[];
+  } = {},
 ) =>
   Effect.gen(function* () {
     if (!existsSync(clone))
-      return { rows: [], digest: "none", branches: [], rewritten: false } satisfies OnlyHere;
+      return {
+        rows: [],
+        digest: "none",
+        branches: [],
+        rewritten: false,
+        kept: [],
+      } satisfies OnlyHere;
+    const kept = known ?? (yield* keptByTags(repository, clone));
     const git = yield* Git;
     return yield* git.inLook(
       Effect.gen(function* () {
         const call = { cwd: clone, repository: repository.id, kind: "read" } as const;
         const read = (args: readonly string[]) => git.read(args, call);
-        /** Commits as `rev-list` answers them, read with no replace ref or graft. */
-        const listed = (args: readonly string[]) =>
-          Effect.map(git.run(["rev-list", ...args], { ...call, env: RAW_HISTORY }), (ran) =>
-            text(ran.stdout).trim(),
-          );
         /** A count Git gives, none where the ref isn't there (exit 128); read
          * with no replace ref or graft, which could hide a commit only here. */
         const count = (args: readonly string[]) =>
@@ -132,39 +186,7 @@ export const onlyHere = (
             value: plural(stashCount, "stash", "stashes"),
             warn: true,
           });
-        // Every local ref but the stash (counted above) and the remotes': HEAD,
-        // tags, refs of the person's own.
-        const offBranch = [
-          "--exclude=refs/stash",
-          "--exclude=refs/remotes/*",
-          "--all",
-          "--not",
-          "--branches",
-          "--remotes",
-        ];
-        const unbranched = yield* count(["rev-list", "--count", ...offBranch, "--"]);
-        // A release whose branch was deleted is on no branch, yet its remote
-        // still has it by its tag: only what no tag there holds is only here.
-        // A remote that can't be read says nothing, so all of them stay counted.
-        const loose =
-          made || unbranched === 0
-            ? unbranched
-            : yield* Effect.gen(function* () {
-                const tags = yield* git.read(["ls-remote", "--tags", "origin"], {
-                  ...call,
-                  kind: "fetch",
-                });
-                const there = new Set(tags.split("\n").map((line) => line.split("\t")[0]));
-                const kept = (yield* listed([...offBranch, "--"]))
-                  .split("\n")
-                  .filter((commit) => there.has(commit));
-                return kept.length === 0
-                  ? unbranched
-                  : Number(yield* listed(["--count", ...offBranch, ...kept, "--"]));
-              }).pipe(
-                Effect.timeout(REMOTE_WAIT),
-                Effect.catch(() => Effect.succeed(unbranched)),
-              );
+        const loose = yield* count(["rev-list", "--count", ...OFF_BRANCH, ...kept, "--"]);
         if (loose > 0)
           rows.push({ label: "On no branch", value: plural(loose, "commit"), warn: true });
         // Files only the clone has, changed, untracked or ignored (a .env its
@@ -209,7 +231,7 @@ export const onlyHere = (
             ].join("\n"),
           )
           .digest("hex");
-        return { rows, digest, branches: own, rewritten } satisfies OnlyHere;
+        return { rows, digest, branches: own, rewritten, kept } satisfies OnlyHere;
       }),
     );
   });

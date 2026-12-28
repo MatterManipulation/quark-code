@@ -99,6 +99,44 @@ describe("Repository management tools", () => {
   );
 
   it.effect(
+    "Remove asks the remote for its tags once, and refuses a branch made after its card",
+    () =>
+      Effect.gen(function* () {
+        let asks = 0;
+        let clone = "";
+        const { quark, repository, origin } = yield* withRepository(
+          {},
+          {
+            answer: () => {
+              git(clone, "branch", "late");
+              return "confirmed";
+            },
+          },
+          {
+            gitWaits: (args) => {
+              if (args.includes("ls-remote") && args.includes("--tags")) asks += 1;
+              return undefined;
+            },
+          },
+        );
+        clone = join(quark.dataDir, "c", repository.id);
+        // A release on no branch, which the remote has by its tag.
+        git(clone, "switch", "--quiet", "--detach");
+        yield* commit(clone, { "release.txt": "1\n" }, "release");
+        git(clone, "tag", "v1");
+        git(clone, "switch", "--quiet", "main");
+        git(origin, "fetch", "--quiet", clone, "tag", "v1");
+        const refused = yield* Effect.flip(
+          quark.call(repositoriesService.remove, { id: repository.id }),
+        );
+        assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        assert.deepStrictEqual(quark.asked[0]?.input.rows, []);
+        assert.strictEqual(asks, 1);
+        assert.strictEqual(git(clone, "branch", "--list", "late").trim(), "late");
+      }),
+  );
+
+  it.effect(
     "an agent's Remove that waited after the yes deletes nothing once the action is off",
     () =>
       Effect.gen(function* () {
