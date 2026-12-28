@@ -32,31 +32,9 @@
 
 /* No guide, writing, or failed. */
 .code-guide-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   justify-content: center;
-  gap: 8px;
   min-height: 100%;
-  padding: 40px 16px;
-  text-align: center;
   overflow-y: auto;
-}
-.code-guide-empty-title {
-  margin: 0;
-  color: var(--matter-text-strong);
-  font-weight: 500;
-}
-.code-guide-empty-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-}
-.code-guide-empty-text {
-  max-width: 28rem;
-  margin: 0;
-  font-size: 12px;
 }
 .code-guide-details {
   width: 100%;
@@ -458,20 +436,11 @@
   margin-left: auto;
 }
 .code-guide-file-stat {
-  display: inline-flex;
   flex: none;
-  gap: 6px;
   margin-left: auto;
-  font-family: var(--matter-font-mono);
 }
 .code-guide-file-note + .code-guide-file-stat {
   margin-left: 0;
-}
-.code-guide-file-stat [data-sign="added"] {
-  color: var(--matter-ok);
-}
-.code-guide-file-stat [data-sign="removed"] {
-  color: var(--matter-danger);
 }
 .code-guide-file-missing {
   margin: 0;

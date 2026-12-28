@@ -30,7 +30,7 @@ import {
 } from "../../kept-reads.ts";
 import { Glyph } from "../glyphs.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { useOpen } from "../parts.tsx";
+import { DiffStat, useOpen } from "../parts.tsx";
 import { usePrDiff } from "../reading.ts";
 import { usePrScope } from "../scope.ts";
 import {
@@ -552,8 +552,7 @@ function StopFile({
         )}
         {diff !== null && (
           <span className="code-guide-file-stat">
-            <span data-sign="added">+{diff.additions}</span>
-            <span data-sign="removed">−{diff.deletions}</span>
+            <DiffStat additions={diff.additions} deletions={diff.deletions} />
           </span>
         )}
       </button>

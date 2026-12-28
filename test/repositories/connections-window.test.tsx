@@ -222,7 +222,7 @@ test("the GitHub CLI signing in shows its code large in GitHub's row, copies it 
   const row = view.row("GitHub");
   if (!row) throw new Error("No host");
   // Read whole by a screen reader, drawn a character to a cell.
-  expect(row.querySelector(".code-read-only")?.textContent).toBe("WXYZ-2468");
+  expect(row.querySelector(".code-sr")?.textContent).toBe("WXYZ-2468");
   expect(row.textContent).toContain("sign in the GitHub CLI on this computer");
   // The menu says what runs, and waits for it.
   const menu = row.querySelector<HTMLButtonElement>(
@@ -250,7 +250,7 @@ test("the GitHub CLI's sign-in that ended without one says why in GitHub's row, 
   expect(row.querySelector("[role=alert]")?.textContent).toBe(
     `${failed.message.replace(/\.$/, "")}. ${failed.guidance}`,
   );
-  expect(row.querySelector(".code-read-only")).toBeNull();
+  expect(row.querySelector(".code-sr")).toBeNull();
   await press(button(row, "Use a token"));
   expect(view.calls).toEqual([["connect", { way: "github-token" }]]);
 });

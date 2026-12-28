@@ -110,7 +110,7 @@ function Item({
         <span className="code-search-text">
           <span className="code-search-line">
             <span
-              className="code-search-title"
+              className="code-search-title code-truncate"
               title={computer.said ? `${found.title} · ${computer.name}` : found.title}
             >
               <Matched text={found.title} query={query} />
@@ -125,7 +125,7 @@ function Item({
             )}
           </span>
           {detail !== "" && (
-            <span className="code-search-match" title={detail}>
+            <span className="code-search-match code-truncate" title={detail}>
               <Matched text={detail} query={query} />
             </span>
           )}

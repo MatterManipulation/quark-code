@@ -32,7 +32,7 @@ const PR_GLYPHS: Readonly<Record<PrTone, GlyphName>> = {
 
 /** A pull request's state glyph, coloured by its state (`data-tone`). */
 export function PrGlyph({ tone }: { tone: PrTone }) {
-  return <Glyph name={PR_GLYPHS[tone]} className={`code-pr-glyph code-pr-${tone}`} />;
+  return <Glyph name={PR_GLYPHS[tone]} className="code-pr-glyph" />;
 }
 
 /** What a waiting agent asks, in its own short words: the title of the
@@ -42,7 +42,7 @@ export function WaitingTitle({ agentKey }: { agentKey: string }) {
   const { journal } = useAgentConversation(agentKey);
   const title = journal?.state.waiting[0]?.title;
   return title ? (
-    <span className="code-trow-asks" title={title}>
+    <span className="code-trow-asks code-truncate" title={title}>
       {title}
     </span>
   ) : null;

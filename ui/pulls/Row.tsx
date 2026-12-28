@@ -346,10 +346,10 @@ export const Row = memo(function Row({
             <Tooltip label={login}>
               <span className="code-pulls-author">
                 <Avatar pr={entry.ref} actor={entry.author} size={14} />
-                <span className="code-pulls-login">{login}</span>
+                <span className="code-pulls-login code-truncate">{login}</span>
               </span>
             </Tooltip>
-            <span className="code-pulls-repository">
+            <span className="code-pulls-repository code-truncate">
               {entry.ref.repo.owner}/{entry.ref.repo.name}
             </span>
             <Labels labels={entry.labels} />

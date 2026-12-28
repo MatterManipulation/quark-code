@@ -99,7 +99,7 @@ export function FromBranch({
                   {name === value && <Icon name="check" />}
                 </span>
                 <span className="matter-menu-name code-from-name">
-                  <span className="code-from-branch">{name}</span>
+                  <span className="code-from-branch code-truncate">{name}</span>
                   {name === main && <span className="code-from-default">default</span>}
                 </span>
               </button>

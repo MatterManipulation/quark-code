@@ -227,7 +227,7 @@ export function HoverCard({
             <li key={pr.key} data-tone={pr.tone}>
               <PrGlyph tone={pr.tone} />
               <span className="code-hover-pr-number">#{pr.number}</span>
-              {pr.title !== null && <span className="code-hover-pr-title">{pr.title}</span>}
+              {pr.title !== null && <span className="code-truncate">{pr.title}</span>}
             </li>
           ))}
           {prs.length > PRS_NAMED && (
@@ -261,7 +261,7 @@ function Line({
       data-wrap={wrap || undefined}
     >
       <span className="code-hover-icon">{icon}</span>
-      <span className="code-hover-text">{children}</span>
+      <span className="code-hover-text code-truncate">{children}</span>
     </div>
   );
 }

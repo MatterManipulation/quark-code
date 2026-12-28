@@ -146,9 +146,6 @@
 }
 .code-row-source {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.8rem;
   color: var(--matter-text-secondary);
 }
@@ -164,15 +161,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-/* Read by a screen reader, drawn by nothing: the code is drawn in cells. */
-.code-read-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 .code-gh-sign-in {
   display: flex;
@@ -646,12 +634,9 @@
 .code-setup-words {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   color: var(--matter-text-secondary);
   font-weight: 400;
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .code-setup-chevron {
   flex: none;
@@ -981,9 +966,6 @@
   margin: 0;
   font-size: 0.8rem;
   color: var(--matter-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .code-changes-failed {
   display: grid;
@@ -1082,9 +1064,6 @@
 }
 .code-servers-address {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--matter-font-mono);
   font-size: 0.8rem;
   color: var(--matter-text-strong);
@@ -1092,9 +1071,6 @@
 .code-servers-where {
   grid-column: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.75rem;
   color: var(--matter-text-secondary);
 }
@@ -1102,6 +1078,7 @@
   grid-column: 2;
   grid-row: 1 / span 2;
   display: flex;
+  align-items: center;
   gap: 4px;
 }
 .code-servers-row:not(:has(.code-servers-where)) .code-servers-actions {
@@ -1125,9 +1102,6 @@
   padding-block: 12px;
 }
 .code-worktree-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: 500;
 }
 h3.code-worktree-title > button.code-worktree-open {
@@ -1171,15 +1145,13 @@ p.code-worktree-facts {
 }
 .code-worktree-branch {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--matter-font-mono);
   font-size: 0.78rem;
 }
 
 /* T3's fixed search/compose head and one quiet utility row at the foot. */
-.code-sidebar-head {
+.code-sidebar-head,
+.code-sidebar-foot {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1189,12 +1161,6 @@ p.code-worktree-facts {
 .code-sidebar-search {
   flex: 1 1 0;
   min-width: 0;
-}
-.code-sidebar-foot {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px;
 }
 .code-sidebar-icon {
   flex: none;
@@ -1254,7 +1220,8 @@ p.code-worktree-facts {
   min-width: 16rem;
   max-width: min(28rem, 90vw);
 }
-.code-repos-list {
+.code-repos-list,
+.code-from-list {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1267,13 +1234,15 @@ p.code-worktree-facts {
   font-size: 12px;
   color: var(--matter-text-faint);
 }
-.code-repos-name {
+.code-repos-name,
+.code-from-name {
   display: flex;
   align-items: baseline;
   gap: 12px;
   min-width: 0;
 }
-.code-repos-cloning {
+.code-repos-cloning,
+.code-from-default {
   flex: none;
   margin-left: auto;
   font-size: 12px;
@@ -1303,29 +1272,8 @@ p.code-worktree-facts {
   flex: none;
   margin: 0 0 4px;
 }
-.code-from-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-}
-.code-from-name {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
 .code-from-branch {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-from-default {
-  flex: none;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--matter-text-faint);
 }
 .code-from-none {
   margin: 4px 10px 6px;

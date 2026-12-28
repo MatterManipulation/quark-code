@@ -320,7 +320,7 @@ function ShelfHeader({
         aria-expanded={open}
         onClick={toggle}
       >
-        <span className="code-shelf-label">{label}</span>
+        <span className="code-truncate">{label}</span>
         <span className="code-shelf-count">{count}</span>
         <Icon name="chevronDown" className="code-shelf-chevron" />
       </button>

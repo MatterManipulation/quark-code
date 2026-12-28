@@ -245,7 +245,7 @@ export function Sections({
                   />
                 ) : (
                   <header className="code-section-head">
-                    <h3 className="code-section-name" title={title}>
+                    <h3 className="code-section-name code-truncate" title={title}>
                       {splitName(title, prefix).own}
                     </h3>
                   </header>

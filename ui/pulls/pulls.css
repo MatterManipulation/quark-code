@@ -157,9 +157,6 @@
 .code-pulls-login,
 .code-pulls-repository {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .code-pulls-repository {
   flex: 0 1 auto;

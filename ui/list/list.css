@@ -164,10 +164,6 @@
 }
 .code-trow-title {
   flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 14px;
   font-weight: 500;
   color: var(--matter-text-strong);
@@ -200,10 +196,6 @@
 }
 /* What a waiting row asks, in the status's own colour, cut at its end. */
 .code-trow-asks {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--matter-text);
 }
 /* T3's worktree indicator: a 14 px muted folder before the branch. */
@@ -234,18 +226,8 @@
   width: 12px;
   height: 12px;
 }
-.code-pr-open {
-  color: var(--matter-ok);
-}
-.code-pr-draft,
-.code-pr-pending {
-  color: var(--matter-text-faint);
-}
-.code-pr-closed {
-  color: var(--matter-danger);
-}
-.code-pr-merged {
-  color: var(--matter-hue-4);
+:is(.code-trow-pr, .code-hover-prs) .code-pr-glyph {
+  color: var(--code-pr-tone);
 }
 /* The computer's mark and the agent's, alone and quiet (T3's): the
    computer's name and the agent's model are in the hover card. */
@@ -341,7 +323,13 @@
 .code-trow-pin:focus-visible {
   color: var(--matter-text);
 }
-.code-trow-pin:focus-visible {
+.code-trow-pin:focus-visible,
+.code-trow-woke:focus-visible,
+button.code-quick:focus-visible,
+.code-shelf-button:focus-visible,
+.code-more:focus-visible,
+.code-undo-button:focus-visible,
+.code-search-row:focus-visible {
   outline: none;
   box-shadow: var(--matter-focus-ring);
 }
@@ -440,10 +428,6 @@
 .code-trow-woke:hover {
   text-decoration: underline;
 }
-.code-trow-woke:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
-}
 
 /* The quick controls: under the pointer or the keyboard, overlaid on the
    slot's end so hovering never resizes `.code-trow-where` or triggers
@@ -520,10 +504,6 @@ button.code-quick {
 button.code-quick:hover,
 button.code-quick[aria-expanded="true"] {
   color: var(--matter-text);
-}
-button.code-quick:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
 }
 button.code-quick[aria-disabled="true"] {
   color: var(--matter-text-faint);
@@ -715,16 +695,6 @@ button.code-quick[aria-disabled="true"] {
 .code-shelf[data-tone="accent"] .code-shelf-button {
   color: var(--matter-accent);
 }
-.code-shelf-button:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
-}
-.code-shelf-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .code-shelf-count {
   margin-inline-start: auto;
   font-weight: 400;
@@ -753,7 +723,8 @@ button.code-quick[aria-disabled="true"] {
 .code-more-item {
   list-style: none;
 }
-.code-more {
+.code-more,
+.code-search-row {
   appearance: none;
   display: flex;
   align-items: center;
@@ -774,13 +745,10 @@ button.code-quick[aria-disabled="true"] {
   width: 16px;
   height: 16px;
 }
-.code-more:hover {
+.code-more:hover,
+.code-search-row:hover {
   background: var(--matter-hover);
   color: var(--matter-text);
-}
-.code-more:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
 }
 
 /* The hover card, in the top layer to the row's right. */
@@ -844,12 +812,6 @@ button.code-quick[aria-disabled="true"] {
   width: 12px;
   height: 12px;
 }
-.code-hover-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* Several repositories are read whole, every one, the icon at the first. */
 .code-hover-line[data-wrap] {
   align-items: flex-start;
@@ -892,12 +854,6 @@ button.code-quick[aria-disabled="true"] {
   flex: none;
   font-family: var(--matter-font-mono);
   font-variant-numeric: tabular-nums;
-}
-.code-hover-pr-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The foot's undo notice: what was just done, short, then Undo; a summary
@@ -946,10 +902,6 @@ button.code-quick[aria-disabled="true"] {
 .code-undo-button:hover {
   text-decoration: underline;
 }
-.code-undo-button:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
-}
 @media (prefers-reduced-motion: reduce) {
   .code-undo {
     transition: none;
@@ -972,33 +924,13 @@ button.code-quick[aria-disabled="true"] {
   color: var(--matter-text-secondary);
 }
 .code-search-row {
-  appearance: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
+  height: auto;
   min-height: 36px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: var(--matter-radius-small);
-  background: transparent;
-  color: var(--matter-text-secondary);
-  font: inherit;
-  font-size: 14px;
-  text-align: start;
-  cursor: pointer;
-}
-.code-search-row:hover {
-  background: var(--matter-hover);
-  color: var(--matter-text);
+  padding-block: 4px;
 }
 .code-search-row[aria-current="page"] {
   background: color-mix(in srgb, var(--matter-accent) 16%, transparent);
   color: var(--matter-text);
-}
-.code-search-row:focus-visible {
-  outline: none;
-  box-shadow: var(--matter-focus-ring);
 }
 .code-search-mark {
   display: flex;
@@ -1022,10 +954,6 @@ button.code-quick[aria-disabled="true"] {
 }
 .code-search-title {
   flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: 500;
   color: var(--matter-text);
 }
@@ -1042,10 +970,6 @@ button.code-quick[aria-disabled="true"] {
   color: var(--matter-text-faint);
 }
 .code-search-match {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 12px;
   color: var(--matter-text-secondary);
 }
@@ -1097,10 +1021,6 @@ button.code-quick[aria-disabled="true"] {
   font-weight: 500;
 }
 .code-thread-row-where {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.76rem;
   color: var(--matter-text-secondary);
 }
@@ -1120,9 +1040,6 @@ button.code-quick[aria-disabled="true"] {
   max-width: 100%;
 }
 .code-thread-gluon-head strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--matter-text-strong);
 }
 .code-thread-gluon p {
@@ -1131,11 +1048,8 @@ button.code-quick[aria-disabled="true"] {
 /* Under Matter's head, what matters now about a held thread: one quiet line. */
 .code-thread-now {
   margin: 0;
-  overflow: hidden;
   color: var(--matter-text-secondary);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .code-thread-now[data-tone="danger"] {
   color: var(--matter-danger);
@@ -1157,9 +1071,6 @@ button.code-quick[aria-disabled="true"] {
 /* Snooze's Custom…: a day and time, then Snooze. */
 .code-snooze-dialog h2 {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--matter-text-strong);
   font-size: 15px;
   font-weight: 600;

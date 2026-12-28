@@ -58,7 +58,11 @@
 .code-pr-label:focus-visible,
 .code-pr-preview-line:focus-visible,
 .code-pr-composer-button:focus-visible,
-.code-pr-picker-row:focus-visible {
+.code-pr-picker-row:focus-visible,
+.code-pr-hint-mark:focus-visible,
+.code-pr-resolved-faces:focus-visible,
+.code-pr-conv-toggle:focus-visible,
+.code-pr-commit-open:focus-visible {
   outline: none;
   box-shadow: var(--matter-focus-ring);
 }
@@ -129,6 +133,7 @@
   --code-pr-tone: var(--matter-ok);
 }
 [data-tone="draft"],
+[data-tone="pending"],
 [data-tone="waiting"] {
   --code-pr-tone: var(--matter-text-faint);
 }
@@ -138,7 +143,8 @@
 [data-tone="closed"] {
   --code-pr-tone: var(--matter-danger);
 }
-.code-pr-state[data-tone] {
+.code-pr-state[data-tone],
+.code-pr-completion-state[data-tone] {
   color: var(--code-pr-tone);
 }
 .code-pr-conflict {
@@ -199,10 +205,6 @@
   border-radius: var(--matter-radius-small);
   font-size: 11px;
   font-weight: 500;
-}
-.code-pr-badge .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-badge[data-outcome="approved"] {
   color: var(--matter-ok);
@@ -438,10 +440,6 @@
   color: var(--code-pr-tone);
   font-weight: 500;
 }
-.code-pr-state-badge .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-armed {
   gap: 4px;
 }
@@ -607,10 +605,6 @@
   gap: 4px;
   font-variant-numeric: tabular-nums;
 }
-.code-pr-file-count .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 
 /* The last read, and why the latest failed. */
 .code-pr-stale {
@@ -653,10 +647,6 @@
   align-items: center;
   gap: 4px;
   font-variant-numeric: tabular-nums;
-}
-.code-pr-count .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-count[data-outcome="approved"] {
   color: var(--matter-ok);
@@ -1463,6 +1453,14 @@
   align-items: center;
   gap: 4px;
 }
+/* Why a resolve was refused takes a line of its own, under the buttons. */
+:is(.code-pr-conv-tools, .code-pr-thread-head):has(> .code-pr-said) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+:is(.code-pr-conv-tools, .code-pr-thread-head) > .code-pr-said {
+  flex: 1 1 100%;
+}
 .code-pr-thread-toggle {
   flex: 1 1 auto;
 }
@@ -1470,20 +1468,12 @@
 .code-pr-thread-toggle:hover {
   color: var(--matter-text-strong);
 }
-.code-pr-thread-toggle .code-pr-glyph:first-child {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-resolved {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--matter-ok);
   font-weight: 500;
-}
-.code-pr-resolved .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-event-card {
   padding: 4px 8px;
@@ -1860,6 +1850,18 @@
   width: 14px;
   height: 14px;
 }
+/* A glyph among small words. After the acts' own size, for the badge among them. */
+.code-pr-badge .code-pr-glyph,
+.code-pr-file-count .code-pr-glyph,
+.code-pr-count .code-pr-glyph,
+.code-pr-thread-toggle .code-pr-glyph:first-child,
+.code-pr-resolved .code-pr-glyph,
+.code-pr-fix .code-pr-glyph,
+.code-pr-state-badge .code-pr-glyph,
+.code-pr-outcome .code-pr-glyph {
+  width: 12px;
+  height: 12px;
+}
 /* A label that keeps its longest words' width, so a second click lands. */
 .code-pr-steady {
   display: inline-grid;
@@ -1897,10 +1899,6 @@
   line-height: 18px;
   color: var(--matter-text-secondary);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
-}
-.code-pr-fix .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-act-said > .code-pr-glyph {
   flex: none;
@@ -1943,12 +1941,6 @@
   }
 }
 
-/* A state badge in the header: its glyph smaller than an act's, after every glyph rule above. */
-.code-pr-acts .code-pr-state-badge .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
-
 /* Narrow: the primary control and the auto-merge badge keep their glyph
  * alone, but an armed or running control says its words over its glyph. */
 @container (max-width: 480px) {
@@ -1988,16 +1980,8 @@
 .code-pr-copy[data-copied] > span {
   opacity: 1;
 }
-.code-pr-reviewer > .code-pr-outcome .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-reviewer[data-stale] > .code-pr-outcome {
   opacity: 0.5;
-}
-.code-pr-marker .code-pr-outcome .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-finished[data-open] .code-pr-fold-toggle .code-pr-glyph {
   transform: rotate(180deg);

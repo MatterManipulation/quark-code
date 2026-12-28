@@ -179,7 +179,7 @@ export function RepositoryRow({
             <StateMark state={state} />
           </div>
           {/* Where it comes from, in a word; the whole address is its tooltip. */}
-          <p className="code-row-source" title={sourceOf(row)}>
+          <p className="code-row-source code-truncate" title={sourceOf(row)}>
             {hostLabelOf(row)}
           </p>
         </div>

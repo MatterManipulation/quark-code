@@ -176,7 +176,7 @@ function ChangesLine() {
   return (
     <div className="code-changes" aria-live="polite">
       {going.length > 0 && (
-        <p className="code-changes-going" aria-busy="true">
+        <p className="code-changes-going code-truncate" aria-busy="true">
           {going[0]?.what}…{going.length > 1 ? ` and ${going.length - 1} more` : ""}
         </p>
       )}

@@ -3,7 +3,6 @@
 // without Browser opens the system's browser, through the panel's changes,
 // so it goes on when this place goes. Looked for while this shows.
 // Nothing here ends a server: whoever started it owns it.
-
 import { useLive, useRead } from "@matter/sdk/window";
 import { Button, CopyButton, ListState } from "@matter/ui";
 import { useId } from "react";
@@ -70,11 +69,11 @@ function Row({
   const control = `server:${server.membershipId}` as const;
   return (
     <li className="code-servers-row">
-      <span className="code-servers-address" title={server.address}>
+      <span className="code-servers-address code-truncate" title={server.address}>
         {server.address.replace("http://", "")}
       </span>
       {where !== null && (
-        <span className="code-servers-where" title={where}>
+        <span className="code-servers-where code-truncate" title={where}>
           {where}
         </span>
       )}

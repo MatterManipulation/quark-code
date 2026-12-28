@@ -180,14 +180,14 @@ export function Row({
       <div className="code-row-main">
         {/* The thread names a worktree: its repository is often every row's. */}
         <div className="code-row-text">
-          <h3 className="code-row-title code-worktree-title" title={row.title}>
+          <h3 className="code-row-title code-worktree-title code-truncate" title={row.title}>
             <Button variant="link" className="code-worktree-open" onClick={open}>
               {row.title}
             </Button>
           </h3>
           <p className="code-worktree-facts">
             <span>{row.repository}</span>
-            <span className="code-worktree-branch" title={row.branch}>
+            <span className="code-worktree-branch code-truncate" title={row.branch}>
               {row.branch}
             </span>
             {row.subagent !== undefined && <span>Subagent · {row.subagent}</span>}

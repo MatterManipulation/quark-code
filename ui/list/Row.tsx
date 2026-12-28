@@ -518,7 +518,7 @@ export const Row = memo(function Row({
 
   const title = (
     <span
-      className={`code-trow-title${renaming.naming ? " matter-naming" : ""}`}
+      className={`code-trow-title code-truncate${renaming.naming ? " matter-naming" : ""}`}
       aria-busy={renaming.naming || undefined}
       data-renaming={renaming.editing || undefined}
     >

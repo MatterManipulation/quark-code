@@ -170,11 +170,11 @@ export function SectionHead({
   const { moved } = useContext(FileChooser);
   return (
     <header className="code-section-head" tabIndex={-1}>
-      <h3 className="code-section-name" title={changed.title}>
+      <h3 className="code-section-name code-truncate" title={changed.title}>
         {changed.own}
       </h3>
       {changed.branch !== null && (
-        <span className="code-section-branch" title={changed.branch}>
+        <span className="code-section-branch code-truncate" title={changed.branch}>
           {changed.branch}
         </span>
       )}
