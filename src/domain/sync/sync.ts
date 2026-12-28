@@ -250,10 +250,12 @@ export class RepoSync extends Context.Service<
      * Refresh then fetches nothing, so a loop of them asks the host nothing. */
     readonly triedAt: (id: string) => Effect.Effect<number | null>;
     /** Clones it afresh beside the old clone, then puts the new one in its place;
-     * refused while threads' work is in the clone. A waited turn. */
+     * refused while threads' work is in the clone. `beforeReplace` runs before
+     * the download, with null, and at the swap, with the fresh clone's folder.
+     * A waited turn. */
     readonly cloneAgain: <E extends CodedFailure = never>(
       repository: Synced,
-      beforeReplace?: Effect.Effect<void, E>,
+      beforeReplace?: (fresh: string | null) => Effect.Effect<void, E>,
     ) => Effect.Effect<
       void,
       GitFailure | RepoGone | RepositoryInUse | CloneNotReplaced | StateWriteFailed | E
@@ -566,11 +568,14 @@ export class RepoSync extends Context.Service<
        * and checking again that no thread came meanwhile; the old clone goes only once the new one is in place.
        * If the old clone can't be put back, the scratch folder holding it stays
        * and the failure names it. */
-      const cloneAfresh = <E>(repo: Synced, beforeReplace: Effect.Effect<void, E>) =>
+      const cloneAfresh = <E>(
+        repo: Synced,
+        beforeReplace: (fresh: string | null) => Effect.Effect<void, E>,
+      ) =>
         Effect.acquireUseRelease(
           scratchFor(repo),
           (scratch) =>
-            beforeReplace.pipe(
+            beforeReplace(null).pipe(
               Effect.andThen(notInUse(repo)),
               Effect.andThen(cloneInto(repo, scratch)),
               Effect.andThen(
@@ -594,7 +599,7 @@ export class RepoSync extends Context.Service<
                   ),
                   // The network clone and include copies took time. A reviewed
                   // replacement checks again under the clone's lock, at the swap.
-                  Effect.andThen(beforeReplace),
+                  Effect.andThen(beforeReplace(join(scratch, "new"))),
                   Effect.andThen(
                     swap(repo.clone, join(scratch, "new"), join(scratch, "old")).pipe(
                       Effect.mapError(
@@ -674,7 +679,7 @@ export class RepoSync extends Context.Service<
         used,
         cloneAgain: <E extends CodedFailure = never>(
           repository: Synced,
-          beforeReplace: Effect.Effect<void, E> = Effect.void,
+          beforeReplace: (fresh: string | null) => Effect.Effect<void, E> = () => Effect.void,
         ) =>
           synced(repository, (repo) =>
             cloneAfresh(repo, beforeReplace).pipe(
