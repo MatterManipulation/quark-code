@@ -97,12 +97,6 @@
   align-items: start;
   gap: 10px;
 }
-.code-review-trust {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-}
 /* Narrow, the bar's two rows stack and the files take the whole width. */
 @container code-review (width < 420px) {
   .code-review-bar,
@@ -196,9 +190,6 @@
   font-size: 12.5px;
   min-width: 0;
 }
-.code-review-scope select {
-  min-width: 0;
-}
 .code-review-note {
   padding: 12px 16px 0;
 }
@@ -253,10 +244,6 @@
 .code-file:focus-visible {
   outline: 2px solid var(--matter-accent);
   outline-offset: 1px;
-}
-/* The view's options take a row of their own under the bar when shown. */
-.code-review-bar > .code-review-view {
-  flex-basis: 100%;
 }
 .code-tree-row[data-viewed] .code-tree-name {
   color: var(--matter-text-faint);
@@ -424,9 +411,6 @@
   background: var(--matter-raised);
   border: 1px solid var(--matter-border-subtle);
   border-radius: var(--matter-radius-small);
-}
-.code-history-point > .code-actions {
-  justify-content: flex-end;
 }
 .code-history-controls {
   display: flex;

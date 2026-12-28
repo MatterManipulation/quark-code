@@ -100,9 +100,6 @@
   gap: 8px;
   margin-bottom: 8px;
 }
-.code-form > button {
-  align-self: end;
-}
 .code-form-two {
   grid-template-columns: minmax(0, 1fr) auto;
   margin-top: 18px;

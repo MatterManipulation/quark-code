@@ -22,35 +22,6 @@
 .code-git-line p {
   margin: 0;
 }
-/* A pull request's mark and its words, kept together when the line wraps;
-   its title truncates inside the line's own column. */
-.code-git-pr {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-.code-git-pr .code-git-pr-link {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-.code-git-pr-title {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-git-pr-word {
-  flex: none;
-  max-width: 60%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 /* Watch PR: the thread's one switch, beside the button that acts on one repository. */
 .code-git-watch {
   display: flex;
@@ -72,9 +43,6 @@
   font-size: 15px;
   font-weight: 600;
   color: var(--matter-text-strong);
-}
-.code-thread-said > div:empty {
-  display: none;
 }
 .code-git-summary {
   display: grid;
@@ -155,53 +123,12 @@
   border-radius: var(--matter-radius-small);
 }
 
-.code-git-checks {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0 4px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.code-git-checks > span {
-  min-width: 0;
-  max-width: 100%;
-}
-.code-git-checks button {
-  max-width: 100%;
-  white-space: normal;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.code-pr-comments {
-  max-height: 60vh;
-  overflow: auto;
-}
-.code-pr-comments article {
-  padding-block: 8px;
-  border-bottom: 1px solid var(--matter-border-subtle);
-}
-.code-pr-comments p {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .code-git-watch {
   display: inline-flex;
   flex-direction: row;
 }
 
-/* A merged thread's one line, at any width: the title gives way first, then
-   the words about its worktrees; Restore stays. */
-.code-merged-what {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-}
-.code-merged-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* A merged thread is one line at any width: its words give way. */
 .code-merged {
   flex-wrap: nowrap;
   white-space: nowrap;
@@ -209,17 +136,9 @@
 .code-merged > * {
   flex: none;
 }
-.code-merged-failed {
-  color: var(--matter-danger);
-}
-.code-merged > .code-merged-what,
 .code-merged > .code-merged-words {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-/* Folded, the act is its menu's width. */
-[data-actions="menu"] .code-git button {
-  width: 100%;
 }

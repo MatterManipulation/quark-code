@@ -432,13 +432,6 @@
   display: inline-flex;
   align-items: center;
 }
-.code-pr-blocker {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--matter-text-secondary);
-}
 .code-pr-state-badge {
   display: inline-flex;
   align-items: center;
@@ -1531,19 +1524,6 @@
 .code-pr-event-title strong {
   color: var(--matter-text-strong);
   font-weight: 600;
-}
-.code-pr-path-small {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-pr-path-small .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-event-body {
   padding-top: 12px;
