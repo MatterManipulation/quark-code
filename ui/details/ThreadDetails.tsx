@@ -18,8 +18,6 @@
 // closed and nothing is drawn anew as the window resizes.
 import type { QuarkClient } from "@matter/sdk/window";
 import {
-  Button,
-  Icon,
   ProblemNotice,
   useCompact,
   usePopover,
@@ -285,23 +283,20 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
             : { role: "complementary", "aria-label": "Thread details" })}
           tabIndex={-1}
         >
-          {mode === "sheet" && <div className="code-details-grab" aria-hidden="true" />}
-          <div className="code-details-head">
-            <h2 className="code-details-title">Thread details</h2>
-            {mode === "sheet" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Icon name="close" />}
-                aria-label="Close thread details"
-                onClick={close}
-              />
-            )}
-          </div>
+          {/* A phone's sheet has no title row: the grab, then the repository.
+              Its name stays the dialog's; a press outside, Back and Escape close it. */}
+          {mode === "sheet" ? (
+            <div className="code-details-grab" aria-hidden="true" />
+          ) : (
+            <div className="code-details-head">
+              <h2 className="code-details-title">Thread details</h2>
+            </div>
+          )}
           <DetailsCard
             thread={thread}
             client={client}
             shown={shown}
+            repositoryFirst={mode === "sheet"}
             done={() => {
               if (asDialog) setFloating(false);
             }}
