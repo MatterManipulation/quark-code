@@ -140,7 +140,8 @@ export const SUBCOMMANDS = {
   "write-tree": "writes",
   clone: "remote",
   fetch: "remote",
-  /** A folder given to add: whether Git finds a repository there to clone. */
+  /** A folder given to add: whether Git finds a repository there to clone.
+   * A clone's own remote: which tags it has. */
   "ls-remote": "remote",
   remote: "remote",
   /** A trusted code.json's `submodules`: it clones them in a new worktree. */
