@@ -1,6 +1,7 @@
 import { defineUi } from "@matter/sdk/window";
 import { GuideSettings } from "./guides/GuideSettings.tsx";
 import { ThreadGluon } from "./list/ThreadGluon.tsx";
+import { PullPlace } from "./pulls/PullPlace.tsx";
 import { PullsPlace } from "./pulls/PullsPlace.tsx";
 import { ConnectionsSettings } from "./repositories/Connections.tsx";
 import { RepositoriesPlace } from "./repositories/RepositoriesPlace.tsx";
@@ -25,6 +26,7 @@ export default defineUi({
     repositories: RepositoriesPlace,
     worktrees: WorktreesPlace,
     pulls: PullsPlace,
+    pull: PullPlace,
     "thread-gluon": ThreadGluon,
     replied: LineReplyCard,
   },

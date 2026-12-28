@@ -235,13 +235,16 @@ export const closing = (params: PullsParams, url: string): PullsParams => {
   const opened = params.opened ?? [];
   const at = opened.indexOf(url);
   const left = opened.filter((each) => each !== url);
-  const { opened: _opened, active, tab: _tab, commit: _commit, maximised: _max, ...rest } = params;
-  const next = active === url ? (left[Math.min(at, left.length - 1)] ?? undefined) : active;
+  const { opened: _opened, active, tab, commit, maximised, ...rest } = params;
+  const same = active === url;
+  const next = same ? (left[Math.min(at, left.length - 1)] ?? undefined) : active;
   return {
     ...rest,
     ...(left.length === 0 ? {} : { opened: left }),
     ...(next === undefined ? {} : { active: next }),
-    ...(next !== undefined && params.maximised === true ? { maximised: true } : {}),
+    ...(!same && next !== undefined && tab !== undefined ? { tab } : {}),
+    ...(!same && next !== undefined && commit !== undefined ? { commit } : {}),
+    ...(next !== undefined && maximised === true ? { maximised: true } : {}),
   };
 };
 
@@ -298,4 +301,56 @@ export const checksShown = <C extends { readonly state: string }>(
   const settled = (check: C) => check.state === "passed" || check.state === "unknown";
   const unsettled = ordered.filter((check) => !settled(check));
   return all || unsettled.length === 0 ? ordered : unsettled;
+};
+
+/** On a phone, the rows by what waits on the person: what waits for them
+ * (their own held up by failed checks, conflicts or changes asked for, then
+ * the reviews asked of them), the rest of their own, and the reviews asked
+ * of them that no longer wait (closed or merged, as the filters bring). */
+export interface PhoneGroups {
+  readonly waiting: readonly ListEntry[];
+  readonly yours: readonly ListEntry[];
+  readonly asked: readonly ListEntry[];
+}
+
+/** Whether their own pull request waits on its author. */
+const heldUp = (entry: ListEntry) =>
+  entry.state === "open" &&
+  (entry.checks === "failing" ||
+    entry.mergeability === "conflicting" ||
+    entry.reviewDecision === "changes-requested");
+
+export const phoneGroupsOf = (groups: ListGroups): PhoneGroups => ({
+  waiting: [
+    ...groups.authored.filter(heldUp),
+    ...groups.reviewRequested.filter((entry) => entry.state === "open"),
+  ],
+  yours: groups.authored.filter((entry) => !heldUp(entry)),
+  asked: groups.reviewRequested.filter((entry) => entry.state !== "open"),
+});
+
+/** A row's one state in words on a phone, the most pressing, and its colour;
+ * none where all is well. `asked`: a review is asked of the person. */
+export const pressingOf = (
+  entry: ListEntry,
+  asked: boolean,
+): {
+  readonly words: string;
+  readonly tone: "danger" | "warn" | "accent" | "ok" | "quiet";
+} | null => {
+  if (entry.state === "merged") return { words: "Merged", tone: "quiet" };
+  if (entry.state === "closed") return { words: "Closed", tone: "quiet" };
+  if (asked) return { words: "Review", tone: "accent" };
+  if (entry.checks === "failing") return { words: "Checks failed", tone: "danger" };
+  if (entry.mergeability === "conflicting") return { words: "Conflicts", tone: "danger" };
+  if (entry.reviewDecision === "changes-requested")
+    return { words: "Changes requested", tone: "warn" };
+  if (entry.draft) return { words: "Draft", tone: "quiet" };
+  if (
+    entry.reviewDecision === "approved" &&
+    entry.checks !== "pending" &&
+    entry.mergeability === "mergeable"
+  )
+    return { words: "Ready to merge", tone: "ok" };
+  return null;
 };

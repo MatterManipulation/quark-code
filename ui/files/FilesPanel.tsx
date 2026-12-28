@@ -5,8 +5,18 @@
 // of the thread's agent ends; nothing polls.
 import { problemOf } from "@matter/sdk";
 import { useCall, useHere, useLive, useRead } from "@matter/sdk/window";
-import { Button, Icon, ListState, ProblemNotice, Switch, Tooltip, useSidebar } from "@matter/ui";
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  Icon,
+  ListState,
+  ProblemNotice,
+  Switch,
+  Tooltip,
+  useCompact,
+  useSidebar,
+} from "@matter/ui";
+import { memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { openInService } from "../../src/around/service.ts";
 import { filesService } from "../../src/files/service.ts";
 import { threadListService } from "../../src/list/service.ts";
@@ -37,11 +47,15 @@ export function FilesPanel({
   thread,
   shown,
   front = true,
+  endSlot = null,
 }: {
   thread: Thread;
   shown?: ShownFile | null;
   front?: boolean;
+  /** On a compact page, the tabs' row's end: hidden files' button goes there. */
+  endSlot?: HTMLElement | null;
 }) {
+  const compact = useCompact();
   const { change } = useThreadLocation();
   const { endPanelCollapsed } = useSidebar();
   const active = front && !endPanelCollapsed;
@@ -57,30 +71,48 @@ export function FilesPanel({
     const turn = all[thread.agentKey];
     return String(turn?._tag === "done" ? turn.at : 0);
   });
+  const back = (
+    <Tooltip label="Back to files">
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<ChromeIcon name="back" />}
+        aria-label="Back to files"
+        onClick={() => {
+          setOpen(null);
+          change?.({ file: undefined, line: undefined });
+        }}
+      />
+    </Tooltip>
+  );
+  // On a phone: no bar. Hidden files is an eye at the tabs' end while the
+  // folder shows, saying what a press does; Back is in the file's own row.
+  const eye = (
+    <Tooltip label={hidden ? "Hide hidden files" : "Show hidden files"}>
+      <Button
+        variant="ghost"
+        className="code-files-eye"
+        icon={<Icon name={hidden ? "show" : "hide"} />}
+        aria-label={hidden ? "Hide hidden files" : "Show hidden files"}
+        onClick={() => setHidden(!hidden)}
+      />
+    </Tooltip>
+  );
   return (
     <section className="code-review code-files" aria-label="Files">
-      <div className="code-review-bar">
-        {open !== null && (
-          <Tooltip label="Back to files">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<ChromeIcon name="back" />}
-              aria-label="Back to files"
-              onClick={() => {
-                setOpen(null);
-                change?.({ file: undefined, line: undefined });
-              }}
-            />
-          </Tooltip>
-        )}
-        {open === null && (
-          <span className="code-review-toggle">
-            <span aria-hidden="true">Hidden files</span>
-            <Switch label="Hidden files" checked={hidden} onChange={setHidden} />
-          </span>
-        )}
-      </div>
+      {compact ? (
+        front && open === null && endSlot !== null && createPortal(eye, endSlot)
+      ) : (
+        <div className="code-review-bar">
+          {open !== null && back}
+          {open === null && (
+            <span className="code-review-toggle">
+              <span aria-hidden="true">Hidden files</span>
+              <Switch label="Hidden files" checked={hidden} onChange={setHidden} />
+            </span>
+          )}
+        </div>
+      )}
       <div className="code-review-body">
         {open === null ? (
           <div className="code-files-tree" role="tree" aria-label="The thread's folder">
@@ -104,6 +136,7 @@ export function FilesPanel({
             ended={ended}
             active={active}
             at={shown?.path === open ? shown : undefined}
+            back={compact ? back : undefined}
           />
         )}
       </div>
@@ -221,8 +254,10 @@ function Folder({
 
 /** Opens the file in the editor chosen in Code's settings, else in the
  * system's app: the same open a diff's path makes. Away from the thread's
- * computer, in an editor on the person's own, over SSH (`remote.tsx`). */
-function OpenFile({ thread, path }: { thread: Thread; path: string }) {
+ * computer, in an editor on the person's own, over SSH (`remote.tsx`). Its
+ * button, none where it can't open, and its failure, which a phone says on
+ * a line of its own. */
+function useOpenFile(thread: Thread, path: string): { button: ReactNode; notice: ReactNode } {
   const client = useContext(ClientContext);
   const opening = useCall(openInService.openFile);
   // The editor opens on the thread's computer's screen: only for the person at it.
@@ -232,7 +267,7 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
     readonly message: string;
     readonly guidance?: string;
   }>();
-  if (!here && remote === undefined) return null;
+  if (!here && remote === undefined) return { button: null, notice: null };
   const press = () => {
     if (remote !== undefined) {
       setProblem(undefined);
@@ -243,8 +278,8 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
       if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
     });
   };
-  return (
-    <>
+  return {
+    button: (
       <Tooltip label="Open in editor">
         <Button
           size="sm"
@@ -255,9 +290,9 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
           onClick={press}
         />
       </Tooltip>
-      <ProblemNotice problem={opening.problem ?? problem} />
-    </>
-  );
+    ),
+    notice: <ProblemNotice problem={opening.problem ?? problem} />,
+  };
 }
 
 const HighlightedFile = memo(function HighlightedFile({
@@ -312,6 +347,7 @@ function FileShown({
   ended,
   active,
   at,
+  back,
 }: {
   thread: Thread;
   path: string;
@@ -319,6 +355,9 @@ function FileShown({
   active: boolean;
   /** The ask that showed it, whose line is marked and scrolled to. */
   at: ShownFile | undefined;
+  /** On a phone, Back to files: first in the file's row, with its name, its
+   * folder quietly, and Open in editor. */
+  back?: ReactNode;
 }) {
   const shown = useRead(filesService.file, { threadId: thread.id, path });
   useReadAgainAt(ended, shown, active);
@@ -334,12 +373,30 @@ function FileShown({
     marked.current?.scrollIntoView({ block: "center" });
   }, [ready, at, endPanelCollapsed]);
   const markedAt = at?.line;
+  const open = useOpenFile(thread, path);
   return (
     <article className="code-files-file" aria-label={path}>
-      <header className="code-files-head">
-        <h3 className="code-files-path">{path}</h3>
-        <OpenFile thread={thread} path={path} />
-      </header>
+      {back === undefined ? (
+        <header className="code-files-head">
+          <h3 className="code-files-path">{path}</h3>
+          {open.button}
+          {open.notice}
+        </header>
+      ) : (
+        <div className="code-files-top">
+          <header className="code-files-head" data-phone>
+            {back}
+            <h3 className="code-files-path" title={path}>
+              <span className="code-files-file-name">{path.slice(path.lastIndexOf("/") + 1)}</span>
+              {path.includes("/") && (
+                <span className="code-files-folder">{path.slice(0, path.lastIndexOf("/"))}</span>
+              )}
+            </h3>
+            {open.button}
+          </header>
+          {open.notice}
+        </div>
+      )}
       {shown.kind === "loading" && <ListState tone="loading">Reading the file…</ListState>}
       {shown.kind === "failed" && (
         <div className="code-review-state">

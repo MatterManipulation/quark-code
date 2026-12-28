@@ -4,7 +4,7 @@
 // them. One still cloning or not cloned is picked alone: its clone holds the
 // send. Matter's popover owns placement, keys and focus return.
 import { Icon, SearchField, usePopoverMenu } from "@matter/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 
 /** Past this many repositories, the menu opens on a search. */
@@ -16,6 +16,17 @@ export interface RepositoryChoice<Id extends string> {
   /** How its clone stands, when it isn't there yet: picked alone. */
   readonly cloning: string | null;
 }
+
+/** The choices whose title holds `query`, any case; all while it is empty. */
+export const matching = <Id extends string>(
+  choices: readonly RepositoryChoice<Id>[],
+  query: string,
+): readonly RepositoryChoice<Id>[] => {
+  const needle = query.trim().toLowerCase();
+  return needle === ""
+    ? choices
+    : choices.filter((each) => each.title.toLowerCase().includes(needle));
+};
 
 /** The button's words: none, the one, or how many. */
 export const repositoriesWords = (titles: readonly string[]): string =>
@@ -59,9 +70,7 @@ export function Repositories<Id extends string>({
   const titles = picked.flatMap((id) => choices.find((each) => each.id === id)?.title ?? []);
   const words = repositoriesWords(titles);
   const prefix = sharedPrefix(choices.map((each) => each.title));
-  const needle = query.trim().toLowerCase();
-  const shown =
-    needle === "" ? choices : choices.filter((each) => each.title.toLowerCase().includes(needle));
+  const shown = matching(choices, query);
   return (
     <span ref={wrap} className="matter-menu-field code-repos">
       <button
@@ -153,5 +162,109 @@ export function Repositories<Id extends string>({
         </div>
       )}
     </span>
+  );
+}
+
+/** On a phone, the same choices as rows in the room above the box: a press
+ * picks one alone; the sign at a row's end adds it to those picked, or puts a
+ * picked one away while several are; No repository after them; and Clone
+ * repository… last. A row not cloned yet says how its clone stands. The
+ * picked one is brought into view as the page opens. Past SEARCHED_FROM, a
+ * search heads the rows, as in the menu, but takes no focus: that would
+ * raise the keyboard. One the search hides stays picked. */
+export function RepositoryRows<Id extends string>({
+  choices,
+  picked,
+  onChange,
+  clone,
+}: {
+  choices: readonly RepositoryChoice<Id>[];
+  /** The repositories ticked, the first the one Code starts in first. */
+  picked: readonly Id[];
+  onChange(next: Id[]): void;
+  /** Clone repository…'s row, none while its address is open. */
+  clone: ReactNode;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current
+      ?.querySelector<HTMLElement>('[aria-pressed="true"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, []);
+  const [query, setQuery] = useState("");
+  const searched = choices.length > SEARCHED_FROM;
+  const shown = searched ? matching(choices, query) : choices;
+  const several = picked.length > 1;
+  return (
+    <>
+      {searched && (
+        <SearchField
+          label="Search repositories"
+          className="code-start-search"
+          value={query}
+          onValue={setQuery}
+        />
+      )}
+      <ul ref={list} className="code-start-rows" aria-label="Repositories">
+        {searched && shown.length === 0 && (
+          <li className="code-start-row code-start-row-nomatch">No repository matches.</li>
+        )}
+        {shown.map((each) => {
+          const checked = picked.includes(each.id);
+          // Added beside the others, or put away from them; one not cloned goes alone.
+          const sign =
+            each.cloning !== null
+              ? null
+              : checked
+                ? several
+                  ? { label: `Put ${each.title} away`, icon: "close" as const }
+                  : null
+                : picked.length > 0
+                  ? { label: `Add ${each.title}`, icon: "add" as const }
+                  : null;
+          return (
+            <li key={each.id} className="code-start-row" data-picked={checked || undefined}>
+              <button
+                type="button"
+                aria-pressed={checked}
+                aria-label={each.cloning === null ? each.title : `${each.title} (${each.cloning})`}
+                className="code-start-row-pick"
+                title={each.title}
+                onClick={() => onChange([each.id])}
+              >
+                <span className="code-start-row-name">{each.title}</span>
+                {each.cloning !== null && (
+                  <span className="code-start-row-state">{each.cloning}</span>
+                )}
+                {checked && <Icon name="check" className="code-start-row-check" />}
+              </button>
+              {sign !== null && (
+                <button
+                  type="button"
+                  className="code-start-row-add"
+                  aria-label={sign.label}
+                  title={sign.label}
+                  onClick={() => onChange(toggled(picked, each.id, choices))}
+                >
+                  <Icon name={sign.icon} />
+                </button>
+              )}
+            </li>
+          );
+        })}
+        <li className="code-start-row" data-picked={picked.length === 0 || undefined}>
+          <button
+            type="button"
+            aria-pressed={picked.length === 0}
+            className="code-start-row-pick code-start-row-none"
+            onClick={() => onChange([])}
+          >
+            <span className="code-start-row-name">No repository</span>
+            {picked.length === 0 && <Icon name="check" className="code-start-row-check" />}
+          </button>
+        </li>
+        {clone}
+      </ul>
+    </>
   );
 }

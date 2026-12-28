@@ -202,7 +202,7 @@
 .code-review-note {
   padding: 12px 16px 0;
 }
-/* A repository's changed files as a tree, above its diffs. */
+/* A repository's changed files as a tree: in the file chooser, or on a phone in the options. */
 .code-tree {
   padding: 4px 0;
   max-height: 40vh;
@@ -275,9 +275,6 @@
   color: var(--matter-text-secondary);
   font-size: 12px;
   cursor: pointer;
-}
-.code-viewed > input {
-  accent-color: var(--matter-accent);
 }
 /* One conversation on lines: an accent rule and wash beside the code, its
    messages as plain text. A resolved or outdated one folds to a line. */
@@ -447,7 +444,7 @@
   display: contents;
 }
 
-/* Several repositories: how many changed, beside Show. */
+/* How many files are viewed, or how many repositories changed, at the bar's end. */
 .code-review-count-slot {
   margin-inline-start: auto;
   color: var(--matter-text-secondary);
@@ -457,6 +454,104 @@
 }
 .code-review-count-slot:empty {
   display: none;
+}
+.code-review-count-slot:empty + .code-review-options {
+  margin-inline-start: auto;
+}
+/* Its numbers alone are for a narrow bar. */
+.code-review-count-short {
+  display: none;
+}
+/* With the file chooser the bar is one line, and the file's name gives way. */
+.code-review-bar:has(> .code-file-jump) {
+  flex-wrap: nowrap;
+}
+.code-review-bar:has(> .code-file-jump) > * {
+  flex: none;
+}
+/* The file at the top, and the arrows to the files before and after it. */
+.code-review-bar > .code-file-jump {
+  display: inline-flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  gap: 2px;
+  /* Its least: the chooser's least, its margin, and the two arrows. */
+  min-width: calc(56px + 4px + 2 * (2px + 24px));
+}
+.code-review-bar > .code-file-jump > * {
+  flex: none;
+}
+/* Its name gives way down to a letter or two beside its chevron. */
+.code-review-bar > .code-file-jump > .code-file-chooser {
+  flex: 0 1 auto;
+  min-width: 56px;
+  margin-inline-end: 4px;
+}
+.code-file-chooser > button {
+  width: 100%;
+}
+/* Narrow, the count is its numbers ("1/7"), its words still read out, and
+   what to show shortens before the file's name does. */
+@container code-review (width < 420px) {
+  .code-review-bar:has(> .code-file-jump) {
+    column-gap: 10px;
+  }
+  .code-review-bar:has(> .code-file-jump) > .code-review-scope {
+    flex-shrink: 1000;
+    min-width: 88px;
+  }
+  .code-review-bar:has(> .code-file-jump) > .code-file-jump {
+    flex-shrink: 1;
+  }
+  .code-review-bar:has(> .code-file-jump) .code-review-count-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .code-review-bar:has(> .code-file-jump) .code-review-count-short {
+    display: inline;
+  }
+}
+/* On a desktop, a file taken to comes to the top under its repository's header. */
+.code-right:not([data-compact]) .code-review-section .code-file {
+  scroll-margin-top: var(--code-sticky-top, 0);
+}
+/* The chooser's tree: each repository's files, under its name where there are several. */
+.code-review-bar .code-file-chooser > .code-file-menu {
+  /* Under its button, from its start, so it stays over the panel. */
+  right: auto;
+  left: anchor(left);
+  width: min(420px, calc(100vw - 32px));
+  min-width: 0;
+  /* Taller than Matter's menus, for several repositories' trees; Matter's
+     placing still keeps it in the window. */
+  max-height: min(60dvh, 560px);
+}
+.code-file-menu .code-tree {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+}
+.code-file-menu .code-tree-row {
+  border-radius: var(--matter-radius);
+}
+/* The file you are at, as the row you are on is marked across Code. */
+.code-tree-row[aria-current="true"] {
+  background: var(--matter-selection);
+}
+.code-file-menu-group + .code-file-menu-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--matter-border-subtle);
+}
+.code-file-menu-name {
+  margin: 4px 8px;
+  color: var(--matter-text-strong);
+  font-size: 12px;
+  font-weight: 600;
 }
 /* The overview: a row a changed repository, then the fold. */
 .code-overview {
@@ -495,7 +590,7 @@
   background: var(--matter-hover);
 }
 .code-overview-row[data-chosen] {
-  box-shadow: inset 2px 0 0 var(--matter-accent);
+  background: var(--matter-selection);
 }
 /* Drawn inside: the list and the panel clip what is outside them. */
 .code-overview-row:focus-visible,

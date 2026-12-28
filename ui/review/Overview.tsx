@@ -3,12 +3,13 @@
 // state mark), and each repository's header, which stays in view while its
 // files scroll, with arrows to the one before and after.
 import { Button, Tooltip } from "@matter/ui";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { Comparison, DiffFile } from "../../src/domain/diffs/shapes.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { Lines, MarkOf } from "../git/Mark.tsx";
 import type { Mark } from "../git/switcher.ts";
+import { FileChooser } from "./FileJump.tsx";
 import type { View } from "./Sections.tsx";
 import { filesWords, foldWords, OVERVIEW_ROWS } from "./stat.ts";
 import { useStat } from "./use-stat.ts";
@@ -29,8 +30,13 @@ export interface Changed {
 export const sectionAnchor = (membershipId: string) => `code-section-${membershipId}`;
 
 /** Takes the view to a repository's section, its header at the top, and
- * the focus there too unless it stays where the person picked it. */
-export const jumpTo = (from: Element | null, membershipId: string, focus = true) => {
+ * the focus there too unless it stays where the person picked it. Gives its
+ * first file, for the file chooser to name. */
+export const jumpTo = (
+  from: Element | null,
+  membershipId: string,
+  focus = true,
+): HTMLElement | null => {
   const panel = from?.closest(".code-review-sections") ?? from;
   const section = panel?.querySelector<HTMLElement>(
     `[data-section="${CSS.escape(sectionAnchor(membershipId))}"]`,
@@ -38,6 +44,7 @@ export const jumpTo = (from: Element | null, membershipId: string, focus = true)
   section?.scrollIntoView({ block: "start" });
   if (focus)
     section?.querySelector<HTMLElement>(".code-section-head")?.focus({ preventScroll: true });
+  return section?.querySelector<HTMLElement>("[data-anchor]") ?? null;
 };
 
 export function Overview({
@@ -107,6 +114,7 @@ function OverviewRow({
     isViewed(changed.comparison?.repository ?? "", file),
   );
   const share = stat === undefined || stat.files === 0 ? 0 : stat.viewed / stat.files;
+  const { moved } = useContext(FileChooser);
   return (
     <button
       type="button"
@@ -114,7 +122,7 @@ function OverviewRow({
       data-chosen={chosen || undefined}
       title={changed.title}
       aria-label={`${changed.title}: go to its changes`}
-      onClick={(event) => jumpTo(event.currentTarget, changed.membershipId)}
+      onClick={(event) => moved(jumpTo(event.currentTarget, changed.membershipId))}
     >
       <span className="code-overview-name">
         <span className="code-overview-own">{changed.own}</span>
@@ -160,6 +168,7 @@ export function SectionHead({
   const { stat } = useStat(threadId, changed.comparison, view, (file) =>
     isViewed(changed.comparison?.repository ?? "", file),
   );
+  const { moved } = useContext(FileChooser);
   return (
     <header className="code-section-head" tabIndex={-1}>
       <h3 className="code-section-name" title={changed.title}>
@@ -184,7 +193,7 @@ export function SectionHead({
             icon={<ChromeIcon name="up" />}
             disabled={previous === undefined}
             onClick={(event) => {
-              if (previous !== undefined) jumpTo(event.currentTarget, previous.membershipId);
+              if (previous !== undefined) moved(jumpTo(event.currentTarget, previous.membershipId));
             }}
           />
         </Tooltip>
@@ -196,7 +205,7 @@ export function SectionHead({
             icon={<ChromeIcon name="down" />}
             disabled={next === undefined}
             onClick={(event) => {
-              if (next !== undefined) jumpTo(event.currentTarget, next.membershipId);
+              if (next !== undefined) moved(jumpTo(event.currentTarget, next.membershipId));
             }}
           />
         </Tooltip>

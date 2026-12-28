@@ -12,9 +12,10 @@ import {
   SettingsCard,
   SettingsGroup,
   StatusDot,
+  useCompact,
   Working,
 } from "@matter/ui";
-import { useContext, useState } from "react";
+import { type ReactNode, useContext, useState } from "react";
 import {
   bitbucketTokenNeeds,
   type ConnectionHelp,
@@ -71,6 +72,7 @@ function Account({
   busy,
   help,
   openSource,
+  end,
 }: {
   connection: Connection;
   checking: boolean;
@@ -80,14 +82,28 @@ function Account({
   busy: boolean;
   help: ConnectionHelp;
   openSource(): void;
+  /** A phone's What it needs, at the end of the account's line, with Replace
+   * token as words beside it; none on a computer. */
+  end?: ReactNode;
 }) {
   const check = useCall(connectionsService.checkAgain);
   const { account, authentication } = connection;
+  /** The account's line: on a phone with what it can do at its end. */
+  const line = (status: ReactNode, more?: ReactNode) =>
+    end === undefined ? (
+      status
+    ) : (
+      <div className="code-connection-line">
+        {status}
+        {more}
+        {end}
+      </div>
+    );
   if (checking)
-    return (
+    return line(
       <p className="code-row-status" role="status">
         <Working label="Checking" /> Checking…
-      </p>
+      </p>,
     );
   const replacement = (
     <Button size="sm" disabled={busy || check.busy} onClick={replace}>
@@ -112,13 +128,22 @@ function Account({
       </Button>
     </div>
   );
-  if (account._tag === "verified")
+  if (account._tag === "verified") {
+    // A Bitbucket token is replaced from its line; a phone says it in words.
+    const replaced = lacks === undefined && authentication._tag === "bitbucket";
     return (
       <>
-        <p className="code-row-status">
-          <StatusDot tone="ok" size="sm" /> Signed in as {account.title}
-          {authentication._tag === "bitbucket" ? ` (${authentication.email})` : ""}
-        </p>
+        {line(
+          <p className="code-row-status">
+            <StatusDot tone="ok" size="sm" /> Signed in as {account.title}
+            {authentication._tag === "bitbucket" ? ` (${authentication.email})` : ""}
+          </p>,
+          replaced && end !== undefined && (
+            <Button size="sm" variant="link" disabled={busy || check.busy} onClick={replace}>
+              Replace token
+            </Button>
+          ),
+        )}
         {lacks !== undefined && (
           // Signed in, yet refused a read for a scope the token hasn't: the
           // token is what fixes it, so it is said here, where it is changed.
@@ -136,11 +161,10 @@ function Account({
             {actions}
           </>
         )}
-        {lacks === undefined && authentication._tag === "bitbucket" && (
-          <div className="code-actions">{replacement}</div>
-        )}
+        {replaced && end === undefined && <div className="code-actions">{replacement}</div>}
       </>
     );
+  }
   return (
     <>
       {account._tag === "failed" ? (
@@ -156,9 +180,11 @@ function Account({
         />
       ) : (
         // Code was stopped while it asked the host: nothing is asking now.
-        <p className="code-row-status">
-          <StatusDot tone="warn" size="sm" /> Not checked yet
-        </p>
+        line(
+          <p className="code-row-status">
+            <StatusDot tone="warn" size="sm" /> Not checked yet
+          </p>,
+        )
       )}
       <ProblemNotice problem={check.problem} />
       {actions}
@@ -183,6 +209,7 @@ function HostRow({
   const connect = useCall(connectionsService.connect);
   const remove = useCall(connectionsService.remove);
   const client = useContext(ClientContext);
+  const phone = useCompact();
   const [helpOpen, setHelpOpen] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const [act] = useState(() => lastOutcome<Problem>(setProblem));
@@ -204,7 +231,21 @@ function HostRow({
     if (way !== "none") act(connect.run({ way }));
     else if (connection) act(remove.run({ id: connection.id }));
   };
+  const needs = !failed && (
+    <Button
+      size="sm"
+      variant="link"
+      aria-expanded={helpOpen}
+      onClick={() => setHelpOpen(!helpOpen)}
+    >
+      What it needs
+    </Button>
+  );
+  // On a phone the way alone stands beside the name: What it needs ends the
+  // line under it, the account's where there is one.
+  const end = phone ? needs || undefined : undefined;
   const hasNote =
+    end !== undefined ||
     (helpOpen && !failed) ||
     connection !== undefined ||
     (signIn !== undefined && signIn._tag !== "idle") ||
@@ -233,6 +274,7 @@ function HostRow({
                 busy={connect.busy || remove.busy}
                 help={help}
                 openSource={openSource}
+                end={end}
                 replace={() =>
                   act(
                     connect.run({
@@ -242,6 +284,7 @@ function HostRow({
                 }
               />
             )}
+            {!connection && end !== undefined && <div className="code-connection-line">{end}</div>}
             {signIn?._tag === "waiting" && (
               <GhSignIn code={signIn.code} openPage={() => open(GH_DEVICE_PAGE)} />
             )}
@@ -285,16 +328,7 @@ function HostRow({
         disabled={checking || connect.busy || remove.busy || signing}
         onChange={choose}
       />
-      {!failed && (
-        <Button
-          size="sm"
-          variant="link"
-          aria-expanded={helpOpen}
-          onClick={() => setHelpOpen(!helpOpen)}
-        >
-          What it needs
-        </Button>
-      )}
+      {!phone && needs}
     </SettingRow>
   );
 }
@@ -305,11 +339,15 @@ export function Connections() {
   const signIn = useLive(connectionsService.ghSignIn);
   const owed = useLive(connectionsService.tokensToDelete);
   const lacking = useLive(connectionsService.lacking);
+  // A phone says what connecting is for only while nothing is connected.
+  const phone = useCompact();
   return (
     <SettingsGroup title="Connections">
-      <p className="code-connection-summary">
-        Connect GitHub or Bitbucket to read and open pull requests.
-      </p>
+      {(!phone || connections.length === 0) && (
+        <p className="code-connection-summary">
+          Connect GitHub or Bitbucket to read and open pull requests.
+        </p>
+      )}
       {owed.some((each) => each.failed) && (
         <ProblemNotice
           problem={{

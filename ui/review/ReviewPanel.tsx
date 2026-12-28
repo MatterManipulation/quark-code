@@ -16,6 +16,7 @@ import {
   useSidebar,
 } from "@matter/ui";
 import {
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -24,6 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { reviewService, type Section } from "../../src/review/service.ts";
@@ -37,19 +39,20 @@ import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { readKey, threadReads } from "../kept-reads.ts";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ChangesDock, CountFiles } from "./ChangesDock.tsx";
+import { ChangedCountSlot, FileChooser, FileJump, makeFileChooser } from "./FileJump.tsx";
 import { GoToFile } from "./Files.tsx";
 import { FileReadPanel } from "./file-admission.tsx";
 import { History } from "./History.tsx";
 import { OneCommit } from "./OneCommit.tsx";
 import { useReadAgainAt, useReviewValue, useSpaced, useThreadMoves } from "./reading.ts";
-import { ChangedCountSlot, Sections, type Shown, type View } from "./Sections.tsx";
+import { Sections, type Shown, type View } from "./Sections.tsx";
 import { SinceReview } from "./SinceReview.tsx";
 import { type TurnRow, turnRows } from "./turns.ts";
 import "./review.css";
 import "./phone.css";
 
-type Scope = "thread" | "turn" | "commit" | "since" | "history";
-const SCOPES: readonly { readonly value: Scope; readonly label: string }[] = [
+export type Scope = "thread" | "turn" | "commit" | "since" | "history";
+export const SCOPES: readonly { readonly value: Scope; readonly label: string }[] = [
   { value: "thread", label: "Whole thread" },
   { value: "turn", label: "One turn" },
   { value: "commit", label: "One commit" },
@@ -60,6 +63,10 @@ const LAYOUTS = [
   { value: "stacked", label: "Stacked" },
   { value: "split", label: "Side by side" },
 ] as const;
+
+/** On a compact page, where the panel's tabs keep a place for Changes'
+ * options, at their row's end. */
+export const ChangesOptionsSlot = createContext<HTMLElement | null>(null);
 
 export function ReviewPanel({
   thread,
@@ -118,88 +125,106 @@ export function ReviewPanel({
     setTree(tree === id ? null : id);
     if (tree === id) viewButton.current?.focus();
   };
+  // On a desktop, the file chooser and the files it names and takes you to.
+  const [chooser] = useState(makeFileChooser);
+  const optionsSlot = useContext(ChangesOptionsSlot);
   const all = Object.values(counts);
   const files = all.reduce((sum, each) => sum + each.files, 0);
   const viewed = all.reduce((sum, each) => sum + each.viewed, 0);
+  const optionsBox = (
+    <div className="code-review-options" ref={options}>
+      <Tooltip label="View">
+        <Button
+          ref={viewButton}
+          size="sm"
+          variant="ghost"
+          aria-label="View"
+          icon={<ChromeIcon name="view" />}
+          aria-expanded={viewing}
+          onClick={() => setViewing(!viewing)}
+        />
+      </Tooltip>
+      {viewing && (
+        <div className="code-review-view">
+          <div className="code-review-layout">
+            <span>Layout</span>
+            <Segmented
+              label="Layout"
+              value={layout}
+              options={LAYOUTS}
+              onChange={(next) => void setLayout(next)}
+            />
+          </div>
+          <Toggle label="Wrap" checked={wrap} set={setWrap} />
+          <Toggle label="Hide whitespace" checked={hideWhitespace} set={setHideWhitespace} />
+          <Toggle label="Hide tests" checked={hideTests} set={setHideTests} />
+          <Toggle
+            label="Colour-blind colours"
+            checked={colors === "blue-orange"}
+            set={(on) => setColors(on ? "blue-orange" : "red-green")}
+          />
+          {compact && (
+            <CompactGoToFiles thread={thread} trees={trees} tree={tree} goToFile={goToFile} />
+          )}
+        </div>
+      )}
+    </div>
+  );
   const bar = (
     <div className="code-review-bar">
-      <ScopePicker scope={scope ?? "thread"} pick={setScope} />
-      {/* How many of the thread's repositories changed, where it has several (`Sections`). */}
+      <ScopePicker
+        scope={scope ?? "thread"}
+        pick={(next) => {
+          // Another scope lists other files: a file held lets go.
+          chooser.moved(null);
+          setScope(next);
+        }}
+      />
+      <FileJump body={body} on={active} />
+      {/* How many files are viewed, or with several repositories how many
+          changed (`RepositoryFiles`, `Sections`). */}
       <span ref={setCountSlot} className="code-review-count-slot" />
-      <div className="code-review-options" ref={options}>
-        <Tooltip label="View">
-          <Button
-            ref={viewButton}
-            size="sm"
-            variant="ghost"
-            aria-label="View"
-            icon={<ChromeIcon name="view" />}
-            aria-expanded={viewing}
-            onClick={() => setViewing(!viewing)}
-          />
-        </Tooltip>
-        {viewing && (
-          <div className="code-review-view">
-            <div className="code-review-layout">
-              <span>Layout</span>
-              <Segmented
-                label="Layout"
-                value={layout}
-                options={LAYOUTS}
-                onChange={(next) => void setLayout(next)}
-              />
-            </div>
-            <Toggle label="Wrap" checked={wrap} set={setWrap} />
-            <Toggle label="Hide whitespace" checked={hideWhitespace} set={setHideWhitespace} />
-            <Toggle label="Hide tests" checked={hideTests} set={setHideTests} />
-            <Toggle
-              label="Colour-blind colours"
-              checked={colors === "blue-orange"}
-              set={(on) => setColors(on ? "blue-orange" : "red-green")}
-            />
-            {compact && (
-              <CompactGoToFiles thread={thread} trees={trees} tree={tree} goToFile={goToFile} />
-            )}
-          </div>
-        )}
-      </div>
+      {optionsBox}
     </div>
   );
   return (
     <FileReadPanel>
-      {!compact && bar}
-      <ChangedCountSlot.Provider value={countSlot}>
-        <CountFiles.Provider value={count}>
-          <GoToFile.Provider value={goTo}>
-            <div ref={body} className="code-review-body">
-              {/* On a compact page its line goes with the files. */}
-              {compact && bar}
-              {endPanelCollapsed ? null : scope === "thread" ? (
-                <WholeThread thread={thread} view={view} active={active} />
-              ) : scope === "turn" ? (
-                <ThisTurn thread={thread} view={view} active={active} />
-              ) : scope === "commit" ? (
-                <OneCommit thread={thread} view={view} />
-              ) : scope === "since" ? (
-                <SinceReview thread={thread} view={view} />
-              ) : (
-                <History thread={thread} />
-              )}
-            </div>
-          </GoToFile.Provider>
-        </CountFiles.Provider>
-        {compact && front && !endPanelCollapsed && (
-          <>
-            <div ref={slot} className="code-act-said" />
-            <ChangesDock
-              body={body}
-              files={files}
-              viewed={viewed}
-              several={thread.repositories.length > 1}
-            />
-          </>
-        )}
-      </ChangedCountSlot.Provider>
+      <FileChooser.Provider value={chooser}>
+        {!compact && bar}
+        {/* On a compact page what it shows is the tab's to choose, and its
+            options are at the tabs' end. */}
+        {compact && front && optionsSlot !== null && createPortal(optionsBox, optionsSlot)}
+        <ChangedCountSlot.Provider value={countSlot}>
+          <CountFiles.Provider value={count}>
+            <GoToFile.Provider value={goTo}>
+              <div ref={body} className="code-review-body">
+                {endPanelCollapsed ? null : scope === "thread" ? (
+                  <WholeThread thread={thread} view={view} active={active} />
+                ) : scope === "turn" ? (
+                  <ThisTurn thread={thread} view={view} active={active} />
+                ) : scope === "commit" ? (
+                  <OneCommit thread={thread} view={view} />
+                ) : scope === "since" ? (
+                  <SinceReview thread={thread} view={view} />
+                ) : (
+                  <History thread={thread} />
+                )}
+              </div>
+            </GoToFile.Provider>
+          </CountFiles.Provider>
+          {compact && front && !endPanelCollapsed && (
+            <>
+              <div ref={slot} className="code-act-said" />
+              <ChangesDock
+                body={body}
+                files={files}
+                viewed={viewed}
+                several={thread.repositories.length > 1}
+              />
+            </>
+          )}
+        </ChangedCountSlot.Provider>
+      </FileChooser.Provider>
     </FileReadPanel>
   );
 }
@@ -248,7 +273,6 @@ function CompactGoToFiles({
 function ScopePicker({ scope, pick }: { scope: Scope; pick(scope: Scope): void }) {
   return (
     <span className="code-review-scope">
-      <span>Show</span>
       <MenuField
         size="sm"
         label="Show"
@@ -458,6 +482,7 @@ function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active
   const turns = useReviewValue(reviewService.turns, { threadId: thread.id }, read);
   const { params, change } = useThreadLocation();
   const [picked, setPicked] = useState<number | null>(null);
+  const chooser = useContext(FileChooser);
   if (read.kind === "failed")
     return (
       <div className="code-review-note code-review-state">
@@ -491,6 +516,8 @@ function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active
           label="Turn"
           value={String(row.number)}
           onChange={(value) => {
+            // Another turn lists other files: a file held lets go.
+            chooser.moved(null);
             const selected = rows.find((each) => each.number === Number(value));
             // The newest turn is no pin: the panel follows the next one too.
             const newest = selected === rows.at(-1);

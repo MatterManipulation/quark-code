@@ -18,8 +18,6 @@
 // closed and nothing is drawn anew as the window resizes.
 import type { QuarkClient } from "@matter/sdk/window";
 import {
-  Button,
-  Icon,
   ProblemNotice,
   useCompact,
   usePopover,
@@ -37,6 +35,7 @@ import {
 } from "react";
 import { commands } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { useThreadPrActs } from "../pr/thread-acts.ts";
 import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
 import { titleButton } from "../thread/title-button.ts";
 import { DetailsCard } from "./DetailsCard.tsx";
@@ -93,7 +92,7 @@ const TAB_STOPS =
   "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 /** The sheet is modal: Tab and Shift+Tab go round inside it. */
-const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
+export const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
   if (event.key !== "Tab") return;
   const stops = [...event.currentTarget.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(
     (each) => each.closest("[hidden]") === null,
@@ -252,9 +251,11 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
       ]
     : [details];
   const asDialog = mode !== "docked";
+  const prActs = useThreadPrActs();
   return (
     <DetailsReveal.Provider value={reveal}>
-      <WindowActions actions={actions} />
+      {/* On a phone, the pull request in the panel's front adds its acts after these. */}
+      <WindowActions actions={actions} more={prActs} />
       <ProblemNotice problem={terminal.problem} />
       <div
         ref={holder}
@@ -282,23 +283,20 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
             : { role: "complementary", "aria-label": "Thread details" })}
           tabIndex={-1}
         >
-          {mode === "sheet" && <div className="code-details-grab" aria-hidden="true" />}
-          <div className="code-details-head">
-            <h2 className="code-details-title">Thread details</h2>
-            {mode === "sheet" && (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<Icon name="close" />}
-                aria-label="Close thread details"
-                onClick={close}
-              />
-            )}
-          </div>
+          {/* A phone's sheet has no title row: the grab, then the repository.
+              Its name stays the dialog's; a press outside, Back and Escape close it. */}
+          {mode === "sheet" ? (
+            <div className="code-details-grab" aria-hidden="true" />
+          ) : (
+            <div className="code-details-head">
+              <h2 className="code-details-title">Thread details</h2>
+            </div>
+          )}
           <DetailsCard
             thread={thread}
             client={client}
             shown={shown}
+            repositoryFirst={mode === "sheet"}
             done={() => {
               if (asDialog) setFloating(false);
             }}

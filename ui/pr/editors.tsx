@@ -105,7 +105,7 @@ export function MarkdownEditor({
           disabled={disabled && !saving}
           onClick={() => !disabled && onSave(draft)}
         >
-          {saving ? "Saving..." : "Save"}
+          {saving ? "Saving…" : "Save"}
         </Button>
       </div>
     </div>

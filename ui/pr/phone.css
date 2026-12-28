@@ -1,0 +1,175 @@
+/* A pull request on a phone: the title where the page has none, one line
+   when something holds it up (else a quiet Details), the tabs, then the body
+   at once; its acts in the dock and the title's menu; its facts in a sheet. */
+.code-pr-head[data-phone] {
+  padding-top: 8px;
+}
+.code-pr-phone-title {
+  padding: 6px 16px 0;
+}
+.code-pr-head[data-phone] .code-pr-title-edit {
+  padding: 6px 16px 0;
+}
+/* What holds it up: one line, a thumb's height, which opens the details. */
+.code-pr-hold {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.code-pr-hold > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* Only what is wrong has a colour; what it waits for stays quiet. */
+.code-pr-hold [data-tone="warn"] {
+  color: var(--matter-warn);
+}
+.code-pr-hold [data-tone="danger"] {
+  color: var(--matter-danger);
+}
+.code-pr-hold > svg {
+  flex: none;
+  color: var(--matter-text-faint);
+}
+.code-pr-hold:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+/* The tabs take the row; their buttons a thumb's height. */
+.code-pr-head[data-phone] .code-pr-tabbar {
+  padding: 8px 12px;
+}
+.code-pr-head[data-phone] > .code-pr-tabbar:first-child,
+.code-pr-head[data-phone] > .code-pr-act-said:first-child + .code-pr-tabbar {
+  border-top: 0;
+}
+.code-pr-head[data-phone] .code-pr-tabs {
+  flex: 1 1 auto;
+}
+.code-pr-head[data-phone] .code-pr-tabs button {
+  min-height: 36px;
+}
+/* The description at once, no heading over it; room under it for the dock. */
+.code-pr-scroll[data-phone] {
+  padding-bottom: 84px;
+}
+.code-pr-phone-description {
+  padding: 14px 16px 4px;
+}
+/* The dock: Write a comment takes its room, the one act at its end. */
+.code-pr-dock-write {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 0 0 11px;
+  border: 0;
+  border-radius: var(--matter-radius-pill);
+  background: transparent;
+  color: var(--matter-text-secondary);
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.code-pr-dock-write[data-drafted] {
+  color: var(--matter-text);
+}
+.code-pr-composer[data-dock] {
+  left: 12px;
+  right: 12px;
+  bottom: 76px;
+  align-items: stretch;
+}
+.code-pr-composer[data-dock] .code-pr-composer-pop {
+  width: auto;
+  max-width: none;
+}
+/* The details sheet: Matter's details sheet, its rows a thumb's height. */
+.code-pr-sheet .code-details-card {
+  overflow-y: auto;
+}
+.code-pr-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--matter-text);
+  font: inherit;
+  text-align: start;
+}
+button.code-pr-sheet-row {
+  cursor: pointer;
+}
+.code-pr-sheet-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-pr-sheet-chevron {
+  flex: none;
+  color: var(--matter-text-faint);
+  transition: rotate var(--matter-motion-quick) var(--matter-ease-out);
+}
+.code-pr-sheet-fold[data-open] .code-pr-sheet-chevron {
+  rotate: 180deg;
+}
+.code-pr-sheet-under {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px 10px 30px;
+}
+.code-pr-sheet-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--matter-text-secondary);
+}
+.code-pr-sheet-meta {
+  padding: 4px 4px 0;
+}
+.code-pr-sheet .code-details-card {
+  font-size: 14px;
+}
+.code-pr-sheet-words .code-pr-actor {
+  font: inherit;
+}
+.code-pr-sheet-meta .code-pr-meta-row {
+  grid-template-columns: 112px minmax(0, 1fr);
+  min-height: 44px;
+}
+.code-pr-sheet-meta .code-pr-meta-label {
+  gap: 10px;
+  white-space: nowrap;
+}
+.code-pr-sheet-words .code-pr-actor * {
+  font-size: inherit;
+}
+.code-pr-sheet-under .code-pr-check-line .code-pr-muted {
+  white-space: nowrap;
+}
+/* Matter's scrim is under it: the sheet adds no shade of its own. */
+.code-details.code-pr-sheet[data-mode="sheet"] {
+  position: absolute;
+  background: transparent;
+}

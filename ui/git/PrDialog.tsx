@@ -122,7 +122,7 @@ export function PrDialog({
         </fieldset>
         <ProblemNotice problem={create.problem} />
         <div className="code-actions code-git-footer">
-          <Button onClick={() => onClose(null)}>Close</Button>
+          <Button onClick={() => onClose(null)}>Cancel</Button>
           <Button type="submit" variant="primary" busy={create.busy} disabled={!ready}>
             Create pull request
           </Button>

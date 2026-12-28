@@ -7,7 +7,15 @@
 // in T3. Close with comment (confirmed in place) and Reopen with comment
 // post the comment first, then act, as T3's.
 import { useCall } from "@matter/sdk/window";
-import { Button, MenuField, Segmented, Tooltip, usePopover } from "@matter/ui";
+import {
+  Button,
+  MenuField,
+  Segmented,
+  Tooltip,
+  usePopover,
+  WindowDock,
+  type WindowLead,
+} from "@matter/ui";
 import { useEffect, useRef, useState } from "react";
 import type { PrVerdict } from "../../src/domain/prs/detail.ts";
 import { prKey } from "../../src/domain/prs/model.ts";
@@ -44,9 +52,31 @@ const sends = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
   !event.shiftKey &&
   !event.altKey;
 
-function CommentForm({ active, done }: { active: boolean; done: () => void }) {
+/** An unsent general comment kept by the enclosing page across unmounts
+ * without sharing across windows or re-rendering the page on each keystroke. */
+export interface CommentDraft {
+  readonly initial: string;
+  readonly keep: (body: string) => void;
+}
+
+function CommentForm({
+  active,
+  done,
+  body,
+  onBody,
+  onSend,
+  onFailed,
+  onSent,
+}: {
+  active: boolean;
+  done: () => void;
+  body: string;
+  onBody: (body: string) => void;
+  onSend: () => void;
+  onFailed: () => void;
+  onSent: (sent: string) => void;
+}) {
   const { at, acts, detail, ref } = usePrScope();
-  const [body, setBody] = useState("");
   const [then, setThen] = useState<"close" | "reopen" | null>(null);
   const post = useCall(prService.comment);
   const confirm = useInlineConfirm(prKey(ref));
@@ -63,11 +93,15 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
     const text = body.trim();
     if (text.length === 0 || locked) return;
     setThen(action === "comment" ? null : action);
+    onSend();
     void post.run({ ...at, body: text }).then((ran) => {
       setThen(null);
-      if (!ran.ok) return;
+      if (!ran.ok) {
+        if (ran.problem !== undefined) onFailed();
+        return;
+      }
       // Cleared only if nothing more was typed while it posted.
-      setBody((now) => (now.trim() === text ? "" : now));
+      onSent(text);
       done();
       if (action !== "comment") acts.act(action);
     });
@@ -81,7 +115,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
         disabled={post.busy}
         placeholder="Leave a comment"
         aria-label="Comment on this pull request"
-        onValue={setBody}
+        onValue={onBody}
         onKeyDown={(event) => {
           if (!sends(event)) return;
           event.preventDefault();
@@ -109,7 +143,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
               </span>
               <span className="code-pr-steady-now">
                 {then === "close"
-                  ? "Closing..."
+                  ? "Closing…"
                   : confirm.isArmed("close")
                     ? "Confirm close?"
                     : ref.repo.host === "bitbucket.org"
@@ -126,7 +160,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
             disabled={body.trim().length === 0 || locked}
             onClick={() => send("reopen")}
           >
-            {then === "reopen" ? "Reopening..." : "Reopen with comment"}
+            {then === "reopen" ? "Reopening…" : "Reopen with comment"}
           </Button>
         )}
         <Button
@@ -136,7 +170,7 @@ function CommentForm({ active, done }: { active: boolean; done: () => void }) {
           disabled={(body.trim().length === 0 && !post.busy) || acts.pending !== null}
           onClick={() => send()}
         >
-          {post.busy && then === null ? "Posting..." : "Comment"}
+          {post.busy && then === null ? "Posting…" : "Comment"}
         </Button>
       </div>
     </div>
@@ -268,14 +302,24 @@ function ReviewForm({
           disabled={!ready && !submit.busy}
           onClick={send}
         >
-          {submit.busy ? "Submitting..." : "Submit review"}
+          {submit.busy ? "Submitting…" : "Submit review"}
         </Button>
       </div>
     </div>
   );
 }
 
-export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
+export function Composer({
+  reviewAsked = 0,
+  commentDraft,
+  dock,
+}: {
+  reviewAsked?: number;
+  commentDraft?: CommentDraft;
+  /** On a phone: it opens from Write a comment in the dock, beside the
+   * pull request's one act, worded. */
+  dock?: { readonly lead: WindowLead | undefined; readonly shown: boolean } | undefined;
+}) {
   const { detail, ref } = usePrScope();
   const key = prKey(ref);
   const [open, setOpen] = useState(false);
@@ -284,6 +328,19 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
   const [said, setSaid] = useState<string | null>(null);
   const pending = usePendingComments(key);
   const summary = useSummary(key);
+  const [comment, setComment] = useState(() => commentDraft?.initial ?? "");
+  const commentRef = useRef(comment);
+  commentRef.current = comment;
+  const changeComment = (next: string) => {
+    commentRef.current = next;
+    setComment(next);
+    commentDraft?.keep(next);
+  };
+  const onSendComment = () => commentDraft?.keep("");
+  const onSendFailed = () => commentDraft?.keep(commentRef.current);
+  const clearSentComment = (sent: string) => {
+    setComment((now) => (now.trim() === sent ? "" : now));
+  };
   const button = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   usePopover(
@@ -311,7 +368,10 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
   const verdicts = detail.capabilities.review.verdicts.filter((verdict) =>
     detail.viewer.permissions.verdicts.includes(verdict),
   );
-  if (!canComment && verdicts.length === 0) return null;
+  if (!canComment && verdicts.length === 0)
+    return dock?.lead === undefined || !dock.shown ? null : (
+      <WindowDock label="Pull request" lead={dock.lead} />
+    );
   const started = pending.length > 0 || summary.trim().length > 0;
   const mode = canComment ? (verdicts.length === 0 ? "comment" : asked) : "review";
   const close = () => {
@@ -325,7 +385,7 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
         ? "Review pull request"
         : "Comment on pull request";
   return (
-    <div className="code-pr-composer">
+    <div className="code-pr-composer" data-dock={dock === undefined ? undefined : ""}>
       {said !== null && !open && (
         <span className="code-pr-composer-said code-inline-row" role="status">
           <Glyph name="check" />
@@ -396,32 +456,69 @@ export function Composer({ reviewAsked = 0 }: { reviewAsked?: number }) {
         )}
         {canComment && (
           <div hidden={mode !== "comment"}>
-            <CommentForm active={open && mode === "comment"} done={close} />
+            <CommentForm
+              active={open && mode === "comment"}
+              done={close}
+              body={comment}
+              onBody={changeComment}
+              onSend={onSendComment}
+              onFailed={onSendFailed}
+              onSent={clearSentComment}
+            />
           </div>
         )}
       </div>
-      <Tooltip label={label}>
-        <button
-          ref={button}
-          type="button"
-          className="code-pr-composer-button"
-          aria-label={label}
-          aria-expanded={open}
-          aria-haspopup="dialog"
-          data-drafted={started || undefined}
-          onClick={() => {
-            if (!open) setAsked(started ? "review" : "comment");
-            setOpen(!open);
-          }}
-        >
-          <Glyph name="message" />
-          {pending.length > 0 && (
-            <span className="code-pr-composer-count" aria-hidden="true">
-              {pending.length}
-            </span>
-          )}
-        </button>
-      </Tooltip>
+      {dock !== undefined ? (
+        // Put away (a thread's panel), the dock goes; what was written stays.
+        !dock.shown ? null : (
+          <WindowDock
+            label="Pull request"
+            {...(dock.lead === undefined ? {} : { lead: dock.lead })}
+          >
+            <button
+              ref={button}
+              type="button"
+              className="code-pr-dock-write"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              data-drafted={started || comment.trim().length > 0 || undefined}
+              onClick={() => {
+                if (!open) setAsked(started ? "review" : "comment");
+                setOpen(!open);
+              }}
+            >
+              {pending.length > 0
+                ? `Review · ${pending.length} pending`
+                : started || !canComment
+                  ? "Review"
+                  : "Write a comment"}
+            </button>
+          </WindowDock>
+        )
+      ) : (
+        <Tooltip label={label}>
+          <button
+            ref={button}
+            type="button"
+            className="code-pr-composer-button"
+            aria-label={label}
+            aria-expanded={open}
+            aria-haspopup="dialog"
+            data-drafted={started || comment.trim().length > 0 || undefined}
+            onClick={() => {
+              if (!open) setAsked(started ? "review" : "comment");
+              setOpen(!open);
+            }}
+          >
+            <Glyph name="message" />
+            {pending.length > 0 && (
+              <span className="code-pr-composer-count" aria-hidden="true">
+                {pending.length}
+              </span>
+            )}
+          </button>
+        </Tooltip>
+      )}
     </div>
   );
 }

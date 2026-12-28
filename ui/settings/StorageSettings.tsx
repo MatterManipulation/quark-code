@@ -6,11 +6,13 @@ import type { QuarkViewProps } from "@matter/sdk/window";
 import { useCall, useLive } from "@matter/sdk/window";
 import {
   Button,
+  Icon,
   MenuField,
   ProblemNotice,
   SettingRow,
   SettingsCard,
   Switch,
+  useCompact,
   useNow,
 } from "@matter/ui";
 import { useEffect, useState } from "react";
@@ -31,46 +33,57 @@ function LastRun() {
   const report = useLive(threadsService.cleanupReport);
   const run = useCall(threadsService.cleanUpNow);
   const now = useNow();
+  // On a phone it ends the card, beside Details, rather than its title.
+  const phone = useCompact();
+  const clean = (
+    <Button size="sm" className="code-cleanup-now" busy={run.busy} onClick={() => void run.run()}>
+      Clean up now
+    </Button>
+  );
+  const details = report !== null && report.entries.length > 0 && (
+    <details className="code-cleanup-details">
+      <summary>
+        Details
+        {phone && <Icon name="chevronDown" className="code-cleanup-chevron" />}
+      </summary>
+      <ul aria-label="What the last run did">
+        {report.entries.map((entry, at) => (
+          // Entries have no id of their own: a run's list is drawn whole.
+          // biome-ignore lint/suspicious/noArrayIndexKey: a report is replaced, never reordered
+          <li key={at}>
+            <span className="code-cleanup-what">
+              {[
+                entry.title,
+                entry.repository,
+                entry.branch,
+                entry.subagent === undefined ? "" : `Subagent · ${entry.subagent}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            <span className="code-cleanup-why">
+              {entry.why}
+              {entry.bytes === null ? "" : ` ${bytesWords(entry.bytes)}`}
+            </span>
+          </li>
+        ))}
+        {report.omitted > 0 && <li>{report.omitted} more.</li>}
+      </ul>
+    </details>
+  );
   return (
-    <SettingsCard
-      title="Last run"
-      action={
-        <Button size="sm" busy={run.busy} onClick={() => void run.run()}>
-          Clean up now
-        </Button>
-      }
-    >
+    <SettingsCard title="Last run" action={phone ? undefined : clean}>
       <p className="code-cleanup-last" role="status">
         {lastRunWords(report, now)}
       </p>
       <ProblemNotice problem={run.problem} />
-      {report !== null && report.entries.length > 0 && (
-        <details className="code-cleanup-details">
-          <summary>Details</summary>
-          <ul aria-label="What the last run did">
-            {report.entries.map((entry, at) => (
-              // Entries have no id of their own: a run's list is drawn whole.
-              // biome-ignore lint/suspicious/noArrayIndexKey: a report is replaced, never reordered
-              <li key={at}>
-                <span className="code-cleanup-what">
-                  {[
-                    entry.title,
-                    entry.repository,
-                    entry.branch,
-                    entry.subagent === undefined ? "" : `Subagent · ${entry.subagent}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-                <span className="code-cleanup-why">
-                  {entry.why}
-                  {entry.bytes === null ? "" : ` ${bytesWords(entry.bytes)}`}
-                </span>
-              </li>
-            ))}
-            {report.omitted > 0 && <li>{report.omitted} more.</li>}
-          </ul>
-        </details>
+      {phone ? (
+        <div className="code-cleanup-foot">
+          {details}
+          {clean}
+        </div>
+      ) : (
+        details
       )}
     </SettingsCard>
   );
@@ -84,6 +97,11 @@ export function Storage() {
   useEffect(() => setUnsaved(null), [saved]);
   const rules = unsaved ?? saved;
   const set = useCall(threadsService.setStorageRules, { latest: true });
+  // A phone says it after the last run, under everything cleanup does.
+  const phone = useCompact();
+  const hint = (
+    <p className="code-cleanup-hint">Cleanup keeps every branch and every thread's conversation.</p>
+  );
   const save = (change: Partial<StorageRules>) => {
     const next = { ...rules, ...change };
     setUnsaved(next);
@@ -126,10 +144,9 @@ export function Storage() {
           />
         </SettingRow>
       </SettingsCard>
-      <p className="code-cleanup-hint">
-        Cleanup keeps every branch and every thread's conversation.
-      </p>
+      {!phone && hint}
       <LastRun />
+      {phone && hint}
     </>
   );
 }

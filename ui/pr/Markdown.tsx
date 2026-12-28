@@ -337,6 +337,7 @@ export const Markdown = memo(function Markdown({
                     {item.task !== null && (
                       <input
                         type="checkbox"
+                        className="matter-checkbox"
                         checked={item.task.checked}
                         disabled={!hasTask || item.task.line < 0}
                         aria-label={item.task.checked ? "Done" : "To do"}

@@ -420,7 +420,7 @@ test("on a compact page a script that ends failed opens the sheet, which says so
   expect(code.card().dataset.mode).toBe("sheet");
   expect(sheet.textContent).toContain("tests failed (exit 3)");
   // One that ends well leaves the card where it was.
-  await press(button(sheet, "Close thread details"));
+  await key("Escape");
   await code.set("scriptRuns", { [membershipId]: { ...run, running: true, code: null } });
   await code.set("scriptRuns", { [membershipId]: { ...run, running: false, code: 0 } });
   expect(code.shown()).toBeNull();
@@ -458,10 +458,15 @@ test("on a compact page the two acts are the sheet's rows and Thread details ope
   expect(sheet.getAttribute("role")).toBe("dialog");
   expect(details().pressed).toBe(true);
   expect(gitAct(sheet)?.label).toBe("Commit");
-  // Closed by its own button, by Escape, or by a press on the shade around it.
-  await press(button(sheet, "Close thread details"));
-  expect(code.shown()).toBeNull();
-  await act(async () => details().onSelect());
+  // No title row, but still named; the repository and its Git act come
+  // before the computer, the editor and the scripts.
+  expect(sheet.getAttribute("aria-label")).toBe("Thread details");
+  expect(sheet.querySelector(".code-details-head")).toBeNull();
+  expect(button(sheet, "Close thread details")).toBeUndefined();
+  const [first, second] = sheet.querySelectorAll(".code-details-section");
+  expect(first?.querySelector('fieldset[aria-label="Git"]')).not.toBeNull();
+  expect(second?.querySelector('fieldset[aria-label="Git"]')).toBeNull();
+  // Closed by Escape, or by a press on the shade around it.
   await key("Escape");
   expect(code.shown()).toBeNull();
   await act(async () => details().onSelect());
@@ -469,4 +474,17 @@ test("on a compact page the two acts are the sheet's rows and Thread details ope
     code.card().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   });
   expect(code.shown()).toBeNull();
+});
+
+// Fails if going between a sheet and a wide card draws its sections anew,
+// losing a commit or pull request half written in one.
+test("going between a sheet and a wide card moves its sections, drawing neither anew", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  const sections = () => [...code.card().querySelectorAll(".code-details-section")];
+  const [repository, where] = sections();
+  expect(repository?.querySelector('fieldset[aria-label="Git"]')).not.toBeNull();
+  await act(async () => frame.setCompact(false));
+  expect(sections()[0]).toBe(where);
+  expect(sections()[1]).toBe(repository);
 });

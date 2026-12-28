@@ -14,7 +14,6 @@
   height: 40px;
   padding-inline: 0;
   border-radius: 3px;
-  background: transparent;
   color: var(--matter-text-faint);
   font-size: 13.5px;
 }
@@ -28,17 +27,34 @@
 .code-right[data-compact] .code-panel-tab[data-add] {
   width: 40px;
 }
-
-/* Show and its options: one line, which scrolls with the files. */
-.code-right[data-compact] .code-review-bar {
-  flex-wrap: nowrap;
-  padding: 0 calc(var(--code-edge) - 6px) 6px var(--code-edge);
-  border-bottom: 0;
-  background: none;
+/* Changes' tab says what it shows, with the chevron of its choice while in
+   front; its options are at the row's end. */
+.code-right[data-compact] .code-right-tabs {
+  display: flex;
+  align-items: center;
 }
-.code-right[data-compact] .code-review-scope > span:first-child {
+.code-right[data-compact] .code-panel-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.code-panel-tab-chevron {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: 3px;
+  color: var(--matter-text-secondary);
+}
+.code-panel-end {
+  flex: none;
+  margin-inline: 6px -10px;
+}
+.code-panel-end[hidden] {
   display: none;
 }
+.code-panel-end .code-review-options > button {
+  width: 44px;
+  height: 44px;
+}
+
 .code-right[data-compact] .code-review-sections {
   gap: 0;
   padding: 0 0 24px;
@@ -57,7 +73,7 @@
   padding: 8px var(--code-edge);
 }
 .code-right[data-compact] .code-overview {
-  margin: 0 12px 12px;
+  margin: 10px 12px 12px;
 }
 
 /* A repository's tree of files, as the options open it. */
@@ -160,6 +176,10 @@ button.code-file-path[data-plain]:is(:hover, :focus-visible) > .code-file-name {
   background: none;
   color: inherit;
   rotate: 45deg;
+}
+/* The box is the tick here: none of its own in it. */
+.code-right[data-compact] .code-review .code-viewed > input::after {
+  content: none;
 }
 .code-right[data-compact] .code-review .code-viewed:has(:focus-visible) {
   border-radius: var(--matter-radius-small);

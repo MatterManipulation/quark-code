@@ -1,6 +1,7 @@
 // One repository's changed files in a view: a tree of them, and the files
 // themselves in pages, each read as it nears the view. The tree covers every
-// page shown, and picking a file in it takes the view to that file.
+// page shown, and picking a file in it takes the view to that file. On a
+// desktop the tree is in the bar's file chooser; on a phone, in the options.
 import { problemOf } from "@matter/sdk";
 import { useCall, useHere, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { openInService } from "../../src/around/service.ts";
 import type { RestoreTarget } from "../../src/domain/checkpoints/targets.ts";
 import { viewedKey } from "../../src/domain/diffs/review.ts";
@@ -28,6 +30,7 @@ import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx"
 import { useThreadLocation } from "../thread/location.tsx";
 import { CountFiles } from "./ChangesDock.tsx";
 import { CommentBox } from "./CommentBox.tsx";
+import { BarCount, ChangedCountSlot, ChooserTree, FileChooser } from "./FileJump.tsx";
 import { FileTree } from "./FileTree.tsx";
 import { useFileAdmission } from "./file-admission.tsx";
 import { LineThreadView, useLineThreads } from "./LineThreads.tsx";
@@ -59,6 +62,7 @@ export function RepositoryFiles({
   view,
   nothing,
   counted = true,
+  name,
   active = true,
 }: {
   threadId: ThreadId;
@@ -68,6 +72,8 @@ export function RepositoryFiles({
   nothing: string;
   /** Says how many of its files are viewed; a repository's header says it instead. */
   counted?: boolean;
+  /** Its repository's name, over its tree in the file chooser, where the view has several. */
+  name?: string;
   active?: boolean;
 }) {
   const { params, change } = useThreadLocation();
@@ -94,6 +100,8 @@ export function RepositoryFiles({
     return () => count(membershipId, 0, 0);
   }, [compact, count, membershipId, shown.length, viewedCount]);
   const root = useRef<HTMLDivElement>(null);
+  const chooser = useContext(FileChooser);
+  const countSlot = useContext(ChangedCountSlot);
   const listing = useCallback(
     (cursor: string, files: readonly DiffFile[] | null) =>
       setPages((before) => {
@@ -106,36 +114,46 @@ export function RepositoryFiles({
       }),
     [],
   );
+  const paths = shown.map((file) => file.path);
+  const viewedPaths = new Set(shown.filter(isViewed).map((file) => file.path));
+  const pick = (path: string) => {
+    change?.({
+      file: path,
+      repository: comparison.repository as RepositoryId,
+      line: undefined,
+    });
+    const target = root.current?.querySelector<HTMLElement>(
+      `[data-anchor="${CSS.escape(anchorOf(membershipId, path))}"]`,
+    );
+    target?.scrollIntoView({ block: "start" });
+    target?.focus({ preventScroll: true });
+    if (target != null) chooser.picked(target);
+  };
   return (
     <div ref={root} className="code-repository-files">
-      {counted && !compact && shown.length > 1 && (
-        <p className="code-hint">
-          {viewedCount} of {shown.length} viewed
-        </p>
+      {/* On a desktop, the bar says the count, and its file chooser holds the tree. */}
+      {counted &&
+        !compact &&
+        shown.length > 1 &&
+        countSlot !== null &&
+        createPortal(<BarCount count={viewedCount} of={shown.length} words="viewed" />, countSlot)}
+      {!compact && shown.length > 0 && (
+        <ChooserTree
+          membership={membershipId}
+          name={name}
+          paths={paths}
+          viewed={viewedPaths}
+          pick={pick}
+        />
       )}
       {hidden > 0 && (
         <p className="code-hint">
           {hidden === 1 ? "1 test file hidden" : `${hidden} test files hidden`}
         </p>
       )}
-      {shown.length > 6 && (
+      {compact && shown.length > 6 && (
         <Tree membershipId={membershipId}>
-          <FileTree
-            paths={shown.map((file) => file.path)}
-            viewed={new Set(shown.filter(isViewed).map((file) => file.path))}
-            pick={(path) => {
-              change?.({
-                file: path,
-                repository: comparison.repository as RepositoryId,
-                line: undefined,
-              });
-              const target = root.current?.querySelector<HTMLElement>(
-                `[data-anchor="${CSS.escape(anchorOf(membershipId, path))}"]`,
-              );
-              target?.scrollIntoView({ block: "start" });
-              target?.focus({ preventScroll: true });
-            }}
-          />
+          <FileTree paths={paths} viewed={viewedPaths} pick={pick} />
         </Tree>
       )}
       <FilePage
@@ -152,26 +170,22 @@ export function RepositoryFiles({
   );
 }
 
-/** The files' tree: on a compact page the panel's options open it. */
+/** The files' tree on a compact page, which the panel's options open. */
 function Tree({ membershipId, children }: { membershipId: MembershipId; children: ReactNode }) {
-  const compact = useCompact();
   const { open, offer } = useContext(GoToFile);
   const part = useRef<HTMLDivElement>(null);
-  const shown = !compact || open === membershipId;
+  const shown = open === membershipId;
   useEffect(() => {
-    if (!compact) return;
     offer(membershipId, true);
     return () => offer(membershipId, false);
-  }, [compact, offer, membershipId]);
+  }, [offer, membershipId]);
   useEffect(() => {
-    if (compact && shown) part.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
-  }, [compact, shown]);
-  return compact ? (
+    if (shown) part.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+  }, [shown]);
+  return (
     <div ref={part} className="code-tree-opened" hidden={!shown}>
       {children}
     </div>
-  ) : (
-    children
   );
 }
 
@@ -353,6 +367,7 @@ function ChangedFile({
   const read = useRead(reviewService.file, admission.allowed ? input : undefined);
   const unfolding = useUnfolding(threadId, comparison, file.path);
   const section = useRef<HTMLElement>(null);
+  const chooser = useContext(FileChooser);
   const admitRequested = useEffectEvent(() => {
     const element = section.current;
     if (requested && element !== null) admission.near(true, element);
@@ -383,6 +398,8 @@ function ChangedFile({
         : element?.querySelector<HTMLElement>(`[data-new-line="${params.line}"]`);
     if (row != null) row.scrollIntoView({ block: "center" });
     else element?.scrollIntoView({ block: "start" });
+    // The file asked for is the one the chooser names.
+    if (element != null) chooser.moved(element);
     // A line picked here is shown too, with the focus in its comment's box.
     if (!element?.contains(document.activeElement)) element?.focus({ preventScroll: true });
   });
@@ -562,6 +579,7 @@ function ViewedBox({
     <label className="code-viewed" title={mark.problem?.message}>
       <input
         type="checkbox"
+        className="matter-checkbox"
         checked={viewed}
         disabled={mark.busy}
         aria-label={`Viewed ${file.path}`}

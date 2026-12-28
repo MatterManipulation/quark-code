@@ -410,8 +410,8 @@ export function ThreadList({
   /** A thread of another computer was opened, by the kit's navigate. */
   picked?: () => void;
   /** Code's places: at the foot's start, before the undo notice; on a compact
-   * page under the list's name. */
-  places?: ReactNode;
+   * page one row over the list, Needs you among them. */
+  places?: ReactNode | ((needsYou: ReactNode) => ReactNode);
 }) {
   const scroller = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -1652,6 +1652,18 @@ export function ThreadList({
     </Tooltip>
   );
 
+  // On a phone, Needs you is a word in the places' row.
+  const needsYouWords = (needsOnly || needingYou.length > 0) && (
+    <button
+      type="button"
+      className="code-places-needs"
+      aria-pressed={needsOnly}
+      onClick={() => setNeedsOnly(!needsOnly)}
+    >
+      Needs you {needingYou.length}
+    </button>
+  );
+
   const undoNotice = (
     <UndoNotice
       text={notice?.text ?? null}
@@ -1665,7 +1677,7 @@ export function ThreadList({
     <>
       {compact ? (
         <WindowDock
-          label="Find or start a thread"
+          label="Search or start a thread"
           lead={{ label: "New thread", icon: "edit", onSelect: () => navigate("start", {}) }}
         >
           {search}
@@ -1715,8 +1727,7 @@ export function ThreadList({
       >
         {compact && searching === "" && (
           <header className="code-list-head">
-            {needsYou && <div className="code-list-heading">{needsYou}</div>}
-            {places}
+            {typeof places === "function" ? places(needsYouWords) : places}
           </header>
         )}
         <CallsOn computers={computers} calls={calls} />
@@ -1778,7 +1789,7 @@ export function ThreadList({
         undoNotice
       ) : (
         <nav className="code-sidebar-foot" aria-label="Code's places">
-          {places}
+          {typeof places === "function" ? null : places}
           {undoNotice}
         </nav>
       )}

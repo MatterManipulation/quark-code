@@ -58,6 +58,8 @@
 .code-pr-breakdown:focus-visible,
 .code-pr-fresh:focus-visible,
 .code-pr-reviewer:focus-visible,
+.code-pr-actor:focus-visible,
+.code-pr-verdict:focus-visible,
 .code-pr-label:focus-visible,
 .code-pr-preview-line:focus-visible,
 .code-pr-composer-button:focus-visible,
@@ -251,10 +253,10 @@
   display: grid;
   gap: 4px;
   padding: 8px 10px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius-small);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   color: var(--matter-text);
   font-size: 12px;
   white-space: nowrap;
@@ -901,9 +903,8 @@
 }
 .code-md li[data-task] > input {
   flex: none;
-  margin: 0;
-  accent-color: var(--matter-accent);
-  transform: translateY(2px);
+  align-self: flex-start;
+  margin: 3px 0 0;
 }
 .code-md li[data-task] > input:not(:disabled) {
   cursor: pointer;
@@ -937,6 +938,11 @@
 }
 .code-md a:hover {
   text-decoration: underline;
+}
+.code-md a:focus-visible {
+  border-radius: var(--matter-radius-small);
+  outline: none;
+  box-shadow: var(--matter-focus-ring);
 }
 .code-md-table {
   overflow-x: auto;
@@ -1179,10 +1185,10 @@
   display: flex;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius-small);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
 .code-pr-reaction-picker > button {
@@ -1191,7 +1197,7 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: var(--matter-radius-small);
+  border-radius: var(--matter-radius);
   background: none;
   font-size: 16px;
   cursor: pointer;
@@ -1213,10 +1219,10 @@
 .code-pr-picker-pop {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
 .code-pr-picker-pop {
@@ -1238,7 +1244,7 @@
   min-height: 28px;
   padding: 4px 8px;
   border: 0;
-  border-radius: var(--matter-radius-small);
+  border-radius: var(--matter-radius);
   background: none;
   color: var(--matter-text);
   font: inherit;
@@ -1637,10 +1643,10 @@
   width: 360px;
   max-width: calc(100vw - 32px);
   padding: 10px;
-  border: 1px solid var(--matter-border);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 35%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
 .code-pr-composer-head {
@@ -2056,39 +2062,4 @@
   border-color: transparent;
   background: none;
   color: var(--matter-text-strong);
-}
-
-/* Summary and Timeline as T3 draws them: one muted track, the tab shown raised in it. */
-.code-pr-tabs {
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  /* Below the panel in either theme, as the backdrop is. */
-  background: color-mix(in srgb, var(--matter-backdrop) 70%, transparent);
-}
-.code-pr-tabs > label {
-  padding: 3px 12px;
-  border-color: transparent;
-  border-radius: 6px;
-  background: none;
-  color: var(--matter-text-secondary);
-  font-size: 13px;
-}
-.code-pr-tabs > label:has(input:checked) {
-  border-color: transparent;
-  background: var(--matter-raised);
-  color: var(--matter-text-strong);
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--matter-text) 14%, transparent),
-    inset 0 0 0 1px var(--matter-border-subtle);
-}
-/* Matter's focus ring, kept beside the raised tab's own shadow. */
-.code-pr-tabs > label:has(input:focus-visible) {
-  box-shadow: var(--matter-focus-ring);
-}
-.code-pr-tabs > label:has(input:checked:focus-visible) {
-  box-shadow:
-    var(--matter-focus-ring),
-    0 1px 2px color-mix(in srgb, var(--matter-text) 14%, transparent),
-    inset 0 0 0 1px var(--matter-border-subtle);
 }

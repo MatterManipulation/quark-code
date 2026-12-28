@@ -194,7 +194,7 @@ export function CommitDialog({
               <DialogFile key={file.path} at={at} from={done.handed} to={done.commit} file={file} />
             ))}
           </div>
-          <div className="code-actions">
+          <div className="code-actions code-git-footer">
             <Button variant="primary" onClick={close} disabled={push.busy}>
               Done
             </Button>
@@ -271,6 +271,7 @@ export function CommitDialog({
             <label className="code-git-new-branch">
               <input
                 type="checkbox"
+                className="matter-checkbox"
                 checked={onNewBranch || branchRefused}
                 onChange={(event) => setOnNewBranch(event.target.checked)}
               />
@@ -335,21 +336,7 @@ export function CommitDialog({
               Read again
             </Button>
           )}
-          {committing ? (
-            <Button onClick={() => setCommitting(false)}>Cancel</Button>
-          ) : (
-            <Button onClick={close}>Close</Button>
-          )}
-          {look?.remote && (
-            <Button
-              variant="primary"
-              disabled={!ready}
-              busy={committing || push.busy || trust.busy}
-              onClick={() => void commit(true)}
-            >
-              Commit and push
-            </Button>
-          )}
+          <Button onClick={committing ? () => setCommitting(false) : close}>Cancel</Button>
           <ProblemNotice problem={push.problem} />
           <Button
             type="submit"
@@ -363,6 +350,16 @@ export function CommitDialog({
                 ? "Commit"
                 : `Commit ${chosen.length} of ${files.length}`}
           </Button>
+          {look?.remote && (
+            <Button
+              variant="primary"
+              disabled={!ready}
+              busy={committing || push.busy || trust.busy}
+              onClick={() => void commit(true)}
+            >
+              Commit and push
+            </Button>
+          )}
         </div>
       </ModalPanel>
     </ModalBackdrop>

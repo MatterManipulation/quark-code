@@ -162,8 +162,7 @@
   background: var(--matter-hover);
 }
 .code-guide-rail-row[aria-current="step"] {
-  background: var(--matter-raised);
-  box-shadow: inset 2px 0 0 var(--matter-accent);
+  background: var(--matter-selection);
 }
 .code-guide-rail-row:focus-visible {
   outline: none;

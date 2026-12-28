@@ -10,6 +10,7 @@ import { useCall, useCommand, useLive, useNavigate, useRead } from "@matter/sdk/
 import {
   AgentIcon,
   Button,
+  Icon,
   NewConversation,
   type NewConversationHandle,
   type NewConversationSent,
@@ -17,6 +18,7 @@ import {
   RunOn,
   TextField,
   Tooltip,
+  useCompact,
 } from "@matter/ui";
 import { useEffect, useRef, useState } from "react";
 import { threadListService } from "../../src/list/service.ts";
@@ -34,8 +36,9 @@ import { isBusy, isCloned, stateOf } from "../repositories/repository-state.ts";
 import type { views } from "../views.ts";
 import { AlsoStartOn } from "./AlsoStartOn.tsx";
 import { FromBranch, FromProblem } from "./FromBranch.tsx";
-import { Repositories } from "./Repositories.tsx";
+import { Repositories, RepositoryRows } from "./Repositories.tsx";
 import { goneWords, useStartBranch } from "./start-branch.ts";
+import "./phone.css";
 import {
   cloneWords,
   fannedOut,
@@ -148,6 +151,7 @@ function JustStarted({
 
 function StartPage({ params }: PlaceProps<typeof views, "start">) {
   const navigate = useNavigate<typeof views>();
+  const compact = useCompact();
   const repositories = useLive(repositoriesService.repositories);
   const records = useLive(repositoriesService.syncRecords);
   const progress = useLive(repositoriesService.progress);
@@ -230,7 +234,8 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
       navigate("thread", { id: first });
     else setLast((before) => [...ran.value, ...before]);
     // The words stay in the box while no thread took them.
-    if (started.length === 0) throw new Error("No thread started: each row below says why.");
+    if (started.length === 0)
+      throw new Error("No thread started: each row under Just started says why.");
   };
   // Send and stay, wherever Matter's Shortcuts bind it: the box's own send.
   useCommand(commands.sendAndStay, () => {
@@ -238,6 +243,208 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
     stays.current = true;
     box.current.send();
   });
+
+  const choices = repositories.map((row) => ({
+    id: row.id,
+    title: row.title,
+    cloning: isCloned(row, records[row.id])
+      ? null
+      : cloneWords(stateOf(row, records[row.id], progress)),
+  }));
+  const pickedIds = repositoryId == null ? [] : [repositoryId, ...also];
+  const pick = (next: RepositoryId[]) => {
+    const [first, ...rest] = next;
+    setPicked(first ?? SCRATCH);
+    setAlso(rest);
+  };
+  // The address takes the repository row's place while it is open, so the
+  // question and the box stay where they are; on a phone, the list's top.
+  const addressForm = (
+    <form
+      id="code-start-address"
+      className="code-start-address"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const source = address.trim();
+        if (source === "" || clone.busy) return;
+        void clone.run({ source }).then((ran) => {
+          if (!ran.ok) return;
+          setAddress("");
+          setShowClone(false);
+          // A clone goes alone, as `toggled` has it: the others are put away.
+          pick([ran.value.id]);
+        });
+      }}
+    >
+      <TextField
+        aria-label="Clone a repository by its address"
+        placeholder="Repository address or folder"
+        autoFocus
+        value={address}
+        onChange={(event) => setAddress(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          closeClone();
+        }}
+      />
+      <Button type="submit" busy={clone.busy} disabled={address.trim() === ""}>
+        Clone
+      </Button>
+      <Tooltip label="Back to the repositories">
+        <Button
+          variant="ghost"
+          aria-label="Back to the repositories"
+          icon={<ChromeIcon name="close" />}
+          onClick={closeClone}
+        />
+      </Tooltip>
+    </form>
+  );
+  // What stops the thread starting where it is asked, or what its clone is doing.
+  const notices = (
+    <>
+      {from.gone !== undefined && <ProblemNotice problem={{ message: goneWords(from.gone) }} />}
+      <FromProblem problem={from.problem} again={from.again} />
+      {repositoryId === undefined && (
+        <ProblemNotice
+          problem={{
+            message: "This repository was removed. Choose another repository or No repository.",
+          }}
+        />
+      )}
+      {pickedRow !== undefined && pickedState !== undefined && (
+        <div className="code-start-clone" role="status">
+          {isBusy(pickedState) ? (
+            <>
+              <span>
+                {(waitingFor[pickedRow.id] ?? 0) > 0
+                  ? `Cloning ${pickedRow.title} · Your message will send when ready.`
+                  : `Cloning ${pickedRow.title} · You can write your message now.`}
+              </span>
+              <Button
+                size="sm"
+                busy={cancel.busy}
+                onClick={() => void cancel.run({ id: pickedRow.id })}
+              >
+                Cancel clone
+              </Button>
+            </>
+          ) : pickedState.kind === "failed" ? (
+            <>
+              <ProblemNotice problem={{ message: pickedState.reason }} />
+              <Button
+                size="sm"
+                busy={retry.busy}
+                onClick={() => void retry.run({ id: pickedRow.id })}
+              >
+                Try again
+              </Button>
+            </>
+          ) : (
+            <>
+              <span>{pickedRow.title} isn't cloned yet.</span>
+              <Button
+                size="sm"
+                busy={retry.busy}
+                onClick={() => void retry.run({ id: pickedRow.id })}
+              >
+                Clone it
+              </Button>
+            </>
+          )}
+          <ProblemNotice problem={cancel.problem ?? retry.problem} />
+        </div>
+      )}
+      <ProblemNotice problem={clone.problem} />
+    </>
+  );
+  // Matter's box, and under it where the thread starts from and other models.
+  const boxAndMore = (
+    <>
+      <div className="code-start-box">
+        <NewConversation
+          ref={box}
+          draft={DRAFT}
+          {...(lastTarget === null
+            ? {}
+            : { engine: lastTarget.engine, choices: lastTarget.choices })}
+          label="The first message"
+          placeholder="What should the agent do?"
+          onSend={send}
+        />
+      </div>
+      {/* T3's draft toolbar: where the thread starts from, under the box.
+          Several start from their default branches: From is the one repository's. */}
+      <div className="code-start-more">
+        {from.picker !== undefined && also.length === 0 && (
+          <FromBranch size="sm" {...from.picker} />
+        )}
+        <AlsoStartOn
+          engines={offered}
+          picked={more}
+          targets={extra}
+          empty={
+            engines.kind === "failed" ? engines.problem.message : "Reading what your agents offer…"
+          }
+          toggle={(key) => {
+            const next = new Set(more);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            setMore(next);
+          }}
+        />
+      </div>
+    </>
+  );
+  // A send that adds rows brings them into view: they are the list's top.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (compact && last.length > 0) scroller.current?.scrollTo?.({ top: 0 });
+  }, [compact, last]);
+  const justStarted = last.length > 0 && (
+    <JustStarted last={last} offered={offered} navigate={navigate} />
+  );
+  if (compact)
+    return (
+      <div className="code-start" data-phone="">
+        <div className="code-start-work">
+          <span>Work in</span>
+          {/* Which computer the thread starts on, while Code runs on more than one. */}
+          <RunOn draft={DRAFT} />
+        </div>
+        <div ref={scroller} className="code-start-scroll">
+          {/* What was just started first, where the eye is after a send. */}
+          {justStarted}
+          {showClone && addressForm}
+          <RepositoryRows
+            choices={choices}
+            picked={pickedIds}
+            onChange={pick}
+            clone={
+              showClone ? null : (
+                <li className="code-start-row">
+                  <button
+                    ref={cloneButton}
+                    type="button"
+                    className="code-start-row-pick code-start-row-clone"
+                    aria-expanded={false}
+                    aria-controls="code-start-address"
+                    onClick={() => setShowClone(true)}
+                  >
+                    <Icon name="add" />
+                    <span className="code-start-row-name">Clone repository…</span>
+                  </button>
+                </li>
+              )
+            }
+          />
+        </div>
+        {/* They give way, scrolling inside themselves: the box stays on screen. */}
+        <div className="code-start-notices">{notices}</div>
+        {boxAndMore}
+      </div>
+    );
 
   return (
     <>
@@ -247,66 +454,14 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
           {/* The address takes the repository row's place while it is open,
               so the question and the box stay where they are. */}
           {showClone ? (
-            <form
-              id="code-start-address"
-              className="code-start-address"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const source = address.trim();
-                if (source === "" || clone.busy) return;
-                void clone.run({ source }).then((ran) => {
-                  if (!ran.ok) return;
-                  setAddress("");
-                  setShowClone(false);
-                  setPicked(ran.value.id);
-                });
-              }}
-            >
-              <TextField
-                aria-label="Clone a repository by its address"
-                placeholder="Repository address or folder"
-                autoFocus
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return;
-                  event.preventDefault();
-                  closeClone();
-                }}
-              />
-              <Button type="submit" busy={clone.busy} disabled={address.trim() === ""}>
-                Clone
-              </Button>
-              <Tooltip label="Back to the repositories">
-                <Button
-                  variant="ghost"
-                  aria-label="Back to the repositories"
-                  icon={<ChromeIcon name="close" />}
-                  onClick={closeClone}
-                />
-              </Tooltip>
-            </form>
+            addressForm
           ) : (
             <div className="code-start-repository">
               {/* Which computer the thread starts on, while Code runs on
                   more than one: choosing one shows this page there, its
                   repositories and last choice, and moves the box's words. */}
               <RunOn draft={DRAFT} />
-              <Repositories
-                choices={repositories.map((row) => ({
-                  id: row.id,
-                  title: row.title,
-                  cloning: isCloned(row, records[row.id])
-                    ? null
-                    : cloneWords(stateOf(row, records[row.id], progress)),
-                }))}
-                picked={repositoryId == null ? [] : [repositoryId, ...also]}
-                onChange={(next) => {
-                  const [first, ...rest] = next;
-                  setPicked(first ?? SCRATCH);
-                  setAlso(rest);
-                }}
-              />
+              <Repositories choices={choices} picked={pickedIds} onChange={pick} />
               <Button
                 ref={cloneButton}
                 variant="ghost"
@@ -320,96 +475,10 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
             </div>
           )}
         </header>
-        {from.gone !== undefined && <ProblemNotice problem={{ message: goneWords(from.gone) }} />}
-        <FromProblem problem={from.problem} again={from.again} />
-        {repositoryId === undefined && (
-          <ProblemNotice
-            problem={{
-              message: "This repository was removed. Choose another repository or No repository.",
-            }}
-          />
-        )}
-        {pickedRow !== undefined && pickedState !== undefined && (
-          <div className="code-start-clone" role="status">
-            {isBusy(pickedState) ? (
-              <>
-                <span>
-                  {(waitingFor[pickedRow.id] ?? 0) > 0
-                    ? `Cloning ${pickedRow.title} · Your message will send when ready.`
-                    : `Cloning ${pickedRow.title} · You can write your message now.`}
-                </span>
-                <Button
-                  size="sm"
-                  busy={cancel.busy}
-                  onClick={() => void cancel.run({ id: pickedRow.id })}
-                >
-                  Cancel clone
-                </Button>
-              </>
-            ) : pickedState.kind === "failed" ? (
-              <>
-                <ProblemNotice problem={{ message: pickedState.reason }} />
-                <Button
-                  size="sm"
-                  busy={retry.busy}
-                  onClick={() => void retry.run({ id: pickedRow.id })}
-                >
-                  Try again
-                </Button>
-              </>
-            ) : (
-              <>
-                <span>{pickedRow.title} isn't cloned yet.</span>
-                <Button
-                  size="sm"
-                  busy={retry.busy}
-                  onClick={() => void retry.run({ id: pickedRow.id })}
-                >
-                  Clone it
-                </Button>
-              </>
-            )}
-            <ProblemNotice problem={cancel.problem ?? retry.problem} />
-          </div>
-        )}
-        <ProblemNotice problem={clone.problem} />
-        <div className="code-start-box">
-          <NewConversation
-            ref={box}
-            draft={DRAFT}
-            {...(lastTarget === null
-              ? {}
-              : { engine: lastTarget.engine, choices: lastTarget.choices })}
-            label="The first message"
-            placeholder="What should the agent do?"
-            onSend={send}
-          />
-        </div>
-        {/* T3's draft toolbar: where the thread starts from, under the box.
-            Several start from their default branches: From is the one repository's. */}
-        <div className="code-start-more">
-          {from.picker !== undefined && also.length === 0 && (
-            <FromBranch size="sm" {...from.picker} />
-          )}
-          <AlsoStartOn
-            engines={offered}
-            picked={more}
-            targets={extra}
-            empty={
-              engines.kind === "failed"
-                ? engines.problem.message
-                : "Reading what your agents offer…"
-            }
-            toggle={(key) => {
-              const next = new Set(more);
-              if (next.has(key)) next.delete(key);
-              else next.add(key);
-              setMore(next);
-            }}
-          />
-        </div>
+        {notices}
+        {boxAndMore}
       </div>
-      {last.length > 0 && <JustStarted last={last} offered={offered} navigate={navigate} />}
+      {justStarted}
     </>
   );
 }

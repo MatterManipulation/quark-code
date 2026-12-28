@@ -1,0 +1,55 @@
+/* Repositories on a phone: the list alone from the top, its rows a thumb's
+   height and each "…" a thumb's size; the search and Add a repository at
+   the thumb, and adding a sheet from the bottom. */
+.code-main:has(> .code-repos[data-phone]) {
+  gap: 0;
+  padding: 4px 16px 16px;
+}
+.code-repos[data-phone] .code-list {
+  border-top: 0;
+}
+.code-repos[data-phone] .code-row {
+  padding: 12px 0 12px 4px;
+}
+.code-repos[data-phone] .code-row-title {
+  font-size: 15px;
+}
+.code-repos[data-phone] .code-row-source {
+  font-size: 13px;
+}
+/* A row's acts stay at its end, as small as they are, beside its "…". */
+.code-repos[data-phone] .code-row-main {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.code-repos[data-phone] .code-row-main > .code-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.code-repos[data-phone] .code-row-more {
+  width: 44px;
+  height: 44px;
+}
+/* None yet: what the page is for, and the way to it. */
+.code-repos-none {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding-top: 24px;
+}
+/* Matter's scrim is under the sheet: it adds no shade of its own. */
+.code-details.code-add-sheet-frame[data-mode="sheet"] {
+  position: absolute;
+  background: transparent;
+}
+.code-add-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 8px 8px;
+}
+.code-add-sheet :is(p, .code-form-two) {
+  margin: 0;
+}

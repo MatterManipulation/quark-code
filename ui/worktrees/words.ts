@@ -29,7 +29,9 @@ interface Counts {
   readonly settling: "removes" | "keeps";
 }
 
-const changes = ({ changed, untracked, loose }: Counts) =>
+/** Its uncommitted changes and commits on no branch, in words: "5 files
+ * with uncommitted changes, 2 commits on no branch". */
+export const changeWords = ({ changed, untracked, loose }: Omit<Counts, "ignored" | "settling">) =>
   [
     changed + untracked > 0
       ? `${count(changed + untracked, "file")} with uncommitted changes`
@@ -52,8 +54,8 @@ const work = ({ changed, untracked, loose }: Counts) =>
  * it again) or its cleanup didn't take: Active either way. */
 export const statusWords = (kept: boolean, facts: Counts): string =>
   kept && facts.settling === "keeps"
-    ? `Kept after settling · ${changes(facts)}`
-    : `Active · ${changes(facts)}`;
+    ? `Kept after settling · ${changeWords(facts)}`
+    : `Active · ${changeWords(facts)}`;
 
 /** What settling does with it, or did: the row's details, on hover. */
 export const settlingWords = (kept: boolean, facts: Counts): string =>
@@ -71,6 +73,19 @@ export const settlingWords = (kept: boolean, facts: Counts): string =>
  * settled thread's subagents' worktrees still there. */
 export const deletable = (kept: boolean, facts: Counts, subagent = false): boolean =>
   kept && (subagent || facts.settling === "keeps");
+
+/** In short, at a phone's row's end: its changed files, else its commits
+ * on no branch, else nothing. */
+export const shortChangeWords = ({
+  changed,
+  untracked,
+  loose,
+}: Omit<Counts, "ignored" | "settling">): string | null =>
+  changed + untracked > 0
+    ? count(changed + untracked, "file")
+    : loose > 0
+      ? count(loose, "commit")
+      : null;
 
 /** Search each word across the repository, branch and thread title. */
 export function matchingWorktrees<

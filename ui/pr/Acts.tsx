@@ -58,7 +58,8 @@ import {
 } from "./logic.ts";
 import { StateGlyph, stateLabel, stateTone, useOpen } from "./parts.tsx";
 
-const AUTO_MERGE_WORDS = "GitHub merges once checks and reviews pass, including later pushes.";
+export const AUTO_MERGE_WORDS =
+  "GitHub merges once checks and reviews pass, including later pushes.";
 
 /** The method the person last merged by, while this window lasts; T3's starts at merge. */
 const last: { method: MergeMethod } = { method: "merge" };
@@ -171,6 +172,8 @@ export function usePrActs(writes: PrAt, pr: PrRef, openThread?: (id: ThreadId) =
     mergedHead,
     handedOver,
     dismiss: () => setSaid(null),
+    /** Says what an act didn't do, where acts say what they did. */
+    say: (words: ActSaid) => setSaid(words),
     copyCheckout: (command: string) =>
       run(
         "copy-checkout",
@@ -264,7 +267,7 @@ export function usePrActs(writes: PrAt, pr: PrRef, openThread?: (id: ThreadId) =
 export type PrActsState = ReturnType<typeof usePrActs>;
 
 /** What a sent hand-off's control says. */
-const sentLabel = (acts: PrActsState) =>
+export const sentLabel = (acts: PrActsState) =>
   acts.inThread ? "Sent to this thread's agent" : "Sent to the thread on its branch";
 
 /** What the latest act did, or why it was refused, under the header. */
@@ -355,16 +358,18 @@ export function HeaderActs({
   writeGuide: () => void;
 }) {
   const ref = detail.ref;
-  const key = prKey(ref);
-  const [picked, setPicked] = useState<{ key: string; method: MergeMethod } | null>(null);
-  const allowed = allowedMergeMethods(detail);
-  const armedMethod = detail.autoMerge?._tag === "on" ? detail.autoMerge.method : null;
-  const method =
-    armedMethod ?? mergeMethodOf(allowed, picked?.key === key ? picked.method : null, last.method);
-  const mergeConfirmation = JSON.stringify([key, detail.head, method]);
+  const {
+    primary,
+    method,
+    allowed,
+    pick,
+    mergeConfirmation,
+    methodLabel,
+    armedMethod,
+    blocker,
+    gap,
+  } = usePrimary(detail, status, checksState);
   const confirm = useInlineConfirm(mergeConfirmation);
-  const methodLabel = MERGE_METHOD_LABELS[method];
-  const primary = primaryControlOf(detail, checksState);
   const pendingAutoLabel = `Auto-merge (${methodLabel.toLowerCase()})`;
   const armedLabel =
     armedMethod === null
@@ -373,9 +378,6 @@ export function HeaderActs({
   const armed =
     (detail.state === "open" || detail.state === "draft") && detail.autoMerge?._tag === "on";
   const busy = acts.pending !== null;
-  // Why it can't merge, as its host said: shown on the control, which stays the host's to refuse.
-  const blocker = status?.merge.can === false ? status.merge.why : null;
-  const gap = ref.repo.host === "bitbucket.org" ? BITBUCKET_MERGE_GAP : null;
   const conflictsKey = handOffKey(ref, detail.head, `conflicts:${detail.base}`);
   const armedBadge = (
     <Tooltip label={AUTO_MERGE_WORDS}>
@@ -427,7 +429,7 @@ export function HeaderActs({
     // The armed control names the commit it merges: the head shown now.
     const short = detail.head.slice(0, 7);
     const asking = auto ? "Confirm auto-merge?" : `Confirm merge at ${short}?`;
-    const running = auto ? "Enabling..." : "Merging...";
+    const running = auto ? "Enabling…" : "Merging…";
     const isArmed = confirm.isArmed(action);
     const now = acts.pending === action ? running : isArmed ? asking : resting;
     control = (
@@ -482,10 +484,7 @@ export function HeaderActs({
         method={method}
         mergeConfirmation={mergeConfirmation}
         allowed={allowed}
-        pick={(next) => {
-          last.method = next;
-          setPicked({ key, method: next });
-        }}
+        pick={pick}
         acts={acts}
         refresh={refresh}
         writeGuide={writeGuide}
@@ -495,65 +494,78 @@ export function HeaderActs({
   );
 }
 
-/** The actions menu, T3's `PullRequestActionsMenu` in its order. */
-function ActionsMenu({
+/** The one act the header offers by where the pull request stands, and the
+ * merge method it would take: the person's pick for this pull request, else
+ * the last one picked. Why the host says it can't merge, and Bitbucket's
+ * gap, are said with it; the act stays the host's to refuse. */
+export function usePrimary(
+  detail: PrDetail,
+  status: PrStatus | null,
+  checksState: ChecksState | null,
+) {
+  const key = prKey(detail.ref);
+  const [picked, setPicked] = useState<{ key: string; method: MergeMethod } | null>(null);
+  const allowed = allowedMergeMethods(detail);
+  const armedMethod = detail.autoMerge?._tag === "on" ? detail.autoMerge.method : null;
+  const method =
+    armedMethod ?? mergeMethodOf(allowed, picked?.key === key ? picked.method : null, last.method);
+  return {
+    primary: primaryControlOf(detail, checksState),
+    method,
+    allowed,
+    armedMethod,
+    methodLabel: MERGE_METHOD_LABELS[method],
+    mergeConfirmation: JSON.stringify([key, detail.head, method]),
+    blocker: status?.merge.can === false ? status.merge.why : null,
+    gap: detail.ref.repo.host === "bitbucket.org" ? BITBUCKET_MERGE_GAP : null,
+    pick: (next: MergeMethod) => {
+      last.method = next;
+      setPicked({ key, method: next });
+    },
+  };
+}
+
+/** What the actions menu's groups are made from. `asking` is the act an
+ * item asks to confirm now, and `confirming` how an item that confirms is
+ * chosen: asking in the menu again on a desktop, in a dialog on a phone. */
+interface MenuOf {
+  readonly detail: PrDetail;
+  readonly primary: ReturnType<typeof primaryControlOf>;
+  readonly method: MergeMethod;
+  readonly allowed: readonly MergeMethod[];
+  readonly pick: (method: MergeMethod) => void;
+  readonly acts: PrActsState;
+  readonly refresh: () => void;
+  readonly refreshing: boolean;
+  readonly writeGuide: () => void;
+  readonly asking: string | null;
+  readonly confirming: (
+    action: "merge" | "enable-auto-merge" | "close" | "revert",
+    act: () => void,
+  ) => () => void;
+  readonly deleteBranch: () => void;
+  readonly maintainers: { readonly busy: boolean; readonly set: (on: boolean) => void };
+  readonly open: (url: string) => void;
+}
+
+/** The actions menu's groups, T3's `PullRequestActionsMenu` in its order. */
+export function menuGroupsOf({
   detail,
   primary,
   method,
-  mergeConfirmation,
   allowed,
   pick,
   acts,
   refresh,
   refreshing,
   writeGuide,
-}: {
-  detail: PrDetail;
-  primary: ReturnType<typeof primaryControlOf>;
-  method: MergeMethod;
-  mergeConfirmation: string;
-  allowed: readonly MergeMethod[];
-  pick: (method: MergeMethod) => void;
-  acts: PrActsState;
-  refresh: () => void;
-  refreshing: boolean;
-  writeGuide: () => void;
-}) {
+  asking,
+  confirming,
+  deleteBranch,
+  maintainers,
+  open,
+}: MenuOf): MenuGroups {
   const ref = detail.ref;
-  const menu = useActionMenu();
-  const open = useOpen();
-  const editMaintainers = useCall(prService.edit);
-  const [deleting, setDeleting] = useState(false);
-  // An item that confirms: the menu opens again with it asking, for T3's three seconds.
-  const [confirmation, setAsking] = useState<{
-    readonly key: string;
-    readonly action: string;
-    readonly take: () => void;
-  } | null>(null);
-  const asking = confirmation?.key === mergeConfirmation ? confirmation.action : null;
-  const reopening = useRef(false);
-  useEffect(() => {
-    if (asking === null) return;
-    const timer = setTimeout(() => setAsking(null), 3000);
-    return () => clearTimeout(timer);
-  }, [asking]);
-  useEffect(() => {
-    if (menu.open) {
-      reopening.current = false;
-      return;
-    }
-    if (!reopening.current) setAsking(null);
-  }, [menu.open]);
-  const confirming = (action: string, act: () => void) => () => {
-    if (asking === action && confirmation !== null) {
-      setAsking(null);
-      confirmation.take();
-      return;
-    }
-    setAsking({ key: mergeConfirmation, action, take: act });
-    reopening.current = true;
-    requestAnimationFrame(() => menu.button.ref.current?.click());
-  };
   const busy = acts.pending !== null;
   const shows = menuShows(detail, primary);
   const open_ = detail.state === "open" || detail.state === "draft";
@@ -562,7 +574,7 @@ function ActionsMenu({
   const copy = (value: string) => void navigator.clipboard.writeText(value);
   // Code offers T3's checkout command here because hand-offs check out the branch for you.
   const checkout = checkoutCommand(ref, detail.headBranch);
-  const groups: MenuGroups = [
+  return [
     [
       {
         label: refreshing ? "Refreshing…" : "Refresh",
@@ -595,16 +607,12 @@ function ActionsMenu({
       ? [
           {
             kind: "choice" as const,
-            label: editMaintainers.busy ? "Saving…" : "Allow edits from maintainers",
+            label: maintainers.busy ? "Saving…" : "Allow edits from maintainers",
             detail:
               "Maintainers can push to this branch. If your fork has workflows, this can also give access to its secrets.",
             checked: detail.fork?.maintainerEdits === true,
-            disabled: editMaintainers.busy,
-            onSelect: () =>
-              void editMaintainers.run({
-                ...acts.writes,
-                maintainerEdits: detail.fork?.maintainerEdits !== true,
-              }),
+            disabled: maintainers.busy,
+            onSelect: () => maintainers.set(detail.fork?.maintainerEdits !== true),
           },
         ]
       : [],
@@ -726,16 +734,121 @@ function ActionsMenu({
     canDeleteBranch(detail)
       ? [
           {
-            label: acts.pending === "delete-branch" ? "Deleting branch..." : "Delete branch",
+            label: acts.pending === "delete-branch" ? "Deleting branch…" : "Delete branch",
             icon: "delete",
             detail: detail.headBranch,
             danger: true,
             disabled: busy,
-            onSelect: () => setDeleting(true),
+            onSelect: deleteBranch,
           },
         ]
       : [],
   ];
+}
+
+/** Asks before deleting the pull request's branch, as T3's native confirm. */
+export function DeleteBranchDialog({
+  detail,
+  acts,
+  close,
+}: {
+  detail: PrDetail;
+  acts: PrActsState;
+  close: () => void;
+}) {
+  const ref = detail.ref;
+  return (
+    <ConfirmModal
+      title={`Delete branch ${detail.headBranch}?`}
+      body={`This deletes ${detail.headBranch} from ${detail.fork?.repository ?? `${ref.repo.owner}/${ref.repo.name}`}. Local branches and worktrees are not changed.`}
+      destructive
+      confirmLabel="Delete branch"
+      onConfirm={() => {
+        close();
+        acts.deleteBranch(detail.head);
+      }}
+      onCancel={close}
+    />
+  );
+}
+
+/** The actions menu, T3's `PullRequestActionsMenu` in its order. */
+function ActionsMenu({
+  detail,
+  primary,
+  method,
+  mergeConfirmation,
+  allowed,
+  pick,
+  acts,
+  refresh,
+  refreshing,
+  writeGuide,
+}: {
+  detail: PrDetail;
+  primary: ReturnType<typeof primaryControlOf>;
+  method: MergeMethod;
+  mergeConfirmation: string;
+  allowed: readonly MergeMethod[];
+  pick: (method: MergeMethod) => void;
+  acts: PrActsState;
+  refresh: () => void;
+  refreshing: boolean;
+  writeGuide: () => void;
+}) {
+  const menu = useActionMenu();
+  const open = useOpen();
+  const editMaintainers = useCall(prService.edit);
+  const [deleting, setDeleting] = useState(false);
+  // An item that confirms: the menu opens again with it asking, for T3's three seconds.
+  const [confirmation, setAsking] = useState<{
+    readonly key: string;
+    readonly action: string;
+    readonly take: () => void;
+  } | null>(null);
+  const asking = confirmation?.key === mergeConfirmation ? confirmation.action : null;
+  const reopening = useRef(false);
+  useEffect(() => {
+    if (asking === null) return;
+    const timer = setTimeout(() => setAsking(null), 3000);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  useEffect(() => {
+    if (menu.open) {
+      reopening.current = false;
+      return;
+    }
+    if (!reopening.current) setAsking(null);
+  }, [menu.open]);
+  const confirming = (action: string, act: () => void) => () => {
+    if (asking === action && confirmation !== null) {
+      setAsking(null);
+      confirmation.take();
+      return;
+    }
+    setAsking({ key: mergeConfirmation, action, take: act });
+    reopening.current = true;
+    requestAnimationFrame(() => menu.button.ref.current?.click());
+  };
+  const groups: MenuGroups = menuGroupsOf({
+    detail,
+    primary,
+    method,
+    allowed,
+    pick,
+    acts,
+    refresh,
+    refreshing,
+    writeGuide,
+    asking,
+    confirming,
+    deleteBranch: () => setDeleting(true),
+    maintainers: {
+      busy: editMaintainers.busy,
+      set: (on) => void editMaintainers.run({ ...acts.writes, maintainerEdits: on }),
+    },
+    open,
+  });
   return (
     <>
       <Tooltip label={refreshing ? "Refreshing pull request" : "More pull request actions"}>
@@ -749,17 +862,7 @@ function ActionsMenu({
       </Tooltip>
       <ActionMenu menu={menu} label="Pull request actions" groups={groups} />
       {deleting && (
-        <ConfirmModal
-          title={`Delete branch ${detail.headBranch}?`}
-          body={`This deletes ${detail.headBranch} from ${detail.fork?.repository ?? `${ref.repo.owner}/${ref.repo.name}`}. Local branches and worktrees are not changed.`}
-          destructive
-          confirmLabel="Delete branch"
-          onConfirm={() => {
-            setDeleting(false);
-            acts.deleteBranch(detail.head);
-          }}
-          onCancel={() => setDeleting(false)}
-        />
+        <DeleteBranchDialog detail={detail} acts={acts} close={() => setDeleting(false)} />
       )}
     </>
   );
@@ -776,7 +879,7 @@ export function UpdateButtons({ detail, acts }: { detail: PrDetail; acts: PrActs
     <span className="code-pr-fresh-actions">
       {methods.includes("merge") && (
         <Button size="xs" disabled={busy} onClick={() => acts.updateBranch(detail.head, "merge")}>
-          {acts.pending === "update-branch" ? "Updating..." : "Update branch"}
+          {acts.pending === "update-branch" ? "Updating…" : "Update branch"}
         </Button>
       )}
       {methods.includes("rebase") && (
@@ -798,7 +901,7 @@ export function ApproveWorkflows({ detail, acts }: { detail: PrDetail; acts: PrA
   const confirm = useInlineConfirm(prKey(detail.ref));
   const now =
     acts.pending === "approve-workflows"
-      ? "Approving..."
+      ? "Approving…"
       : confirm.isArmed("approve-workflows")
         ? "Confirm approve?"
         : "Approve workflows to run";

@@ -552,6 +552,7 @@ export function DetailsCard({
   client,
   shown,
   done,
+  repositoryFirst = false,
 }: {
   thread: Thread;
   client: QuarkClient;
@@ -559,55 +560,59 @@ export function DetailsCard({
   shown: boolean;
   /** An act that leads elsewhere was taken: a folded card closes. */
   done: () => void;
+  /** A phone's sheet: the repository, its branch, its Git act and Changes
+   * before where it runs, its editor and its scripts. */
+  repositoryFirst?: boolean;
 }) {
   const { membership: chosen } = useChosen(thread);
   const title = useLive(
     repositoriesService.repositories,
     (rows) => rows.find((row) => row.id === thread.repositories[0]?.repositoryId)?.title ?? "",
   );
+  // Each keeps its key: going between a sheet and a wide card moves them,
+  // and a commit or pull request half written in one stays.
+  const where = (
+    <div key="where" className="code-details-section">
+      <ComputerRow thread={thread} client={client} shown={shown} />
+      <Part waits={useEditorArrived}>
+        <OpenIn thread={thread} client={client} shown={shown} />
+      </Part>
+      {/* Its own part: a run's state still to come holds back nothing else. */}
+      <Part waits={useScriptRunsArrived}>
+        <Scripts thread={thread} shown={shown} />
+      </Part>
+    </div>
+  );
+  const repository = (
+    <div key="repository" className="code-details-section">
+      {thread.repositories.length === 0 ? (
+        <>
+          <p className="code-details-quiet code-details-note">
+            No repository. Add one to track changes.
+          </p>
+          <div className="code-details-act">
+            <AddRepository thread={thread} wide />
+          </div>
+        </>
+      ) : thread.repositories.length === 1 ? (
+        <>
+          <NameRow title={title} membership={thread.repositories[0]} add={thread} />
+          {chosen !== undefined ? (
+            <Chosen thread={thread} client={client} membership={chosen} shown={shown} done={done} />
+          ) : (
+            <div className="code-details-act">
+              <GitButton thread={thread} client={client} shown={shown} />
+            </div>
+          )}
+        </>
+      ) : (
+        <Several thread={thread} client={client} shown={shown} done={done} />
+      )}
+    </div>
+  );
   return (
     <>
-      <div className="code-details-section">
-        <ComputerRow thread={thread} client={client} shown={shown} />
-        <Part waits={useEditorArrived}>
-          <OpenIn thread={thread} client={client} shown={shown} />
-        </Part>
-        {/* Its own part: a run's state still to come holds back nothing else. */}
-        <Part waits={useScriptRunsArrived}>
-          <Scripts thread={thread} shown={shown} />
-        </Part>
-      </div>
-      <div className="code-details-section">
-        {thread.repositories.length === 0 ? (
-          <>
-            <p className="code-details-quiet code-details-note">
-              No repository. Add one to track changes.
-            </p>
-            <div className="code-details-act">
-              <AddRepository thread={thread} wide />
-            </div>
-          </>
-        ) : thread.repositories.length === 1 ? (
-          <>
-            <NameRow title={title} membership={thread.repositories[0]} add={thread} />
-            {chosen !== undefined ? (
-              <Chosen
-                thread={thread}
-                client={client}
-                membership={chosen}
-                shown={shown}
-                done={done}
-              />
-            ) : (
-              <div className="code-details-act">
-                <GitButton thread={thread} client={client} shown={shown} />
-              </div>
-            )}
-          </>
-        ) : (
-          <Several thread={thread} client={client} shown={shown} done={done} />
-        )}
-      </div>
+      {repositoryFirst ? [repository, where] : [where, repository]}
       {thread.repositories.length > 0 && (
         <WorktreesFoot thread={thread} client={client} shown={shown} />
       )}

@@ -6,6 +6,7 @@ import type { QuarkClient } from "@matter/sdk/window";
 import { useCall, useComputer, useHere, useLive } from "@matter/sdk/window";
 import {
   AgentConversation,
+  type Beside,
   Button,
   type FilePlace,
   ListState,
@@ -139,21 +140,13 @@ export interface SidePanel {
   readonly hold: (gluon: GluonRef) => void;
 }
 
-/** Where Beside opens, as a newer Matter's conversation takes it
- * (`AgentConversation`'s `beside`, its `Beside`): said here, so Code builds
- * on a kit without it. An older Matter ignores it and opens its own pane. */
-export interface ThreadBeside {
-  readonly shown: string | undefined;
-  open(gluon: GluonRef): void;
-}
-
 /** Beside on an item in the conversation opens it in the thread's side
  * panel, as Add beside the thread does: held as the person's own pick, its
  * tab in front, the panel shown. One held already only comes to the front.
  * Without a panel beside the conversation (a compact page, or the thread
  * drawn beside another conversation) there is none, and Matter's
  * conversation does as it does without. */
-export function useBesideThread(panel: SidePanel | undefined): ThreadBeside | undefined {
+export function useBesideThread(panel: SidePanel | undefined): Beside | undefined {
   const { endPanelCollapsed, showEndPanel } = useSidebar();
   const compact = useCompact();
   // What a press acts on, as of the latest render: `open` stays the same
@@ -165,7 +158,7 @@ export function useBesideThread(panel: SidePanel | undefined): ThreadBeside | un
   const front =
     panel === undefined || panel.tab === null ? undefined : heldOf(panel.held, panel.tab);
   const shown = front === undefined || endPanelCollapsed ? undefined : heldKey(front);
-  const beside = useMemo<ThreadBeside>(
+  const beside = useMemo<Beside>(
     () => ({
       shown,
       open: (gluon: GluonRef) => {

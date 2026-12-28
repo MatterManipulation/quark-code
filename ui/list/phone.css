@@ -4,51 +4,53 @@
 .code-threads[data-compact] {
   padding: 0 12px 4px;
 }
-.code-list-heading {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-height: 40px;
-  padding-inline: 6px;
-}
 .code-places {
   display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  padding-inline: 6px;
-  overflow-x: auto;
-  scrollbar-width: none;
+  align-items: center;
+  gap: 18px;
+  padding-inline: 6px 0;
   white-space: nowrap;
 }
-.code-places > * {
+.code-places > :not(.code-places-more) {
   appearance: none;
   flex: none;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: var(--matter-text-faint);
+  color: var(--matter-text-secondary);
   font: inherit;
   font-size: 13.5px;
-  line-height: 40px;
+  line-height: 44px;
   cursor: pointer;
 }
 /* The narrowest phone has them whole too. */
 @container (max-width: 310px) {
   .code-places {
-    gap: 6px;
+    gap: 10px;
   }
-  .code-places > * {
+  .code-places > :not(.code-places-more) {
     font-size: 12.5px;
   }
 }
 .code-places > span {
   cursor: default;
 }
-.code-places > [aria-current="true"] {
+.code-places > :is([aria-current="true"], [aria-pressed="true"]) {
   font-weight: 600;
   color: var(--matter-text-strong);
+}
+/* Needs you is the accent's: someone waits. */
+.code-places > .code-places-needs {
+  color: var(--matter-accent);
+}
+/* Worktrees and Repositories, seldom wanted, behind More at the row's end. */
+.code-places > .code-places-more {
+  width: 44px;
+  height: 44px;
+  margin-inline-start: auto;
+  color: var(--matter-text-secondary);
 }
 .code-places > :focus-visible {
   outline: none;

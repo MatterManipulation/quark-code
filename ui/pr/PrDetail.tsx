@@ -8,8 +8,11 @@
 // header condenses to the number and title as the body scrolls. Its acts are
 // T3's primary control and actions menu (`Acts.tsx`), beside Watch PR in a
 // thread; beside the Pull requests page, its hand-offs start a thread.
+// On a phone it is laid out for a thumb (`Phone.tsx`): no crumbs, header acts
+// or meta rows; what holds it up in one line, its facts in a sheet, its acts
+// in the dock and the window title's menu.
 import { useCall, useRead } from "@matter/sdk/window";
-import { Button, Segmented, TextField, Tooltip } from "@matter/ui";
+import { Button, type MenuGroups, Segmented, TextField, Tooltip, useCompact } from "@matter/ui";
 import {
   createContext,
   type ReactNode,
@@ -46,15 +49,16 @@ import {
   useKeptValue,
   usePrReadCache,
 } from "../kept-reads.ts";
-import { useThreadParam } from "../thread/location.tsx";
+import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ActSaidLine, ApproveWorkflows, HeaderActs, UpdateButtons, usePrActs } from "./Acts.tsx";
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "./BitbucketScopeRecovery.tsx";
 import { CodeTab, type Reveal } from "./Code.tsx";
-import { Composer } from "./Composer.tsx";
+import { type CommentDraft, Composer } from "./Composer.tsx";
 import { Glyph } from "./glyphs.tsx";
 import { GuideTab, type GuideWrite } from "./guide/GuideTab.tsx";
 import { diffLinkOf, digestOfPath } from "./link.ts";
 import { approvalsOf, checksStateOf, checksSummary, freshnessOf } from "./logic.ts";
+import { DetailsSheet, HoldLine, PhoneActs } from "./Phone.tsx";
 import {
   Actor,
   Avatar,
@@ -166,13 +170,29 @@ function Crumbs({
 /** The title, renamed in place where the host lets the viewer: Enter saves,
  * Escape cancels. The new title shows at once and stays until a read after
  * the save; a refusal opens the editor again with what was typed. */
-function TitleEditor({ detail, readAt }: { detail: Detail; readAt: number | null }) {
+function TitleEditor({
+  detail,
+  readAt,
+  phone,
+}: {
+  detail: Detail;
+  readAt: number | null;
+  /** On a phone: Edit title is in the title's menu, each `asked` once; where
+   * the page names it already (`titled` false, a thread) only the editor shows. */
+  phone?: { readonly titled: boolean; readonly asked: number } | undefined;
+}) {
   const at = useAtOf();
   const save = useCall(prService.edit);
   const [draft, setDraft] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ title: string; since: number | null } | null>(null);
+  const [answered, setAnswered] = useState(0);
   if (saved !== null && readAt !== saved.since && !save.busy) setSaved(null);
   const title = saved?.title ?? detail.title;
+  if (phone !== undefined && phone.asked !== answered) {
+    setAnswered(phone.asked);
+    // Asked again while editing, what is typed stays.
+    if (draft === null && canEditChangeRequest(detail)) setDraft(title);
+  }
   const commit = (next: string) => {
     const wanted = next.trim();
     if (wanted.length === 0 || wanted === detail.title) return setDraft(null);
@@ -185,7 +205,11 @@ function TitleEditor({ detail, readAt }: { detail: Detail; readAt: number | null
     });
   };
   if (draft === null)
-    return (
+    return phone !== undefined ? (
+      phone.titled ? (
+        <h2 className="code-pr-title code-pr-phone-title">{title}</h2>
+      ) : null
+    ) : (
       <div className="code-pr-title-row code-pr-editable">
         <Tooltip label={title}>
           <h2 className="code-pr-title">{title}</h2>
@@ -231,7 +255,7 @@ function TitleEditor({ detail, readAt }: { detail: Detail; readAt: number | null
           disabled={draft.trim().length === 0}
           onClick={() => commit(draft)}
         >
-          {save.busy ? "Saving..." : "Save"}
+          {save.busy ? "Saving…" : "Save"}
         </Button>
       </div>
     </div>
@@ -364,7 +388,7 @@ function DetailGhost({
   );
 }
 
-/** What Code can't read of it, in T3's words, with Retry and Open on the host. */
+/** What Code can't read of it, in T3's words, with Try again and Open on the host. */
 function Unavailable({
   kept,
   notFound,
@@ -407,7 +431,7 @@ function Unavailable({
               </Button>
             ) : (
               <Button size="sm" busy={busy} onClick={retry} icon={<Glyph name="refresh" />}>
-                Retry
+                Try again
               </Button>
             )}
             <Button
@@ -444,11 +468,14 @@ function makeHeaderScroll(): HeaderScroll {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    get: (tab) => condensed[tab] ?? false,
+    // Only Summary has the whole header, with its title and branches to edit,
+    // until it scrolls; the others start short.
+    get: (tab) => tab !== "summary" || (condensed[tab] ?? false),
     fold,
     scrollers,
     compensation,
     onScroll: (current, event) => {
+      if (current !== "summary") return;
       const scroller = scrollers[current];
       if (event.target !== scroller || scroller == null) return;
       const top = scroller.scrollTop;
@@ -500,6 +527,7 @@ function PrHeader({
   approvals,
   order,
   setOrder,
+  phone,
 }: {
   headerScroll: HeaderScroll;
   current: Tab;
@@ -532,6 +560,10 @@ function PrHeader({
   approvals: number;
   order: "newest" | "oldest";
   setOrder: (order: "newest" | "oldest") => void;
+  /** On a phone: whether it shows the title, each ask of Edit title, and the details sheet's opening. */
+  phone?:
+    | { readonly titled: boolean; readonly titleAsked: number; readonly openSheet: () => void }
+    | undefined;
 }) {
   const isCondensed = useSyncExternalStore(headerScroll.subscribe, () => headerScroll.get(current));
   useLayoutEffect(() => {
@@ -551,6 +583,130 @@ function PrHeader({
         breakdown={breakdown}
       />
     ) : null;
+  const stale = (
+    <>
+      {showScopeRecovery && (
+        <div className="code-pr-stale" role="status">
+          <BitbucketScopeRecovery compact />
+        </div>
+      )}
+      {readFailure !== null && !detailScopeRefused && (
+        <div className="code-pr-stale" role="status">
+          <span>
+            {live?.readAt != null || detailReadAt != null ? (
+              <>
+                Showing what was read{" "}
+                <When at={new Date(live?.readAt ?? detailReadAt ?? 0).toISOString()} />.{" "}
+              </>
+            ) : null}
+            {readFailure.reason}
+          </span>
+          <Button size="xs" variant="ghost" busy={refreshing} onClick={again}>
+            Try again
+          </Button>
+        </div>
+      )}
+    </>
+  );
+  const tabbar = (
+    <nav className="code-pr-tabbar" aria-label="Pull request tabs">
+      <Segmented
+        className="code-pr-tabs"
+        label="Pull request tabs"
+        value={current}
+        options={TABS}
+        onChange={(next) => setTab(next === "summary" ? undefined : next)}
+      />
+      {current === "code" || current === "guide" ? null : current === "summary" ? (
+        phone !== undefined ? null : showsApprove ? (
+          <ApproveWorkflows detail={detail} acts={acts} />
+        ) : (
+          checks !== null && (
+            <span
+              role="status"
+              className="code-pr-checks-line"
+              aria-label={`Checks: ${checksStale && checksState !== null ? "out of date" : checksSummary(checks)}`}
+            >
+              {checksState !== null ? (
+                <ChecksGlyph state={checksState} />
+              ) : (
+                <Glyph name="circleDot" />
+              )}
+              <span>{checksSummary(checks)}</span>
+            </span>
+          )
+        )
+      ) : (
+        <span className="code-pr-timeline-tools code-inline-row">
+          <MetaLine className="code-pr-small">
+            <span
+              role="img"
+              className="code-pr-count"
+              aria-label={
+                activityFailure !== null && activity === null
+                  ? "Comments unavailable"
+                  : `${commentCount ?? 0} ${commentCount === 1 ? "comment" : "comments"}`
+              }
+            >
+              <Glyph name="message" />
+              {activityFailure !== null && activity === null
+                ? "-"
+                : commentCount === null
+                  ? "…"
+                  : commentCount}
+            </span>
+            <span
+              role="img"
+              className="code-pr-count"
+              aria-label={`${activity?.commits.length ?? 0} ${activity?.commits.length === 1 ? "commit" : "commits"}`}
+            >
+              <Glyph name="commit" />
+              {activityFailure !== null && activity === null
+                ? "-"
+                : activity === null
+                  ? "…"
+                  : activity.commits.length}
+            </span>
+            {approvals > 0 && (
+              <span className="code-pr-count" data-outcome="approved">
+                <Glyph name="circleCheck" />
+                {approvals}
+                <span className="code-sr">{approvals === 1 ? "approval" : "approvals"}</span>
+              </span>
+            )}
+          </MetaLine>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="code-pr-quiet"
+            aria-label={
+              order === "newest" ? "Show oldest activity first" : "Show newest activity first"
+            }
+            icon={<Glyph name="order" />}
+            onClick={() => setOrder(order === "newest" ? "oldest" : "newest")}
+          >
+            {order === "newest" ? "Newest first" : "Oldest first"}
+          </Button>
+        </span>
+      )}
+    </nav>
+  );
+  // On a phone: the title where the page has none, what holds it up (on
+  // Summary), and the tabs; the rest is in the details sheet and the menu.
+  if (phone !== undefined)
+    return (
+      <div className="code-pr-head" data-phone="">
+        <TitleEditor
+          detail={detail}
+          readAt={detailReadAt}
+          phone={{ titled: phone.titled, asked: phone.titleAsked }}
+        />
+        <ActSaidLine acts={acts} />
+        {current === "summary" && <HoldLine checksState={checksState} open={phone.openSheet} />}
+        {stale}
+        {tabbar}
+      </div>
+    );
   return (
     <div className="code-pr-head" data-condensed={isCondensed || undefined}>
       <div className="code-pr-crumbs-row">
@@ -643,108 +799,8 @@ function PrHeader({
           {stat}
         </span>
       </div>
-      {showScopeRecovery && (
-        <div className="code-pr-stale" role="status">
-          <BitbucketScopeRecovery compact />
-        </div>
-      )}
-      {readFailure !== null && !detailScopeRefused && (
-        <div className="code-pr-stale" role="status">
-          <span>
-            {live?.readAt != null || detailReadAt != null ? (
-              <>
-                Showing what was read{" "}
-                <When at={new Date(live?.readAt ?? detailReadAt ?? 0).toISOString()} />.{" "}
-              </>
-            ) : null}
-            {readFailure.reason}
-          </span>
-          <Button size="xs" variant="ghost" busy={refreshing} onClick={again}>
-            Try again
-          </Button>
-        </div>
-      )}
-      <nav className="code-pr-tabbar" aria-label="Pull request tabs">
-        <Segmented
-          className="code-pr-tabs"
-          label="Pull request tabs"
-          value={current}
-          options={TABS}
-          onChange={(next) => setTab(next === "summary" ? undefined : next)}
-        />
-        {current === "code" || current === "guide" ? null : current === "summary" ? (
-          showsApprove ? (
-            <ApproveWorkflows detail={detail} acts={acts} />
-          ) : (
-            checks !== null && (
-              <span
-                role="status"
-                className="code-pr-checks-line"
-                aria-label={`Checks: ${checksStale && checksState !== null ? "out of date" : checksSummary(checks)}`}
-              >
-                {checksState !== null ? (
-                  <ChecksGlyph state={checksState} />
-                ) : (
-                  <Glyph name="circleDot" />
-                )}
-                <span>{checksSummary(checks)}</span>
-              </span>
-            )
-          )
-        ) : (
-          <span className="code-pr-timeline-tools code-inline-row">
-            <MetaLine className="code-pr-small">
-              <span
-                role="img"
-                className="code-pr-count"
-                aria-label={
-                  activityFailure !== null && activity === null
-                    ? "Comments unavailable"
-                    : `${commentCount ?? 0} ${commentCount === 1 ? "comment" : "comments"}`
-                }
-              >
-                <Glyph name="message" />
-                {activityFailure !== null && activity === null
-                  ? "-"
-                  : commentCount === null
-                    ? "…"
-                    : commentCount}
-              </span>
-              <span
-                role="img"
-                className="code-pr-count"
-                aria-label={`${activity?.commits.length ?? 0} ${activity?.commits.length === 1 ? "commit" : "commits"}`}
-              >
-                <Glyph name="commit" />
-                {activityFailure !== null && activity === null
-                  ? "-"
-                  : activity === null
-                    ? "…"
-                    : activity.commits.length}
-              </span>
-              {approvals > 0 && (
-                <span className="code-pr-count" data-outcome="approved">
-                  <Glyph name="circleCheck" />
-                  {approvals}
-                  <span className="code-sr">{approvals === 1 ? "approval" : "approvals"}</span>
-                </span>
-              )}
-            </MetaLine>
-            <Button
-              size="xs"
-              variant="ghost"
-              className="code-pr-quiet"
-              aria-label={
-                order === "newest" ? "Show oldest activity first" : "Show newest activity first"
-              }
-              icon={<Glyph name="order" />}
-              onClick={() => setOrder(order === "newest" ? "oldest" : "newest")}
-            >
-              {order === "newest" ? "Newest first" : "Oldest first"}
-            </Button>
-          </span>
-        )}
-      </nav>
+      {stale}
+      {tabbar}
     </div>
   );
 }
@@ -761,6 +817,10 @@ export interface PageDetail {
   readonly openCode: (commit: string | undefined) => void;
   /** Opens the thread a hand-off went to. */
   readonly openThread: (id: ThreadId) => void;
+  /** It fills the window: Code shows the file tree beside the diff at first. */
+  readonly whole?: boolean;
+  /** Per-page general comment draft, kept while the Pull requests page stays open. */
+  readonly commentDraft?: CommentDraft;
 }
 
 export function PrDetail({
@@ -778,6 +838,12 @@ export function PrDetail({
   | { thread: Thread; membership: Membership; page?: undefined }
   | { page: PageDetail; thread?: undefined; membership?: undefined }
 )) {
+  // On a phone: the page laid out for a thumb (`Phone.tsx`).
+  const phone = useCompact();
+  const [sheet, setSheet] = useState(false);
+  const [titleAsked, setTitleAsked] = useState(0);
+  const [describeAsked, setDescribeAsked] = useState(0);
+  const openPage = useOpen();
   const pr = page?.pr;
   const threadId = thread?.id;
   const membershipId = membership?.id;
@@ -852,9 +918,12 @@ export function PrDetail({
     }),
     [headerScroll],
   );
-  // The Code tab on `commit`: the page's in one step, as its place holds both.
+  // The Code tab on `commit` in one move, the page's or the thread's: its
+  // place holds both, and a second move would start from the first's.
+  const threadPlace = useThreadLocation().change;
   const toCodeEvent = useEffectEvent((commit: string | undefined) => {
     if (page !== undefined) return page.openCode(commit);
+    if (threadPlace !== undefined) return threadPlace({ prTab: "code", prCommit: commit });
     setPrCommit(commit);
     setTab("code");
   });
@@ -870,8 +939,8 @@ export function PrDetail({
   const inTab = useCallback((url: string) => inTabEvent(url), []);
   const openFileEvent = useEffectEvent((path: string, line: number | null) => {
     void digestOfPath(path).then((digest) => {
-      setPrCommit(undefined);
-      setTab("code");
+      // One move to Code on every commit: the page's place holds both.
+      toCodeEvent(undefined);
       setReveal({
         link: {
           commit: null,
@@ -988,6 +1057,34 @@ export function PrDetail({
       : activity.comments.length +
         activity.threads.reduce((sum, each) => sum + each.commentCount, 0);
   const approvals = activity === null ? 0 : approvalsOf(activity);
+  // On a phone, the title's menu starts with what moved there from the page.
+  const first: MenuGroups = !phone
+    ? []
+    : [
+        back === undefined
+          ? []
+          : [{ label: "All of this thread's pull requests", icon: "arrowLeft", onSelect: back }],
+        [
+          {
+            label: `Open ${repository} on ${hostName(kept.ref.repo.host)}`,
+            icon: "ownWindow",
+            onSelect: () => openPage(repositoryPage(kept.ref)),
+          },
+        ],
+        canEditChangeRequest(detail)
+          ? [
+              { label: "Edit title", icon: "pencil", onSelect: () => setTitleAsked((n) => n + 1) },
+              {
+                label: "Edit description",
+                icon: "pencil",
+                onSelect: () => {
+                  setTab(undefined);
+                  setDescribeAsked((n) => n + 1);
+                },
+              },
+            ]
+          : [],
+      ];
   return (
     <AtContext.Provider value={at}>
       <InTabContext.Provider value={inTab}>
@@ -1022,6 +1119,11 @@ export function PrDetail({
               approvals={approvals}
               order={order}
               setOrder={setOrder}
+              phone={
+                phone
+                  ? { titled: page !== undefined, titleAsked, openSheet: () => setSheet(true) }
+                  : undefined
+              }
             />
             <div
               className="code-pr-bodies"
@@ -1035,6 +1137,7 @@ export function PrDetail({
                     activityFailure={activityScopeRefused ? null : activityFailure}
                     refresh={again}
                     scroller={scrollers.summary}
+                    phone={phone ? { describe: describeAsked } : undefined}
                   />
                 </div>
               )}
@@ -1058,6 +1161,7 @@ export function PrDetail({
                     scroller={scrollers.code}
                     commit={prCommit ?? null}
                     pickCommit={pickCommit}
+                    treeFirst={page?.whole === true}
                   />
                 </div>
               )}
@@ -1075,7 +1179,35 @@ export function PrDetail({
                 </div>
               )}
             </div>
-            <Composer reviewAsked={reviewAsked} />
+            {phone ? (
+              <PhoneActs
+                status={live?.status ?? null}
+                checksState={checksState}
+                refresh={again}
+                refreshing={refresh.busy}
+                writeGuide={guideWrite.start}
+                first={first}
+                thread={thread}
+                reviewAsked={reviewAsked}
+                commentDraft={page?.commentDraft}
+              />
+            ) : (
+              <Composer
+                reviewAsked={reviewAsked}
+                {...(page?.commentDraft === undefined ? {} : { commentDraft: page.commentDraft })}
+              />
+            )}
+            {sheet && (
+              <DetailsSheet
+                checks={checks}
+                checksState={checksState}
+                checksStale={checksStale}
+                showsApprove={showsApprove}
+                breakdown={value?.breakdown?.value}
+                refresh={again}
+                close={() => setSheet(false)}
+              />
+            )}
           </div>
         </PrScopeContext.Provider>
       </InTabContext.Provider>

@@ -96,7 +96,7 @@ export function GuideTab({
       icon={<Glyph name="scroll" />}
       onClick={write.start}
     >
-      {running ? "Reading the change..." : label}
+      {running ? "Reading the change…" : label}
     </Button>
   );
 
@@ -107,7 +107,7 @@ export function GuideTab({
           <p className="code-pr-unavailable-title">Could not read the review guide</p>
           <p className="code-pr-muted">{read.problem.message}</p>
           <Button size="sm" icon={<Glyph name="refresh" />} onClick={read.again}>
-            Retry
+            Try again
           </Button>
         </div>
       );

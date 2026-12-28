@@ -4,34 +4,55 @@
 //
 // The Pull requests page: T3's column (the search, Sort, Filters, Host and
 // Refresh; the groups Authored and Review requested; the rows; Load more)
-// and, beside it, a strip of the pull requests opened with the one shown
-// whole, as a thread's PR tab shows its own. Everything it draws comes from
+// and a strip of the pull requests opened with the one shown whole, as a
+// thread's PR tab shows its own. On a desktop one opened fills the window,
+// the strip starting with All pull requests, which is the list as it was
+// left; or, by the person's choice, kept for the next, it lies beside the list. Everything it draws comes from
 // Code's one pull request lane (`listService.list`, read every 30 s while
 // shown); nothing reads per window. Its filters, sort, words and opened pull
 // requests are its place, as Matter keeps it.
-import { type PlaceProps, useCall, useLive, useNavigate, useRead } from "@matter/sdk/window";
-import { Button, ListState, SearchField, Tooltip } from "@matter/ui";
+import {
+  type PlaceProps,
+  useCall,
+  useComputer,
+  useLive,
+  useNavigate,
+  useRead,
+} from "@matter/sdk/window";
+import {
+  Button,
+  ListState,
+  SearchField,
+  Tooltip,
+  useCompact,
+  useSidebar,
+  useWindowKeys,
+  WindowDock,
+} from "@matter/ui";
 import {
   type ReactNode,
+  type RefObject,
+  Suspense,
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
 import type { ListEntry } from "../../src/domain/prs/list.ts";
 import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
 import { listKey, listService, type PrList } from "../../src/prs/list-service.ts";
 import { prOfUrl } from "../../src/prs/name.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
-import type { ThreadId } from "../../src/stored/ids.ts";
 import { hostOf } from "../../src/stored/repositories.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
-import { Frame, Framed } from "../Frame.tsx";
+import { Frame, Framed, Waits } from "../Frame.tsx";
 import {
   answerOf,
   followRevision,
@@ -46,6 +67,7 @@ import { PrDetail } from "../pr/PrDetail.tsx";
 import { usePrShown } from "../pr/reading.ts";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
+import { commentDrafts, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
 import {
   closing,
   codeAt,
@@ -54,6 +76,8 @@ import {
   hostsOf,
   notConnected,
   opening,
+  type PhoneGroups,
+  phoneGroupsOf,
   placeOf,
   quoted,
   type Sizes,
@@ -64,7 +88,7 @@ import {
   versionOf,
 } from "./logic.ts";
 import type { PullsParams } from "./place.ts";
-import { Row } from "./Row.tsx";
+import { PhoneRow, Row } from "./Row.tsx";
 import "../pr/pr.css";
 import "./pulls.css";
 
@@ -77,6 +101,36 @@ const GHOST_IDS = Array.from({ length: GHOST_ROWS }, (_, at) => `ghost-${at}`);
 const NEAR_PX = 480;
 /** T3's panel starts at half the window; Code's page starts it here. */
 const BESIDE_WIDTH = 640;
+/** Matches SidebarLayout's narrow end-panel threshold (360 list + 320 panel):
+ * below this a desktop pane draws the pull request whole with All pull requests. */
+const BESIDE_MIN_PANE = 680;
+/** Where the person's choice of a pull request beside the list, over the
+ * window's whole, is kept: "true" beside, else whole. */
+const BESIDE_KEPT = "code:pulls:beside";
+
+/** The window's storage, where a page has one: a choice not kept is only
+ * this page's. */
+const storage = (): Storage | null => {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+};
+
+/** Whether an opened pull request lies beside the list, as the person last chose. */
+function useBesideKept() {
+  const [beside, setBeside] = useState(() => storage()?.getItem(BESIDE_KEPT) === "true");
+  const keep = useCallback((next: boolean) => {
+    try {
+      storage()?.setItem(BESIDE_KEPT, String(next));
+    } catch {
+      // Storage full or refused: the choice holds for this page alone.
+    }
+    setBeside(next);
+  }, []);
+  return [beside, keep] as const;
+}
 
 type Change = (patch: Partial<PullsParams>) => void;
 
@@ -319,11 +373,14 @@ function Search({
   change,
   autoFocus,
   busy,
+  phone = false,
 }: {
   query: string;
   change: Change;
   autoFocus?: boolean;
   busy: boolean;
+  /** In a phone's dock: quiet, its words short. */
+  phone?: boolean;
 }) {
   const [typed, setTyped] = useState(query);
   const sent = useRef(query);
@@ -357,8 +414,9 @@ function Search({
   return (
     <SearchField
       className="code-pulls-search"
+      variant={phone ? "quiet" : undefined}
       label="Search pull requests"
-      placeholder="Search pull requests, or label:bug"
+      placeholder={phone ? "Search pull requests" : "Search pull requests, or label:bug"}
       value={typed}
       autoFocus={autoFocus}
       aria-busy={busy || typed !== sent.current || undefined}
@@ -407,9 +465,10 @@ function Column({
   more: () => void;
   loadingMore: boolean;
   connected: ReadonlySet<Host>;
-  open: (entry: ListEntry) => void;
+  open: (entry: ListEntry, keyboard: boolean) => void;
   connect: () => void;
 }) {
+  const compact = useCompact();
   const sort = params.sort ?? "ready";
   const query = params.query ?? "";
   const rows = useMemo(
@@ -437,12 +496,29 @@ function Column({
     (entry: ListEntry, resting: boolean) => intentStore.set(resting ? entry.ref : null),
     [intentStore],
   );
-  const openEvent = useEffectEvent(open);
-  const onOpen = useCallback((entry: ListEntry) => openEvent(entry), []);
+  const openEvent = useEffectEvent((entry: ListEntry, keyboard: boolean) => {
+    if (compact) keepScroll(params, scroller.current?.scrollTop ?? 0);
+    open(entry, keyboard);
+  });
+  const onOpen = useCallback(
+    (entry: ListEntry, keyboard: boolean) => openEvent(entry, keyboard),
+    [],
+  );
   const [condensed, setCondensed] = useState(false);
   const [searching, setSearching] = useState(false);
   const marker = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  // Back from a pull request on a phone: the list where it was, once the
+  // rows of the list it was taken from are drawn, not another's.
+  const drawnAt = groups === undefined ? null : JSON.stringify(params);
+  const restoreScroll = useEffectEvent(() => {
+    if (!compact || scroller.current === null) return;
+    const top = takeScroll(params);
+    if (top > 0) scroller.current.scrollTop = top;
+  });
+  useLayoutEffect(() => {
+    if (drawnAt !== null) restoreScroll();
+  }, [drawnAt]);
   // The head condenses once the controls have scrolled away, as T3's does.
   // It sits above the list's scroller, as T3's top bar does: nothing passes under it.
   useEffect(() => {
@@ -542,13 +618,38 @@ function Column({
       </section>
     );
   };
+  // On a phone: what waits for you, yours, then what else the filters bring.
+  const phoneGroupOf = (key: keyof PhoneGroups, title: string, entries: readonly ListEntry[]) =>
+    entries.length === 0 ? null : (
+      <section key={key} className="code-pulls-group" aria-label={title}>
+        <h2 className="code-pulls-group-head">{title}</h2>
+        <ul className="code-pulls-rows code-pulls-phone-rows" aria-label={title}>
+          {entries.map((entry) => {
+            const entryKey = prKey(entry.ref);
+            return (
+              <li key={entryKey}>
+                <PhoneRow
+                  entry={entry}
+                  entryKey={entryKey}
+                  asked={key !== "yours" && askedOf.has(entry)}
+                  onOpen={onOpen}
+                  onObserve={observe}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  const phoneGroups = compact && groups !== undefined ? phoneGroupsOf(groups) : undefined;
+  const askedOf = new Set(groups?.reviewRequested);
   const kind = emptyKindOf(params);
   const body = (() => {
     if (failure !== null)
       return (
         <Empty title="Could not load pull requests" line={failure} tone="danger">
           <Button size="sm" busy={refreshing} onClick={refresh}>
-            Retry
+            Try again
           </Button>
         </Empty>
       );
@@ -584,7 +685,7 @@ function Column({
           tone="danger"
         >
           <Button size="sm" busy={refreshing} onClick={refresh}>
-            Retry
+            Try again
           </Button>
         </Empty>
       );
@@ -602,7 +703,7 @@ function Column({
             Clear search
           </Button>
           <Button size="sm" variant="ghost" busy={refreshing} onClick={refresh}>
-            {refreshing ? "Checking..." : "Check again"}
+            {refreshing ? "Checking…" : "Check again"}
           </Button>
         </Empty>
       ) : (
@@ -616,18 +717,30 @@ function Column({
         >
           {hasMore && (
             <Button size="sm" variant="ghost" busy={loadingMore} disabled={pending} onClick={more}>
-              {loadingMore ? "Loading..." : "Load more pull requests"}
+              {loadingMore ? "Loading…" : "Load more pull requests"}
             </Button>
           )}
           <Button size="sm" variant="ghost" busy={refreshing} onClick={refresh}>
-            {refreshing ? "Checking..." : "Check again"}
+            {refreshing ? "Checking…" : "Check again"}
           </Button>
         </Empty>
       );
     return (
       <>
-        {groups !== undefined && groupOf("authored", groups.authored)}
-        {groups !== undefined && groupOf("reviewRequested", groups.reviewRequested)}
+        {phoneGroups !== undefined ? (
+          <>
+            {phoneGroupOf("waiting", "Waiting for you", phoneGroups.waiting)}
+            {phoneGroupOf("yours", "Yours", phoneGroups.yours)}
+            {phoneGroupOf("asked", "Review requested", phoneGroups.asked)}
+          </>
+        ) : (
+          groups !== undefined && (
+            <>
+              {groupOf("authored", groups.authored)}
+              {groupOf("reviewRequested", groups.reviewRequested)}
+            </>
+          )
+        )}
         <footer className="code-pulls-foot">
           {loadingMore || (refreshing && hasMore) ? (
             <ListState tone="loading">
@@ -645,65 +758,84 @@ function Column({
     );
   })();
   return (
-    <div className="code-pulls-column">
+    <div className="code-pulls-column" data-phone={compact || undefined}>
       <AheadHost store={intentStore} />
-      <header className="code-pulls-top" data-condensed={condensed || undefined}>
-        {condensed ? (
-          <div className="code-pulls-crumbs">
-            {!searching && <h1 className="code-pulls-title">Pull requests</h1>}
-            {!searching && (
-              <span aria-hidden="true" className="code-pr-muted">
-                ›
-              </span>
-            )}
-            <CompactMenu
-              label="Filter by state"
-              options={STATES}
-              value={params.state ?? "open"}
-              pick={(value) => change({ state: value })}
-            />
-            <CompactMenu
-              label="Filter by involvement"
-              options={INVOLVEMENTS}
-              value={params.involvement ?? "all"}
-              pick={(value) => change({ involvement: value })}
-            />
-            <HostMenu host={params.host} hosts={hosts} change={change} compact />
-            <span className="code-pulls-crumbs-end">
-              {searching ? (
-                <Search query={query} change={change} autoFocus busy={pending} />
-              ) : (
-                <Tooltip label="Search pull requests">
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    icon={<Glyph name="search" />}
-                    aria-label="Search pull requests"
-                    onClick={() => setSearching(true)}
-                  />
-                </Tooltip>
-              )}
-              {refreshButton("xs")}
-            </span>
-          </div>
-        ) : (
-          <h1 className="code-pulls-title">Pull requests</h1>
-        )}
-      </header>
-      <div ref={scroller} className="code-pulls-scroll">
-        <div className="code-pulls-controls">
-          <Search query={query} change={change} busy={pending && query.length > 0} />
-          <SortMenu sort={sort} change={change} />
+      {compact && (
+        // On a phone: the search and one button for the filters, the sort
+        // and Refresh, at the thumb; no title, no row of buttons.
+        <WindowDock label="Search pull requests">
+          <Search query={query} change={change} busy={pending && query.length > 0} phone />
           <FiltersMenu
             params={params}
             change={change}
             hosts={hosts}
             authors={facets.authors}
             labels={facets.labels}
+            phone={{ sort, refresh }}
           />
-          <HostMenu host={params.host} hosts={hosts} change={change} />
-          {refreshButton(undefined)}
-        </div>
+        </WindowDock>
+      )}
+      {!compact && (
+        <header className="code-pulls-top">
+          {condensed ? (
+            <div className="code-pulls-crumbs">
+              {!searching && <h1 className="code-pulls-title">Pull requests</h1>}
+              {!searching && (
+                <span aria-hidden="true" className="code-pr-muted">
+                  ›
+                </span>
+              )}
+              <CompactMenu
+                label="Filter by state"
+                options={STATES}
+                value={params.state ?? "open"}
+                pick={(value) => change({ state: value })}
+              />
+              <CompactMenu
+                label="Filter by involvement"
+                options={INVOLVEMENTS}
+                value={params.involvement ?? "all"}
+                pick={(value) => change({ involvement: value })}
+              />
+              <HostMenu host={params.host} hosts={hosts} change={change} compact />
+              <span className="code-pulls-crumbs-end">
+                {searching ? (
+                  <Search query={query} change={change} autoFocus busy={pending} />
+                ) : (
+                  <Tooltip label="Search pull requests">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={<Glyph name="search" />}
+                      aria-label="Search pull requests"
+                      onClick={() => setSearching(true)}
+                    />
+                  </Tooltip>
+                )}
+                {refreshButton("xs")}
+              </span>
+            </div>
+          ) : (
+            <h1 className="code-pulls-title">Pull requests</h1>
+          )}
+        </header>
+      )}
+      <div ref={scroller} className="code-pulls-scroll">
+        {!compact && (
+          <div className="code-pulls-controls">
+            <Search query={query} change={change} busy={pending && query.length > 0} />
+            <SortMenu sort={sort} change={change} />
+            <FiltersMenu
+              params={params}
+              change={change}
+              hosts={hosts}
+              authors={facets.authors}
+              labels={facets.labels}
+            />
+            <HostMenu host={params.host} hosts={hosts} change={change} />
+            {refreshButton(undefined)}
+          </div>
+        )}
         <div ref={marker} className="code-pulls-marker" aria-hidden="true" />
         {list !== undefined && missing.length > 0 && missing.length < list.hosts.length && (
           <div className="code-pulls-banner" role="status">
@@ -720,7 +852,7 @@ function Column({
                 {hostName(each.host)}: {each.failure?.reason} Showing the pull requests last read.
               </span>
               <Button size="xs" variant="ghost" busy={refreshing} onClick={refresh}>
-                Retry
+                Try again
               </Button>
             </div>
           ))}
@@ -742,110 +874,242 @@ function Column({
   );
 }
 
-/** The pull requests opened beside the list: a strip of them, and the one shown whole. */
-function Beside({
-  params,
-  change,
-  rows,
-  maximised,
-  openThread,
+/** Known scrollable containers inside `PrDetail`: avoids walking every node
+ * of a large diff when reparenting `detailHost`. */
+const DETAIL_SCROLLERS =
+  ".code-pr-scroll, .code-pr-code-scroll, .code-pr-code-tree, .code-tree, .code-guide, .code-guide-empty";
+
+interface SavedDetail {
+  readonly scrolls: readonly (readonly [HTMLElement, number, number])[];
+  readonly focus: HTMLElement | null;
+}
+
+const captureDetail = (host: HTMLDivElement): SavedDetail => ({
+  focus: host.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null,
+  scrolls: [...host.querySelectorAll<HTMLElement>(DETAIL_SCROLLERS)]
+    .filter((el) => el.scrollTop !== 0 || el.scrollLeft !== 0)
+    .map((el) => [el, el.scrollTop, el.scrollLeft] as const),
+});
+
+/** Places the one steady detail host div inside whichever layout slot is
+ * shown, restoring scroll positions and focus if DOM reparenting drops them. */
+function DetailSlot({
+  host,
+  saved,
 }: {
-  params: PullsParams;
-  change: Change;
-  rows: readonly ListEntry[];
-  maximised: boolean;
-  openThread: (id: ThreadId) => void;
+  host: HTMLDivElement;
+  saved: RefObject<SavedDetail | null>;
 }) {
-  const repositories = useLive(repositoriesService.repositories);
-  // Each title the list has shown, so a tab keeps its own when filters hide its row.
-  const titles = useRef(new Map<string, string>());
-  for (const entry of rows) {
-    const k = prKey(entry.ref);
-    titles.current.delete(k);
-    titles.current.set(k, entry.title);
-  }
-  while (titles.current.size > MAX_TITLES) {
-    titles.current.delete(titles.current.keys().next().value as string);
-  }
-  const opened = params.opened ?? [];
-  const active = params.active;
-  const ref = active === undefined ? null : prOfUrl(active);
-  if (ref === null || active === undefined) return null;
-  const row = rows.find((entry) => prKey(entry.ref) === prKey(ref));
-  const repository =
-    repositories.find((each) => each.title.toLowerCase() === ref.repo.name.toLowerCase())?.title ??
-    ref.repo.name;
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const parent = slot.current;
+    if (parent === null) return;
+    const prior = saved.current ?? (host.isConnected ? captureDetail(host) : null);
+    saved.current = null;
+    if (host.parentElement !== parent) {
+      parent.append(host);
+      if (prior !== null) {
+        for (const [el, top, left] of prior.scrolls) {
+          el.scrollTop = top;
+          el.scrollLeft = left;
+        }
+        if (prior.focus !== null && host.contains(prior.focus)) {
+          prior.focus.focus({ preventScroll: true });
+        }
+      }
+    }
+    return () => {
+      if (host.parentElement === parent) {
+        saved.current = captureDetail(host);
+      }
+    };
+  }, [host, saved]);
+  return <div ref={slot} className="code-pulls-detail-slot" />;
+}
+
+/** Runs inside `Frame` so it sees `SidebarLayout`'s end-panel state: reveals
+ * a collapsed right panel on explicit beside choices/opens, and moves keyboard
+ * focus once the target pane is unhidden. */
+function DesktopEffects({
+  revealEnd,
+  showBeside,
+  active,
+  openedCount,
+  whole,
+  stripRef,
+  listBox,
+  detailBox,
+  openedFrom,
+  focusDetail,
+  focusBack,
+  focusStrip,
+}: {
+  revealEnd: number;
+  showBeside: boolean;
+  active: string | undefined;
+  openedCount: number;
+  whole: boolean;
+  stripRef: RefObject<HTMLDivElement | null>;
+  listBox: RefObject<HTMLDivElement | null>;
+  detailBox: RefObject<HTMLElement | null>;
+  openedFrom: RefObject<string | null>;
+  focusDetail: RefObject<boolean>;
+  focusBack: RefObject<string | null>;
+  focusStrip: RefObject<"toggle" | "active" | null>;
+}) {
+  const { endPanelCollapsed, showEndPanel } = useSidebar();
+  const revealed = useRef(0);
+  useLayoutEffect(() => {
+    if (!showBeside || revealEnd === 0 || revealEnd === revealed.current) return;
+    revealed.current = revealEnd;
+    showEndPanel();
+  }, [revealEnd, showBeside, showEndPanel]);
+  useEffect(() => {
+    if (showBeside && endPanelCollapsed) return;
+    if (focusStrip.current !== null) {
+      const kind = focusStrip.current;
+      focusStrip.current = null;
+      stripRef.current
+        ?.querySelector<HTMLButtonElement>(
+          kind === "toggle" ? ".code-pulls-maximise" : '[role="tab"][aria-selected="true"]',
+        )
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    if (active !== undefined) {
+      if (focusDetail.current) {
+        focusDetail.current = false;
+        detailBox.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (focusBack.current !== null) {
+      const target = focusBack.current;
+      focusBack.current = null;
+      const rowButton = (key: string | null) =>
+        key === null
+          ? null
+          : ([
+              ...(listBox.current?.querySelectorAll<HTMLButtonElement>(".code-pulls-row-button") ??
+                []),
+            ].find((each) => each.dataset.pr === key) ?? null);
+      (rowButton(target) ?? rowButton(openedFrom.current) ?? listBox.current)?.focus({
+        preventScroll: true,
+      });
+    }
+  }, [
+    active,
+    openedCount,
+    whole,
+    showBeside,
+    endPanelCollapsed,
+    revealEnd,
+    stripRef,
+    listBox,
+    detailBox,
+    openedFrom,
+    focusDetail,
+    focusBack,
+    focusStrip,
+  ]);
+  return null;
+}
+
+/** The strip of opened pull requests: All pull requests (when filling a desktop
+ * window), each opened pull request with its Close button, and the layout
+ * button while a pull request is active. */
+function PullsStrip({
+  stripRef,
+  opened,
+  active,
+  activeRef,
+  titles,
+  showAllTab,
+  showToggle,
+  toggleLabel,
+  maximised,
+  toList,
+  pickTab,
+  closeTab,
+  toggle,
+}: {
+  stripRef?: RefObject<HTMLDivElement | null>;
+  opened: readonly string[];
+  active: string | undefined;
+  activeRef: PrRef | null;
+  titles: ReadonlyMap<string, string>;
+  showAllTab: boolean;
+  showToggle: boolean;
+  toggleLabel: string;
+  maximised: boolean;
+  toList: (keyboard: boolean) => void;
+  pickTab: (url: string) => void;
+  closeTab: (url: string, keyboard: boolean) => void;
+  toggle: (keyboard: boolean) => void;
+}) {
   return (
-    <div className="code-pulls-beside">
-      <div className="code-pulls-strip" role="tablist" aria-label="Pull requests opened">
-        {opened.map((url) => {
-          const each = prOfUrl(url);
-          if (each === null) return null;
-          const known = titles.current.get(prKey(each));
-          const label = `#${each.number}${known === undefined ? "" : ` ${known}`}`;
-          return (
-            <span key={url} className="code-pulls-tab" data-active={url === active || undefined}>
+    <div
+      ref={stripRef}
+      className="code-pulls-strip"
+      role="tablist"
+      aria-label="Pull requests opened"
+    >
+      {showAllTab && (
+        <span className="code-pulls-tab" data-active={activeRef === null || undefined}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeRef === null}
+            className="code-pulls-tab-name"
+            onClick={(event) => toList(event.detail === 0)}
+          >
+            All pull requests
+          </button>
+        </span>
+      )}
+      {opened.map((url) => {
+        const each = prOfUrl(url);
+        if (each === null) return null;
+        const known = titles.get(prKey(each));
+        const label = `#${each.number}${known === undefined ? "" : ` ${known}`}`;
+        return (
+          <span key={url} className="code-pulls-tab" data-active={url === active || undefined}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={url === active}
+              className="code-pulls-tab-name code-truncate"
+              title={label}
+              onClick={() => pickTab(url)}
+            >
+              {label}
+            </button>
+            <Tooltip label={`Close #${each.number}`}>
               <button
                 type="button"
-                role="tab"
-                aria-selected={url === active}
-                className="code-pulls-tab-name code-truncate"
-                title={label}
-                onClick={() => change({ active: url, tab: undefined, commit: undefined })}
+                className="code-pulls-tab-close"
+                aria-label={`Close #${each.number}`}
+                onClick={(event) => closeTab(url, event.detail === 0)}
               >
-                {label}
+                <Glyph name="close" />
               </button>
-              <Tooltip label={`Close #${each.number}`}>
-                <button
-                  type="button"
-                  className="code-pulls-tab-close"
-                  aria-label={`Close #${each.number}`}
-                  onClick={() => change(closing(params, url))}
-                >
-                  <Glyph name="close" />
-                </button>
-              </Tooltip>
-            </span>
-          );
-        })}
-        <Tooltip label={maximised ? "Restore panel size" : "Maximise panel"}>
+            </Tooltip>
+          </span>
+        );
+      })}
+      {showToggle && (
+        <Tooltip label={toggleLabel}>
           <Button
             size="xs"
             variant="ghost"
             className="code-pulls-maximise"
-            aria-label={maximised ? "Restore panel size" : "Maximise panel"}
+            aria-label={toggleLabel}
             aria-pressed={maximised}
             icon={<Glyph name={maximised ? "minimise" : "maximise"} />}
-            onClick={() => change({ maximised: maximised ? undefined : true })}
+            onClick={(event) => toggle(event.detail === 0)}
           />
         </Tooltip>
-      </div>
-      <PrDetail
-        key={active}
-        page={{
-          pr: ref,
-          tab: params.tab,
-          // Maximise turns on when the Guide shows, as T3's does.
-          setTab: (tab) =>
-            change({
-              tab: tab === "summary" ? undefined : tab,
-              ...(tab === "guide" ? { maximised: true } : {}),
-            }),
-          commit: params.commit,
-          setCommit: (commit) => change({ commit }),
-          openCode: (commit) => change(codeAt(commit)),
-          openThread,
-        }}
-        kept={{
-          ref,
-          branch: row?.headBranch ?? "",
-          mergedAt: null,
-          ...(row === undefined
-            ? {}
-            : { summary: { title: row.title, base: row.baseBranch, head: row.headBranch } }),
-        }}
-        repository={repository}
-      />
+      )}
     </div>
   );
 }
@@ -862,6 +1126,7 @@ export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
 function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const navigate = useNavigate<typeof views>();
   const change: Change = (patch) => navigate("pulls", placeOf({ ...params, ...patch }));
+  const replace = (next: PullsParams) => navigate("pulls", placeOf(next));
   const scope = scopeOf(params);
   const revision = followRevision(usePrReadCache());
   const read = useRead(listService.list, { ...scope, ...revision });
@@ -870,6 +1135,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const refresh = useCall(listService.refresh);
   const more = useCall(listService.more);
   const connections = useLive(connectionsService.connections);
+  const repositories = useLive(repositoriesService.repositories);
   const list = useKeptValue(
     listReads,
     listKey(scope),
@@ -885,17 +1151,210 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       ...(each.list?.authored ?? []),
       ...(each.list?.reviewRequested ?? []),
     ]) ?? [];
-  const maximised = params.maximised === true && params.active !== undefined;
-  const beside =
-    params.active === undefined ? undefined : (
-      <Beside
-        params={params}
-        change={change}
-        rows={rows}
-        maximised={maximised}
-        openThread={(id) => navigate("thread", { id })}
+  // Each title the list has shown, so a tab keeps its own when filters hide its row.
+  const titles = useRef(new Map<string, string>());
+  for (const entry of rows) {
+    const k = prKey(entry.ref);
+    titles.current.delete(k);
+    titles.current.set(k, entry.title);
+  }
+  while (titles.current.size > MAX_TITLES) {
+    titles.current.delete(titles.current.keys().next().value as string);
+  }
+  const opened = params.opened ?? [];
+  const active = params.active;
+  const activeRef = active === undefined ? null : prOfUrl(active);
+  const hasActive = activeRef !== null;
+  const compact = useCompact();
+  const computer = useComputer();
+  // On a phone an opened pull request is a page of its own, and the list
+  // comes back as it was left: opened with no place of its own, it takes the
+  // one kept; a place that has one open (kept from before, or from a wider
+  // window) opens it there.
+  const arrived = useRef(Object.keys(params).length === 0 ? keptList() : undefined);
+  const settle = useEffectEvent((place: PullsParams, phone: boolean) => {
+    // Only once the page knows it is a phone, and only as the list arrives:
+    // a list cleared to its defaults later stays so.
+    if (!phone) return;
+    const back = arrived.current;
+    arrived.current = undefined;
+    if (back !== undefined && Object.keys(place).length === 0 && Object.keys(back).length > 0)
+      return void navigate("pulls", back);
+    keepList(place);
+    // An address that is no pull request stays in the list: nothing to open.
+    if (place.active !== undefined && prOfUrl(place.active) !== null)
+      navigate("pull", {
+        page: place.active,
+        ...(place.tab === undefined ? {} : { tab: place.tab }),
+        ...(place.commit === undefined ? {} : { commit: place.commit }),
+      });
+  });
+  useLayoutEffect(() => settle(params, compact), [params, compact]);
+  const [besideKept, keepBeside] = useBesideKept();
+  // Unsent general comment drafts stay local to this window and computer
+  // (`kept.ts`), the phone's page and this one alike.
+  const [revealEnd, setRevealEnd] = useState(0);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [narrowPane, setNarrowPane] = useState(false);
+  // Measure the outer SidebarLayout pane (not the stage inside main, which
+  // shrinks when beside opens) so narrow desktop panes fall back to full-window
+  // with All pull requests and return to beside when widened again.
+  useLayoutEffect(() => {
+    if (compact) return;
+    const el = stageRef.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const pane = el.closest(".matter-sidebar-layout") ?? el;
+    const measure = (width: number) => {
+      if (width > 0) setNarrowPane(width < BESIDE_MIN_PANE);
+    };
+    measure(pane.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      measure(entries[0]?.contentRect.width ?? pane.getBoundingClientRect().width);
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [compact]);
+  // A desktop fills the window unless a pull request is active, the person
+  // chose beside, and the pane has room. A phone opens one as a page of its own.
+  const whole = !compact && (!hasActive || !besideKept || params.maximised === true || narrowPane);
+  const showBeside = !compact && !whole;
+  const showStrip = whole ? opened.length > 0 : hasActive;
+  // `maximised` is only while Guide shows over a beside choice.
+  const unmax = { maximised: undefined };
+  // One steady DOM host for desktop PrDetail, portalled once inside Frame and
+  // moved between the full-window slot and Frame's review panel so nothing in
+  // PrDetail unmounts when the layout changes or the pane crosses 680 px.
+  const [detailHost] = useState(() => {
+    const el = document.createElement("div");
+    el.className = "code-pulls-detail-host";
+    return el;
+  });
+  const savedDetail = useRef<SavedDetail | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const listBox = useRef<HTMLDivElement>(null);
+  const detailBox = useRef<HTMLElement>(null);
+  const openedFrom = useRef<string | null>(null);
+  const focusDetail = useRef(false);
+  const focusBack = useRef<string | null>(null);
+  const focusStrip = useRef<"toggle" | "active" | null>(null);
+  const toList = (keyboard: boolean) => {
+    if (keyboard && activeRef !== null) focusBack.current = prKey(activeRef);
+    change({ active: undefined, tab: undefined, commit: undefined, ...unmax });
+  };
+  useWindowKeys((event) => {
+    if (
+      !whole ||
+      activeRef === null ||
+      event.key !== "Escape" ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
+    event.preventDefault();
+    toList(true);
+  });
+  const toggle = (keyboard: boolean) => {
+    if (keyboard) focusStrip.current = "toggle";
+    if (whole) setRevealEnd((n) => n + 1);
+    keepBeside(whole);
+    if (params.maximised === true) change({ maximised: undefined });
+  };
+  const closeTab = (url: string, keyboard: boolean) => {
+    const next = closing(params, url);
+    if (keyboard) {
+      if (next.active !== undefined && url === active) {
+        focusDetail.current = true;
+      } else if (next.active === undefined && (activeRef !== null || next.opened === undefined)) {
+        const closed = prOfUrl(url);
+        focusBack.current =
+          activeRef !== null
+            ? prKey(activeRef)
+            : closed !== null
+              ? prKey(closed)
+              : openedFrom.current;
+      } else if (url !== active && next.opened !== undefined) {
+        focusStrip.current = "active";
+      }
+    }
+    replace(url === active ? { ...next, ...unmax } : next);
+  };
+  const activeKey = activeRef === null ? null : prKey(activeRef);
+  const draftKey = activeKey === null ? null : `${computer?.on ?? ""}\0${activeKey}`;
+  const activeRow =
+    activeKey === null ? undefined : rows.find((entry) => prKey(entry.ref) === activeKey);
+  const repository =
+    activeRef === null
+      ? ""
+      : (repositories.find((each) => each.title.toLowerCase() === activeRef.repo.name.toLowerCase())
+          ?.title ?? activeRef.repo.name);
+  const toggleLabel = whole ? "Show beside the list" : "Fill the window";
+  const strip = (
+    <PullsStrip
+      stripRef={stripRef}
+      opened={opened}
+      active={active}
+      activeRef={activeRef}
+      titles={titles.current}
+      showAllTab={whole}
+      showToggle={hasActive && !narrowPane}
+      toggleLabel={toggleLabel}
+      maximised={whole}
+      toList={toList}
+      pickTab={(url) => {
+        if (!compact && besideKept && !narrowPane) setRevealEnd((n) => n + 1);
+        change({ active: url, tab: undefined, commit: undefined, ...unmax });
+      }}
+      closeTab={closeTab}
+      toggle={toggle}
+    />
+  );
+  const detail =
+    activeRef !== null && active !== undefined && draftKey !== null ? (
+      <PrDetail
+        key={active}
+        page={{
+          pr: activeRef,
+          tab: params.tab,
+          // Maximise turns on while Guide shows; leaving Guide on a desktop restores beside.
+          setTab: (tab) =>
+            change({
+              tab: tab === "summary" ? undefined : tab,
+              ...(tab === "guide" ? { maximised: true } : unmax),
+            }),
+          commit: params.commit,
+          setCommit: (commit) => change({ commit }),
+          openCode: (commit) => change({ ...codeAt(commit), ...unmax }),
+          openThread: (id) => navigate("thread", { id }),
+          whole,
+          commentDraft: {
+            initial: commentDrafts.get(draftKey) ?? "",
+            keep: (body) => {
+              if (body.length === 0) commentDrafts.delete(draftKey);
+              else commentDrafts.set(draftKey, body);
+            },
+          },
+        }}
+        kept={{
+          ref: activeRef,
+          branch: activeRow?.headBranch ?? "",
+          mergedAt: null,
+          ...(activeRow === undefined
+            ? {}
+            : {
+                summary: {
+                  title: activeRow.title,
+                  base: activeRow.baseBranch,
+                  head: activeRow.headBranch,
+                },
+              }),
+        }}
+        repository={repository}
       />
-    );
+    ) : null;
   const column = (
     <Column
       params={params}
@@ -908,26 +1367,83 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       more={() => void more.run(scope)}
       loadingMore={more.busy}
       connected={connected}
-      open={(entry) => change(opening(params, prPage(entry.ref)))}
+      open={(entry, keyboard) => {
+        const key = prKey(entry.ref);
+        const url = prPage(entry.ref);
+        if (compact) return navigate("pull", { page: url });
+        openedFrom.current = key;
+        if (!compact && besideKept && !narrowPane) setRevealEnd((n) => n + 1);
+        if (keyboard) {
+          if (active === url && !showBeside) detailBox.current?.focus({ preventScroll: true });
+          else focusDetail.current = true;
+        }
+        replace({ ...opening(params, url), ...unmax });
+      }}
       connect={() => navigate("repositories", { connections: true })}
     />
   );
-  // Maximised, the detail takes the page and the list is put away.
+  const desktopBeside = !showBeside ? undefined : (
+    <section ref={detailBox} className="code-pulls-beside" aria-label="Pull request" tabIndex={-1}>
+      {strip}
+      <DetailSlot host={detailHost} saved={savedDetail} />
+    </section>
+  );
+  // On a desktop, the list stays in one steady stage and PrDetail renders once
+  // through a portal inside Frame into detailHost, moved between full-window
+  // and Frame's resizable review panel so nothing in either unmounts (and
+  // switching computer remounts both with SidebarLayout's installation key).
+  // On a phone, the list alone: a pull request opens as a page of its own.
   return (
     <ClientContext value={client}>
-      {maximised ? (
-        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
-          {beside}
-        </Frame>
-      ) : (
+      {!compact ? (
         <Frame
           at={{ place: "pulls" }}
           navigate={navigate}
           stage
-          {...(beside === undefined
+          {...(desktopBeside === undefined
             ? {}
-            : { review: beside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
+            : { review: desktopBeside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
         >
+          <DesktopEffects
+            revealEnd={revealEnd}
+            showBeside={showBeside}
+            active={active}
+            openedCount={opened.length}
+            whole={whole}
+            stripRef={stripRef}
+            listBox={listBox}
+            detailBox={detailBox}
+            openedFrom={openedFrom}
+            focusDetail={focusDetail}
+            focusBack={focusBack}
+            focusStrip={focusStrip}
+          />
+          <div ref={stageRef} className="code-pulls-stage">
+            {whole && showStrip && strip}
+            <div
+              ref={listBox}
+              className="code-pulls-stage-list"
+              tabIndex={-1}
+              inert={whole && hasActive ? true : undefined}
+            >
+              {column}
+            </div>
+            {whole && (
+              <section
+                ref={detailBox}
+                className="code-pulls-stage-detail"
+                aria-label="Pull request"
+                tabIndex={-1}
+                hidden={!hasActive}
+              >
+                <DetailSlot host={detailHost} saved={savedDetail} />
+              </section>
+            )}
+          </div>
+          {createPortal(<Suspense fallback={<Waits />}>{detail}</Suspense>, detailHost)}
+        </Frame>
+      ) : (
+        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
           {column}
         </Frame>
       )}

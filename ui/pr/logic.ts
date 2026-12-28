@@ -777,3 +777,41 @@ export const failureLines = (
   hint: string,
 ): readonly string[] =>
   problem.code === "HOST_REFUSED" ? [problem.message, hint] : [problem.message];
+
+/** What holds a pull request up, on a phone's one line under its title: each
+ * thing in a word or two, coloured only where it is wrong (danger, warn);
+ * what it merely waits for is quiet. With auto-merge on, that comes first,
+ * quietly. None while all is well. Once merged or closed, that is what it says. */
+export interface HoldPart {
+  readonly words: string;
+  readonly tone: "danger" | "warn" | "quiet";
+}
+
+/** GitHub's own words for it, shorter than "Merges by itself when ready". */
+const AUTO_MERGE_ON = "Auto-merge enabled";
+
+export const holdOf = (
+  detail: Pick<PrDetail, "state" | "mergeability" | "behindBy" | "base" | "autoMerge">,
+  checks: ChecksState | null,
+  reviewers: readonly Pick<ReviewerEntry, "outcome" | "stale" | "team">[],
+): readonly HoldPart[] | null => {
+  if (detail.state === "merged") return [{ words: "Merged", tone: "quiet" }];
+  if (detail.state === "closed") return [{ words: "Closed", tone: "quiet" }];
+  const parts: HoldPart[] = [];
+  if (detail.autoMerge?._tag === "on") parts.push({ words: AUTO_MERGE_ON, tone: "quiet" });
+  if (detail.state === "draft") parts.push({ words: "Draft", tone: "quiet" });
+  if (detail.mergeability === "conflicting") parts.push({ words: "Conflicts", tone: "danger" });
+  if (checks === "failing") parts.push({ words: "Checks failed", tone: "danger" });
+  if (reviewers.some((each) => each.outcome === "changes-requested" && !each.stale))
+    parts.push({ words: "Changes requested", tone: "warn" });
+  if (detail.behindBy !== null && detail.behindBy > 0 && detail.mergeability !== "conflicting")
+    parts.push({ words: `Behind ${detail.base}`, tone: "warn" });
+  if (checks === "pending") parts.push({ words: "Checks running", tone: "quiet" });
+  const waiting = reviewers.filter((each) => each.outcome === null).length;
+  if (waiting > 0)
+    parts.push({
+      words: `${waiting} ${waiting === 1 ? "review" : "reviews"} waiting`,
+      tone: "quiet",
+    });
+  return parts.length === 0 ? null : parts;
+};

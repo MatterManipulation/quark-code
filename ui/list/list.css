@@ -802,10 +802,10 @@ button.code-quick[aria-disabled="true"] {
   margin: 0;
   padding: 10px 10px 10px 8px;
   overflow: visible;
-  border: 1px solid var(--matter-border-subtle);
-  border-radius: var(--matter-radius);
+  border: 1px solid var(--matter-glass-edge);
+  border-radius: var(--matter-radius-large);
   background: var(--matter-raised);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--matter-shadow-color) 30%, transparent);
+  box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   color: var(--matter-text);
   font-size: 12px;
   pointer-events: none;
@@ -1166,18 +1166,13 @@ button.code-quick[aria-disabled="true"] {
 }
 
 /* Snooze's Custom…: a day and time, then Snooze. */
-.code-snooze-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .code-snooze-dialog h2 {
   margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--matter-text-strong);
-  font-size: 1.05rem;
+  font-size: 15px;
   font-weight: 600;
 }
 .code-snooze-dialog p {

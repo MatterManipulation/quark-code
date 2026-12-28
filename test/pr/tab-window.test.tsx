@@ -3,6 +3,8 @@
 // whole, several as rows, and what moved in from the old pull request line
 // (Merge…, Watch, the merge blockers, the checks and the comments).
 import { createHash } from "node:crypto";
+import { testFrame } from "@matter/testing";
+import { SidebarLayout } from "@matter/ui";
 import { act, useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { bitbucketScopes, bitbucketTokenNeeds } from "../../src/domain/hosts/connection-needs.ts";
@@ -18,6 +20,7 @@ import { settings } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { PrPanel } from "../../ui/pr/PrPanel.tsx";
 import { reviewStore } from "../../ui/pr/review-store.ts";
+import { useThreadPrActs } from "../../ui/pr/thread-acts.ts";
 import { ThreadLocation } from "../../ui/thread/location.tsx";
 import type { ThreadParams } from "../../ui/thread/location-shape.ts";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
@@ -154,6 +157,7 @@ async function setup(
   shownThread: Thread = thread,
   answer: (member: string, input: unknown) => unknown = () => null,
   start: Partial<ThreadParams> = {},
+  compact = false,
 ) {
   const code = backend(async (member, input) => ({
     ok: true,
@@ -191,19 +195,44 @@ async function setup(
         }}
       >
         <PrPanel thread={shownThread} />
+        <ThreadMenu />
       </ThreadLocation.Provider>
     );
   }
-  const window = await drawn(code.port, () => <Located />, {
-    openExternal: async (url: string) => {
-      opened.push(url);
+  const frame = testFrame({ compact, endPanel: true });
+  // On a phone the pull request is in the thread's end panel, which the frame shows or puts away.
+  const window = await drawn(
+    code.port,
+    () =>
+      frame.wrap(
+        compact ? (
+          <SidebarLayout sidebar={null} endPanel={<Located />} endPanelLabel="Panel">
+            <p>The thread</p>
+          </SidebarLayout>
+        ) : (
+          <Located />
+        ),
+      ),
+    {
+      openExternal: async (url: string) => {
+        opened.push(url);
+      },
+      openSettings: async (section) => {
+        opened.push(`settings:${section ?? ""}`);
+      },
     },
-    openSettings: async (section) => {
-      opened.push(`settings:${section ?? ""}`);
-    },
-  });
+  );
   gone = window.gone;
-  return { ...code, ...window, opened, places };
+  return { ...code, ...window, opened, places, frame };
+}
+
+/** What the thread's title menu would add after its own, as words. */
+let threadMenu: readonly string[] = [];
+function ThreadMenu() {
+  threadMenu = useThreadPrActs()
+    .flat()
+    .map((each) => each.label);
+  return null;
 }
 
 // The composer's popover stays in the page, hidden while closed.
@@ -523,7 +552,7 @@ test("a read refused for a scope the token lacks says which, and fixes the conne
   expect(code.element.textContent).toContain(
     "Code's GitHub token lacks Pull requests: Read-only, so it can't read this pull request.",
   );
-  expect(button(code.element, "Retry")).toBeUndefined();
+  expect(button(code.element, "Try again")).toBeUndefined();
   await act(async () => button(code.element, "Fix GitHub connection")?.click());
   await act(async () => button(code.element, "Open on GitHub")?.click());
   expect(code.opened).toEqual(["settings:connections", "https://github.com/acme/app/pull/7"]);
@@ -549,7 +578,7 @@ test("the Bitbucket PR tab names the token scopes and opens Connections or the P
     },
   });
   expect(code.element.textContent).toContain(bitbucketTokenNeeds);
-  expect(button(code.element, "Retry")).toBeUndefined();
+  expect(button(code.element, "Try again")).toBeUndefined();
   await act(async () => button(code.element, "Open Connections")?.click());
   await act(async () => button(code.element, "Open on Bitbucket")?.click());
   expect(code.opened).toEqual([
@@ -594,7 +623,7 @@ test.each(["summary", "timeline"] as const)(
     });
     expect(code.element.textContent).toContain(activityText);
     expect(code.element.textContent).toContain(bitbucketTokenNeeds);
-    expect(button(code.element, "Retry")).toBeUndefined();
+    expect(button(code.element, "Try again")).toBeUndefined();
     await act(async () => button(code.element, "Open Connections")?.click());
     expect(code.opened).toEqual(["settings:connections"]);
 
@@ -607,7 +636,7 @@ test.each(["summary", "timeline"] as const)(
   },
 );
 
-test("a pull request the host doesn't have says so, with Retry and Open on GitHub", async () => {
+test("a pull request the host doesn't have says so, with Try again and Open on GitHub", async () => {
   const code = await setup({
     shown: {
       ...shown(),
@@ -619,7 +648,7 @@ test("a pull request the host doesn't have says so, with Retry and Open on GitHu
     },
   });
   expect(code.element.textContent).toContain("Pull request #7 not found");
-  await act(async () => button(code.element, "Retry")?.click());
+  await act(async () => button(code.element, "Try again")?.click());
   expect(code.calls.some(([member]) => member === "refresh")).toBe(true);
   await act(async () => button(code.element, "Open on GitHub")?.click());
   expect(code.opened).toEqual(["https://github.com/acme/app/pull/7"]);
@@ -1100,4 +1129,69 @@ test("the drafts waiting for a review show in Code's toolbar, and open the revie
   } finally {
     reviewStore.clear(key);
   }
+});
+
+test("on a phone the thread's pull request has no title of its own, says what holds it up, and its acts join the thread's title menu", async () => {
+  const code = await setup({}, thread, () => null, {}, true);
+  expect(code.element.querySelector(".code-pr-phone-title")).toBeNull();
+  expect(code.element.querySelector(".code-pr-crumbs")).toBeNull();
+  expect(code.element.querySelector(".code-pr-hold")).not.toBeNull();
+  expect(threadMenu).toContain("Edit title");
+  expect(threadMenu).toContain("Copy link");
+  // Its one act is in the dock, beside Write a comment.
+  expect(code.frame.actions().dock).toBeDefined();
+  expect(button(document.body, "Write a comment")).toBeDefined();
+});
+
+test("on a phone, with the thread's panel put away, its pull request's acts leave the title's menu and the dock", async () => {
+  const code = await setup({}, thread, () => null, {}, true);
+  expect(threadMenu).toContain("Copy link");
+  await act(async () => code.frame.setEndPanel(false));
+  expect(threadMenu).toEqual([]);
+  expect(button(document.body, "Write a comment")).toBeUndefined();
+  // Shown again, they come back.
+  await act(async () => code.frame.setEndPanel(true));
+  expect(threadMenu).toContain("Copy link");
+  expect(button(document.body, "Write a comment")).toBeDefined();
+});
+
+test("from Guide on a picked commit, opening a file goes to Code on every commit in one move of the thread's place", async () => {
+  const code = await setup(
+    {
+      ...codeStates,
+      guide: {
+        guide: {
+          headSha: HEAD,
+          generatedAt: at(1),
+          writer: { engine: "claude", model: "Opus" },
+          stops: [
+            {
+              title: "The login",
+              summary: "It checks the password first.",
+              attention: null,
+              excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
+              files: [],
+              notes: [],
+              questions: [],
+            },
+          ],
+        },
+        run: null,
+        currentHeadSha: HEAD,
+      },
+      diff: {
+        value: { files: [], next: null, withheldPart: false, withheldReadable: false },
+        readAt: 1,
+        failure: null,
+      },
+    },
+    thread,
+    () => null,
+    { prTab: "guide", prCommit: "abcdef1" },
+  );
+  const before = code.places.length;
+  await act(async () => button(code.element, "Open in Code")?.click());
+  await act(async () => await new Promise((done) => setTimeout(done, 0)));
+  // One change of the place, both at once: a second would start from the first's.
+  expect(code.places.slice(before)).toEqual([{ prTab: "code", prCommit: undefined }]);
 });

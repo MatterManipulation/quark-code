@@ -280,7 +280,7 @@ function Withheld({
       </span>
       {load !== undefined && status !== "empty" && (
         <Button size="xs" disabled={status === "loading"} onClick={load}>
-          {status === "loading" ? "Loading..." : status === "error" ? "Retry" : "Load diff"}
+          {status === "loading" ? "Loading…" : status === "error" ? "Try again" : "Load diff"}
         </Button>
       )}
     </div>
@@ -305,6 +305,7 @@ function ViewedToggle({
     <label className="code-viewed code-pr-viewed" data-stale={stale || undefined}>
       <input
         type="checkbox"
+        className="matter-checkbox"
         checked={viewed}
         disabled={press === undefined}
         aria-label={stale ? `Changed ${path}` : `Viewed ${path}`}
@@ -804,6 +805,7 @@ export function CodeTab({
   scroller,
   commit: asked,
   pickCommit,
+  treeFirst,
 }: {
   /** The tab shows: hidden, it reads nothing and keeps what it had. */
   active: boolean;
@@ -814,11 +816,13 @@ export function CodeTab({
   scroller: (node: HTMLDivElement | null) => void;
   commit: string | null;
   pickCommit: (commit: string | null) => void;
+  /** The file tree shows until the person closes it. */
+  treeFirst: boolean;
 }) {
   const { activity, detail } = usePrScope();
   const access = usePrReadCache().scope;
   const [hideWhitespace] = useSetting(settings.diffWhitespace);
-  const [treeOpen, setTreeOpen] = useState(false);
+  const [treeOpen, setTreeOpen] = useState(treeFirst);
   const commits = useMemo(
     () =>
       (activity?.commits ?? []).toSorted((one, other) => Date.parse(other.at) - Date.parse(one.at)),
@@ -1354,7 +1358,7 @@ function CodeScope({
       failure != null ? (
         <Unavailable failure={failure} again={again} />
       ) : (
-        <ListState tone="loading">Loading pull request diff...</ListState>
+        <ListState tone="loading">Loading pull request diff…</ListState>
       );
   } else if (files.length === 0 && next === null && ordered.length === 0)
     body = (
@@ -1400,11 +1404,11 @@ function CodeScope({
               <>
                 <span>The rest of this diff could not be loaded.</span>
                 <Button size="xs" onClick={again}>
-                  Retry
+                  Try again
                 </Button>
               </>
             ) : cursors.length > loadedPages.length ? (
-              "Loading more files..."
+              "Loading more files…"
             ) : null}
           </div>
         )}
@@ -1453,9 +1457,9 @@ function CodeScope({
                   onClick={() => (lastFailed ? again() : loadNext())}
                 >
                   {lastFailed
-                    ? "Retry"
+                    ? "Try again"
                     : cursors.length > loadedPages.length
-                      ? "Loading more files..."
+                      ? "Loading more files…"
                       : "Load more files"}
                 </Button>
               </div>

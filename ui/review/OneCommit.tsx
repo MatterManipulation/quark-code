@@ -3,13 +3,14 @@
 // changed against its first parent.
 import { useLive, useRead } from "@matter/sdk/window";
 import { ListState, MenuField, ProblemNotice, relativeTime, useNow } from "@matter/ui";
-import { useId, useState } from "react";
+import { useContext, useId, useState } from "react";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { type BranchCommits, reviewService } from "../../src/review/service.ts";
 import type { MembershipId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { problemOf } from "../failure.ts";
 import { useThreadLocation } from "../thread/location.tsx";
+import { FileChooser } from "./FileJump.tsx";
 import { useReadAgainAt, useReviewValue, useThreadMoves } from "./reading.ts";
 import { Sections, type View } from "./Sections.tsx";
 
@@ -43,6 +44,7 @@ export function OneCommit({ thread, view }: { thread: Thread; view: View }) {
   const lists = useReviewValue(reviewService.commits, { threadId: thread.id }, read);
   const { params, change } = useThreadLocation();
   const [picked, setPicked] = useState<Picked | null>(null);
+  const chooser = useContext(FileChooser);
   if (read.kind === "failed") return <ProblemNotice problem={read.problem} />;
   if (lists === undefined) return <ListState tone="loading">Reading the commits…</ListState>;
   const requested =
@@ -63,6 +65,8 @@ export function OneCommit({ thread, view }: { thread: Thread; view: View }) {
       ? shownCommit(lists, picked)
       : { membershipId: requested.membershipId, sha: params.commit as string };
   const pick = (next: Picked) => {
+    // Another commit lists other files: a file held lets go.
+    chooser.moved(null);
     const repository = thread.repositories.find(
       (membership) => membership.id === next.membershipId,
     )?.repositoryId;

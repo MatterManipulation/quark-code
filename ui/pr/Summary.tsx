@@ -134,7 +134,7 @@ export function Section({
   );
 }
 
-/** A failure of a read, in T3's words, with Retry. */
+/** A failure of a read, in T3's words, with Try again. */
 export function ActivityUnavailable({
   failure,
   retry,
@@ -154,7 +154,7 @@ export function ActivityUnavailable({
         <>
           <p className="code-pr-muted">{failure.reason}</p>
           <Button size="sm" onClick={retry} icon={<Glyph name="refresh" />}>
-            Retry
+            Try again
           </Button>
         </>
       )}
@@ -550,7 +550,7 @@ function Comments({ failure, retry }: { failure: Failure | null; retry: () => vo
             <div className="code-pr-stale" role="status">
               <span>Comments are as last read. {failure.reason}</span>
               <Button size="xs" variant="ghost" onClick={retry}>
-                Retry
+                Try again
               </Button>
             </div>
           )}
@@ -588,11 +588,15 @@ function Comments({ failure, retry }: { failure: Failure | null; retry: () => vo
   );
 }
 
-function Description() {
+/** The description, edited in place; on a phone (`asked`) with no heading,
+ * its editor opened from the title's menu, each ask once. */
+function Description({ asked }: { asked?: number }) {
   const { at, detail, breaks } = usePrScope();
   const open = useOpen();
   const save = useCall(prService.edit);
   const [editing, setEditing] = useState<string | null>(null);
+  // From none: Summary is drawn first when Edit description asks for it.
+  const [answered, setAnswered] = useState(0);
   // What was saved shows until a read after the save says otherwise.
   const [saved, setSaved] = useState<{ body: string; since: string } | null>(null);
   useEffect(() => {
@@ -610,53 +614,61 @@ function Description() {
     if (!ran.ok) setSaved(null);
     return ran.ok;
   };
-  return (
-    <Section title="Description">
-      {editing !== null ? (
-        <>
-          <MarkdownEditor
-            value={editing}
-            label="Pull request description"
-            placeholder="Describe this pull request"
-            saving={save.busy}
-            allowEmpty
-            breaks={breaks}
-            onSave={(body) =>
-              void write(body).then((ok) => {
-                if (ok) setEditing(null);
-              })
-            }
-            onCancel={() => setEditing(null)}
-          />
-          {save.problem && (
-            <p className="code-pr-said" role="status">
-              Could not save the description. {save.problem.message}
-            </p>
-          )}
-        </>
-      ) : (
-        <div className="code-pr-editable" data-pr-description="">
-          <Markdown
-            text={description.trim().length > 0 ? description : "_No description provided._"}
-            open={open}
-            breaks={breaks}
-            onTask={
-              canEdit && !save.busy
-                ? (index, checked) => void write(setTaskChecked(description, index, checked))
-                : undefined
-            }
-          />
-          {canEdit && (
-            <EditButton label="Edit description" onClick={() => setEditing(description)} />
-          )}
-          {save.problem && (
-            <p className="code-pr-said" role="status">
-              Could not save the description. {save.problem.message}
-            </p>
-          )}
-        </div>
-      )}
-    </Section>
+  if (asked !== undefined && asked !== answered) {
+    setAnswered(asked);
+    if (canEdit && editing === null) setEditing(description);
+  }
+  const body =
+    editing !== null ? (
+      <>
+        <MarkdownEditor
+          value={editing}
+          label="Pull request description"
+          placeholder="Describe this pull request"
+          saving={save.busy}
+          allowEmpty
+          breaks={breaks}
+          onSave={(body) =>
+            void write(body).then((ok) => {
+              if (ok) setEditing(null);
+            })
+          }
+          onCancel={() => setEditing(null)}
+        />
+        {save.problem && (
+          <p className="code-pr-said" role="status">
+            Could not save the description. {save.problem.message}
+          </p>
+        )}
+      </>
+    ) : (
+      <div className="code-pr-editable" data-pr-description="">
+        <Markdown
+          text={description.trim().length > 0 ? description : "_No description provided._"}
+          open={open}
+          breaks={breaks}
+          onTask={
+            canEdit && !save.busy
+              ? (index, checked) => void write(setTaskChecked(description, index, checked))
+              : undefined
+          }
+        />
+        {canEdit && asked === undefined && (
+          <EditButton label="Edit description" onClick={() => setEditing(description)} />
+        )}
+        {save.problem && (
+          <p className="code-pr-said" role="status">
+            Could not save the description. {save.problem.message}
+          </p>
+        )}
+      </div>
+    );
+  return asked === undefined ? (
+    <Section title="Description">{body}</Section>
+  ) : (
+    <section className="code-pr-section code-pr-phone-description" aria-label="Description">
+      {body}
+    </section>
   );
 }
 
@@ -669,8 +681,6 @@ function Checks({
   stale: boolean;
   refresh: () => void;
 }) {
-  const open = useOpen();
-  const { acts, detail } = usePrScope();
   const ordered = useMemo(() => (checks === null ? null : orderedChecks(checks)), [checks]);
   if (ordered === null)
     return (
@@ -685,6 +695,25 @@ function Checks({
     );
   return (
     <Section title="Checks" open={false}>
+      <CheckList checks={ordered} stale={stale} refresh={refresh} />
+    </Section>
+  );
+}
+
+/** Each check, its state and where it ran, with Fix where it failed. */
+export function CheckList({
+  checks: ordered,
+  stale,
+  refresh,
+}: {
+  checks: readonly Check[];
+  stale: boolean;
+  refresh: () => void;
+}) {
+  const open = useOpen();
+  const { acts, detail } = usePrScope();
+  return (
+    <>
       {stale && (
         <div className="code-pr-stale">
           <span>Check details are out of date.</span>
@@ -722,7 +751,87 @@ function Checks({
           ))}
         </div>
       )}
-    </Section>
+    </>
+  );
+}
+
+/** Who was asked to review, and who gave a verdict, with Request a review. */
+export function ReviewersRow({ onSaid }: { onSaid: (words: string | null) => void }) {
+  const { ref, detail, activity } = usePrScope();
+  const reviewers = useMemo(() => reviewerEntries(detail, activity), [detail, activity]);
+  return (
+    <MetaRow icon={<Glyph name="users" />} label="Reviewers">
+      {reviewers.length === 0 ? (
+        <span className="code-pr-muted">None</span>
+      ) : (
+        <span className="code-pr-reviewers">
+          {reviewers.map((entry) => {
+            const name = entry.actor?.name ?? "ghost";
+            const verdict =
+              entry.outcome === null
+                ? null
+                : entry.stale
+                  ? staleLabel(entry.outcome)
+                  : OUTCOME_LABEL[entry.outcome];
+            return (
+              <Tooltip key={entry.key} label={verdict === null ? name : `${name}: ${verdict}`}>
+                <span
+                  role="img"
+                  className="code-pr-reviewer"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: its tooltip names the reviewer and verdict.
+                  tabIndex={0}
+                  data-outcome={entry.outcome ?? undefined}
+                  data-stale={entry.stale || undefined}
+                  aria-label={verdict === null ? name : `${name}: ${verdict}`}
+                >
+                  <Avatar pr={ref} actor={entry.actor} size={20} />
+                  {entry.outcome !== null && <OutcomeGlyph outcome={entry.outcome} />}
+                </span>
+              </Tooltip>
+            );
+          })}
+        </span>
+      )}
+      {detail.capabilities.reviewers.request && detail.capabilities.reviewers.listCandidates && (
+        <ReviewerPicker onSaid={onSaid} />
+      )}
+    </MetaRow>
+  );
+}
+
+/** The labels, each in its colour, with Change labels; none where the host has none. */
+export function LabelsRow({ onSaid }: { onSaid: (words: string | null) => void }) {
+  const { detail } = usePrScope();
+  if (detail.labels.length === 0 && detail.capabilities.labels !== true) return null;
+  return (
+    <MetaRow icon={<Glyph name="tag" />} label="Labels">
+      {detail.labels.length === 0 ? (
+        <span className="code-pr-muted">None</span>
+      ) : (
+        detail.labels.map((label) => {
+          const color = labelColor(label.color);
+          const chip = (
+            <span
+              key={label.name}
+              className="code-pr-label code-truncate"
+              data-colored={color !== null || undefined}
+              style={color === null ? undefined : ({ "--label": color } as CSSProperties)}
+              tabIndex={label.description ? 0 : undefined}
+            >
+              {label.name}
+            </span>
+          );
+          return label.description ? (
+            <Tooltip key={label.name} label={label.description}>
+              {chip}
+            </Tooltip>
+          ) : (
+            <span key={label.name}>{chip}</span>
+          );
+        })
+      )}
+      {detail.capabilities.labels === true && <LabelPicker onSaid={onSaid} />}
+    </MetaRow>
   );
 }
 
@@ -732,84 +841,32 @@ export const Summary = memo(function Summary({
   activityFailure,
   refresh,
   scroller,
+  phone,
 }: {
   checks: readonly Check[] | null;
   checksStale: boolean;
   activityFailure: Failure | null;
   refresh: () => void;
   scroller: (node: HTMLDivElement | null) => void;
+  /** On a phone: the description at once, with no heading, edited from the
+   * title's menu (each `describe` asks); reviewers, labels and checks are in
+   * the details sheet. */
+  phone?: { readonly describe: number } | undefined;
 }) {
-  const { ref, detail, activity } = usePrScope();
+  const { detail } = usePrScope();
   const [said, setSaid] = useState<string | null>(null);
-  const reviewers = useMemo(() => reviewerEntries(detail, activity), [detail, activity]);
+  if (phone !== undefined)
+    return (
+      <div className="code-pr-scroll" ref={scroller} data-phone="">
+        <Description asked={phone.describe} />
+        <Comments failure={activityFailure} retry={refresh} />
+      </div>
+    );
   return (
     <div className="code-pr-scroll" ref={scroller}>
       <section className="code-pr-meta-rows">
-        <MetaRow icon={<Glyph name="users" />} label="Reviewers">
-          {reviewers.length === 0 ? (
-            <span className="code-pr-muted">None</span>
-          ) : (
-            <span className="code-pr-reviewers">
-              {reviewers.map((entry) => {
-                const name = entry.actor?.name ?? "ghost";
-                const verdict =
-                  entry.outcome === null
-                    ? null
-                    : entry.stale
-                      ? staleLabel(entry.outcome)
-                      : OUTCOME_LABEL[entry.outcome];
-                return (
-                  <Tooltip key={entry.key} label={verdict === null ? name : `${name}: ${verdict}`}>
-                    <span
-                      role="img"
-                      className="code-pr-reviewer"
-                      // biome-ignore lint/a11y/noNoninteractiveTabindex: its tooltip names the reviewer and verdict.
-                      tabIndex={0}
-                      data-outcome={entry.outcome ?? undefined}
-                      data-stale={entry.stale || undefined}
-                      aria-label={verdict === null ? name : `${name}: ${verdict}`}
-                    >
-                      <Avatar pr={ref} actor={entry.actor} size={20} />
-                      {entry.outcome !== null && <OutcomeGlyph outcome={entry.outcome} />}
-                    </span>
-                  </Tooltip>
-                );
-              })}
-            </span>
-          )}
-          {detail.capabilities.reviewers.request &&
-            detail.capabilities.reviewers.listCandidates && <ReviewerPicker onSaid={setSaid} />}
-        </MetaRow>
-        {(detail.labels.length > 0 || detail.capabilities.labels === true) && (
-          <MetaRow icon={<Glyph name="tag" />} label="Labels">
-            {detail.labels.length === 0 ? (
-              <span className="code-pr-muted">None</span>
-            ) : (
-              detail.labels.map((label) => {
-                const color = labelColor(label.color);
-                const chip = (
-                  <span
-                    key={label.name}
-                    className="code-pr-label code-truncate"
-                    data-colored={color !== null || undefined}
-                    style={color === null ? undefined : ({ "--label": color } as CSSProperties)}
-                    tabIndex={label.description ? 0 : undefined}
-                  >
-                    {label.name}
-                  </span>
-                );
-                return label.description ? (
-                  <Tooltip key={label.name} label={label.description}>
-                    {chip}
-                  </Tooltip>
-                ) : (
-                  <span key={label.name}>{chip}</span>
-                );
-              })
-            )}
-            {detail.capabilities.labels === true && <LabelPicker onSaid={setSaid} />}
-          </MetaRow>
-        )}
+        <ReviewersRow onSaid={setSaid} />
+        <LabelsRow onSaid={setSaid} />
         {said !== null && (
           <p className="code-pr-said" role="status">
             {said}
