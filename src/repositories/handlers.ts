@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { callLine, implement, Person, Quark } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { whenAllowed } from "../allowed.ts";
 import { tried } from "../domain/coded.ts";
@@ -18,6 +17,7 @@ import { Trust } from "../domain/trust.ts";
 import { COMMANDS_PATH, readCommands, trustRows } from "../domain/worktrees/commands.ts";
 import { originBranches } from "../domain/worktrees/start.ts";
 import { logged } from "../jobs.ts";
+import { fitting } from "../list/pages.ts";
 import { newRepositoryId, type RepositoryId } from "../stored/ids.ts";
 import { exists, Paths } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
@@ -34,7 +34,7 @@ import {
   RepositoryBusy,
   RepositoryChanged,
   RepositoryExists,
-  RepositoryListed,
+  type RepositoryListed,
   RepositoryNotFound,
   RepositoryNotMade,
   RepositoryNotRemoved,
@@ -491,8 +491,6 @@ export const repositoriesHandlers = Effect.gen(function* () {
         if (at < 0) return yield* new RepositoryNotFound();
         const [records, progress] = yield* Effect.all([syncing.records.get, syncing.progress.get]);
         const rows: RepositoryListed[] = [];
-        let used = 0;
-        let next: RepositoryId | null = null;
         for (const repository of all.slice(at)) {
           const record = records[repository.id];
           const live = progress.find((each) => each.repositoryId === repository.id);
@@ -500,7 +498,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
           const cloned = yield* exists(folder);
           // Where the files stand is the sync record's, as the window draws it.
           const files = cloned ? record?.files : undefined;
-          const row: RepositoryListed = {
+          rows.push({
             defaultBranch: files?.defaultBranch ?? null,
             commit: files?.commit ?? null,
             files: files?.files ?? null,
@@ -525,20 +523,10 @@ export const repositoriesHandlers = Effect.gen(function* () {
                   : cloned
                     ? { _tag: "fetching", progress: live.stage }
                     : { _tag: "cloning", progress: live.stage },
-          };
-          const size = Buffer.byteLength(
-            yield* Schema.encodeEffect(Schema.fromJsonString(RepositoryListed))(row).pipe(
-              Effect.orDie,
-            ),
-          );
-          if (rows.length > 0 && used + size > 12 * 1024) {
-            next = repository.id;
-            break;
-          }
-          rows.push(row);
-          used += size;
+          });
         }
-        return { repositories: rows, next };
+        const end = fitting(rows, 0, 12 * 1024);
+        return { repositories: rows.slice(0, end), next: rows[end]?.id ?? null };
       }),
       create: (input) => create(input),
       createRepository: (input) => create(input, true),
