@@ -17,7 +17,7 @@ import { Hosts } from "../domain/hosts/hosts.ts";
 import type { PrDetail, StandingRead } from "../domain/prs/detail.ts";
 import { PrChanged } from "../domain/prs/failures.ts";
 import { MERGED_GAP, PrLane, type PrRead, PrRefreshWait, READ_GAP } from "../domain/prs/lane.ts";
-import { type PrRef, type PrStatus, prKey } from "../domain/prs/model.ts";
+import { type PrStatus, prKey } from "../domain/prs/model.ts";
 import { failureAt } from "../failure.ts";
 import { logged } from "../jobs.ts";
 import { cursorOf, digestOf, fitting, startOf } from "../list/pages.ts";
@@ -89,12 +89,6 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
       const { ownAgent } = yield* Call;
       return { thread: found, own: ownAgent !== undefined && ownAgent === found.agentKey };
     });
-
-    /** `ref`'s detail as the lane holds it for its pace, else read now. */
-    const detailOf = (ref: PrRef) =>
-      prLane.kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), "paced", (detail) =>
-        detail.state === "merged" ? MERGED_GAP : READ_GAP,
-      );
 
     const namePr = yield* prNamer(acts);
     /** Whether the caller works on the pull request it read: named by its
@@ -312,7 +306,7 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
             direct ??
             (Option.isSome(read) ? liveOf(read.value) : ((yield* statuses.state.get)[key] ?? null));
           // What the viewer may do, held for its pace; a failure is said beside the status.
-          const detail = yield* detailOf(named.ref).pipe(
+          const detail = yield* prLane.detail(named.ref, "paced").pipe(
             Effect.map((held) => ({ held, failure: null })),
             Effect.catch((failure) =>
               Effect.map(Clock.currentTimeMillis, (when) => ({
@@ -357,7 +351,7 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
           );
           const detail =
             at === null
-              ? yield* detailOf(named.ref).pipe(
+              ? yield* prLane.detail(named.ref, "paced").pipe(
                   Effect.map(({ value }) => value),
                   Effect.orElseSucceed(() => null),
                 )

@@ -228,10 +228,6 @@ export class Guides extends Context.Service<
       // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
       const ownership = yield* Semaphore.make(1);
 
-      const detailOf = (ref: PrRef, asked: "paced" | "now") =>
-        prLane.kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, (detail) =>
-          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
-        );
       const activityOf = (ref: PrRef, detail: PrDetail) =>
         prLane.kept("activity", prKey(ref), ref.repo.host, hosts.activity(ref), "paced", () =>
           detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
@@ -450,7 +446,7 @@ export class Guides extends Context.Service<
         // the one source of it, and the detail for the writer's text.
         const [detail, currentHeadSha] = yield* Effect.all(
           [
-            detailOf(ref, "now"),
+            prLane.detail(ref, "now"),
             Effect.map(prLane.refresh(ref, "now"), (status) => status.head || null),
           ],
           { concurrency: "unbounded" },
@@ -602,7 +598,7 @@ export class Guides extends Context.Service<
           return yield* new GuideFailed({
             reason: "This guide changed since it was shown. Read it again.",
           });
-        const detail = yield* detailOf(located.ref, "paced");
+        const detail = yield* prLane.detail(located.ref, "paced");
         const said = askAboutStop({
           ref: located.ref,
           detail: detail.value,

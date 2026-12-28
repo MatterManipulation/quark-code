@@ -431,6 +431,8 @@ export class PrLane extends Context.Service<
       asked: Asked,
       pace: (value: A) => Duration.Duration,
     ) => Effect.Effect<Held<A>, HostFailure>;
+    /** `ref`'s detail kept for its pace: a minute, ten once it is merged or closed. */
+    readonly detail: (ref: PrRef, asked: Asked) => Effect.Effect<Held<PrDetail>, HostFailure>;
     /** Every held pull request as last read, now and as it changes. */
     readonly reads: Stream.Stream<ReadonlyMap<string, PrRead>>;
     /** Shows `ref` whole while the caller's scope lasts: its detail,
@@ -1228,6 +1230,10 @@ export class PrLane extends Context.Service<
           refresh,
           refreshInTurn,
           kept,
+          detail: (ref, asked) =>
+            kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, ({ state }) =>
+              isSettled(state) ? MERGED_GAP : READ_GAP,
+            ),
           reads: SubscriptionRef.changes(state).pipe(
             Stream.map((s) => {
               const out = new Map<string, PrRead>();

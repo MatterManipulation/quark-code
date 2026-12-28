@@ -29,14 +29,7 @@ import {
   PrHostCannot,
   PrNotAllowed,
 } from "../domain/prs/failures.ts";
-import {
-  type DetailRead,
-  MERGED_GAP,
-  type Part,
-  PrLane,
-  READ_GAP,
-  samePart,
-} from "../domain/prs/lane.ts";
+import { type DetailRead, type Part, PrLane, READ_GAP, samePart } from "../domain/prs/lane.ts";
 import {
   type Check,
   isGitHub,
@@ -183,11 +176,7 @@ export const prHandlers = (acts: GitActs) =>
     const { handedOff, handTo } = yield* HandOffs;
     /** `ref`'s detail as the lane holds it for its pace, else read now. */
     const detailOf = (ref: PrRef, asked: "paced" | "now" = "paced") =>
-      prLane
-        .kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, (detail) =>
-          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
-        )
-        .pipe(Effect.map(({ value }) => value));
+      Effect.map(prLane.detail(ref, asked), ({ value }) => value);
     /** The head read now that `given` names, else refused: the one a write
      * bound to the head then sends, whole. */
     const headNow = Effect.fn(function* (ref: PrRef, given: string) {
