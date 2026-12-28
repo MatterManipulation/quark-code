@@ -1,9 +1,11 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { hooksIn } from "../../src/domain/git/hooks.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { trustCard } from "../../src/repositories/trusting.ts";
 import { startCode } from "../harness.ts";
@@ -96,6 +98,44 @@ describe("Repository management tools", () => {
       );
       assert.deepStrictEqual(yield* quark.read(repositoriesService.repositories), []);
     }),
+  );
+
+  it.effect(
+    "Remove asks the remote for its tags once, and refuses a branch made after its card",
+    () =>
+      Effect.gen(function* () {
+        let asks = 0;
+        let clone = "";
+        const { quark, repository, origin } = yield* withRepository(
+          {},
+          {
+            answer: () => {
+              git(clone, "branch", "late");
+              return "confirmed";
+            },
+          },
+          {
+            gitWaits: (args) => {
+              if (args.includes("ls-remote") && args.includes("--tags")) asks += 1;
+              return undefined;
+            },
+          },
+        );
+        clone = join(quark.dataDir, "c", repository.id);
+        // A release on no branch, which the remote has by its tag.
+        git(clone, "switch", "--quiet", "--detach");
+        yield* commit(clone, { "release.txt": "1\n" }, "release");
+        git(clone, "tag", "v1");
+        git(clone, "switch", "--quiet", "main");
+        git(origin, "fetch", "--quiet", clone, "tag", "v1");
+        const refused = yield* Effect.flip(
+          quark.call(repositoriesService.remove, { id: repository.id }),
+        );
+        assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        assert.deepStrictEqual(quark.asked[0]?.input.rows, []);
+        assert.strictEqual(asks, 1);
+        assert.strictEqual(git(clone, "branch", "--list", "late").trim(), "late");
+      }),
   );
 
   it.effect(
@@ -453,6 +493,7 @@ describe("The card that asks for trust", () => {
     shown: `hooks/${name}`,
     digest: name,
     text,
+    size: text.length,
     path: `/clone/.git/hooks/${name}`,
   });
   const cardOf = (hooks: readonly ReturnType<typeof hook>[]) =>
@@ -468,16 +509,37 @@ describe("The card that asks for trust", () => {
     assert.isTrue(shownByMatter(cut));
     assert.deepStrictEqual(cut.rows?.at(-1), {
       label: "Not shown whole",
-      value: "hooks/pre-commit",
+      value: `/clone/.git/hooks/pre-commit (${long.length * 20} bytes)`,
       warn: true,
     });
     assert.strictEqual(cut.details?.items.at(-1)?.body, "echo push\n");
 
     const many = cardOf(Array.from({ length: 60 }, (_, at) => hook(`helper-${at}`, "echo\n")));
     assert.isTrue(shownByMatter(many));
-    const left = many.rows?.find(({ label }) => label === "Not shown")?.value.split(", ") ?? [];
-    assert.lengthOf(left, 60 - 49);
-    for (const name of left)
-      assert.include(many.details?.items.at(-1)?.body, `/clone/.git/${name}`);
+    assert.strictEqual(
+      many.rows?.at(-1)?.value,
+      Array.from({ length: 10 }, (_, at) => `/clone/.git/hooks/helper-${at + 50} (5 bytes)`).join(
+        ", ",
+      ),
+    );
   });
+
+  it.effect("says a hook isn't text, how many bytes it has and where it is", () =>
+    Effect.gen(function* () {
+      const folder = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), "hooks-"))),
+        (made) => Effect.sync(() => rmSync(made, { recursive: true })),
+      );
+      const path = join(folder, "pre-commit");
+      writeFileSync(path, Buffer.from([0x7f, 0x45, 0xff, 0x01]));
+      const card = trustCard({ title: "app", clone: "/clone" }, yield* hooksIn(folder));
+      assert.isTrue(shownByMatter(card));
+      assert.deepStrictEqual(card.rows?.at(-1), {
+        label: "Not shown whole",
+        value: `${path} (not text, 4 bytes)`,
+        warn: true,
+      });
+      assert.isUndefined(card.details);
+    }),
+  );
 });

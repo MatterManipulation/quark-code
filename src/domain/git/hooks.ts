@@ -13,15 +13,17 @@ import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import { Caught } from "../coded.ts";
 import { GitHooksTooMany, GitHooksUnreadable } from "./failures.ts";
-import type { OwnSetting } from "./settings.ts";
+import { type OwnSetting, textOf } from "./settings.ts";
 
 /** Past this many files a hooks folder is listed as too large to read. */
 const MOST_FILES = 1000;
 
 /** What the person is shown and trusts of one hook file. */
 export interface OwnHook extends OwnSetting {
-  /** Its text, whole: what of it a card can't show, the card says. */
-  readonly text: string;
+  /** Its text, whole; none where its bytes aren't text. */
+  readonly text: string | undefined;
+  /** How many bytes it has. */
+  readonly size: number;
   /** Where the file is, for the person to read it there. */
   readonly path: string;
 }
@@ -33,7 +35,6 @@ export const isHook = (setting: OwnSetting): setting is OwnHook =>
   setting.key.startsWith(KEY) && "text" in setting;
 
 const loose = new TextDecoder();
-const strict = new TextDecoder("utf-8", { fatal: true });
 
 /** Whether the hooks folder is one the person set themselves: the last
  * `core.hookspath` the listing has outside Code's own command line is from
@@ -63,12 +64,7 @@ export const folderOf = (printed: Uint8Array): Buffer | string | null => {
   if (printed.length < 2 || printed[printed.length - 1] !== NEWLINE) return null;
   const bytes = Buffer.from(printed.subarray(0, printed.length - 1));
   if (bytes.includes(0)) return null;
-  if (process.platform !== "win32") return bytes;
-  try {
-    return strict.decode(bytes);
-  } catch {
-    return null;
-  }
+  return process.platform === "win32" ? (textOf(bytes) ?? null) : bytes;
 };
 
 /** A path of `folder` as a person reads it, for a failure's words. */
@@ -193,7 +189,8 @@ const digested = Effect.fn(function* (files: readonly Found[]) {
         key,
         shown: link === null ? key : `${key} → ${link.toString("utf8")}`,
         digest,
-        text: bytes.toString("utf8"),
+        text: textOf(bytes),
+        size: bytes.length,
         path: shownFolder(path),
       };
     }),

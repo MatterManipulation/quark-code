@@ -243,10 +243,9 @@ export const repositoriesHandlers = Effect.gen(function* () {
     repository: Repository,
     folder: string,
     agent: boolean,
-    fromOrigin?: string,
-    replacing = false,
+    how?: Parameters<typeof onlyHere>[2],
   ) =>
-    onlyHere(repository, folder, fromOrigin, replacing).pipe(
+    onlyHere(repository, folder, how).pipe(
       Effect.provide(reading),
       Effect.catchTag("GIT_SETTINGS_UNTRUSTED", (failure) =>
         agent
@@ -258,7 +257,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
               .pipe(
                 Effect.andThen(
                   Effect.flatMap(repositories.find(repository.id), (current) =>
-                    onlyHere(current, folder, fromOrigin, replacing).pipe(Effect.provide(reading)),
+                    onlyHere(current, folder, how).pipe(Effect.provide(reading)),
                   ),
                 ),
               )
@@ -330,9 +329,10 @@ export const repositoriesHandlers = Effect.gen(function* () {
     // still there holds nothing of the person's (the sync lane's guard
     // lets it through too), and one no remote holds was rewritten.
     const fromOrigin = (yield* syncing.records.get)[id]?.files?.fromOrigin;
+    const how = { fromOrigin, replacing: true };
+    const shown = yield* inspect(repository, folder, agent, how);
     const read = (current: Repository) =>
-      onlyHere(current, folder, fromOrigin, true).pipe(Effect.provide(reading));
-    const shown = yield* inspect(repository, folder, agent, fromOrigin, true);
+      onlyHere(current, folder, { ...how, kept: shown.kept }).pipe(Effect.provide(reading));
     if (shown.branches.length > 0)
       return yield* new RepositoryInUse({
         repository: repository.title,
@@ -413,7 +413,9 @@ export const repositoriesHandlers = Effect.gen(function* () {
     // leaves of it goes when Code starts.
     const going = join(paths.clones, `${REMOVED}${id}`);
     yield* Effect.gen(function* () {
-      const now = yield* onlyHere(asked, folder).pipe(Effect.provide(reading));
+      const now = yield* onlyHere(asked, folder, { kept: shown.kept }).pipe(
+        Effect.provide(reading),
+      );
       if (now.digest !== shown.digest) return yield* new RepositoryChanged();
       // An agent's yes may be long past: the lane may have waited behind a
       // clone. The person may have turned the action off meanwhile.
