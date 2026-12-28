@@ -796,17 +796,16 @@ export const prHandlers = (acts: GitActs) =>
     const posting = Effect.fn(function* (
       at: PrNamed["at"],
       ref: PrRef,
-      head: string,
+      /** The head read and checked just before: its card's act, or `reviewing`. */
+      head: ReadHead,
       verdict: PrVerdict,
       summary: string,
       comments: readonly PrReviewComment[],
-      /** The head its card's act read and checked, where a card asked. */
-      checkedAt?: ReadHead,
     ) {
       const posted = yield* code.review(
         { ref, head, verdict, body: summary, comments },
         asAgent,
-        checkedAt,
+        head,
       );
       // Taken: its comments' ids are a read after, never part of the write.
       const listed = yield* code.postedComments(ref, posted, comments);
@@ -985,29 +984,13 @@ export const prHandlers = (acts: GitActs) =>
           // and the mode asks nothing more.
           yield* Person.confirm(reviewCard(pr.ref, shown, given.verdict, summary, lines));
           yield* stillAsShown(shown, read(hosts.standing(pr.ref)));
-          return yield* posting(
-            at,
-            pr.ref,
-            shown.decide.head,
-            given.verdict,
-            summary,
-            comments,
-            shown.decide.head,
-          );
+          return yield* posting(at, pr.ref, shown.decide.head, given.verdict, summary, comments);
         }, refusedForAgents),
         // A review of comments alone follows the agent's mode: no card.
         commentOnPullRequestLines: Effect.fn(function* (given) {
           const { at, pr } = yield* named(given);
           const { detail, comments } = yield* reviewing(pr.ref, given.head, given.comments);
-          return yield* posting(
-            at,
-            pr.ref,
-            detail.head,
-            "comment",
-            given.summary ?? "",
-            comments,
-            detail.head,
-          );
+          return yield* posting(at, pr.ref, detail.head, "comment", given.summary ?? "", comments);
         }, refusedForAgents),
         markPullRequestFilesViewed: Effect.fn(function* (given) {
           const paths = [...new Set(given.files)];
@@ -1264,7 +1247,6 @@ export const prHandlers = (acts: GitActs) =>
             shown.decide.head,
             { branch: shown.decide.branch, repository: shown.decide.repository },
             asAgent,
-            true,
           );
           return yield* done(at, { nextStep: "Its branch is gone from the host." });
         }, refusedForAgents),
@@ -1308,7 +1290,6 @@ export const prHandlers = (acts: GitActs) =>
             shown.decide.head,
             still.map((run) => run.id),
             asAgent,
-            true,
           );
           const gone = shown.show.runs.filter(
             (run) => !waiting.has(run.id) || skipped.includes(run.id),

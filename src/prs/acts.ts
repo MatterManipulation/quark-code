@@ -67,10 +67,9 @@ export const prActs = <E>(deps: {
     head: ReadHead,
     shown: { readonly branch: string; readonly repository: string } | null,
     guard: Guard,
-    /** Its card's act checked it may, on its own read just before. */
-    checked = false,
   ) {
-    if (!checked) {
+    // A card's act checked it may, on its own read just before.
+    if (shown === null) {
       yield* acts.permit(ref, "delete-branch");
       yield* fits(ref, "delete-branch");
     }
@@ -85,11 +84,10 @@ export const prActs = <E>(deps: {
     head: ReadHead,
     runs: readonly number[] | null,
     guard: Guard,
-    /** Its card's act checked it may, on its own read just before. */
-    checked = false,
   ) {
     const github = yield* githubOnly(ref, "approve-workflows");
-    if (!checked) {
+    // A card's act checked it may, on its own read just before.
+    if (runs === null) {
       yield* acts.permit(ref, "approve-workflows");
       yield* fits(ref, "approve-workflows");
     }
