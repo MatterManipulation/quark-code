@@ -22,7 +22,7 @@ import { useMarks } from "../git/marks.ts";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { standingOf as setupStanding } from "../thread/setup-state.ts";
 import { useRefusedForTrust } from "../thread/trust-wait.ts";
-import { BarCount, ChangedCountSlot } from "./FileJump.tsx";
+import { BarCount, ChangedCountSlot, FileChooser } from "./FileJump.tsx";
 import { RepositoryFiles, ThreadsAway } from "./Files.tsx";
 import { LineThreadsRead } from "./LineThreads.tsx";
 import { type Changed, jumpTo, Overview, SectionHead, sectionAnchor } from "./Overview.tsx";
@@ -146,6 +146,7 @@ export function Sections({
   // read with none. The focus stays where it was picked.
   const sectionsRef = useRef<HTMLDivElement>(null);
   const picked = usePicked(thread.id);
+  const chooser = useContext(FileChooser);
   const pickedListed =
     picked !== undefined && listed.some((each) => each.membership.id === picked.membership);
   const pickedShown = shown.find((each) => each.membership.id === picked?.membership);
@@ -154,7 +155,7 @@ export function Sections({
     const root = sectionsRef.current;
     if (picked === undefined || pickedReading || root === null) return;
     if (root.closest("[hidden]") !== null) return;
-    if (pickedListed) jumpTo(root, picked.membership, false);
+    if (pickedListed) chooser.moved(jumpTo(root, picked.membership, false));
     takePick(thread.id, picked);
   });
   return (

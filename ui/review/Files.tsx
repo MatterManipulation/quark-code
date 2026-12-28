@@ -375,6 +375,7 @@ function ChangedFile({
   const read = useRead(reviewService.file, admission.allowed ? input : undefined);
   const unfolding = useUnfolding(threadId, comparison, file.path);
   const section = useRef<HTMLElement>(null);
+  const chooser = useContext(FileChooser);
   const admitRequested = useEffectEvent(() => {
     const element = section.current;
     if (requested && element !== null) admission.near(true, element);
@@ -405,6 +406,8 @@ function ChangedFile({
         : element?.querySelector<HTMLElement>(`[data-new-line="${params.line}"]`);
     if (row != null) row.scrollIntoView({ block: "center" });
     else element?.scrollIntoView({ block: "start" });
+    // The file asked for is the one the chooser names.
+    if (element != null) chooser.moved(element);
     // A line picked here is shown too, with the focus in its comment's box.
     if (!element?.contains(document.activeElement)) element?.focus({ preventScroll: true });
   });

@@ -42,11 +42,21 @@ export interface ChooserSlot {
   readonly membership: string | undefined;
 }
 
-/** The open chooser, and what takes the view to a file picked in it. */
-export const FileChooser = createContext<{
-  readonly slot: ChooserSlot | null;
-  readonly picked: (file: HTMLElement) => void;
-}>({ slot: null, picked: () => {} });
+/** What the chooser hears of the person's moves elsewhere in Changes. */
+export interface ChooserActs {
+  /** A file picked in the chooser, the view taken to it: it closes. */
+  picked(file: HTMLElement): void;
+  /** The view taken somewhere on the person's word (a repository, a line):
+   * the file there is the one you are at, or with none the one at the top. */
+  moved(file: HTMLElement | null): void;
+}
+
+/** The open chooser, and what it hears. */
+export const FileChooser = createContext<{ readonly slot: ChooserSlot | null } & ChooserActs>({
+  slot: null,
+  picked: () => {},
+  moved: () => {},
+});
 
 /** Each file in `body`, with its distance from the top of the view under
  * the headers held there: a repository's stays over its files, read once
@@ -112,8 +122,9 @@ const same = (one: AtTop | null, other: AtTop | null) =>
     one.before === other.before &&
     one.after === other.after);
 
-/** Keys that scroll the view. */
+/** Keys that scroll the view, and where they do something else. */
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+const TYPED = 'input, textarea, select, button, [contenteditable]:not([contenteditable="false"])';
 
 /** The file you are at in `body`, as it scrolls and its files change, and
  * the way to another. A file picked or stepped to stays the one you are at
@@ -157,8 +168,11 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
       held.current = null;
       schedule();
     };
+    // Not a key typed in a field or pressed on a button.
     const keyed = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key)) own();
+      if (!SCROLL_KEYS.has(event.key)) return;
+      if (event.target instanceof Element && event.target.closest(TYPED) !== null) return;
+      own();
     };
     // A press on the scroller itself, not on what it holds, is on its scrollbar.
     const pressed = (event: PointerEvent) => {
@@ -184,8 +198,8 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
       setAt(null);
     };
   }, [body, on]);
-  /** `file` is the one you are at, until you scroll. */
-  const hold = useCallback((file: HTMLElement) => {
+  /** `file` is the one you are at, until you scroll; none, the one at the top. */
+  const hold = useCallback((file: HTMLElement | null) => {
     held.current = file;
     again.current();
   }, []);
@@ -211,25 +225,28 @@ export function FileJump({
   on,
   slot,
   setSlot,
-  picked,
+  acts,
 }: {
   /** What scrolls, holding the files. */
   body: RefObject<HTMLElement | null>;
   on: boolean;
   slot: ChooserSlot | null;
   setSlot(slot: ChooserSlot | null): void;
-  /** Holds what a file picked in the chooser does: there, it is the one you are at. */
-  picked: { current: (file: HTMLElement) => void };
+  /** Holds what the chooser does with the person's moves (`ChooserActs`). */
+  acts: { current: ChooserActs };
 }) {
   const { at, hold, go } = useCurrentFile(body, on);
   const { open, setOpen, wrap, trigger, close } = usePopoverMenu(at === null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    picked.current = (file) => {
-      hold(file);
-      setOpen(false);
+    acts.current = {
+      picked: (file) => {
+        hold(file);
+        setOpen(false);
+      },
+      moved: hold,
     };
-  }, [picked, hold, setOpen]);
+  }, [acts, hold, setOpen]);
   // Opened, the trees are drawn in it, the file you are at marked.
   const opened = useEffectEvent(() => {
     const element = menu.current;

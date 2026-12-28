@@ -12,8 +12,14 @@ import { act, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type ChooserSlot, FileChooser, FileJump } from "../../ui/review/FileJump.tsx";
+import {
+  type ChooserActs,
+  type ChooserSlot,
+  FileChooser,
+  FileJump,
+} from "../../ui/review/FileJump.tsx";
 import { FileTree } from "../../ui/review/FileTree.tsx";
+import { jumpTo } from "../../ui/review/Overview.tsx";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -26,7 +32,14 @@ const run = testWindowPort();
 /** The view: what scrolls, and where it is scrolled to. */
 let body: HTMLDivElement | null = null;
 const realRect = HTMLElement.prototype.getBoundingClientRect;
+const realIntoView = Element.prototype.scrollIntoView;
 beforeEach(() => {
+  // Taken to a file, or to a repository's section: its first file at the top.
+  Element.prototype.scrollIntoView = function (this: Element) {
+    const file = this.closest("[data-anchor]") ?? this.querySelector("[data-anchor]");
+    if (body !== null)
+      scrollTo(body, PATHS.indexOf(file?.getAttribute("data-anchor") ?? "") * HEIGHT);
+  };
   // jsdom lays nothing out: each file is where its place in the list puts it.
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
     const at = PATHS.indexOf(this.dataset.anchor ?? "");
@@ -44,6 +57,7 @@ afterEach(async () => {
   cleanup = undefined;
   body = null;
   HTMLElement.prototype.getBoundingClientRect = realRect;
+  Element.prototype.scrollIntoView = realIntoView;
   vi.unstubAllGlobals();
 });
 
@@ -59,25 +73,51 @@ const scrollTo = (view: HTMLElement, top: number) => {
   view.dispatchEvent(new Event("scroll"));
 };
 
-/** Draws the chooser over the files, each of `repositories` drawing its own
- * tree into it from outside the menu, as the page's repositories do. */
+/** Draws the chooser over the files, each of `repositories` a section of
+ * the view, and drawing its own tree into the chooser from outside the menu,
+ * as the page's repositories do. Under the files, a comment's box. */
 async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
   function Page() {
     const scroller = useRef<HTMLDivElement>(null);
     const [slot, setSlot] = useState<ChooserSlot | null>(null);
-    const picked = useRef((_file: HTMLElement) => {});
+    const acts = useRef<ChooserActs>({ picked: () => {}, moved: () => {} });
     return (
-      <FileChooser.Provider value={{ slot, picked: (file) => picked.current(file) }}>
-        <FileJump body={scroller} on slot={slot} setSlot={setSlot} picked={picked} />
+      <FileChooser.Provider
+        value={{
+          slot,
+          picked: (file) => acts.current.picked(file),
+          moved: (file) => acts.current.moved(file),
+        }}
+      >
+        <FileJump body={scroller} on slot={slot} setSlot={setSlot} acts={acts} />
+        {/* As the overview's rows go to a repository. */}
+        {repositories.map((paths, at) => (
+          <button
+            key={paths.join()}
+            type="button"
+            onClick={() => acts.current.moved(jumpTo(scroller.current, `m${at}`, false))}
+          >
+            {`Go to repository ${at}`}
+          </button>
+        ))}
         <div
           ref={(element) => {
             scroller.current = element;
             body = element;
           }}
         >
-          {PATHS.map((path) => (
-            <section key={path} data-anchor={path} aria-label={path} tabIndex={-1} />
+          {repositories.map((paths, at) => (
+            <section
+              key={paths.join()}
+              data-section={`code-section-m${at}`}
+              data-membership={`m${at}`}
+            >
+              {paths.map((path) => (
+                <section key={path} data-anchor={path} aria-label={path} tabIndex={-1} />
+              ))}
+            </section>
           ))}
+          <textarea aria-label="Comment" />
         </div>
         {/* As each repository's files draw their tree into the open chooser. */}
         {slot !== null &&
@@ -93,7 +133,7 @@ async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
                   );
                   if (scroller.current === null || target == null) return;
                   scrollTo(scroller.current, PATHS.indexOf(path) * HEIGHT);
-                  picked.current(target);
+                  acts.current.picked(target);
                 }}
               />,
               slot.element,
@@ -217,4 +257,37 @@ test("with several repositories the arrow keys go on from one tree to the next a
   ).toBe(true);
   await key("ArrowUp");
   expect(focusedPath()).toBe("src/b.ts");
+});
+
+test("a jump to a repository names its first file, whatever was held", async () => {
+  const { host } = await draw([["src/a.ts", "src/b.ts"], ["src/c.ts"]]);
+  const named = () => chooser(host)?.textContent;
+  await press(arrow(host, "Next file"), "Next file");
+  expect(named()).toBe("b.ts");
+  const go = (words: string) =>
+    [...host.querySelectorAll("button")].find((each) => each.textContent === words) ?? null;
+  // The second repository's file can't reach the top: it is named all the same.
+  await press(go("Go to repository 1"), "Go to repository 1");
+  expect(named()).toBe("c.ts");
+  await press(go("Go to repository 0"), "Go to repository 0");
+  expect(named()).toBe("a.ts");
+});
+
+test("a scrolling key ends the held file, but not one typed in a field or on a button", async () => {
+  const { host, view } = await draw();
+  const named = () => chooser(host)?.textContent;
+  await press(arrow(host, "Next file"), "Next file");
+  await press(arrow(host, "Next file"), "Next file");
+  expect(named()).toBe("c.ts");
+  const keyOn = async (target: Element | null, name: string) => {
+    await act(async () => {
+      target?.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+    });
+    await frame();
+  };
+  await keyOn(view.querySelector("textarea"), "ArrowUp");
+  expect(named()).toBe("c.ts");
+  await keyOn(view.querySelector('[data-anchor="src/c.ts"]'), "PageUp");
+  // The view is where c.ts left it: b.ts is the file at the top.
+  expect(named()).toBe("b.ts");
 });

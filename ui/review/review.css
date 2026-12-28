@@ -514,8 +514,8 @@
     display: inline;
   }
 }
-/* A file taken to comes to the top under its repository's header. */
-.code-review-section .code-file {
+/* On a desktop, a file taken to comes to the top under its repository's header. */
+.code-right:not([data-compact]) .code-review-section .code-file {
   scroll-margin-top: var(--code-sticky-top, 0);
 }
 /* The chooser's tree: each repository's files, under its name where there are several. */
