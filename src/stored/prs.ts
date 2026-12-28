@@ -33,8 +33,6 @@ CREATE TABLE pr_viewed (
 ) STRICT;
 `;
 
-/** A membership's pull request: which one, the branch it is from, and when
- * its host said it merged. */
 const Summary = Schema.Struct({ title: Schema.String, base: Schema.String, head: Schema.String });
 const readSummary = rowJson(Summary).decode;
 export const KeptPr = Schema.Struct({

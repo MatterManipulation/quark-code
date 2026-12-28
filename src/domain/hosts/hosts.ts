@@ -140,11 +140,8 @@ export class Hosts extends Context.Service<
     readonly detail: (ref: PrRef) => Effect.Effect<PrDetail, HostFailure>;
     /** What has been said and done on it: comments, review threads, verdicts, commits. */
     readonly activity: (ref: PrRef) => Effect.Effect<PrActivity, HostFailure>;
-    /** What the viewer may do with it, read now: the check before a write.
-     * This, `checkReports`, `create`, `ready` and `merge` are acts: they go
-     * out through a background pause and may spend GitHub's reserve. */
-    /** The viewer's standing, read now, with what GitHub's same read says of
-     * the pull request (`StandingRead`). */
+    /** The viewer's standing, read now as an act: the check before a write,
+     * with what GitHub's same read says of the pull request (`StandingRead`). */
     readonly standing: (ref: PrRef) => Effect.Effect<StandingRead, HostFailure>;
     /** `head`'s checks, read alone: a shown pull request's are read more often. */
     readonly checks: (ref: PrRef, head: string) => Effect.Effect<readonly Check[], HostFailure>;

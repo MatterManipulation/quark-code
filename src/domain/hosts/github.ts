@@ -1389,7 +1389,6 @@ export const editPr = (
       : { maintainer_can_modify: change.maintainerEdits }),
   }).pipe(Effect.asVoid);
 
-/** A comment on the conversation. */
 /** Posts a conversation comment, answering its node id: the one edits and reactions name. */
 export const commentOn = (
   credential: Credential,
@@ -2530,9 +2529,6 @@ const ForkHead = graphql(
   }),
 );
 
-/** Lets the fork's workflow runs on `reviewed` run: T3's approval, which
- * reads the head again before each run and approves only runs of that one
- * head, on that one fork's branch, of this pull request alone. */
 /** Approves the fork's runs on `reviewed` that `shown` names and that still
  * wait (null: every one that waits now), each after its head is read again;
  * a run that waits no more is skipped and answered, and one that wasn't

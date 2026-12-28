@@ -356,8 +356,6 @@ export const gitActs = Effect.gen(function* () {
     }).pipe(Effect.provide(outside));
   });
 
-  /** A pull request's title and body from the branch's commits, following
-   * the repository's template where the person said to. */
   /** HEAD's subject: its message's first line. */
   const prSubject = Effect.fn(function* (input: At) {
     const { worktree } = yield* at(input);
@@ -375,6 +373,8 @@ export const gitActs = Effect.gen(function* () {
     return message.trim();
   });
 
+  /** A pull request's title and body from the branch's commits, following
+   * the repository's template where the person said to. */
   const prDraft = Effect.fn(function* (input: At) {
     const { worktree } = yield* at(input);
     const cwd = worktree.path;
@@ -553,16 +553,16 @@ export const gitActs = Effect.gen(function* () {
         ? Effect.fail(new PrNoWorkflowsWaiting())
         : Effect.fail(new PrNotNow({ action, state: pr.state }));
 
-  /** Whether the host can do `action` to `ref` and its viewer may, the
-   * viewer's standing read now, in the act's turn: T3's `runAction` ("Read
-   * fresh before writes; client permissions may be stale or bypassed"). A
-   * merge method is checked against the host's, an update's against the
-   * viewer's. */
   const support = (ref: PrRef, action: PrAct) =>
     supportsPrAct(capabilitiesOf(ref.repo.host), action)
       ? Effect.void
       : Effect.fail(new PrHostCannot({ action }));
 
+  /** Whether the host can do `action` to `ref` and its viewer may, the
+   * viewer's standing read now, in the act's turn: T3's `runAction` ("Read
+   * fresh before writes; client permissions may be stale or bypassed"). A
+   * merge method is checked against the host's, an update's against the
+   * viewer's. */
   const permitAction = Effect.fn(function* (
     ref: PrRef,
     action: PrAct,

@@ -248,20 +248,16 @@ export const threadListHandlers = Effect.gen(function* () {
     publishThreads.pipe(Effect.provide(yield* Effect.context<Threads | Repositories | Palette>())),
   );
 
-  /** Asks the person with what goes, as Git says it is now, then deletes
-   * exactly that: its agents and conversation, its worktrees (each still as
-   * shown), its checkpoints, its folder, and last its row. Until the row
-   * goes the thread is listed, and deleting it again starts from what is
-   * left. */
   const drawers = yield* Drawers;
   // At rest when asked and again when it goes: a turn writes where Delete
   // has looked, and keeps writing, so it is stopped first, by the person.
   const resting = (thread: Thread) =>
     atRest(thread).pipe(Effect.provideService(ThreadAgents, agents));
   /** Deletes a thread as its card showed it: its agents, each worktree still
-   * as shown, its checkpoints, its folder, and last its row. An agent's
-   * delete reads its allowed action (`guard`) as the last thing before the
-   * first step. */
+   * as shown, its checkpoints, its folder, and last its row: until that
+   * goes the thread is listed, and a second delete starts from what is
+   * left. An agent's delete reads its allowed action (`guard`) as the last
+   * thing before the first step. */
   const deleteNow = Effect.fn(function* (shown: Reviewed, guard: Guard) {
     const { thread } = shown;
     // A turn may have started while the card was open.
@@ -397,7 +393,6 @@ export const threadListHandlers = Effect.gen(function* () {
     });
     if (left.length > 0) return yield* new ThreadsNotDeleted({ left });
   });
-  /** One thread, on its own card as before; several, on one. */
   /** The engine a thread's agent is on: as this run opened it, else as Matter keeps it. */
   const engineOf = (thread: Thread) =>
     Effect.gen(function* () {
@@ -504,7 +499,6 @@ export const threadListHandlers = Effect.gen(function* () {
       }
     });
 
-  /** Each repository's changed files in the whole thread, or why none. */
   /** Each repository's changed files, or with `only` that one's from just after `after`. */
   const filesOf = (
     thread: Thread,

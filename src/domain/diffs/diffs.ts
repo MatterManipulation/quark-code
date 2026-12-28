@@ -1,7 +1,6 @@
 // What the diff panel reads: one turn, the whole thread, or one commit, each
 // a comparison of two trees per repository, which never change, so what is
-// read of them holds for as long as the person looks. Ported from
-// `code/src/comparisons.ts` and `code/src/snapshot.ts`.
+// read of them holds for as long as the person looks.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

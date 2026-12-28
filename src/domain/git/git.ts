@@ -1,6 +1,6 @@
 // Git, as every service of Code runs it: exact arguments, no shell, no
 // terminal, a deadline, an output limit, and a coded failure for each way it
-// can fail. Ported from Code's `src/git.ts` and `src/git-errors.ts`.
+// can fail.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";

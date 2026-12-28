@@ -153,8 +153,6 @@ const commentIn = (activity: PrActivity, id: string) => {
   return undefined;
 };
 
-/** The card for an agent's change of who may push to a fork's branch. */
-
 const codePoints = (text: string) => [...text].length;
 
 /** Whether a review's card shows all of it: every line comment and every
@@ -232,8 +230,6 @@ export const prHandlers = (acts: GitActs) =>
       return now;
     });
 
-    /** A review's head and lines as the agent gave them, checked: the head is
-     * the host's now, and each line is on its diff. Only reads. */
     /** Line comments as given, placed where the host takes them. */
     const positioned = (given: GivenReview) =>
       given.map((comment) => {
@@ -250,6 +246,8 @@ export const prHandlers = (acts: GitActs) =>
           body: comment.body,
         };
       });
+    /** A review's head and lines as the agent gave them, checked: the head is
+     * the host's now, and each line is on its diff. Only reads. */
     const reviewing = Effect.fn(function* (
       ref: PrRef,
       head: string,
@@ -287,10 +285,6 @@ export const prHandlers = (acts: GitActs) =>
     // Each act, for either door: `guard` asks the agent's allowed action once
     // more just before the host is asked.
 
-    /** What a change of maintainers' edits is checked and shown with, from
-     * GitHub's one standing read, read now: the viewer's say, and the pull
-     * request's title, state and fork as that same answer has them. Never
-     * the whole detail: nothing here needs its reviews or its fork's runs. */
     /** The pull request as one narrow read has it (`PullRead`): GitHub's
      * standing read alone, Bitbucket's own read of it beside its standing.
      * Before a card `standing` is `acts.permitRead`, which refuses what the

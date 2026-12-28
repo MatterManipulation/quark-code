@@ -199,11 +199,11 @@ export class Threads extends Context.Service<
      * was made: written only by where the branch's standing is read
      * (`git/standing.ts`). A removed worktree keeps the last. */
     readonly branchMoved: (id: MembershipId, branch: string) => Effect.Effect<void, StoreFailed>;
-    /** The worktree went: its port is another's to take. */
     readonly worktreeSettling: (
       id: MembershipId,
       state: "kept" | null,
     ) => Effect.Effect<void, StoreFailed>;
+    /** The worktree went: its port is another's to take. */
     readonly worktreeRemoved: (id: MembershipId) => Effect.Effect<void, StoreFailed>;
     /** A setup starts: how the one before it ended no longer says how it stands. */
     readonly setupBegan: (id: MembershipId) => Effect.Effect<void, StoreFailed>;

@@ -1,6 +1,6 @@
 // A repository's own commands (`.matter/code.json`), read from its default
 // branch as last fetched, never from a worktree an agent can edit, and run
-// only once the person trusts that exact text. Ported from `code/src/commands.ts`.
+// only once the person trusts that exact text.
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import * as Effect from "effect/Effect";

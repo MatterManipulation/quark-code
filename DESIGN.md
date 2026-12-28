@@ -65,12 +65,14 @@ is scoped, and real-path checks still surround the use of the file.
 
 Hook discovery and digests, include-file copies, clone replacement and restore
 writes also compose Effects. Hook names and digests keep the raw bytes Git
-uses. Restore stages every planned file before changing destinations and
-cleans unused staged files in its scope; its existing per-repository write
-remains uninterruptible. Clone replacement finishes its rename or rollback
-before releasing the clone's serial lane. Include copies finish their bounded,
-ordered copy before interruption releases their owner: the worktree is already
-kept, and a retry reuses its folder without copying those files again.
+uses. Restore takes one planned file at a time: it stages the file, checks
+its destination again, changes it and cleans what it staged. The files before
+one that stopped it stay written, and the point taken before the restore holds
+them as they were; its per-repository write is uninterruptible. Clone
+replacement finishes its rename or rollback before releasing the clone's
+serial lane. Include copies finish their bounded, ordered copy before
+interruption releases their owner: the worktree is already kept, and a retry
+reuses its folder without copying those files again.
 
 The remaining backend IO is a single wrapped Node or library call at its
 use site. HTTP keeps the request and its bounded body iterator in one scope;
@@ -116,7 +118,7 @@ The React window keeps its promise event handlers.
 | How often each thread's worktrees were checked this run: at a turn's start and end, and after a commit or push | Memory, `review.checked` | What the review panel reads again at |
 | A pull request's review guide, with the head it was written at | SQLite, `pull_request_guides`, by repository and number (`guides/kept.ts`) | One per pull request; gone with its repository |
 | A review guide's run (writing, failed with why) and which agent writes it | Memory, `guides/guides.ts` | T3's: a restart forgets a run; its checkout is cleared at the next start |
-| The person's settings for guides: the writer's engine and model, their instructions | `guide-settings.json` (`State.stored`) | One for every repository; their page comes later |
+| The person's settings for guides: the writer's engine and model, their instructions | `guide-settings.json` (`State.stored`) | One for every repository |
 | The person's cleanup rules | `storage.json` (`State.stored`, version 1) | Merged subagents' worktrees go (on), worktrees settling kept go N days after settling (off), and what keeps one then (uncommitted changes, or edited tracked files) |
 | What the last cleanup run did | Memory, `threads.cleanupReport` | Each worktree a rule took and how it ended (the first 200), the counts and what it freed; a restart forgets it, and the run at start says it again |
 
@@ -271,8 +273,8 @@ Windows' 260.
   replacing it.
 - Checkpoint commits live in private Git refs. Missed captures are kept and
   explained. A turn's comparison attributes changes to the turn, excluding
-  changes it only pulled in. A restore stages what it will write first, and
-  line conversations keep the excerpt as it was seen.
+  changes it only pulled in. A restore stages each file beside where it goes
+  before it changes it, and line conversations keep the excerpt as it was seen.
 - Working opens by default. Every shelf remembers the person's choice.
   A selected row remains visible in a folded shelf. A stopped turn can
   show Done. Quiet or merged settling waits for a quiet agent and leaves

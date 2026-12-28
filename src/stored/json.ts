@@ -4,8 +4,7 @@ import * as Schema from "effect/Schema";
 export class RowUnreadable extends Error {}
 
 /** A JSON column of a row, read and written by its shape. The shapes are
- * part of the store's format as its tables are. Until the first release
- * under this kit, a changed format refuses existing data without converting it. */
+ * part of the store's format as its tables are. */
 export const rowJson = <S extends Schema.Codec<unknown, unknown>>(shape: S) => {
   const codec = Schema.fromJsonString(shape);
   const decode = Schema.decodeUnknownSync(codec, { onExcessProperty: "error" });

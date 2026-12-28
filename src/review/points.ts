@@ -155,7 +155,6 @@ export class Points extends Context.Service<
           ),
         );
 
-      /** The point at a turn's start or end, over the thread's worktrees that are there. */
       /** Matter's id of the agent's last ended turn, read once from its
        * journal: none when it can't be read, and then no Edit from here
        * starts at that point. Matter's list of agents names no turn, so this

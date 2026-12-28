@@ -1,7 +1,6 @@
 // `.worktreeinclude`, as other coding tools read it: patterns in
 // `.gitignore`'s syntax at a repository's root naming which of the clone's
-// ignored files (such as `.env`) a new worktree gets. Ported from
-// `code/src/worktree-include.ts`.
+// ignored files (such as `.env`) a new worktree gets.
 import { constants } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

@@ -93,9 +93,8 @@ export const gitHandlers = Effect.gen(function* () {
     return { ...read, host: repo?.host ?? null };
   });
 
-  /** Every present repository's standing, one after another: each takes the
-   * thread's lane for its own read alone, so other work in the lane goes
-   * between them rather than after all of them. */
+  /** Every present repository's standing, four at once, each in its own
+   * worktree's lane. */
   const readStandings = Effect.fn(function* ({
     threadId,
     localOnly,

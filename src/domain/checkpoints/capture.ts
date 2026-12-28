@@ -1,6 +1,6 @@
 // A worktree as Git would commit it, read without touching the index the
-// person or the agent uses. Ported from `code/src/snapshot.ts`; T3 Code's
-// capture reuses the real index’s stat cache while keeping its writes private.
+// person or the agent uses. T3 Code's capture reuses the real index’s stat
+// cache while keeping its writes private.
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";

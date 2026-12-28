@@ -91,8 +91,8 @@ export class Syncing extends Context.Service<
     readonly cancel: (id: RepositoryId) => Effect.Effect<void>;
     /** Whether the person cancelled work on the repository this run. */
     readonly cancelled: (id: RepositoryId) => Effect.Effect<boolean>;
-    /** Drops a removed repository's record. */
     readonly invalidate: (id: RepositoryId) => Effect.Effect<void, StateWriteFailed>;
+    /** Drops a removed repository's record. */
     readonly forget: (id: RepositoryId) => Effect.Effect<void, StateWriteFailed>;
   }
 >()("@matter/code/Syncing") {

@@ -392,11 +392,6 @@ export class Worktrees extends Context.Service<
       forget: Effect.Effect<void, E>,
       beforeRemove?: Effect.Effect<void>,
     ) => Effect.Effect<Settled, RemovalFailure | E>;
-    /** Removes a kept worktree, changes and all, as long as its facts are
-     * still the ones shown (`revision`); the branch stays. Its owner writes
-     * the removal down (`forget`) in the step that removes it. `ready` is
-     * the last look before the folder goes, after the teardown (an agent's
-     * allowed action). */
     /** The scripts a worktree's repository names, as trusted now. */
     readonly scripts: (
       worktree: Worktree,
@@ -412,6 +407,11 @@ export class Worktrees extends Context.Service<
       Stream.Stream<CommandEvent, NoLoginShell | CommandNotStarted>,
       GitFailure | ScriptUnavailable
     >;
+    /** Removes a kept worktree, changes and all, as long as its facts are
+     * still the ones shown (`revision`); the branch stays. Its owner writes
+     * the removal down (`forget`) in the step that removes it. `ready` is
+     * the last look before the folder goes, after the teardown (an agent's
+     * allowed action). */
     readonly deleteNow: <E, F = never>(
       worktree: Worktree,
       revision: string,

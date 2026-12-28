@@ -1,9 +1,8 @@
 // Precise restores: a whole thread or one repository back to a point, one
 // file back to a side it had, or one hunk of a diff taken back. They write
 // working files and nothing else: each branch and index stays as it is, and
-// nothing is reset or cleaned wholesale. Ported from `code/src/restore.ts`;
-// T3 Code's restore (`git restore` then `git clean` of the whole checkout) is
-// the mechanism this one avoids.
+// nothing is reset or cleaned wholesale. T3 Code's restore (`git restore`
+// then `git clean` of the whole checkout) is the mechanism this one avoids.
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
