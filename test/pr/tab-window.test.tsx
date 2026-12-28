@@ -1154,3 +1154,43 @@ test("on a phone, with the thread's panel put away, its pull request's acts leav
   expect(threadMenu).toContain("Copy link");
   expect(button(document.body, "Write a comment")).toBeDefined();
 });
+
+test("from Guide on a picked commit, opening a file goes to Code on every commit in one move of the thread's place", async () => {
+  const code = await setup(
+    {
+      guide: {
+        guide: {
+          headSha: HEAD,
+          generatedAt: at(1),
+          writer: { engine: "claude", model: "Opus" },
+          stops: [
+            {
+              title: "The login",
+              summary: "It checks the password first.",
+              attention: null,
+              excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
+              files: [],
+              notes: [],
+              questions: [],
+            },
+          ],
+        },
+        run: null,
+        currentHeadSha: HEAD,
+      },
+      diff: {
+        value: { files: [], next: null, withheldPart: false, withheldReadable: false },
+        readAt: 1,
+        failure: null,
+      },
+    },
+    thread,
+    () => null,
+    { prTab: "guide", prCommit: "abcdef1" },
+  );
+  const before = code.places.length;
+  await act(async () => button(code.element, "Open in Code")?.click());
+  await act(async () => await new Promise((done) => setTimeout(done, 0)));
+  // One change of the place, both at once: a second would start from the first's.
+  expect(code.places.slice(before)).toEqual([{ prTab: "code", prCommit: undefined }]);
+});

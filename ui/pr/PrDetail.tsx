@@ -49,7 +49,7 @@ import {
   useKeptValue,
   usePrReadCache,
 } from "../kept-reads.ts";
-import { useThreadParam } from "../thread/location.tsx";
+import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ActSaidLine, ApproveWorkflows, HeaderActs, UpdateButtons, usePrActs } from "./Acts.tsx";
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "./BitbucketScopeRecovery.tsx";
 import { CodeTab, type Reveal } from "./Code.tsx";
@@ -918,9 +918,12 @@ export function PrDetail({
     }),
     [headerScroll],
   );
-  // The Code tab on `commit`: the page's in one step, as its place holds both.
+  // The Code tab on `commit` in one move, the page's or the thread's: its
+  // place holds both, and a second move would start from the first's.
+  const threadPlace = useThreadLocation().change;
   const toCodeEvent = useEffectEvent((commit: string | undefined) => {
     if (page !== undefined) return page.openCode(commit);
+    if (threadPlace !== undefined) return threadPlace({ prTab: "code", prCommit: commit });
     setPrCommit(commit);
     setTab("code");
   });
