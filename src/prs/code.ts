@@ -41,6 +41,7 @@ import {
   type Part,
   type PrLane,
   READ_GAP,
+  type ShownRead,
   samePart,
   shownName,
 } from "../domain/prs/lane.ts";
@@ -220,6 +221,22 @@ export const codeActs = (deps: CodeDeps) => {
     return files;
   });
 
+  /** A read the window shows, held on the lane while it does. */
+  const shownRead = <A, B>(shown: ShownRead<A>, map: (value: A) => B) => {
+    const name = shownName(shown);
+    return Stream.unwrap(
+      Effect.as(
+        prLane.showRead(shown),
+        prLane.shownReads.pipe(
+          Stream.map((all) => all.get(name)),
+          Stream.filter((part) => part !== undefined),
+          Stream.changesWith(samePart),
+          Stream.map((part) => shownPart(part as Part<A>, map)),
+        ),
+      ),
+    );
+  };
+
   /** The window's page of the diff while it shows it, held on the lane. */
   const diffShown = (input: {
     readonly ref: PrRef;
@@ -236,22 +253,7 @@ export const codeActs = (deps: CodeDeps) => {
       read: hosts.diff(input.ref, { commit: input.commit, page }),
       pace: () => (input.commit === null ? READ_GAP : COMMIT_DIFF_GAP),
     };
-    const name = shownName(shown);
-    return Stream.unwrap(
-      Effect.as(
-        prLane.showRead(shown),
-        prLane.shownReads.pipe(
-          Stream.map((all) => all.get(name)),
-          Stream.filter((part) => part !== undefined),
-          Stream.changesWith(samePart),
-          Stream.map((part) =>
-            shownPart(part as Part<HostDiff>, (diff) =>
-              pageOf(diff, page, offset, input.whitespace),
-            ),
-          ),
-        ),
-      ),
-    );
+    return shownRead(shown, (diff) => pageOf(diff, page, offset, input.whitespace));
   };
 
   /** The viewer's viewed marks: the host's on GitHub, Code's on Bitbucket,
@@ -286,18 +288,7 @@ export const codeActs = (deps: CodeDeps) => {
       read: viewedRead(ref),
       pace: () => VIEWED_GAP,
     };
-    const name = shownName(shown);
-    return Stream.unwrap(
-      Effect.as(
-        prLane.showRead(shown),
-        prLane.shownReads.pipe(
-          Stream.map((all) => all.get(name)),
-          Stream.filter((part) => part !== undefined),
-          Stream.changesWith(samePart),
-          Stream.map((part) => shownPart(part as Part<PrFilesViewed>, (value) => value)),
-        ),
-      ),
-    );
+    return shownRead(shown, (viewed) => viewed);
   };
 
   /** Ticks or unticks files: GitHub's own marks, or Code's with the revision
