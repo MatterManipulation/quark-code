@@ -266,6 +266,54 @@ test("a file folds when marked Viewed and opens when unmarked", async () => {
   expect(host.querySelector("button[aria-label='Fold src/search.ts']")).not.toBeNull();
 });
 
+/** Runs with an observer as a browser's, which says a file is near only when told to. */
+async function watched(run: (near: () => Promise<void>) => Promise<void>) {
+  const before = globalThis.IntersectionObserver;
+  let say = () => {};
+  globalThis.IntersectionObserver = class {
+    constructor(private readonly seen: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      say = () =>
+        this.seen([{ target, isIntersecting: true } as IntersectionObserverEntry], this as never);
+    }
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+  try {
+    await run(() => act(async () => say()));
+  } finally {
+    await cleanup?.();
+    cleanup = undefined;
+    globalThis.IntersectionObserver = before;
+  }
+}
+
+test("a file that starts folded is its header alone, and unfolds away from the view without its lines", () =>
+  watched(async (near) => {
+    const { host, redraw } = await draw({ folded: true, onNear: () => {} });
+    const section = host.querySelector<HTMLElement>("section");
+    expect(section?.style.minHeight).toBe("");
+    // jsdom lays nothing out, so it isn't in view: the room its lines take.
+    await redraw({ folded: false });
+    expect(texts(host)).toEqual([]);
+    expect(section?.style.minHeight).not.toBe("");
+    await redraw({ folded: true });
+    expect(section?.style.minHeight).toBe("");
+    await redraw({ folded: false });
+    await near();
+    expect(texts(host)).toHaveLength(5);
+    expect(section?.style.minHeight).toBe("");
+  }));
+
+test("a file unfolded in view has its lines at once, before the browser says it is near", () =>
+  watched(async () => {
+    const { host, redraw } = await draw({ folded: true, onNear: () => {} });
+    const section = host.querySelector<HTMLElement>("section");
+    if (section) section.getBoundingClientRect = () => ({ top: 10, bottom: 200 }) as DOMRect;
+    await redraw({ folded: false });
+    expect(texts(host)).toHaveLength(5);
+  }));
+
 test("a conversation is drawn under the line it ends on in both layouts, and above when its line isn't drawn", async () => {
   const order = (host: HTMLElement) =>
     [...host.querySelectorAll("code, aside")].map((each) => each.textContent ?? "");

@@ -5,7 +5,15 @@
 // Ported from old Code's `ui/FileDiff.tsx`.
 import type { Read } from "@matter/sdk/window";
 import { Button, Icon, ProblemNotice, Tooltip } from "@matter/ui";
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
 import {
   type Commenting,
@@ -128,8 +136,9 @@ export function FileDiff({
   // When a real IntersectionObserver is available and lines are already loaded,
   // start with an estimated placeholder height so offscreen files don't eagerly
   // highlight and mount thousands of DOM nodes before the first observation fires.
+  // One that starts folded does too, for when it unfolds: Expand all unfolds
+  // every file at once.
   const [away, setAway] = useState<number | null>(() =>
-    !folded &&
     onNear !== undefined &&
     !kept &&
     replaced === undefined &&
@@ -155,7 +164,13 @@ export function FileDiff({
       }),
     !folded,
   );
-  const undrawn = away !== null && !keepsDrawn && !kept;
+  // Unfolded in view, its lines come with it: the observer says so a frame late.
+  useLayoutEffect(() => {
+    const at = folded ? undefined : section.current?.getBoundingClientRect();
+    if (at && at.bottom > 0 && at.top < window.innerHeight) setAway(null);
+  }, [folded, section]);
+  // Folded it is its header alone, whatever room its lines took.
+  const undrawn = !folded && away !== null && !keepsDrawn && !kept;
   return (
     <section
       ref={section}
