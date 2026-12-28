@@ -17,6 +17,17 @@ export interface RepositoryChoice<Id extends string> {
   readonly cloning: string | null;
 }
 
+/** The choices whose title holds `query`, any case; all while it is empty. */
+export const matching = <Id extends string>(
+  choices: readonly RepositoryChoice<Id>[],
+  query: string,
+): readonly RepositoryChoice<Id>[] => {
+  const needle = query.trim().toLowerCase();
+  return needle === ""
+    ? choices
+    : choices.filter((each) => each.title.toLowerCase().includes(needle));
+};
+
 /** The button's words: none, the one, or how many. */
 export const repositoriesWords = (titles: readonly string[]): string =>
   titles.length === 0
@@ -59,9 +70,7 @@ export function Repositories<Id extends string>({
   const titles = picked.flatMap((id) => choices.find((each) => each.id === id)?.title ?? []);
   const words = repositoriesWords(titles);
   const prefix = sharedPrefix(choices.map((each) => each.title));
-  const needle = query.trim().toLowerCase();
-  const shown =
-    needle === "" ? choices : choices.filter((each) => each.title.toLowerCase().includes(needle));
+  const shown = matching(choices, query);
   return (
     <span ref={wrap} className="matter-menu-field code-repos">
       <button
@@ -160,7 +169,9 @@ export function Repositories<Id extends string>({
  * picks one alone; the sign at a row's end adds it to those picked, or puts a
  * picked one away while several are; No repository after them; and Clone
  * repository… last. A row not cloned yet says how its clone stands. The
- * picked one is brought into view as the page opens. */
+ * picked one is brought into view as the page opens. Past SEARCHED_FROM, a
+ * search heads the rows, as in the menu, but takes no focus: that would
+ * raise the keyboard. One the search hides stays picked. */
 export function RepositoryRows<Id extends string>({
   choices,
   picked,
@@ -180,64 +191,80 @@ export function RepositoryRows<Id extends string>({
       ?.querySelector<HTMLElement>('[aria-pressed="true"]')
       ?.scrollIntoView?.({ block: "nearest" });
   }, []);
+  const [query, setQuery] = useState("");
+  const searched = choices.length > SEARCHED_FROM;
+  const shown = searched ? matching(choices, query) : choices;
   const several = picked.length > 1;
   return (
-    <ul ref={list} className="code-start-rows" aria-label="Repositories">
-      {choices.map((each) => {
-        const checked = picked.includes(each.id);
-        // Added beside the others, or put away from them; one not cloned goes alone.
-        const sign =
-          each.cloning !== null
-            ? null
-            : checked
-              ? several
-                ? { label: `Put ${each.title} away`, icon: "close" as const }
-                : null
-              : picked.length > 0
-                ? { label: `Add ${each.title}`, icon: "add" as const }
-                : null;
-        return (
-          <li key={each.id} className="code-start-row" data-picked={checked || undefined}>
-            <button
-              type="button"
-              aria-pressed={checked}
-              aria-label={each.cloning === null ? each.title : `${each.title} (${each.cloning})`}
-              className="code-start-row-pick"
-              title={each.title}
-              onClick={() => onChange([each.id])}
-            >
-              <span className="code-start-row-name">{each.title}</span>
-              {each.cloning !== null && (
-                <span className="code-start-row-state">{each.cloning}</span>
-              )}
-              {checked && <Icon name="check" className="code-start-row-check" />}
-            </button>
-            {sign !== null && (
+    <>
+      {searched && (
+        <SearchField
+          label="Search repositories"
+          className="code-start-search"
+          value={query}
+          onValue={setQuery}
+        />
+      )}
+      <ul ref={list} className="code-start-rows" aria-label="Repositories">
+        {searched && shown.length === 0 && (
+          <li className="code-start-row code-start-row-nomatch">No repository matches.</li>
+        )}
+        {shown.map((each) => {
+          const checked = picked.includes(each.id);
+          // Added beside the others, or put away from them; one not cloned goes alone.
+          const sign =
+            each.cloning !== null
+              ? null
+              : checked
+                ? several
+                  ? { label: `Put ${each.title} away`, icon: "close" as const }
+                  : null
+                : picked.length > 0
+                  ? { label: `Add ${each.title}`, icon: "add" as const }
+                  : null;
+          return (
+            <li key={each.id} className="code-start-row" data-picked={checked || undefined}>
               <button
                 type="button"
-                className="code-start-row-add"
-                aria-label={sign.label}
-                title={sign.label}
-                onClick={() => onChange(toggled(picked, each.id, choices))}
+                aria-pressed={checked}
+                aria-label={each.cloning === null ? each.title : `${each.title} (${each.cloning})`}
+                className="code-start-row-pick"
+                title={each.title}
+                onClick={() => onChange([each.id])}
               >
-                <Icon name={sign.icon} />
+                <span className="code-start-row-name">{each.title}</span>
+                {each.cloning !== null && (
+                  <span className="code-start-row-state">{each.cloning}</span>
+                )}
+                {checked && <Icon name="check" className="code-start-row-check" />}
               </button>
-            )}
-          </li>
-        );
-      })}
-      <li className="code-start-row" data-picked={picked.length === 0 || undefined}>
-        <button
-          type="button"
-          aria-pressed={picked.length === 0}
-          className="code-start-row-pick code-start-row-none"
-          onClick={() => onChange([])}
-        >
-          <span className="code-start-row-name">No repository</span>
-          {picked.length === 0 && <Icon name="check" className="code-start-row-check" />}
-        </button>
-      </li>
-      {clone}
-    </ul>
+              {sign !== null && (
+                <button
+                  type="button"
+                  className="code-start-row-add"
+                  aria-label={sign.label}
+                  title={sign.label}
+                  onClick={() => onChange(toggled(picked, each.id, choices))}
+                >
+                  <Icon name={sign.icon} />
+                </button>
+              )}
+            </li>
+          );
+        })}
+        <li className="code-start-row" data-picked={picked.length === 0 || undefined}>
+          <button
+            type="button"
+            aria-pressed={picked.length === 0}
+            className="code-start-row-pick code-start-row-none"
+            onClick={() => onChange([])}
+          >
+            <span className="code-start-row-name">No repository</span>
+            {picked.length === 0 && <Icon name="check" className="code-start-row-check" />}
+          </button>
+        </li>
+        {clone}
+      </ul>
+    </>
   );
 }

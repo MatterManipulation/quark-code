@@ -131,10 +131,37 @@
 .code-start[data-phone] .code-start-address {
   flex: none;
 }
-/* What stops it or what a clone does, between the list and the box. */
-.code-start[data-phone]
-  > :not(.code-start-work, .code-start-scroll, .code-start-box, .code-start-more) {
-  margin: 0 16px 8px;
+/* What stops it or what a clone does, between the list and the box. A long
+   one gives way with the list, scrolling inside its own room, so the box and
+   the line under it stay on screen even with the keyboard up. */
+.code-start-notices {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  max-height: 35%;
+  margin: 0 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.code-start-notices:not(:empty) {
+  margin-bottom: 8px;
+}
+.code-start[data-phone] > :is(.code-start-box, .code-start-more) {
+  flex: none;
+}
+/* Past eight repositories, the search heads the list, as in the menu. */
+.code-start-search {
+  flex: none;
+}
+.code-start-row-nomatch {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 0 14px;
+  font-size: 14px;
+  color: var(--matter-text-secondary);
 }
 .code-start[data-phone] > .code-start-box {
   padding: 0 16px;

@@ -3,10 +3,13 @@
 // picks one alone; the sign at a row's end adds another beside it, or puts a
 // picked one away; a repository still cloning says so in its row and is
 // picked alone, as the desktop's menu has it (`toggled`).
+import { testClient, testFrame } from "@matter/testing";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
 import { type RepositoryChoice, RepositoryRows } from "../../ui/start/Repositories.tsx";
+import { StartPlace } from "../../ui/start/StartPlace.tsx";
+import { backend, button, drawn, PAGE_STATES } from "../thread/window-testing.tsx";
 
 const choices: readonly RepositoryChoice<string>[] = [
   { id: "harbor", title: "harbor", cloning: null },
@@ -14,13 +17,23 @@ const choices: readonly RepositoryChoice<string>[] = [
   { id: "docs", title: "handbook", cloning: "cloning 41%" },
 ];
 
-let gone: (() => void) | undefined;
-afterEach(() => {
-  gone?.();
+let gone: (() => void | Promise<void>) | undefined;
+afterEach(async () => {
+  await gone?.();
   gone = undefined;
 });
 
-async function rows(start: readonly string[]) {
+/** Types `words` into `field` as a person does. */
+const typeInto = (field: HTMLInputElement, words: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+async function rows(
+  start: readonly string[],
+  offered: readonly RepositoryChoice<string>[] = choices,
+) {
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
@@ -30,7 +43,7 @@ async function rows(start: readonly string[]) {
     picked = now;
     return (
       <RepositoryRows
-        choices={choices}
+        choices={offered}
         picked={now}
         onChange={setNow}
         clone={
@@ -92,4 +105,94 @@ test("a repository still cloning says so in its row, has no sign, and is picked 
   // Adding a cloned one beside it drops the one still cloning, as the menu does.
   await view.press("Add harbor");
   expect(view.picked()).toEqual(["harbor"]);
+});
+
+const service = (n: number): RepositoryChoice<string> => ({
+  id: `service${n}`,
+  title: `service-${String(n).padStart(2, "0")}`,
+  cloning: null,
+});
+
+test("past eight repositories, a search heads the rows as in the menu; one it hides stays picked", async () => {
+  const view = await rows(
+    ["service1"],
+    Array.from({ length: 12 }, (_, i) => service(i + 1)),
+  );
+  const field = view.element.querySelector<HTMLInputElement>(
+    'input[aria-label="Search repositories"]',
+  ) as HTMLInputElement;
+  // It takes no focus: that would raise a phone's keyboard.
+  expect(document.activeElement).not.toBe(field);
+  await typeInto(field, "SERVICE-1");
+  expect(view.shown()).toEqual(["service-10", "service-11", "service-12", "No repository"]);
+  // service-01 is hidden, and still picked.
+  expect(view.picked()).toEqual(["service1"]);
+  await view.press("Add service-11");
+  expect(view.picked()).toEqual(["service1", "service11"]);
+  await typeInto(field, "harbour");
+  expect(view.element.textContent).toContain("No repository matches.");
+  expect(view.shown()).toEqual(["No repository"]);
+  expect(view.element.querySelector("li:last-child")?.textContent).toBe("Clone repository…");
+});
+
+test("with eight repositories or fewer, the rows have no search", async () => {
+  const view = await rows(["harbor"]);
+  expect(view.element.querySelector('input[aria-label="Search repositories"]')).toBeNull();
+});
+
+const repository = (id: string, title: string) => ({
+  id,
+  title,
+  source: { _tag: "remote", url: `https://github.com/tidewater/${title}.git` },
+  trust: { _tag: "repository" },
+  trustedSettings: [],
+});
+const fetched = { fetchedAt: 1, failure: null };
+
+test("a repository cloned from the phone's New thread is picked alone, the others put away", async () => {
+  const harbor = repository("rharbor00000", "harbor");
+  const web = repository("rweb00000000", "harbor-web");
+  const tide = repository("rtide0000000", "tide-tables");
+  const code = backend((member) =>
+    member === "clone" ? { ok: true, value: tide } : { ok: true, value: [] },
+  );
+  for (const [member, value] of Object.entries({
+    ...PAGE_STATES,
+    repositories: [harbor, web],
+    syncRecords: { [harbor.id]: fetched, [web.id]: fetched },
+    progress: [],
+    waitingForClone: {},
+    lastTarget: null,
+  }))
+    await code.set(member, value);
+  const frame = testFrame({ compact: true });
+  const window = await drawn(code.port, () =>
+    frame.wrap(<StartPlace params={{}} client={testClient()} />),
+  );
+  gone = window.gone;
+  const { element } = window;
+  const ticked = () =>
+    [...element.querySelectorAll('.code-start-row-pick[aria-pressed="true"]')].map(
+      (each) => each.textContent,
+    );
+  await act(async () => button(element, "harbor")?.click());
+  await act(async () =>
+    element.querySelector<HTMLElement>('[aria-label="Add harbor-web"]')?.click(),
+  );
+  expect(ticked()).toEqual(["harbor", "harbor-web"]);
+  await act(async () => button(element, "Clone repository…")?.click());
+  await typeInto(
+    element.querySelector<HTMLInputElement>(
+      'input[aria-label="Clone a repository by its address"]',
+    ) as HTMLInputElement,
+    "https://github.com/tidewater/tide-tables.git",
+  );
+  await act(async () => button(element, "Clone")?.click());
+  await code.set("repositories", [harbor, web, tide]);
+  expect(code.calls).toContainEqual([
+    "clone",
+    { source: "https://github.com/tidewater/tide-tables.git" },
+  ]);
+  // The clone goes alone: harbor-web isn't started beside it.
+  expect(ticked()).toEqual(["tide-tables"]);
 });

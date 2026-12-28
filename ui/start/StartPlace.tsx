@@ -271,7 +271,8 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
           if (!ran.ok) return;
           setAddress("");
           setShowClone(false);
-          setPicked(ran.value.id);
+          // A clone goes alone, as `toggled` has it: the others are put away.
+          pick([ran.value.id]);
         });
       }}
     >
@@ -439,7 +440,8 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
             }
           />
         </div>
-        {notices}
+        {/* They give way, scrolling inside themselves: the box stays on screen. */}
+        <div className="code-start-notices">{notices}</div>
         {boxAndMore}
       </div>
     );
