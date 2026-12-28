@@ -67,7 +67,7 @@ import { PrDetail } from "../pr/PrDetail.tsx";
 import { usePrShown } from "../pr/reading.ts";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
-import { keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
+import { commentDrafts, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
 import {
   closing,
   codeAt,
@@ -497,7 +497,7 @@ function Column({
     [intentStore],
   );
   const openEvent = useEffectEvent((entry: ListEntry, keyboard: boolean) => {
-    if (compact) keepScroll(scroller.current?.scrollTop ?? 0);
+    if (compact) keepScroll(params, scroller.current?.scrollTop ?? 0);
     open(entry, keyboard);
   });
   const onOpen = useCallback(
@@ -508,13 +508,17 @@ function Column({
   const [searching, setSearching] = useState(false);
   const marker = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  // Back from a pull request on a phone: the list where it was, once its rows are drawn.
-  const drawnRows = groups !== undefined;
-  useLayoutEffect(() => {
-    if (!compact || !drawnRows || scroller.current === null) return;
-    const top = takeScroll();
+  // Back from a pull request on a phone: the list where it was, once the
+  // rows of the list it was taken from are drawn, not another's.
+  const drawnAt = groups === undefined ? null : JSON.stringify(params);
+  const restoreScroll = useEffectEvent(() => {
+    if (!compact || scroller.current === null) return;
+    const top = takeScroll(params);
     if (top > 0) scroller.current.scrollTop = top;
-  }, [compact, drawnRows]);
+  });
+  useLayoutEffect(() => {
+    if (drawnAt !== null) restoreScroll();
+  }, [drawnAt]);
   // The head condenses once the controls have scrolled away, as T3's does.
   // It sits above the list's scroller, as T3's top bar does: nothing passes under it.
   useEffect(() => {
@@ -1169,13 +1173,16 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   // window) opens it there.
   const arrived = useRef(Object.keys(params).length === 0 ? keptList() : undefined);
   const settle = useEffectEvent((place: PullsParams, phone: boolean) => {
-    // Only as the list arrives: a list cleared to its defaults later stays so.
+    // Only once the page knows it is a phone, and only as the list arrives:
+    // a list cleared to its defaults later stays so.
+    if (!phone) return;
     const back = arrived.current;
     arrived.current = undefined;
-    if (!phone) return;
-    if (back !== undefined && Object.keys(back).length > 0) return void navigate("pulls", back);
+    if (back !== undefined && Object.keys(place).length === 0 && Object.keys(back).length > 0)
+      return void navigate("pulls", back);
     keepList(place);
-    if (place.active !== undefined)
+    // An address that is no pull request stays in the list: nothing to open.
+    if (place.active !== undefined && prOfUrl(place.active) !== null)
       navigate("pull", {
         page: place.active,
         ...(place.tab === undefined ? {} : { tab: place.tab }),
@@ -1184,8 +1191,8 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   });
   useLayoutEffect(() => settle(params, compact), [params, compact]);
   const [besideKept, keepBeside] = useBesideKept();
-  // Unsent general comment drafts stay local to this window and computer.
-  const commentDrafts = useRef(new Map<string, string>());
+  // Unsent general comment drafts stay local to this window and computer
+  // (`kept.ts`), the phone's page and this one alike.
   const [revealEnd, setRevealEnd] = useState(0);
   const stageRef = useRef<HTMLDivElement>(null);
   const [narrowPane, setNarrowPane] = useState(false);
@@ -1324,10 +1331,10 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           openThread: (id) => navigate("thread", { id }),
           whole,
           commentDraft: {
-            initial: commentDrafts.current.get(draftKey) ?? "",
+            initial: commentDrafts.get(draftKey) ?? "",
             keep: (body) => {
-              if (body.length === 0) commentDrafts.current.delete(draftKey);
-              else commentDrafts.current.set(draftKey, body);
+              if (body.length === 0) commentDrafts.delete(draftKey);
+              else commentDrafts.set(draftKey, body);
             },
           },
         }}

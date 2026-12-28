@@ -4,6 +4,7 @@
 // (Merge…, Watch, the merge blockers, the checks and the comments).
 import { createHash } from "node:crypto";
 import { testFrame } from "@matter/testing";
+import { SidebarLayout } from "@matter/ui";
 import { act, useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { bitbucketScopes, bitbucketTokenNeeds } from "../../src/domain/hosts/connection-needs.ts";
@@ -198,15 +199,29 @@ async function setup(
       </ThreadLocation.Provider>
     );
   }
-  const frame = testFrame({ compact });
-  const window = await drawn(code.port, () => frame.wrap(<Located />), {
-    openExternal: async (url: string) => {
-      opened.push(url);
+  const frame = testFrame({ compact, endPanel: true });
+  // On a phone the pull request is in the thread's end panel, which the frame shows or puts away.
+  const window = await drawn(
+    code.port,
+    () =>
+      frame.wrap(
+        compact ? (
+          <SidebarLayout sidebar={null} endPanel={<Located />} endPanelLabel="Panel">
+            <p>The thread</p>
+          </SidebarLayout>
+        ) : (
+          <Located />
+        ),
+      ),
+    {
+      openExternal: async (url: string) => {
+        opened.push(url);
+      },
+      openSettings: async (section) => {
+        opened.push(`settings:${section ?? ""}`);
+      },
     },
-    openSettings: async (section) => {
-      opened.push(`settings:${section ?? ""}`);
-    },
-  });
+  );
   gone = window.gone;
   return { ...code, ...window, opened, places, frame };
 }
@@ -1125,5 +1140,17 @@ test("on a phone the thread's pull request has no title of its own, says what ho
   expect(threadMenu).toContain("Copy link");
   // Its one act is in the dock, beside Write a comment.
   expect(code.frame.actions().dock).toBeDefined();
+  expect(button(document.body, "Write a comment")).toBeDefined();
+});
+
+test("on a phone, with the thread's panel put away, its pull request's acts leave the title's menu and the dock", async () => {
+  const code = await setup({}, thread, () => null, {}, true);
+  expect(threadMenu).toContain("Copy link");
+  await act(async () => code.frame.setEndPanel(false));
+  expect(threadMenu).toEqual([]);
+  expect(button(document.body, "Write a comment")).toBeUndefined();
+  // Shown again, they come back.
+  await act(async () => code.frame.setEndPanel(true));
+  expect(threadMenu).toContain("Copy link");
   expect(button(document.body, "Write a comment")).toBeDefined();
 });

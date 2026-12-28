@@ -20,6 +20,7 @@ import type { PrList } from "../../src/prs/list-service.ts";
 import type { PrShown } from "../../src/prs/service.ts";
 import type { Connection } from "../../src/stored/repositories.ts";
 import ui from "../../ui/index.tsx";
+import { forgetKept, keepScroll, takeScroll } from "../../ui/pulls/kept.ts";
 import type { PullsParams } from "../../ui/pulls/place.ts";
 import { backend, button, PAGE_STATES } from "../thread/window-testing.tsx";
 
@@ -160,6 +161,8 @@ const focused = () => {
 let gone: (() => Promise<void>) | undefined;
 beforeEach(() => {
   globalThis.localStorage?.removeItem("code:pulls:beside");
+  // Each test is a window just opened: nothing of the list kept from another.
+  forgetKept();
 });
 afterEach(async () => {
   await gone?.();
@@ -233,6 +236,9 @@ async function setup(
     element,
     location: () => win.location,
     navigate: (at: { view: string; params: object }) => act(async () => win.navigate(at as never)),
+    /** Moves the window, inside an `act` the test holds. */
+    move: (at: { view: string; params: object }) => win.navigate(at as never),
+    navigations: () => win.navigationRequests,
     titles: win.titleChanges,
   };
 }
@@ -540,4 +546,126 @@ test("on a phone the pull request's one act is in the dock beside Write a commen
   await act(async () => said.dock?.onSelect());
   expect(document.body.textContent).toContain("Merge #7?");
   expect(view.calls.some(([member]) => member === "merge")).toBe(false);
+});
+
+/** The open dialog that asks, and its button that confirms. */
+const asking = () => document.querySelector<HTMLElement>(".matter-confirm-modal");
+const confirmIn = (dialog: HTMLElement | null, words: string) =>
+  [...(dialog?.querySelectorAll("button") ?? [])].find((each) => each.textContent === words);
+
+test("on a phone a push while Merge asks closes the dialog, merges nothing and says why", async () => {
+  const view = await setup({}, { compact: true });
+  await view.navigate({ view: "pull", params: { page: url } });
+  await act(async () => view.frame.actions().dock?.onSelect());
+  expect(asking()?.textContent).toContain(`Merge at ${HEAD.slice(0, 7)}`);
+  // A push lands: the head the person was asked about is gone.
+  const pushed = ReadHead.make("c".repeat(40));
+  await act(async () =>
+    view.set("shown", { ...shown, detail: { ...shown.detail, value: detail({ head: pushed }) } }),
+  );
+  expect(asking()).toBeNull();
+  expect(view.element.textContent).toContain("Nothing was done: the pull request changed");
+  expect(view.calls.some(([member]) => member === "merge")).toBe(false);
+});
+
+test("on a phone two quick taps on Confirm merge once, at the head asked about", async () => {
+  const view = await setup({}, { compact: true });
+  await view.navigate({ view: "pull", params: { page: url } });
+  await act(async () => view.frame.actions().dock?.onSelect());
+  const confirm = confirmIn(asking(), "Merge");
+  await act(async () => {
+    confirm?.click();
+    confirm?.click();
+  });
+  const merges = view.calls.filter(([member]) => member === "merge");
+  expect(merges).toHaveLength(1);
+  expect(merges[0]?.[1]).toMatchObject({ head: HEAD, auto: false });
+});
+
+test("on a phone the kept list comes back only once the page knows it is a phone, and a list cleared later stays cleared", async () => {
+  const view = await setup({ state: "closed", query: "login" }, { compact: true });
+  await view.navigate({ view: "pull", params: { page: url } });
+  // The list opens before the window says it is compact: nothing taken yet.
+  await act(async () => {
+    view.frame.setCompact(false);
+    view.move({ view: "pulls", params: {} });
+  });
+  expect(view.location()).toEqual({ view: "pulls", params: {} });
+  await act(async () => view.frame.setCompact(true));
+  expect(view.location()).toEqual({ view: "pulls", params: { state: "closed", query: "login" } });
+  // Cleared to its defaults by the person, it stays so.
+  await view.navigate({ view: "pulls", params: {} });
+  expect(view.location()).toEqual({ view: "pulls", params: {} });
+});
+
+test("a list's scroll comes back only to the list it was taken from, once", () => {
+  keepScroll({ state: "closed" }, 240);
+  expect(takeScroll({})).toBe(0);
+  expect(takeScroll({ state: "closed", opened: [url], active: url })).toBe(0);
+  expect(takeScroll({ state: "closed" })).toBe(240);
+  expect(takeScroll({ state: "closed" })).toBe(0);
+});
+
+test("on a phone an address that is no pull request stays in the list", async () => {
+  const nowhere = "https://example.com/not/a/pull/request";
+  const view = await setup({ opened: [nowhere], active: nowhere }, { compact: true });
+  expect(view.location()?.view).toBe("pulls");
+  await view.navigate({ view: "pull", params: { page: nowhere } });
+  expect(view.location()?.view).toBe("pulls");
+  expect(view.location()?.params).not.toHaveProperty("active");
+});
+
+test("narrowed and widened again, an unsent comment and the other opened pull requests stay", async () => {
+  const view = await setup({ opened: [otherUrl, url], active: url });
+  await press(view.element, "Comment on pull request");
+  await typeIn(
+    view.element.querySelector<HTMLTextAreaElement>(".code-pr-composer-pop textarea"),
+    "Half a thought",
+  );
+  await act(async () => view.frame.setCompact(true));
+  expect(view.location()).toMatchObject({ view: "pull", params: { page: url } });
+  await act(async () => view.frame.setCompact(false));
+  expect(view.location()).toMatchObject({
+    view: "pulls",
+    params: { opened: [otherUrl, url], active: url },
+  });
+  await press(view.element, "Comment on pull request");
+  expect(
+    view.element.querySelector<HTMLTextAreaElement>(".code-pr-composer-pop textarea")?.value,
+  ).toBe("Half a thought");
+});
+
+test("from Guide on a picked commit, opening a file goes to Code on every commit in one move", async () => {
+  const view = await setup({}, { compact: true });
+  await view.set("guide", {
+    guide: {
+      headSha: HEAD,
+      generatedAt: at(1),
+      writer: { engine: "claude", model: "Opus" },
+      stops: [
+        {
+          title: "The login",
+          summary: "It checks the password first.",
+          attention: null,
+          excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
+          files: [],
+          notes: [],
+          questions: [],
+        },
+      ],
+    },
+    run: null,
+    currentHeadSha: HEAD,
+  });
+  await view.set("diff", {
+    value: { files: [], next: null, withheldPart: false, withheldReadable: false },
+    readAt: 1,
+    failure: null,
+  });
+  await view.navigate({ view: "pull", params: { page: url, tab: "guide", commit: "abcdef1" } });
+  const before = view.navigations().length;
+  await press(view.element, "Open in Code");
+  await act(async () => await new Promise((done) => setTimeout(done, 0)));
+  expect(view.location()).toEqual({ view: "pull", params: { page: url, tab: "code" } });
+  expect(view.navigations().length - before).toBe(1);
 });

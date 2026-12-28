@@ -616,7 +616,7 @@ function Description({ asked }: { asked?: number }) {
   };
   if (asked !== undefined && asked !== answered) {
     setAnswered(asked);
-    if (canEdit) setEditing(description);
+    if (canEdit && editing === null) setEditing(description);
   }
   const body =
     editing !== null ? (

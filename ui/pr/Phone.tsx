@@ -11,12 +11,19 @@ import {
   Icon,
   type MenuGroups,
   ModalBackdrop,
+  useSidebar,
   WindowActions,
   type WindowLead,
 } from "@matter/ui";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { PrDetail } from "../../src/domain/prs/detail.ts";
-import { type Check, type PrStatus, prKey } from "../../src/domain/prs/model.ts";
+import {
+  type Check,
+  MERGE_METHOD_LABELS,
+  type MergeMethod,
+  type PrStatus,
+  prKey,
+} from "../../src/domain/prs/model.ts";
 import { gitService } from "../../src/git/service.ts";
 import { handOffKey } from "../../src/prs/findings.ts";
 import { prService } from "../../src/prs/service.ts";
@@ -50,7 +57,16 @@ import "./phone.css";
 import { usePrScope } from "./scope.ts";
 import { setThreadActs } from "./thread-acts.ts";
 
-type Asked = "merge" | "enable-auto-merge" | "close" | "revert";
+/** What a dialog asks about, as data: the act, and the pull request, its
+ * head, its state and the merge method as they were when it opened. Confirmed,
+ * exactly that is done; if the pull request moved on meanwhile, nothing is. */
+interface Asking {
+  readonly action: "merge" | "enable-auto-merge" | "close" | "revert" | "delete-branch";
+  readonly key: string;
+  readonly head: string;
+  readonly state: PrDetail["state"];
+  readonly method: MergeMethod;
+}
 
 /** The dock's act, the one the header's big button offers, worded; none for
  * a pull request merged, closed, or with auto-merge on (its menu turns it off). */
@@ -58,7 +74,7 @@ function leadOf(
   primary: ReturnType<typeof usePrimary>,
   detail: PrDetail,
   acts: PrActsState,
-  ask: (action: Asked, take: () => void) => void,
+  ask: (action: Asking["action"]) => void,
 ): WindowLead | undefined {
   const busy = acts.pending !== null;
   const off = (action: string) => busy && acts.pending !== action;
@@ -85,24 +101,25 @@ function leadOf(
         label: acts.pending === "merge" ? "Merging…" : primary.methodLabel,
         busy: acts.pending === "merge",
         disabled: off("merge"),
-        onSelect: () => ask("merge", () => acts.merge(detail.head, primary.method, false)),
+        onSelect: () => ask("merge"),
       };
     case "enable-auto-merge":
       return {
         label: acts.pending === "enable-auto-merge" ? "Enabling…" : "Enable auto-merge",
         busy: acts.pending === "enable-auto-merge",
         disabled: off("enable-auto-merge"),
-        onSelect: () =>
-          ask("enable-auto-merge", () => acts.merge(detail.head, primary.method, true)),
+        onSelect: () => ask("enable-auto-merge"),
       };
     default:
       return undefined;
   }
 }
 
-/** What each act that asks says, with why the host may refuse it. */
+/** What each act that asks says, of what was asked: the head and method then,
+ * with why the host may refuse it now. */
 function askedWords(
-  action: Asked,
+  asked: Exclude<Asking["action"], "delete-branch">,
+  { head, method }: Asking,
   detail: PrDetail,
   primary: ReturnType<typeof usePrimary>,
 ): { title: string; body: string; confirm: string; destructive: boolean } {
@@ -110,12 +127,13 @@ function askedWords(
   const why = [primary.blocker, primary.gap].filter((each) => each !== null).join(" ");
   const said = (words: string) => (why.length > 0 ? `${words} ${why}` : words);
   const bitbucket = detail.ref.repo.host === "bitbucket.org";
-  switch (action) {
+  const methodLabel = MERGE_METHOD_LABELS[method];
+  switch (asked) {
     case "merge":
       return {
         title: `Merge ${n}?`,
-        body: said(`${primary.methodLabel} at ${detail.head.slice(0, 7)} into ${detail.base}.`),
-        confirm: primary.methodLabel,
+        body: said(`${methodLabel} at ${head.slice(0, 7)} into ${detail.base}.`),
+        confirm: methodLabel,
         destructive: false,
       };
     case "enable-auto-merge":
@@ -142,8 +160,41 @@ function askedWords(
   }
 }
 
+/** The menu's groups as published once: each choice calls the latest
+ * render's own, found where it stands, so the menu is said again only when
+ * what it shows changes. */
+const shownOf = (groups: MenuGroups) =>
+  JSON.stringify(
+    groups.map((group) =>
+      group.map((each) => [
+        each.label,
+        each.kind,
+        "disabled" in each ? each.disabled : undefined,
+        "checked" in each ? each.checked : undefined,
+        "pressed" in each ? each.pressed : undefined,
+        "busy" in each ? each.busy : undefined,
+        "detail" in each ? each.detail : undefined,
+      ]),
+    ),
+  );
+const callingLatest = (groups: MenuGroups, latest: { current: MenuGroups }): MenuGroups =>
+  groups.map((group, at) =>
+    group.map((each, place) =>
+      "onSelect" in each
+        ? {
+            ...each,
+            onSelect: () => {
+              const now = latest.current[at]?.[place];
+              if (now !== undefined && "onSelect" in now) now.onSelect();
+            },
+          }
+        : each,
+    ),
+  ) as MenuGroups;
+
 /** On a phone: the dock with Write a comment and the one act, the title's
- * menu (with `first` before the pull request's own), and the dialogs that ask. */
+ * menu (with `first` before the pull request's own), and the dialogs that ask.
+ * In a thread they are there only while its panel shows them. */
 export function PhoneActs({
   status,
   checksState,
@@ -168,13 +219,48 @@ export function PhoneActs({
 }) {
   const { detail, acts } = usePrScope();
   const inThread = thread !== undefined;
+  // A thread's panel put away keeps the pull request drawn: its acts go with it.
+  const { endPanelCollapsed } = useSidebar();
+  const shown = !inThread || !endPanelCollapsed;
   const watch = useWatchActs(thread);
   const open = useOpen();
   const primary = usePrimary(detail, status, checksState);
   const editMaintainers = useCall(prService.edit);
-  const [asked, setAsked] = useState<{ action: Asked; take: () => void } | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const ask = (action: Asked, take: () => void) => setAsked({ action, take });
+  const [asked, setAsked] = useState<Asking | null>(null);
+  // Two quick taps on Confirm act once.
+  const taken = useRef<Asking | null>(null);
+  const key = prKey(detail.ref);
+  const ask = (action: Asking["action"]) => {
+    taken.current = null;
+    setAsked({ action, key, head: detail.head, state: detail.state, method: primary.method });
+  };
+  // The pull request moved on while the dialog asked: it goes, and nothing is done.
+  const moved =
+    asked !== null &&
+    (asked.key !== key || asked.head !== detail.head || asked.state !== detail.state);
+  const tell = useEffectEvent(() =>
+    acts.say({
+      kind: "failed",
+      title: "Nothing was done: the pull request changed",
+      lines: ["It changed while you were asked. Look at it again, then choose again."],
+    }),
+  );
+  useEffect(() => {
+    if (!moved) return;
+    setAsked(null);
+    tell();
+  }, [moved]);
+  const take = (what: Asking) => {
+    if (taken.current === what) return;
+    taken.current = what;
+    setAsked(null);
+    if (what.key !== key || what.head !== detail.head || what.state !== detail.state) return;
+    if (what.action === "merge") acts.merge(what.head, what.method, false);
+    else if (what.action === "enable-auto-merge") acts.merge(what.head, what.method, true);
+    else if (what.action === "close") acts.act("close");
+    else if (what.action === "revert") acts.revert();
+    else acts.deleteBranch(what.head);
+  };
   const groups: MenuGroups = [
     ...first,
     watch,
@@ -189,8 +275,8 @@ export function PhoneActs({
       refreshing,
       writeGuide,
       asking: null,
-      confirming: (action, take) => () => ask(action, take),
-      deleteBranch: () => setDeleting(true),
+      confirming: (action) => () => ask(action),
+      deleteBranch: () => ask("delete-branch"),
       maintainers: {
         busy: editMaintainers.busy,
         set: (on) => void editMaintainers.run({ ...acts.writes, maintainerEdits: on }),
@@ -198,37 +284,48 @@ export function PhoneActs({
       open,
     }),
   ] as MenuGroups;
+  // In a thread, said to its title's menu only as what it shows changes.
+  const latest = useRef(groups);
+  latest.current = groups;
+  const published = shown && inThread ? shownOf(groups) : null;
   useEffect(() => {
-    if (!inThread) return;
-    setThreadActs(groups);
-  });
-  useEffect(() => (inThread ? () => setThreadActs([]) : undefined), [inThread]);
+    if (published === null) return;
+    setThreadActs(callingLatest(latest.current, latest));
+    return () => setThreadActs([]);
+  }, [published]);
   const lead = leadOf(primary, detail, acts, ask);
-  const words = asked === null ? null : askedWords(asked.action, detail, primary);
+  const showing = asked !== null && !moved ? asked : null;
   return (
     <>
       {!inThread && <WindowActions more={groups} />}
       <Composer
         reviewAsked={reviewAsked}
-        dock={{ lead }}
+        dock={{ lead, shown }}
         {...(commentDraft === undefined ? {} : { commentDraft })}
       />
-      {asked !== null && words !== null && (
-        <ConfirmModal
-          title={words.title}
-          body={words.body}
-          destructive={words.destructive}
-          confirmLabel={words.confirm}
-          onConfirm={() => {
-            setAsked(null);
-            asked.take();
-          }}
-          onCancel={() => setAsked(null)}
+      {showing !== null && showing.action === "delete-branch" && (
+        <DeleteBranchDialog
+          detail={detail}
+          // It deletes at the head it was asked about, through `take`.
+          acts={{ ...acts, deleteBranch: () => take(showing) }}
+          close={() => setAsked(null)}
         />
       )}
-      {deleting && (
-        <DeleteBranchDialog detail={detail} acts={acts} close={() => setDeleting(false)} />
-      )}
+      {showing !== null &&
+        showing.action !== "delete-branch" &&
+        (() => {
+          const words = askedWords(showing.action, showing, detail, primary);
+          return (
+            <ConfirmModal
+              title={words.title}
+              body={words.body}
+              destructive={words.destructive}
+              confirmLabel={words.confirm}
+              onConfirm={() => take(showing)}
+              onCancel={() => setAsked(null)}
+            />
+          );
+        })()}
     </>
   );
 }
@@ -290,14 +387,17 @@ export function HoldLine({
   const reviewers = useMemo(() => reviewerEntries(detail, activity), [detail, activity]);
   const hold = holdOf(detail, checksState, reviewers);
   return (
-    <button
-      type="button"
-      className="code-pr-hold"
-      data-tone={hold?.tone}
-      aria-haspopup="dialog"
-      onClick={open}
-    >
-      <span className="code-truncate">{hold?.words ?? "Details"}</span>
+    <button type="button" className="code-pr-hold" aria-haspopup="dialog" onClick={open}>
+      <span className="code-truncate">
+        {hold === null
+          ? "Details"
+          : hold.map((part, at) => (
+              <span key={part.words}>
+                {at > 0 && " · "}
+                <span data-tone={part.tone}>{part.words}</span>
+              </span>
+            ))}
+      </span>
       <Glyph name="chevronDown" />
     </button>
   );

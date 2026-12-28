@@ -31,10 +31,11 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.code-pr-hold[data-tone="warn"] {
+/* Only what is wrong has a colour; what it waits for stays quiet. */
+.code-pr-hold [data-tone="warn"] {
   color: var(--matter-warn);
 }
-.code-pr-hold[data-tone="danger"] {
+.code-pr-hold [data-tone="danger"] {
   color: var(--matter-danger);
 }
 .code-pr-hold > svg {

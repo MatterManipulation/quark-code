@@ -318,7 +318,7 @@ export function Composer({
   commentDraft?: CommentDraft;
   /** On a phone: it opens from Write a comment in the dock, beside the
    * pull request's one act, worded. */
-  dock?: { readonly lead: WindowLead | undefined } | undefined;
+  dock?: { readonly lead: WindowLead | undefined; readonly shown: boolean } | undefined;
 }) {
   const { detail, ref } = usePrScope();
   const key = prKey(ref);
@@ -369,7 +369,9 @@ export function Composer({
     detail.viewer.permissions.verdicts.includes(verdict),
   );
   if (!canComment && verdicts.length === 0)
-    return dock?.lead === undefined ? null : <WindowDock label="Pull request" lead={dock.lead} />;
+    return dock?.lead === undefined || !dock.shown ? null : (
+      <WindowDock label="Pull request" lead={dock.lead} />
+    );
   const started = pending.length > 0 || summary.trim().length > 0;
   const mode = canComment ? (verdicts.length === 0 ? "comment" : asked) : "review";
   const close = () => {
@@ -467,26 +469,32 @@ export function Composer({
         )}
       </div>
       {dock !== undefined ? (
-        <WindowDock label="Pull request" {...(dock.lead === undefined ? {} : { lead: dock.lead })}>
-          <button
-            ref={button}
-            type="button"
-            className="code-pr-dock-write"
-            aria-expanded={open}
-            aria-haspopup="dialog"
-            data-drafted={started || comment.trim().length > 0 || undefined}
-            onClick={() => {
-              if (!open) setAsked(started ? "review" : "comment");
-              setOpen(!open);
-            }}
+        // Put away (a thread's panel), the dock goes; what was written stays.
+        !dock.shown ? null : (
+          <WindowDock
+            label="Pull request"
+            {...(dock.lead === undefined ? {} : { lead: dock.lead })}
           >
-            {pending.length > 0
-              ? `Review · ${pending.length} pending`
-              : started || !canComment
-                ? "Review"
-                : "Write a comment"}
-          </button>
-        </WindowDock>
+            <button
+              ref={button}
+              type="button"
+              className="code-pr-dock-write"
+              aria-expanded={open}
+              aria-haspopup="dialog"
+              data-drafted={started || comment.trim().length > 0 || undefined}
+              onClick={() => {
+                if (!open) setAsked(started ? "review" : "comment");
+                setOpen(!open);
+              }}
+            >
+              {pending.length > 0
+                ? `Review · ${pending.length} pending`
+                : started || !canComment
+                  ? "Review"
+                  : "Write a comment"}
+            </button>
+          </WindowDock>
+        )
       ) : (
         <Tooltip label={label}>
           <button

@@ -190,7 +190,8 @@ function TitleEditor({
   const title = saved?.title ?? detail.title;
   if (phone !== undefined && phone.asked !== answered) {
     setAnswered(phone.asked);
-    if (canEditChangeRequest(detail)) setDraft(title);
+    // Asked again while editing, what is typed stays.
+    if (draft === null && canEditChangeRequest(detail)) setDraft(title);
   }
   const commit = (next: string) => {
     const wanted = next.trim();
@@ -935,8 +936,8 @@ export function PrDetail({
   const inTab = useCallback((url: string) => inTabEvent(url), []);
   const openFileEvent = useEffectEvent((path: string, line: number | null) => {
     void digestOfPath(path).then((digest) => {
-      setPrCommit(undefined);
-      setTab("code");
+      // One move to Code on every commit: the page's place holds both.
+      toCodeEvent(undefined);
       setReveal({
         link: {
           commit: null,

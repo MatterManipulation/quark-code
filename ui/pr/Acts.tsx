@@ -172,6 +172,8 @@ export function usePrActs(writes: PrAt, pr: PrRef, openThread?: (id: ThreadId) =
     mergedHead,
     handedOver,
     dismiss: () => setSaid(null),
+    /** Says what an act didn't do, where acts say what they did. */
+    say: (words: ActSaid) => setSaid(words),
     copyCheckout: (command: string) =>
       run(
         "copy-checkout",
