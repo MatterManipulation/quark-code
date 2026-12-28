@@ -1163,23 +1163,6 @@ export class Worktrees extends Context.Service<
               )
               .pipe(Effect.map((said) => said.split("\n").filter((id) => id !== "")));
 
-      /** What Delete now is bound to, as of now: no size walk. */
-      const revisionNow = Effect.fnUntraced(function* (worktree: Worktree) {
-        return yield* git.listingOnce(
-          Effect.gen(function* () {
-            const [status, index, captured] = yield* Effect.all(
-              [
-                statusOf(worktree),
-                indexOf(worktree),
-                capture(worktree.path, worktree.repositoryId),
-              ],
-              { concurrency: 3 },
-            );
-            return revisionOf(status, index, captured, yield* looseAt(worktree, captured.head));
-          }),
-        );
-      });
-
       const facts = Effect.fn("Worktrees.facts")(
         function* (worktree: Worktree) {
           const [status, index, captured] = yield* Effect.all(
@@ -1305,9 +1288,9 @@ export class Worktrees extends Context.Service<
         beforeRemove: Effect.Effect<void, F> = Effect.void as Effect.Effect<void, F>,
       ) =>
         Effect.gen(function* () {
-          const still = revisionNow(worktree).pipe(
+          const still = facts(worktree).pipe(
             Effect.flatMap((now) =>
-              now === revision
+              now.revision === revision
                 ? Effect.void
                 : Effect.fail(new FactsChanged({ path: worktree.path })),
             ),
