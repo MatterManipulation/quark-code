@@ -314,4 +314,17 @@ describe("A restore's card", () => {
     assert.include(cut.details?.items.at(-1)?.body, `${20_000 - named(cut)} more files`);
     assert.isTrue(shownByMatter(cardOf(3, 60)));
   });
+
+  it("names a file whose name is too long for the title whole in its details", () => {
+    const path = `${"folder/".repeat(50)}a.ts`;
+    const card = restoreCard({ kind: "file", repository: "r1", path, comparison: {} } as never, {
+      repositories: [
+        { repositoryId: "r1", repository: "app", files: [{ path, change: "changes" }] },
+      ],
+      untouched: [],
+      revision: "x",
+    });
+    assert.isTrue(shownByMatter(card));
+    assert.strictEqual(card.details?.items[0]?.body, `${path}: changes`);
+  });
 });
