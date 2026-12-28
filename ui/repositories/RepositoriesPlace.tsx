@@ -4,22 +4,42 @@
 import { problemOf } from "@matter/sdk";
 import type { PlaceProps } from "@matter/sdk/window";
 import { useCall, useCommand, useHere, useLive, useNavigate } from "@matter/sdk/window";
-import { Button, Icon, ListState, ProblemNotice, TextField, Tooltip } from "@matter/ui";
+import {
+  Button,
+  Icon,
+  ListState,
+  ModalBackdrop,
+  ProblemNotice,
+  SearchField,
+  TextField,
+  Tooltip,
+  useCompact,
+  WindowDock,
+} from "@matter/ui";
 import { Suspense, useContext, useEffect, useId, useRef, useState } from "react";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { commands } from "../../src/service.ts";
+import type { RepositoryId } from "../../src/stored/ids.ts";
+import type { Repository } from "../../src/stored/repositories.ts";
 import { ClientContext } from "../client.ts";
+import { keepTabIn } from "../details/ThreadDetails.tsx";
 import { Frame } from "../Frame.tsx";
 import type { views } from "../views.ts";
 import { additionOf } from "./add-state.ts";
+import "./phone.css";
 import { RepositoryRow } from "./RepositoryRow.tsx";
 import { matching } from "./repository-state.ts";
 
 /** How many repositories there are before a search earns its place. */
 const SEARCH_FROM = 8;
 
-/** One field: an address is cloned, a plain name makes a new repository. */
-export function Add() {
+/** What every add says of Code's copy, under the field in a phone's sheet. */
+const COPY_WORDS = "Code works in its own copy. Push sends commits to the source you added.";
+
+/** One field: an address is cloned, a plain name makes a new repository. In
+ * a phone's sheet (`sheet`) the sheet names it, its controls are a thumb's
+ * size, and an add that starts closes it (`onAdded`). */
+export function Add({ sheet = false, onAdded }: { sheet?: boolean; onAdded?: () => void } = {}) {
   const clone = useCall(repositoriesService.clone);
   const create = useCall(repositoriesService.create);
   const client = useContext(ClientContext);
@@ -45,8 +65,10 @@ export function Add() {
     const answer = await (folder || request.cloning
       ? clone.run({ source: value })
       : create.run({ title: request.entry }));
-    if (answer.ok && present.current)
+    if (answer.ok && present.current) {
       setText((current) => (current.trim() === value ? "" : current));
+      onAdded?.();
+    }
   };
   const choose = async () => {
     if (!client || acting.current || busy) return;
@@ -70,7 +92,8 @@ export function Add() {
   };
   return (
     <section
-      aria-labelledby="code-add"
+      aria-labelledby={sheet ? undefined : "code-add"}
+      className={sheet ? "code-add-sheet" : undefined}
       onDragOver={(event) => {
         if (!busy && [...event.dataTransfer.items].some((item) => item.kind === "file"))
           event.preventDefault();
@@ -104,7 +127,7 @@ export function Add() {
         });
       }}
     >
-      <h2 id="code-add">Add a repository</h2>
+      {!sheet && <h2 id="code-add">Add a repository</h2>}
       <form
         className="code-form code-form-two"
         onSubmit={(event) => {
@@ -121,7 +144,8 @@ export function Add() {
           ref={field}
           aria-label="Repository address, folder or new name"
           aria-describedby={hintId}
-          size="sm"
+          size={sheet ? "md" : "sm"}
+          autoFocus={sheet}
           mono={cloning}
           disabled={busy}
           invalid={refused}
@@ -132,7 +156,7 @@ export function Add() {
         <div className="code-actions">
           <Tooltip label="Choose a folder">
             <Button
-              size="sm"
+              {...(sheet ? {} : { size: "sm" as const })}
               icon={<Icon name="folder" />}
               aria-label="Choose a folder"
               busy={choosing}
@@ -153,6 +177,7 @@ export function Add() {
       <p className="code-hint" id={hintId} aria-live="polite">
         {hint}
       </p>
+      {sheet && <p className="code-hint">{COPY_WORDS}</p>}
       <ProblemNotice problem={pickerProblem ?? (cloning ? clone.problem : create.problem)} />
     </section>
   );
@@ -160,22 +185,30 @@ export function Add() {
 
 export function RepositoriesPlace(props: PlaceProps<typeof views, "repositories">) {
   const navigate = useNavigate<typeof views>();
+  const compact = useCompact();
   const [query, setQuery] = useState("");
   return (
     <ClientContext value={props.client}>
       <Frame
         at={{ place: "repositories" }}
         navigate={navigate}
+        // A phone has no title or head: the search and Add are at the thumb.
         head={
-          <>
-            <h2 id="code-repositories">Repositories</h2>
-            <Suspense fallback={null}>
-              <Search query={query} setQuery={setQuery} />
-            </Suspense>
-          </>
+          compact ? undefined : (
+            <>
+              <h2 id="code-repositories">Repositories</h2>
+              <Suspense fallback={null}>
+                <Search query={query} setQuery={setQuery} />
+              </Suspense>
+            </>
+          )
         }
       >
-        <RepositoriesPage {...props} query={query} />
+        {compact ? (
+          <PhonePage {...props} query={query} setQuery={setQuery} />
+        ) : (
+          <RepositoriesPage {...props} query={query} />
+        )}
       </Frame>
     </ClientContext>
   );
@@ -197,14 +230,11 @@ function Search({ query, setQuery }: { query: string; setQuery(query: string): v
   ) : null;
 }
 
-function RepositoriesPage({
-  client,
-  params,
-  query,
-}: PlaceProps<typeof views, "repositories"> & { query: string }) {
+/** What the page does wherever it is: brings the row asked for into view,
+ * and goes on to Connections when a link asks for them. */
+function useAsked({ client, params }: PlaceProps<typeof views, "repositories">) {
   const navigate = useNavigate<typeof views>();
   const rows = useLive(repositoriesService.repositories);
-  const shown = matching(rows, query);
   const wanted = params.repository;
   const there = wanted !== undefined && rows.some((row) => row.id === wanted);
   useEffect(() => {
@@ -217,24 +247,127 @@ function RepositoriesPage({
     navigate("repositories", wanted === undefined ? {} : { repository: wanted });
     client.openSettings("connections");
   }, [toConnections, client, navigate, wanted]);
+  return { rows, wanted };
+}
+
+/** The rows, or why none show. */
+function Rows({
+  rows,
+  query,
+  wanted,
+}: {
+  rows: readonly Repository[];
+  query: string;
+  wanted: RepositoryId | undefined;
+}) {
+  const shown = matching(rows, query);
+  return shown.length === 0 ? (
+    <ListState>No repository matches “{query.trim()}”.</ListState>
+  ) : (
+    <ul className="code-list" aria-label="Repositories">
+      {shown.map((row) => (
+        <RepositoryRow key={row.id} row={row} current={row.id === wanted} />
+      ))}
+    </ul>
+  );
+}
+
+function RepositoriesPage(props: PlaceProps<typeof views, "repositories"> & { query: string }) {
+  const { rows, wanted } = useAsked(props);
   return (
     <>
-      <p className="code-hint">
-        Code works in its own copy. Push sends commits to the source you added.
-      </p>
+      <p className="code-hint">{COPY_WORDS}</p>
       <Add />
       <section aria-labelledby="code-repositories">
-        {rows.length > 0 &&
-          (shown.length === 0 ? (
-            <ListState>No repository matches “{query.trim()}”.</ListState>
-          ) : (
-            <ul className="code-list" aria-label="Repositories">
-              {shown.map((row) => (
-                <RepositoryRow key={row.id} row={row} current={row.id === wanted} />
-              ))}
-            </ul>
-          ))}
+        {rows.length > 0 && <Rows rows={rows} query={props.query} wanted={wanted} />}
       </section>
     </>
+  );
+}
+
+/** Add a repository's command, while nothing else on a phone answers it. */
+function OpensOnCommand({ open }: { open: () => void }) {
+  useCommand(commands.addRepository, open);
+  return null;
+}
+
+/** On a phone: the list alone, the search and Add a repository's sign in
+ * the dock; adding is a sheet. With none yet, adding is the page. */
+function PhonePage(
+  props: PlaceProps<typeof views, "repositories"> & {
+    query: string;
+    setQuery(query: string): void;
+  },
+) {
+  const { rows, wanted } = useAsked(props);
+  const [adding, setAdding] = useState(false);
+  const open = () => setAdding(true);
+  return (
+    <div className="code-repos" data-phone>
+      {!adding && <OpensOnCommand open={open} />}
+      <WindowDock
+        label="Search repositories"
+        lead={{ label: "Add a repository", icon: "add", onSelect: open }}
+      >
+        <SearchField
+          variant="quiet"
+          label="Search repositories"
+          placeholder="Search repositories"
+          value={props.query}
+          onValue={props.setQuery}
+        />
+      </WindowDock>
+      {rows.length === 0 ? (
+        <div className="code-repos-none">
+          <ListState>No repositories yet. Add one to start threads in it.</ListState>
+          <Button variant="primary" onClick={open}>
+            Add a repository
+          </Button>
+        </div>
+      ) : (
+        <Rows rows={rows} query={props.query} wanted={wanted} />
+      )}
+      {adding && <AddSheet close={() => setAdding(false)} />}
+    </div>
+  );
+}
+
+/** Add a repository on a phone: a sheet from the bottom over Matter's scrim,
+ * as the pull request's details sheet is; Escape, Back and a press outside
+ * close it. */
+function AddSheet({ close }: { close: () => void }) {
+  const heading = useId();
+  return (
+    <ModalBackdrop onClose={close} label="Close Add a repository">
+      <div
+        className="code-details code-add-sheet-frame"
+        data-mode="sheet"
+        onPointerDown={(event) => {
+          if (event.target === event.currentTarget) close();
+        }}
+      >
+        <div
+          className="code-details-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={heading}
+          onKeyDown={keepTabIn}
+        >
+          <div className="code-details-grab" aria-hidden="true" />
+          <div className="code-details-head">
+            <h2 id={heading} className="code-details-title">
+              Add a repository
+            </h2>
+            <Button
+              variant="ghost"
+              icon={<Icon name="close" />}
+              aria-label="Close Add a repository"
+              onClick={close}
+            />
+          </div>
+          <Add sheet onAdded={close} />
+        </div>
+      </div>
+    </ModalBackdrop>
   );
 }

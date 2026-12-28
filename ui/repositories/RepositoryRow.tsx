@@ -206,6 +206,7 @@ export function RepositoryRow({
               {...menu.button}
               size="sm"
               variant="ghost"
+              className="code-row-more"
               icon={<ChromeIcon name="more" />}
               aria-label={`More for ${row.title}`}
               active={menu.open}
