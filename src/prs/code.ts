@@ -15,7 +15,7 @@ import type { Whitespace } from "../domain/diffs/shapes.ts";
 import type { HostFailure } from "../domain/hosts/failures.ts";
 import type { HostDiff } from "../domain/hosts/github.ts";
 import type { Hosts } from "../domain/hosts/hosts.ts";
-import type { PrActivity, PrDetail, PrVerdict } from "../domain/prs/detail.ts";
+import type { PrActivity, PrDetail, PrStanding, PrVerdict } from "../domain/prs/detail.ts";
 import { capabilitiesOf, type PrAct } from "../domain/prs/detail.ts";
 import {
   anchorOf,
@@ -33,7 +33,7 @@ import {
   githubOnly,
   PrHeadMoved,
   type PrHostCannot,
-  type PrNotAllowed,
+  PrNotAllowed,
   PrReviewCut,
 } from "../domain/prs/failures.ts";
 import {
@@ -382,6 +382,27 @@ export const codeActs = (deps: CodeDeps) => {
     return lines.slice(input.from - 1, Math.max(input.from - 1, input.to));
   });
 
+  /** Refused unless the host takes the verdict and these line comments, and
+   * the viewer, standing as read, may give them. */
+  const mayReview = Effect.fn("PullRequests.mayReview")(function* (
+    ref: PrRef,
+    standing: PrStanding,
+    verdict: PrVerdict,
+    comments: readonly PrReviewComment[],
+  ) {
+    if (comments.length > 0) {
+      yield* deps.support(ref, "line-comment");
+      if (comments.some((comment) => comment.start !== undefined))
+        yield* deps.support(ref, "range-comment");
+      if (!standing.permissions.comment) return yield* new PrNotAllowed({ action: "review" });
+    }
+    if (
+      !capabilitiesOf(ref.repo.host).review.verdicts.includes(verdict) ||
+      !standing.permissions.verdicts.includes(verdict)
+    )
+      return yield* new PrVerdictNotAllowed({ verdict });
+  });
+
   /** A review on the head the person read: a verdict they may give, words or
    * a line comment unless it approves, and line comments only where the host
    * takes them (a range only on GitHub). */
@@ -400,22 +421,9 @@ export const codeActs = (deps: CodeDeps) => {
   ) {
     if (input.verdict !== "approve" && input.body.trim() === "" && input.comments.length === 0)
       return yield* new PrReviewEmpty();
-    if (input.comments.length > 0) {
-      yield* deps.support(input.ref, "line-comment");
-      if (input.comments.some((comment) => comment.start !== undefined))
-        yield* deps.support(input.ref, "range-comment");
-    }
     if (checkedAt === undefined) {
-      const { detail } = yield* deps.checked(
-        input.ref,
-        "review",
-        (detail) => detail.viewer.permissions.comment || input.comments.length === 0,
-      );
-      if (
-        !detail.capabilities.review.verdicts.includes(input.verdict) ||
-        !detail.viewer.permissions.verdicts.includes(input.verdict)
-      )
-        return yield* new PrVerdictNotAllowed({ verdict: input.verdict });
+      const { detail } = yield* deps.checked(input.ref, "review", () => true);
+      yield* mayReview(input.ref, detail.viewer, input.verdict, input.comments);
     }
     // The head reviewed is the head now, as the host says: GitHub binds the
     // review to it, and Bitbucket asks again before each of its requests.
@@ -575,6 +583,7 @@ export const codeActs = (deps: CodeDeps) => {
     diffFile,
     unfold,
     review,
+    mayReview,
     postedComments,
     onLines,
     reply,

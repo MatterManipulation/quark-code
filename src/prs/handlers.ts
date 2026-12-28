@@ -93,7 +93,6 @@ import {
   PrMaintainerEditsNotAllowed,
   PrReviewEmpty,
   type PrShown,
-  PrVerdictNotAllowed,
   prService,
 } from "./service.ts";
 import { liveOf, PrStatuses } from "./statuses.ts";
@@ -243,21 +242,8 @@ export const prHandlers = (acts: GitActs) =>
       if (headNamed(detail.head, head) === null) return yield* new PrHeadMoved();
       const comments = positioned(given);
       // What the host or the viewer would refuse is refused before any card.
-      if (comments.length > 0) {
-        yield* acts.support(ref, "line-comment");
-        if (comments.some((comment) => comment.start !== undefined))
-          yield* acts.support(ref, "range-comment");
-      }
-      const { detail: checkedDetail } = yield* checked(
-        ref,
-        "review",
-        (known) => known.viewer.permissions.comment || comments.length === 0,
-      );
-      if (
-        !checkedDetail.capabilities.review.verdicts.includes("comment") ||
-        !checkedDetail.viewer.permissions.verdicts.includes("comment")
-      )
-        return yield* new PrVerdictNotAllowed({ verdict: "comment" });
+      const { detail: held } = yield* checked(ref, "review", () => true);
+      yield* code.mayReview(ref, held.viewer, "comment", comments);
       yield* code.onLines(ref, detail.head, comments);
       return { detail, comments };
     });
@@ -993,18 +979,7 @@ export const prHandlers = (acts: GitActs) =>
           if (headNamed(shown.decide.head, given.head) === null) return yield* new PrHeadMoved();
           const comments = positioned(lines);
           // What the host or the viewer would refuse is refused before any card.
-          if (comments.length > 0) {
-            yield* acts.support(pr.ref, "line-comment");
-            if (comments.some((comment) => comment.start !== undefined))
-              yield* acts.support(pr.ref, "range-comment");
-            if (!shown.standing.permissions.comment)
-              return yield* new PrNotAllowed({ action: "review" });
-          }
-          if (
-            !capabilitiesOf(pr.ref.repo.host).review.verdicts.includes(given.verdict) ||
-            !shown.standing.permissions.verdicts.includes(given.verdict)
-          )
-            return yield* new PrVerdictNotAllowed({ verdict: given.verdict });
+          yield* code.mayReview(pr.ref, shown.standing, given.verdict, comments);
           yield* code.onLines(pr.ref, shown.decide.head, comments);
           // A verdict is always the person's own: the tool declares `asks`,
           // and the mode asks nothing more.

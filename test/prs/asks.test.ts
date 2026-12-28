@@ -16,6 +16,7 @@ import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import definition from "../../src/index.ts";
 import { threadListService } from "../../src/list/service.ts";
+import { prService } from "../../src/prs/service.ts";
 import { CARD_COMMENTS, CARD_TEXT, prToolsService } from "../../src/prs/tools-service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
@@ -754,6 +755,28 @@ describe("The two kinds' input shapes", () => {
       assert.strictEqual(quark.asked.length, asked);
       assert.lengthOf(sent, requests);
     }),
+  );
+
+  it.effect(
+    "leave a verdict the viewer may not give refused before any card, and the window's",
+    () =>
+      Effect.gen(function* () {
+        // Their own pull request: GitHub takes no approval of it.
+        const { quark, at, sent, own } = yield* started(undefined);
+        const asked = quark.asked.length;
+        const approve = { ...at, head: PR_HEAD, verdict: "approve" } as const;
+        const refused = [
+          yield* Effect.exit(Effect.asVoid(own.call(prToolsService.reviewPullRequest, approve))),
+          yield* Effect.exit(quark.call(prService.review, { ...approve, body: "", comments: [] })),
+        ];
+        for (const exit of refused)
+          assert.deepInclude(failureOf(exit), {
+            _tag: "PR_VERDICT_NOT_ALLOWED",
+            verdict: "approve",
+          });
+        assert.strictEqual(quark.asked.length, asked);
+        assert.lengthOf(sent.filter(reviews), 0);
+      }),
   );
 
   /** Each tool bound to the head it shows, named by another head. */
