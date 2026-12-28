@@ -1,0 +1,121 @@
+/* Worktrees on a phone: no title, no explanation. Kept after settling first,
+   then In use, each a card of rows as the phone's Pull requests are; the
+   search and the rest at the thumb. */
+.code-main:has(> .code-wt-groups) {
+  gap: 0;
+  padding: 6px 12px 16px;
+}
+.code-wt-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.code-main h2.code-wt-head {
+  margin: 4px 14px 6px;
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.code-wt-rows {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  border-radius: 16px;
+  background: var(--matter-raised);
+}
+.code-wt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.code-wt-row:has(> :nth-child(2)) {
+  padding-bottom: 10px;
+}
+.code-wt-row > :not(.code-wt-line) {
+  margin-inline: 14px;
+}
+.code-wt-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-end: 14px;
+}
+/* The row's words open its thread. */
+.code-wt-open {
+  appearance: none;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 0 10px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.code-wt-row:has(> .code-wt-line > .code-wt-open:active) {
+  background: var(--matter-hover);
+}
+.code-wt-open:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+.code-wt-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--matter-text-strong);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.code-wt-why,
+.code-wt-meta,
+.code-wt-count {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--matter-text-secondary);
+}
+/* Why it is kept, in the warning's colour. */
+.code-wt-why {
+  color: var(--matter-warn);
+}
+.code-wt-count {
+  flex: none;
+  white-space: nowrap;
+}
+/* Repository · branch · size on one line: the names give way, the branch
+   first, and the size never does. */
+.code-wt-where {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.code-wt-where > * {
+  flex: none;
+}
+.code-wt-where > :is(.code-wt-repository, .code-wt-branch) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.code-wt-where > .code-wt-branch {
+  flex-shrink: 4;
+  min-width: 3ch;
+}
+.code-wt-where > * + *::before {
+  content: "·";
+  padding-inline: 0.3em;
+}
+/* The dock's dots: a thumb's size. */
+.code-wt-more {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
