@@ -54,7 +54,7 @@ import {
 } from "./failures.ts";
 import { copyIncluded, type Included } from "./include.ts";
 import { freePort } from "./ports.ts";
-import { startCommit } from "./start.ts";
+import { startCommit, validBranch } from "./start.ts";
 
 /** Each step of making a worktree, as the person watches it. */
 export type SetupEvent =
@@ -459,6 +459,30 @@ export class Worktrees extends Context.Service<
           concurrency: 2,
         }).pipe(Effect.map(([there, pointer]) => there || pointer));
 
+      /** Makes `branch` at `base` only if nothing has the name: whether it did. */
+      const takeName = Effect.fnUntraced(function* (
+        repository: string,
+        clone: string,
+        branch: string,
+        base: string,
+      ) {
+        const ref = `refs/heads/${branch}`;
+        // An empty old value: only if the ref isn't there. The ref itself,
+        // never one it points at: a symbolic ref under the name is taken too.
+        const made = (ok: readonly number[]) =>
+          git.run(["update-ref", "--no-deref", ref, base, ""], {
+            cwd: clone,
+            repository,
+            kind: "write",
+            ok,
+          });
+        if ((yield* made([128])).code === 0) return true;
+        if (yield* refTaken(repository, clone, ref)) return false;
+        // Refused for a reason other than the name being taken: in Git's own words.
+        yield* made([]);
+        return true;
+      });
+
       /** Makes a new branch at `base` under the first free name: `wish`,
        * then `wish-2`, `wish-3`. Git makes it only if no branch has the
        * name, so the name is this worktree's from here on and another's
@@ -469,32 +493,11 @@ export class Worktrees extends Context.Service<
         wish: string,
         base: string,
       ) {
-        const valid = yield* git.run(["check-ref-format", "--branch", wish], {
-          cwd: clone,
-          repository,
-          ok: [1, 128],
-        });
-        if (valid.code !== 0 || wish.startsWith("-"))
-          return yield* new BranchInvalid({ branch: wish });
+        yield* validBranch(repository, clone, wish);
         for (let n = 1; n < 100; n += 1) {
           const branch = n === 1 ? wish : `${wish}-${n}`;
-          const ref = `refs/heads/${branch}`;
           if (yield* refThere(repository, clone, `refs/remotes/origin/${branch}`)) continue;
-          // An empty old value: only if the ref isn't there. The ref itself,
-          // never one it points at: a symbolic ref under the name is taken too.
-          const made = (ok: readonly number[]) =>
-            git.run(["update-ref", "--no-deref", ref, base, ""], {
-              cwd: clone,
-              repository,
-              kind: "write",
-              ok,
-            });
-          if ((yield* made([128])).code === 0) return branch;
-          // Refused for a reason other than the name being taken: in Git's own words.
-          if (!(yield* refTaken(repository, clone, ref))) {
-            yield* made([]);
-            return branch;
-          }
+          if (yield* takeName(repository, clone, branch, base)) return branch;
         }
         return yield* new BranchInvalid({ branch: wish });
       });
@@ -507,24 +510,9 @@ export class Worktrees extends Context.Service<
         branch: string,
         base: string,
       ) {
-        const valid = yield* git.run(["check-ref-format", "--branch", branch], {
-          cwd: clone,
-          repository,
-          ok: [1, 128],
-        });
-        if (valid.code !== 0 || branch.startsWith("-")) return yield* new BranchInvalid({ branch });
-        const ref = `refs/heads/${branch}`;
-        const made = (ok: readonly number[]) =>
-          git.run(["update-ref", "--no-deref", ref, base, ""], {
-            cwd: clone,
-            repository,
-            kind: "write",
-            ok,
-          });
-        if ((yield* made([128])).code === 0) return branch;
-        if (yield* refTaken(repository, clone, ref)) return yield* new BranchTaken({ branch });
-        // Refused for another reason: in Git's own words.
-        yield* made([]);
+        yield* validBranch(repository, clone, branch);
+        if (!(yield* takeName(repository, clone, branch, base)))
+          return yield* new BranchTaken({ branch });
         return branch;
       });
 
@@ -534,19 +522,13 @@ export class Worktrees extends Context.Service<
       ) {
         yield* git.inLook(
           Effect.gen(function* () {
-            const valid = yield* git.run(["check-ref-format", "--branch", branch], {
-              cwd: clone,
-              repository: id,
-              ok: [1, 128],
-            });
-            if (valid.code !== 0 || branch.startsWith("-"))
-              return yield* new BranchInvalid({ branch });
+            yield* validBranch(id, clone, branch);
             for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`])
               if (yield* refTaken(id, clone, ref))
                 return yield* new BranchExists({ branch, repository: name });
           }),
         );
-      });
+      }, Effect.provide(context));
 
       /** Makes the new branch of that name at `base`, or refuses: looked for
        * again, since the fetch may have brought it, and taken by Git alone. */

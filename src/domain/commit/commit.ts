@@ -22,8 +22,8 @@ import { changedKeys } from "../git/settings.ts";
 import { asPersonTrusted } from "../person.ts";
 import { GitInputInvalid, type Worktree } from "../thread.ts";
 import type { Trust } from "../trust.ts";
-import { BranchInvalid } from "../worktrees/failures.ts";
-import { keptBranches } from "../worktrees/start.ts";
+import type { BranchInvalid } from "../worktrees/failures.ts";
+import { keptBranches, validBranch } from "../worktrees/start.ts";
 import {
   CommitDetached,
   CommitFailed,
@@ -220,16 +220,8 @@ export class Commits extends Context.Service<
                 yield* capture(cwd, worktree.repositoryId),
                 shown.branch,
               );
-              if (request.newBranch !== undefined) {
-                // Taken as Git takes a branch name, and never as an option of `switch`.
-                const valid = yield* git.run(["check-ref-format", "--branch", request.newBranch], {
-                  cwd,
-                  repository,
-                  ok: [1, 128],
-                });
-                if (valid.code !== 0 || request.newBranch.startsWith("-"))
-                  return yield* new BranchInvalid({ branch: request.newBranch });
-              }
+              if (request.newBranch !== undefined)
+                yield* validBranch(repository, cwd, request.newBranch);
               // Where the commit lands, the branch it's on or a new one: never
               // origin's default branch (a repository made here its clone's own),
               // nor the branch the worktree started from, which a new branch of
