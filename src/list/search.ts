@@ -26,7 +26,7 @@ import { Turns } from "./turns.ts";
 /** Entries Matter gives a journal page. */
 const PAGE = 100;
 /** Pages one pass reads at most, from where the last stopped: past them the
- * rest waits for the next turn's end. */
+ * rest waits for the next search or turn's end. */
 const PAGES_AT_MOST = 50;
 /** Threads a search answers with, by name and by what was said, each. */
 const FOUND = 20;
@@ -63,14 +63,17 @@ export class Search extends Context.Service<
       const existingEntries = store.prepare<[string], { entry: string }>(
         "SELECT entry FROM lines WHERE agent_key = ?",
       );
+      const hasEntry = store.prepare<[string, string], { entry: string }>(
+        "SELECT entry FROM lines WHERE agent_key = ? AND entry = ?",
+      );
       // The 400 read in last, which the index gives without reading the rest;
       // then as they were said, for a conversation read in late.
       const said = store.prepare<[string], { thread_id: ThreadId; text: string }>(
         `SELECT thread_id, text FROM (
-           SELECT l.thread_id, l.at, snippet(line_search, 0, '', '', '…', 16) AS text
+           SELECT l.id, l.thread_id, l.at, snippet(line_search, 0, '', '', '…', 16) AS text
              FROM line_search JOIN lines l ON l.id = line_search.rowid
              WHERE line_search MATCH ? ORDER BY line_search.rowid DESC LIMIT 400
-         ) ORDER BY at DESC`,
+         ) ORDER BY at DESC, id`,
       );
       /** One reading into the index at a time. */
       const lane = yield* Semaphore.make(1);
@@ -123,13 +126,20 @@ export class Search extends Context.Service<
             const line = lineOf(entry);
             if (line !== null && (existing === null || !existing.has(line.id))) lines.push(line);
           }
-          if (lines.length > 0)
+          if (lines.length > 0) {
+            // Edit from here's fork has its agent's entries, ids and all: those
+            // stay as first read in, or old lines would be the last read in.
+            const earlier = yield* threads.earlierAgents(thread.id);
             yield* store.write((db) => {
               for (const line of lines)
-                db.run(insert, thread.id, thread.agentKey, line.id, line.at, line.text);
+                if (!earlier.some((key) => db.get(hasEntry, key, line.id) !== undefined))
+                  db.run(insert, thread.id, thread.agentKey, line.id, line.at, line.text);
             });
+          }
+          // A pass that read its most may not have reached the turn's end.
+          const through = entries.all.length < PAGES_AT_MOST * PAGE ? ended : -1;
           yield* Ref.update(read, (before) =>
-            new Map(before).set(thread.agentKey, { entries: entries.through, through: ended }),
+            new Map(before).set(thread.agentKey, { entries: entries.through, through }),
           );
         });
 
