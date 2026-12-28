@@ -24,8 +24,8 @@ export interface Included {
 
 const listed = (out: string) => out.split("\0").filter(Boolean);
 
-/** Whether every folder on the way to `path` under `root` is a folder, never a link. */
-const throughFolders = Effect.fn(function* (root: string, path: string) {
+/** Whether every folder on the way to `path` under `root` is a folder, never a link or a file. */
+export const throughFolders = Effect.fn(function* (root: string, path: string) {
   let at = root;
   for (const part of path.split("/").slice(0, -1)) {
     at = join(at, part);

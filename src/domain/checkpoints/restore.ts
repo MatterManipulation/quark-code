@@ -16,6 +16,7 @@ import { blobId, hunkRanges, hunksOf, parseRaw, revertHunk } from "../diffs/pars
 import { Git } from "../git/git.ts";
 import { pathBatches } from "../git/paths.ts";
 import { GitInputInvalid, type Worktree } from "../thread.ts";
+import { throughFolders } from "../worktrees/include.ts";
 import { capture, headOf } from "./capture.ts";
 import { type CheckpointFailure, Checkpoints } from "./checkpoints.ts";
 import {
@@ -69,17 +70,6 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 const refused = (reason: string) => new RestoreRefused({ reason });
-
-/** Whether every folder on the way to `path` is a folder, never a link or a file. */
-const throughFolders = Effect.fn(function* (worktree: string, path: string) {
-  let at = worktree;
-  for (const part of path.split("/").slice(0, -1)) {
-    at = join(at, part);
-    const stat = yield* tried(() => lstat(at)).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (stat && !stat.isDirectory()) return false;
-  }
-  return true;
-});
 
 class ChangedAsRestored extends Error {}
 
