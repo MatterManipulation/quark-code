@@ -8,7 +8,7 @@ import { describedPath } from "../described-path.ts";
 import { Git } from "../domain/git/git.ts";
 import { hostName, hostRepoOf } from "../domain/hosts/repo.ts";
 import type { Trust } from "../domain/trust.ts";
-import { previewUrl, readCommands } from "../domain/worktrees/commands.ts";
+import { previewAt } from "../domain/worktrees/commands.ts";
 import { FileGone, FileOutside } from "../files/service.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { reviewThread } from "../review/caller.ts";
@@ -46,26 +46,13 @@ export const openInHandlers = Effect.gen(function* () {
   const reading = yield* Effect.context<Git | Trust>();
 
   /** The named worktree's preview page, from its repository's trusted commands. */
-  const previewOf = (thread: Thread, membershipId: MembershipId | null) =>
-    Effect.gen(function* () {
-      const named = thread.repositories.find((each) => each.id === membershipId);
-      if (named === undefined || named.worktree._tag !== "present") return null;
-      const commands = yield* readCommands(
-        named.repositoryId,
-        paths.clone(named.repositoryId),
-      ).pipe(Effect.provide(reading));
-      return commands.kind === "trusted" && commands.commands.preview !== undefined
-        ? previewUrl(commands.commands.preview, named.worktree.port)
-        : null;
-    }).pipe(
-      // What can't be read offers no preview; the rest of Open in still works.
-      Effect.catchCause((cause) =>
-        Effect.as(
-          Effect.logWarning("Open in couldn't read the repository's commands", cause),
-          null,
-        ),
-      ),
+  const previewOf = (thread: Thread, membershipId: MembershipId | null) => {
+    const named = thread.repositories.find((each) => each.id === membershipId);
+    if (named?.worktree._tag !== "present") return Effect.succeed(null);
+    return previewAt(named.repositoryId, paths.clone(named.repositoryId), named.worktree.port).pipe(
+      Effect.provide(reading),
     );
+  };
 
   /** The exact named worktree, or the thread's folder when none is named.
    * A missing worktree never substitutes a different folder. */

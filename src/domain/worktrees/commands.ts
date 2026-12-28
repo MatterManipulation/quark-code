@@ -290,3 +290,17 @@ export const trustRows = (commands: CommandsFile): { label: string; value: strin
         },
       ]),
 ];
+
+/** The page a worktree on `port` opens at, from its repository's trusted
+ * commands: none when they name none, aren't trusted or can't be read. */
+export const previewAt = (repository: string, clone: string, port: number) =>
+  readCommands(repository, clone).pipe(
+    Effect.map((commands) =>
+      commands.kind === "trusted" && commands.commands.preview !== undefined
+        ? previewUrl(commands.commands.preview, port)
+        : null,
+    ),
+    Effect.catchCause((cause) =>
+      Effect.as(Effect.logWarning("Code couldn't read the repository's commands", cause), null),
+    ),
+  );

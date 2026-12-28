@@ -8,6 +8,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { inLane, makeLanes } from "../domain/lanes.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../stored/ids.ts";
@@ -681,3 +682,14 @@ export class Threads extends Context.Service<
     }),
   );
 }
+
+/** Reads a table's rows again after each deletion of a thread, which takes its own (the cascade). */
+export const syncedOnDelete = (
+  threads: Threads["Service"],
+  sync: Effect.Effect<void, StoreFailed>,
+) =>
+  threads.deleted.changes.pipe(
+    Stream.drop(1),
+    Stream.runForEach(() => sync.pipe(Effect.ignore)),
+    Effect.forkScoped,
+  );
