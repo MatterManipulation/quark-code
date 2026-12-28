@@ -16,6 +16,7 @@ import {
   useSidebar,
 } from "@matter/ui";
 import {
+  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -24,6 +25,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { reviewService, type Section } from "../../src/review/service.ts";
@@ -49,8 +51,8 @@ import { type TurnRow, turnRows } from "./turns.ts";
 import "./review.css";
 import "./phone.css";
 
-type Scope = "thread" | "turn" | "commit" | "since" | "history";
-const SCOPES: readonly { readonly value: Scope; readonly label: string }[] = [
+export type Scope = "thread" | "turn" | "commit" | "since" | "history";
+export const SCOPES: readonly { readonly value: Scope; readonly label: string }[] = [
   { value: "thread", label: "Whole thread" },
   { value: "turn", label: "One turn" },
   { value: "commit", label: "One commit" },
@@ -61,6 +63,10 @@ const LAYOUTS = [
   { value: "stacked", label: "Stacked" },
   { value: "split", label: "Side by side" },
 ] as const;
+
+/** On a compact page, where the panel's tabs keep a place for Changes'
+ * options, at their row's end. */
+export const ChangesOptionsSlot = createContext<HTMLElement | null>(null);
 
 export function ReviewPanel({
   thread,
@@ -121,9 +127,49 @@ export function ReviewPanel({
   };
   // On a desktop, the file chooser and the files it names and takes you to.
   const [chooser] = useState(makeFileChooser);
+  const optionsSlot = useContext(ChangesOptionsSlot);
   const all = Object.values(counts);
   const files = all.reduce((sum, each) => sum + each.files, 0);
   const viewed = all.reduce((sum, each) => sum + each.viewed, 0);
+  const optionsBox = (
+    <div className="code-review-options" ref={options}>
+      <Tooltip label="View">
+        <Button
+          ref={viewButton}
+          size="sm"
+          variant="ghost"
+          aria-label="View"
+          icon={<ChromeIcon name="view" />}
+          aria-expanded={viewing}
+          onClick={() => setViewing(!viewing)}
+        />
+      </Tooltip>
+      {viewing && (
+        <div className="code-review-view">
+          <div className="code-review-layout">
+            <span>Layout</span>
+            <Segmented
+              label="Layout"
+              value={layout}
+              options={LAYOUTS}
+              onChange={(next) => void setLayout(next)}
+            />
+          </div>
+          <Toggle label="Wrap" checked={wrap} set={setWrap} />
+          <Toggle label="Hide whitespace" checked={hideWhitespace} set={setHideWhitespace} />
+          <Toggle label="Hide tests" checked={hideTests} set={setHideTests} />
+          <Toggle
+            label="Colour-blind colours"
+            checked={colors === "blue-orange"}
+            set={(on) => setColors(on ? "blue-orange" : "red-green")}
+          />
+          {compact && (
+            <CompactGoToFiles thread={thread} trees={trees} tree={tree} goToFile={goToFile} />
+          )}
+        </div>
+      )}
+    </div>
+  );
   const bar = (
     <div className="code-review-bar">
       <ScopePicker
@@ -134,59 +180,24 @@ export function ReviewPanel({
           setScope(next);
         }}
       />
-      {!compact && <FileJump body={body} on={active} />}
+      <FileJump body={body} on={active} />
       {/* How many files are viewed, or with several repositories how many
           changed (`RepositoryFiles`, `Sections`). */}
       <span ref={setCountSlot} className="code-review-count-slot" />
-      <div className="code-review-options" ref={options}>
-        <Tooltip label="View">
-          <Button
-            ref={viewButton}
-            size="sm"
-            variant="ghost"
-            aria-label="View"
-            icon={<ChromeIcon name="view" />}
-            aria-expanded={viewing}
-            onClick={() => setViewing(!viewing)}
-          />
-        </Tooltip>
-        {viewing && (
-          <div className="code-review-view">
-            <div className="code-review-layout">
-              <span>Layout</span>
-              <Segmented
-                label="Layout"
-                value={layout}
-                options={LAYOUTS}
-                onChange={(next) => void setLayout(next)}
-              />
-            </div>
-            <Toggle label="Wrap" checked={wrap} set={setWrap} />
-            <Toggle label="Hide whitespace" checked={hideWhitespace} set={setHideWhitespace} />
-            <Toggle label="Hide tests" checked={hideTests} set={setHideTests} />
-            <Toggle
-              label="Colour-blind colours"
-              checked={colors === "blue-orange"}
-              set={(on) => setColors(on ? "blue-orange" : "red-green")}
-            />
-            {compact && (
-              <CompactGoToFiles thread={thread} trees={trees} tree={tree} goToFile={goToFile} />
-            )}
-          </div>
-        )}
-      </div>
+      {optionsBox}
     </div>
   );
   return (
     <FileReadPanel>
       <FileChooser.Provider value={chooser}>
         {!compact && bar}
+        {/* On a compact page what it shows is the tab's to choose, and its
+            options are at the tabs' end. */}
+        {compact && front && optionsSlot !== null && createPortal(optionsBox, optionsSlot)}
         <ChangedCountSlot.Provider value={countSlot}>
           <CountFiles.Provider value={count}>
             <GoToFile.Provider value={goTo}>
               <div ref={body} className="code-review-body">
-                {/* On a compact page its line goes with the files. */}
-                {compact && bar}
                 {endPanelCollapsed ? null : scope === "thread" ? (
                   <WholeThread thread={thread} view={view} active={active} />
                 ) : scope === "turn" ? (

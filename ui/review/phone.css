@@ -27,8 +27,35 @@
 .code-right[data-compact] .code-panel-tab[data-add] {
   width: 40px;
 }
+/* Changes' tab says what it shows, with the chevron of its choice while in
+   front; its options are at the row's end. */
+.code-right[data-compact] .code-right-tabs {
+  display: flex;
+  align-items: center;
+}
+.code-right[data-compact] .code-panel-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.code-panel-tab-chevron {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: 3px;
+  color: var(--matter-text-secondary);
+}
+.code-panel-end {
+  flex: none;
+  margin-inline: 6px -10px;
+}
+.code-panel-end[hidden] {
+  display: none;
+}
+.code-panel-end .code-review-options > button {
+  width: 44px;
+  height: 44px;
+}
 
-/* Show and its options: one line, which scrolls with the files. */
+/* Files' line, which scrolls with its folders. */
 .code-right[data-compact] .code-review-bar {
   flex-wrap: nowrap;
   padding: 0 calc(var(--code-edge) - 6px) 6px var(--code-edge);
@@ -53,7 +80,7 @@
   padding: 8px var(--code-edge);
 }
 .code-right[data-compact] .code-overview {
-  margin: 0 12px 12px;
+  margin: 10px 12px 12px;
 }
 
 /* A repository's tree of files, as the options open it. */

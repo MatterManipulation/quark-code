@@ -2,9 +2,11 @@
 // The panel beside a thread reads its Files only once they are first shown,
 // then keeps them drawn behind the other tabs, and Beside on an item in the
 // conversation opens it there. Changes and the reads under it are stand-ins
-// here; each has tests of its own.
+// here; each has tests of its own. On a phone, Changes' tab names what it
+// shows and, pressed while in front, opens the choice of it.
 import { gluonKey } from "@matter/sdk";
 import { useLive } from "@matter/sdk/window";
+import { testFrame } from "@matter/testing";
 import type { Beside } from "@matter/ui";
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -17,11 +19,16 @@ import {
   HoldChangesContext,
   useHoldChangesOf,
 } from "../../ui/thread/hold-changes.tsx";
+import { ThreadLocation } from "../../ui/thread/location.tsx";
+import type { ThreadParams } from "../../ui/thread/location-shape.ts";
 import type { PanelTab } from "../../ui/thread/panel-tabs.ts";
 import { RightPanel } from "../../ui/thread/RightPanel.tsx";
 import { backend, drawn, PAGE_STATES, ref, setLive } from "./window-testing.tsx";
 
-vi.mock("../../ui/review/ReviewPanel.tsx", () => ({ ReviewPanel: () => <p>Changes here</p> }));
+vi.mock("../../ui/review/ReviewPanel.tsx", async (original) => ({
+  ...(await original<typeof import("../../ui/review/ReviewPanel.tsx")>()),
+  ReviewPanel: () => <p>Changes here</p>,
+}));
 
 const thread = {
   id: "tthreadaaaaa",
@@ -150,4 +157,56 @@ test("Beside on an item in the conversation holds it and brings its tab to the f
   });
   expect(given.length).toBeGreaterThan(before);
   expect(given.at(-1)).toBe(given[before - 1]);
+});
+
+// Fails if a phone's Changes keeps its row of what it shows, or its tab
+// opens nothing while in front.
+test("on a phone, Changes' tab says what it shows and, pressed in front, opens the choice of it", async () => {
+  const code = backend(() => new Promise(() => {}));
+  for (const [member, value] of Object.entries(PAGE_STATES)) setLive(code.port, member, value);
+  const frame = testFrame({ compact: true });
+  const Panel = () => {
+    const [tab, setTab] = useState<PanelTab | null>("files");
+    const [params, setParams] = useState<Partial<ThreadParams>>({});
+    return frame.wrap(
+      <ThreadLocation.Provider
+        value={{ params, change: (next) => setParams((was) => ({ ...was, ...next })) }}
+      >
+        <HoldChangesContext.Provider value={changes}>
+          <RightPanel
+            thread={thread}
+            held={NOTHING_HELD}
+            tab={tab}
+            pick={setTab}
+            forward={setTab}
+            shown={null}
+          />
+        </HoldChangesContext.Provider>
+      </ThreadLocation.Provider>,
+    );
+  };
+  const page = await drawn(code.port, Panel);
+  gone = page.gone;
+  const tab = () =>
+    [...page.element.querySelectorAll<HTMLElement>('[role="tab"]')].find((each) =>
+      ["Changes", "History"].includes(each.textContent ?? ""),
+    );
+  const choices = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  // Behind Files, a press shows it and opens nothing; its options' place is hidden.
+  expect(page.element.querySelector(".code-panel-end")?.hasAttribute("hidden")).toBe(true);
+  await act(async () => tab()?.click());
+  expect(tab()?.getAttribute("aria-selected")).toBe("true");
+  expect(choices()).toEqual([]);
+  expect(page.element.querySelector(".code-panel-end")?.hasAttribute("hidden")).toBe(false);
+  // In front, a press opens what it shows.
+  await act(async () => tab()?.click());
+  expect(choices().map((each) => each.textContent)).toEqual([
+    "Whole thread",
+    "One turn",
+    "One commit",
+    "Since your review",
+    "History",
+  ]);
+  await act(async () => choices().at(-1)?.click());
+  expect(tab()?.textContent).toBe("History");
 });

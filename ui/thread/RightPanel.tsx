@@ -10,12 +10,14 @@
 // calls that change what the thread holds (`hold-changes.tsx`), so they
 // outlive the + place and run in the order asked.
 import {
+  ActionMenu,
   Button,
   GluonBox,
   Icon,
   ListState,
   ProblemNotice,
   Tooltip,
+  useActionMenu,
   useCompact,
   useSidebar,
 } from "@matter/ui";
@@ -36,13 +38,15 @@ import {
   type Shown,
 } from "../../src/stored/holds.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { ChromeIcon } from "../ChromeIcon.tsx";
 import { FilesPanel, type ShownFile } from "../files/FilesPanel.tsx";
 import { Glyph } from "../pr/glyphs.tsx";
 import { PrPanel, usePullRequests } from "../pr/PrPanel.tsx";
-import { ReviewPanel } from "../review/ReviewPanel.tsx";
+import { ChangesOptionsSlot, ReviewPanel, SCOPES } from "../review/ReviewPanel.tsx";
 import { AddBeside } from "./AddBeside.tsx";
 import { Part, useChangesArrived } from "./arrived.tsx";
 import { useHoldChanges } from "./hold-changes.tsx";
+import { useThreadParam } from "./location.tsx";
 import {
   afterLettingGo,
   fixedTabs,
@@ -88,9 +92,18 @@ export function RightPanel({
   // other tabs, keeping its folders open.
   const [filesShown, setFilesShown] = useState(showing === "files");
   if (showing === "files" && !filesShown) setFilesShown(true);
+  // On a compact page, where Changes puts its options: the tabs' row's end.
+  const [optionsSlot, setOptionsSlot] = useState<HTMLElement | null>(null);
   return (
     <div className="code-right" data-compact={compact || undefined}>
-      <Strip thread={thread} held={held} showing={showing} pick={pick} prs={numbers} />
+      <Strip
+        thread={thread}
+        held={held}
+        showing={showing}
+        pick={pick}
+        prs={numbers}
+        optionsSlot={compact && has ? setOptionsSlot : undefined}
+      />
       <ChangesLine />
       {has && (
         <div className="code-right-body" hidden={showing !== "changes"}>
@@ -98,7 +111,9 @@ export function RightPanel({
             waits={useChangesArrived}
             fallback={<ListState tone="loading">Opening Changes…</ListState>}
           >
-            <ReviewPanel thread={thread} front={showing === "changes"} />
+            <ChangesOptionsSlot.Provider value={optionsSlot}>
+              <ReviewPanel thread={thread} front={showing === "changes"} />
+            </ChangesOptionsSlot.Provider>
           </Part>
         </div>
       )}
@@ -217,6 +232,7 @@ function Strip({
   showing,
   pick,
   prs,
+  optionsSlot,
 }: {
   thread: Thread;
   held: Held;
@@ -225,6 +241,9 @@ function Strip({
   pick(tab: PanelTab): void;
   /** The numbers of the thread's pull requests. */
   prs: readonly number[];
+  /** On a compact page: Changes is its own choice of what it shows, and its
+   * options are at the row's end. */
+  optionsSlot?: ((slot: HTMLElement | null) => void) | undefined;
 }) {
   const changes = useHoldChanges();
   // The tab the keyboard reaches the strip at: the first when none is in front.
@@ -280,6 +299,8 @@ function Strip({
                 {prTabLabel(prs)}
                 {prs.length > 1 && <span className="code-panel-tab-count">{prs.length}</span>}
               </Tab>
+            ) : each === "changes" && optionsSlot !== undefined ? (
+              <ChangesTab key={each} showing={showing} reach={reach} pick={pick} />
             ) : (
               <Tab key={each} tab={each} showing={showing} reach={reach} pick={pick}>
                 {LABELS[each as keyof typeof LABELS]}
@@ -304,7 +325,62 @@ function Strip({
           </Tab>
         </Tooltip>
       </div>
+      {optionsSlot !== undefined && (
+        <span ref={optionsSlot} className="code-panel-end" hidden={showing !== "changes"} />
+      )}
     </div>
+  );
+}
+
+/** On a compact page, Changes' tab: named for what it shows where that isn't
+ * the whole thread; pressed while in front, it opens the choice of it. */
+function ChangesTab({
+  showing,
+  reach,
+  pick,
+}: {
+  showing: PanelTab | null;
+  reach: PanelTab;
+  pick(tab: PanelTab): void;
+}) {
+  const [scope, setScope] = useThreadParam("comparison", "thread");
+  const menu = useActionMenu();
+  const selected = showing === "changes";
+  const shown = scope ?? "thread";
+  const label = shown === "thread" ? "Changes" : SCOPES.find((each) => each.value === shown)?.label;
+  return (
+    <>
+      <button
+        ref={menu.button.ref}
+        type="button"
+        role="tab"
+        className="code-panel-tab"
+        aria-selected={selected}
+        aria-haspopup={selected ? "menu" : undefined}
+        aria-expanded={selected ? menu.open : undefined}
+        tabIndex={reach === "changes" ? 0 : -1}
+        onClick={(event) => (selected ? menu.button.onClick(event) : pick("changes"))}
+      >
+        {label}
+        {selected && <ChromeIcon name="down" className="code-panel-tab-chevron" />}
+      </button>
+      <ActionMenu
+        menu={menu}
+        label="Show"
+        groups={
+          menu.open
+            ? [
+                SCOPES.map((each) => ({
+                  kind: "choice" as const,
+                  label: each.value === "thread" ? "Whole thread" : each.label,
+                  checked: each.value === shown,
+                  onSelect: () => setScope(each.value),
+                })),
+              ]
+            : []
+        }
+      />
+    </>
   );
 }
 
