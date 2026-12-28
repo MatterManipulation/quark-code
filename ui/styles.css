@@ -262,6 +262,41 @@
 .code-cleanup-why {
   color: var(--matter-text-secondary);
 }
+/* A phone's last run ends in its card: Details, and Clean up now at the
+   line's end, beside Details while it is shut and while it is open; what it
+   opens takes the card's width under the two. */
+.code-cleanup-foot {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 14px 12px;
+}
+.code-cleanup-foot > .code-cleanup-details {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+.code-cleanup-foot > .code-cleanup-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-height: 40px;
+}
+.code-cleanup-chevron {
+  width: 12px;
+  height: 12px;
+  color: var(--matter-text-faint);
+}
+.code-cleanup-details[open] .code-cleanup-chevron {
+  rotate: 180deg;
+}
+.code-cleanup-foot:has(> .code-cleanup-details) > .code-cleanup-now {
+  position: absolute;
+  top: 20px;
+  right: 14px;
+  translate: 0 -50%;
+}
 .code-connection-note {
   display: flex;
   flex-direction: column;
@@ -273,6 +308,27 @@
 .code-connection-note > .code-row-status {
   flex-wrap: nowrap;
   align-items: baseline;
+}
+/* A phone's account line: what it says, then Replace token in words, and
+   What it needs at the line's end; an account too long for one line takes
+   its own, the words going under it. */
+.code-connection-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  min-width: 0;
+}
+.code-connection-line > p {
+  min-width: 0;
+  margin: 0;
+}
+.code-connection-line > .code-row-status {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+.code-connection-line > :last-child {
+  margin-inline-start: auto;
 }
 .code-connection-help {
   color: var(--matter-text-secondary);
