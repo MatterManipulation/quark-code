@@ -6,7 +6,7 @@
 // and Escape respects fields and window focus.
 import { testClient, testFrame, testPeers } from "@matter/testing";
 import { act, Suspense } from "react";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   capabilitiesOf,
   gitHubViewerPermissions,
@@ -652,7 +652,11 @@ test("from Guide on a picked commit, opening a file goes to Code on every commit
   await view.navigate({ view: "pull", params: { page: url, tab: "guide", commit: "abcdef1" } });
   const before = view.navigations().length;
   await press(view.element, "Open in Code");
-  await act(async () => await new Promise((done) => setTimeout(done, 0)));
-  expect(view.location()).toEqual({ view: "pull", params: { page: url, tab: "code" } });
+  // The path's digest comes first, from a thread of its own.
+  await act(() =>
+    vi.waitFor(() =>
+      expect(view.location()).toEqual({ view: "pull", params: { page: url, tab: "code" } }),
+    ),
+  );
   expect(view.navigations().length - before).toBe(1);
 });
