@@ -530,7 +530,8 @@ describe("The card that asks for trust", () => {
         Effect.sync(() => mkdtempSync(join(tmpdir(), "hooks-"))),
         (made) => Effect.sync(() => rmSync(made, { recursive: true })),
       );
-      const path = join(folder, "pre-commit");
+      // As Code joins it to the folder Git names, on Windows too.
+      const path = `${folder}/pre-commit`;
       writeFileSync(path, Buffer.from([0x7f, 0x45, 0xff, 0x01]));
       const card = trustCard({ title: "app", clone: "/clone" }, yield* hooksIn(folder));
       assert.isTrue(shownByMatter(card));
