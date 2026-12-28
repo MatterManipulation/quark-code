@@ -6,6 +6,7 @@ import { userInfo } from "node:os";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { commitOf } from "../git/commit-of.ts";
 import { Git } from "../git/git.ts";
 import { Programs } from "../programs.ts";
 import { ORIGIN_HEAD } from "../thread.ts";
@@ -159,12 +160,7 @@ export const readCommands = Effect.fn("Commands.read")(function* (
     Effect.gen(function* () {
       const ref = yield* defaultRef(repositoryId, clone);
       // A repository with no commit yet has no commands.
-      const born = yield* git.run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
-        cwd: clone,
-        repository: repositoryId,
-        ok: [1],
-      });
-      if (born.code !== 0) return { kind: "none" } as const;
+      if ((yield* commitOf(repositoryId, clone, ref)) === null) return { kind: "none" } as const;
       const listed = yield* git.read(["ls-tree", "-z", ref, "--", COMMANDS_PATH], {
         cwd: clone,
         repository: repositoryId,

@@ -19,8 +19,9 @@ import * as Stream from "effect/Stream";
 import { type Captured, capture, headOf } from "../checkpoints/capture.ts";
 import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures.ts";
 import { tried } from "../coded.ts";
+import { commitOf } from "../git/commit-of.ts";
 import type { GitFailure } from "../git/failures.ts";
-import { Git, RAW_HISTORY, text } from "../git/git.ts";
+import { Git, RAW_HISTORY } from "../git/git.ts";
 import type { Programs } from "../programs.ts";
 import { FORK_HEADS } from "../push/push.ts";
 import { type CloneNotReplaced, type RepoGone, RepoSync, type Synced } from "../sync/sync.ts";
@@ -572,12 +573,9 @@ export class Worktrees extends Context.Service<
             repository,
             kind: "fetch",
           });
-        const found = yield* git.run(
-          ["rev-parse", "--verify", "--quiet", "--end-of-options", `${on.ref}^{commit}`],
-          { cwd: clone, repository, ok: [1] },
-        );
-        if (found.code !== 0) return yield* new BranchGone({ branch: on.branch, repository: name });
-        return text(found.stdout).trim();
+        const found = yield* commitOf(repository, clone, on.ref);
+        if (found === null) return yield* new BranchGone({ branch: on.branch, repository: name });
+        return found;
       });
 
       /** Takes back a branch `takeBranch` made, unless it has changed since:
@@ -604,26 +602,16 @@ export class Worktrees extends Context.Service<
           Effect.gen(function* () {
             const ref = yield* defaultRef(repository, clone);
             if (ref !== "HEAD") {
-              const found = yield* git.run(
-                ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
-                { cwd: clone, repository, ok: [1] },
-              );
+              const found = yield* commitOf(repository, clone, ref);
               // Origin's HEAD names no branch the clone has: an empty repository's, or one gone.
-              if (found.code !== 0) return yield* new DefaultBranchMissing();
-              return text(found.stdout).trim();
+              if (found === null) return yield* new DefaultBranchMissing();
+              return found;
             }
             return yield* git.serial(clone)(
               git.inLook(
                 Effect.gen(function* () {
-                  const born = yield* git.run(
-                    ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                    {
-                      cwd: clone,
-                      repository,
-                      ok: [1],
-                    },
-                  );
-                  if (born.code === 0) return text(born.stdout).trim();
+                  const born = yield* commitOf(repository, clone, "HEAD");
+                  if (born !== null) return born;
                   // Git reads no input here, so `mktree` writes the empty tree.
                   const tree = (yield* git.read(["mktree"], {
                     cwd: clone,
