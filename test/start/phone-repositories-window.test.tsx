@@ -172,7 +172,7 @@ test("a repository cloned from the phone's New thread is picked alone, the other
   gone = window.gone;
   const { element } = window;
   const ticked = () =>
-    [...element.querySelectorAll('.code-start-row-pick[aria-pressed="true"]')].map(
+    [...element.querySelectorAll('[aria-pressed="true"] > .code-start-row-name')].map(
       (each) => each.textContent,
     );
   await act(async () => button(element, "harbor")?.click());
