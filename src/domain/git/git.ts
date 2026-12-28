@@ -439,7 +439,7 @@ export class Git extends Context.Service<
      * settings listed once for all of it: a setting added meanwhile is seen
      * by the next look, never by this one. Nothing listed outlives `work`,
      * and a look inside it lists anew. A look is commands run back to back
-     * in one place, never across a wait (`DESIGN.md`, Git). */
+     * in one place, never across a wait. */
     readonly listingOnce: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
     /** Runs `work` as part of the look under way, or as a look of its own:
      * for a few commands run back to back that a look may hold. */
