@@ -5,7 +5,7 @@ import { act } from "react";
 import { expect, test } from "vitest";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { CommitDialog } from "../../ui/git/CommitDialog.tsx";
-import { backend, button, drawn } from "../thread/window-testing.tsx";
+import { type Answer, backend, button, drawn } from "../thread/window-testing.tsx";
 
 globalThis.IntersectionObserver = class {
   constructor(readonly on: IntersectionObserverCallback) {}
@@ -80,16 +80,24 @@ test("shows the reviewed branch and lets each compact file open for inspection",
   expect(button(document.body, "Unfold src/login.ts")).toBeDefined();
 });
 
-test("a capture on the default branch starts on its generated feature branch", async () => {
-  const code = backend((member) => ({
-    ok: true,
-    value:
-      member === "look"
-        ? { ...LOOK, branch: "main", defaultBranch: "main", newBranch: "code/fix-login" }
-        : member === "draftCommit"
-          ? "Fix login"
-          : null,
-  }));
+test("a capture on the default branch starts on its generated feature branch, its files fixed while it commits", async () => {
+  let ended = () => {};
+  const commit = new Promise<Answer>((resolve) => {
+    ended = () => resolve({ ok: true, value: null });
+  });
+  const code = backend((member) =>
+    member === "commit"
+      ? commit
+      : {
+          ok: true,
+          value:
+            member === "look"
+              ? { ...LOOK, branch: "main", defaultBranch: "main", newBranch: "code/fix-login" }
+              : member === "draftCommit"
+                ? "Fix login"
+                : null,
+        },
+  );
   await state(code);
   await drawn(code.port, () => (
     <CommitDialog at={at} repository={{ id: "r1" as never, title: "app" }} onClose={() => {}} />
@@ -98,6 +106,8 @@ test("a capture on the default branch starts on its generated feature branch", a
     (i) => i.value === "code/fix-login",
   );
   expect(branch).toBeDefined();
+  const box = () => document.querySelector<HTMLInputElement>('[aria-label="Commit README.md"]');
+  expect(box()?.disabled).toBe(false);
   await act(async () =>
     document
       .querySelector("form")
@@ -106,6 +116,8 @@ test("a capture on the default branch starts on its generated feature branch", a
   expect(code.calls.find(([member]) => member === "commit")?.[1]).toMatchObject({
     newBranch: "code/fix-login",
   });
+  expect(box()?.disabled).toBe(true);
+  await act(async () => ended());
 });
 
 test("commit and push keeps the successful commit and retries only its exact head after a push refusal", async () => {
