@@ -4,7 +4,7 @@
 // page's and setup's (`handlers.ts`): a commit runs none of them.
 import { type Confirmation, Person } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
-import { CARD_ITEMS, CARD_TEXT, codePoints, packed, textBodies } from "../card-text.ts";
+import { CARD_ITEMS, CARD_TEXT, codePoints, textBodies } from "../card-text.ts";
 import { Git } from "../domain/git/git.ts";
 import { isHook, type OwnHook } from "../domain/git/hooks.ts";
 import { namesOf, type OwnSetting } from "../domain/git/settings.ts";
@@ -24,55 +24,37 @@ const named = (names: readonly string[]) => {
     : `${names.slice(0, NAMED).join(", ")}, and ${names.length - NAMED} more`;
 };
 
-/** The card's texts within what Matter takes of them: each whole where all
- * fit, else as many parts of each as do. The yes covers every byte, so what
- * isn't shown is named on a row, with how long it is and where to read it. */
-const textsShown = (
-  texts: readonly { readonly title: string; readonly text: string; readonly at: string }[],
-) => {
-  const all = texts.map((each) => ({ ...each, parts: textBodies(each.text) }));
-  const itemsAt = (most: number) =>
-    all.reduce((sum, { parts }) => sum + Math.min(parts.length, most), 0);
-  let most = CARD_ITEMS;
-  while (most > 1 && itemsAt(most) > CARD_ITEMS) most -= 1;
-  const shown = itemsAt(most) > CARD_ITEMS ? all.slice(0, CARD_ITEMS - 1) : all;
-  const left = all.slice(shown.length);
-  const cut = shown.filter(({ parts }) => parts.length > most);
-  const [places] = packed(left.map(({ at }) => at));
-  return {
-    rows: [
-      ...(cut.length === 0
+/** One text the person is asked to trust: none where its bytes aren't text. */
+interface Said {
+  readonly title: string;
+  readonly text: string | undefined;
+  readonly size: number;
+  readonly at: string;
+}
+
+/** The first parts of each text, as many as a card holds: every text whole
+ * where all fit, and one part at least of each while there is room. The yes
+ * covers every byte, so a row names each text not shown whole. */
+const textsShown = (texts: readonly Said[]) => {
+  const items: { title: string; body: string; code: true }[] = [];
+  const cut: string[] = [];
+  texts.forEach(({ title, text, size, at }, place) => {
+    const room = CARD_ITEMS - items.length;
+    const parts =
+      text === undefined
         ? []
-        : [{ label: "Not shown whole", value: named(cut.map((each) => each.title)), warn: true }]),
-      ...(left.length === 0
-        ? []
-        : [{ label: "Not shown", value: named(left.map((each) => each.title)), warn: true }]),
-    ],
-    items: [
-      ...shown.flatMap(({ title, text, at, parts }) =>
-        parts.slice(0, most).map((body, part) => ({
-          title: `${title}${parts.length === 1 ? "" : `, part ${part + 1} of ${parts.length}`}${
-            part + 1 === most && parts.length > most
-              ? `. It is ${text.length} characters long, and only its start is shown. Read the rest in ${at}`
-              : ""
-          }`,
-          body,
-          code: true,
-        })),
-      ),
-      ...(places === undefined
-        ? []
-        : [
-            {
-              title: `${left.length} more files, not shown. Read them before you trust them${
-                places.lines < left.length ? `; the first ${places.lines} are` : ""
-              }`,
-              body: places.text,
-              code: true,
-            },
-          ]),
-    ],
-  };
+        : textBodies(text, Math.max(Math.min(room, 1), room - (texts.length - 1 - place)));
+    if (parts.length === 0 || parts.join("") !== text)
+      cut.push(`${at} (${text === undefined ? "not text, " : ""}${size} bytes)`);
+    parts.forEach((body, part) => {
+      items.push({
+        title: parts.length === 1 ? title : `${title}, part ${part + 1}`,
+        body,
+        code: true,
+      });
+    });
+  });
+  return { items, cut };
 };
 
 /** The card that asks for trust in a clone's own settings and hooks. */
@@ -83,17 +65,19 @@ export const trustCard = (
 ): Confirmation => {
   const hooks: readonly OwnHook[] = own.filter(isHook);
   const configured = own.filter((each) => !isHook(each));
-  const texts = textsShown([
+  const settings = configured.map((each) => each.shown).join("\n");
+  const { items, cut } = textsShown([
     ...(configured.length === 0
       ? []
       : [
           {
             title: "Git settings added to its clone",
-            text: configured.map((each) => each.shown).join("\n"),
+            text: settings,
+            size: Buffer.byteLength(settings),
             at: `the Git settings of ${repository.clone} and its worktrees`,
           },
         ]),
-    ...hooks.map(({ shown, text, path }) => ({ title: shown, text, at: path })),
+    ...hooks.map(({ shown, text, size, path }) => ({ title: shown, text, size, at: path })),
   ]);
   return {
     title: `Trust ${repository.title}'s ${
@@ -109,9 +93,9 @@ export const trustCard = (
         ? []
         : [{ label: "Settings", value: named(namesOf(configured)), warn: true }]),
       ...(hooks.length === 0 ? [] : [{ label: "Hooks", value: named(namesOf(hooks)), warn: true }]),
-      ...texts.rows,
+      ...(cut.length === 0 ? [] : [{ label: "Not shown whole", value: named(cut), warn: true }]),
     ],
-    details: { label: "What they say", items: texts.items },
+    ...(items.length === 0 ? {} : { details: { label: "What they say", items } }),
     confirmLabel: "Trust",
   };
 };
