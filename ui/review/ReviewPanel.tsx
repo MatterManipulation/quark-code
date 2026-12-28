@@ -126,7 +126,14 @@ export function ReviewPanel({
   const viewed = all.reduce((sum, each) => sum + each.viewed, 0);
   const bar = (
     <div className="code-review-bar">
-      <ScopePicker scope={scope ?? "thread"} pick={setScope} />
+      <ScopePicker
+        scope={scope ?? "thread"}
+        pick={(next) => {
+          // Another scope lists other files: a file held lets go.
+          chooser.moved(null);
+          setScope(next);
+        }}
+      />
       {!compact && <FileJump body={body} on={active} />}
       {/* How many files are viewed, or with several repositories how many
           changed (`RepositoryFiles`, `Sections`). */}
@@ -464,6 +471,7 @@ function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active
   const turns = useReviewValue(reviewService.turns, { threadId: thread.id }, read);
   const { params, change } = useThreadLocation();
   const [picked, setPicked] = useState<number | null>(null);
+  const chooser = useContext(FileChooser);
   if (read.kind === "failed")
     return (
       <div className="code-review-note code-review-state">
@@ -497,6 +505,8 @@ function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active
           label="Turn"
           value={String(row.number)}
           onChange={(value) => {
+            // Another turn lists other files: a file held lets go.
+            chooser.moved(null);
             const selected = rows.find((each) => each.number === Number(value));
             // The newest turn is no pin: the panel follows the next one too.
             const newest = selected === rows.at(-1);

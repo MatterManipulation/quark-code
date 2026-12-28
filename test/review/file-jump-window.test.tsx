@@ -96,6 +96,16 @@ async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
             {`Go to repository ${at}`}
           </button>
         ))}
+        {/* As the scope, turn and commit pickers do: other files, drawn anew. */}
+        <button
+          type="button"
+          onClick={() => {
+            chooser.moved(null);
+            setDrawn((times) => times + 1);
+          }}
+        >
+          Show another scope
+        </button>
         <div
           ref={(element) => {
             scroller.current = element;
@@ -333,4 +343,20 @@ test("hidden behind another tab and shown again, the name is the one it was", as
   await frame();
   expect(named()).toBe("b.ts");
   expect(arrow(host, "Previous file")?.disabled).toBe(false);
+});
+
+test("another scope ends the held file, though it lists the same file far down", async () => {
+  const { host, view } = await draw();
+  const named = () => chooser(host)?.textContent;
+  await press(arrow(host, "Next file"), "Next file");
+  await press(arrow(host, "Next file"), "Next file");
+  expect(named()).toBe("c.ts");
+  // The other scope's list shows from its top, c.ts well under it.
+  view.scrollTop = 0;
+  const other = [...host.querySelectorAll("button")].find(
+    (each) => each.textContent === "Show another scope",
+  );
+  await act(async () => other?.click());
+  await frame();
+  expect(named()).toBe("a.ts");
 });

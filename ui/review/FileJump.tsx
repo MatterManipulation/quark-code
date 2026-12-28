@@ -187,9 +187,12 @@ const same = (one: AtTop | null, other: AtTop | null) =>
     one.before === other.before &&
     one.after === other.after);
 
-/** Keys that scroll the view, and the fields where they type instead. */
+/** Keys that scroll the view, the fields where they type instead, and
+ * the controls whose own key is Space alone. */
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
-const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+const FIELDS =
+  'input:not([type="checkbox"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
+const PRESSED = 'button, input[type="checkbox"]';
 
 /** The file you are at in `body`, as it scrolls and its files change, and
  * the way to another. A file picked or stepped to stays the one you are at
@@ -239,11 +242,11 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
     const wheeled = (event: WheelEvent) => {
       if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) own();
     };
-    // Not a key typed in a field, nor Space pressing a button.
+    // Not a key typed in a field, nor Space pressing a button or a checkbox.
     const keyed = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!SCROLL_KEYS.has(event.key) || target?.closest(FIELDS)) return;
-      if (event.key === " " && target?.closest("button")) return;
+      if (event.key === " " && target?.closest(PRESSED)) return;
       own();
     };
     // A press on the scroller itself, not on what it holds, is on its scrollbar.
