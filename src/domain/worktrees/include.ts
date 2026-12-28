@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { Caught } from "../coded.ts";
+import { type Caught, tried } from "../coded.ts";
 import { Git } from "../git/git.ts";
 import { defaultRef } from "./commands.ts";
 
@@ -29,10 +29,7 @@ const throughFolders = Effect.fn(function* (root: string, path: string) {
   let at = root;
   for (const part of path.split("/").slice(0, -1)) {
     at = join(at, part);
-    const stat = yield* Effect.tryPromise({
-      try: () => lstat(at),
-      catch: (cause) => new Caught({ cause }),
-    }).pipe(Effect.catch(() => Effect.succeed(null)));
+    const stat = yield* tried(() => lstat(at)).pipe(Effect.catch(() => Effect.succeed(null)));
     if (stat && !stat.isDirectory()) return false;
   }
   return true;
@@ -46,10 +43,7 @@ const refusal = Effect.fn(function* (clone: string, worktree: string, paths: rea
   for (const path of paths) {
     if (!(yield* throughFolders(clone, path)) || !(yield* throughFolders(worktree, path)))
       return `${path} passes through a link or a file, so nothing was copied`;
-    const source = yield* Effect.tryPromise({
-      try: () => lstat(join(clone, path)),
-      catch: (cause) => new Caught({ cause }),
-    });
+    const source = yield* tried(() => lstat(join(clone, path)));
     if (!source.isFile()) return `${path} isn't a plain file, so nothing was copied`;
     bytes += source.size;
   }
@@ -65,14 +59,10 @@ const copyAll = Effect.fn(function* (clone: string, worktree: string, paths: rea
   let copied = 0;
   for (const path of paths) {
     const failure = yield* Effect.gen(function* () {
-      yield* Effect.tryPromise({
-        try: () => mkdir(dirname(join(worktree, path)), { recursive: true }),
-        catch: (cause) => new Caught({ cause }),
-      });
-      yield* Effect.tryPromise({
-        try: () => copyFile(join(clone, path), join(worktree, path), constants.COPYFILE_EXCL),
-        catch: (cause) => new Caught({ cause }),
-      });
+      yield* tried(() => mkdir(dirname(join(worktree, path)), { recursive: true }));
+      yield* tried(() =>
+        copyFile(join(clone, path), join(worktree, path), constants.COPYFILE_EXCL),
+      );
     }).pipe(
       Effect.as(null as Caught | null),
       Effect.catch((err) => Effect.succeed(err)),

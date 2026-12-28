@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import type * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Caught, isCodedFailure } from "../coded.ts";
+import { Caught, isCodedFailure, tried } from "../coded.ts";
 import { type GitFailure, gitWords, isGitFailure } from "../git/failures.ts";
 import { Git, RAW_HISTORY, text } from "../git/git.ts";
 import { localFolderOf } from "../local-source.ts";
@@ -138,7 +138,7 @@ export const swap = Effect.fn(function* (
   fresh: string,
   old: string,
   move: (from: string, to: string) => Effect.Effect<void, Caught> = (from, to) =>
-    Effect.tryPromise({ try: () => rename(from, to), catch: (cause) => new Caught({ cause }) }),
+    tried(() => rename(from, to)),
 ) {
   const hadOld = yield* move(dir, old).pipe(
     Effect.as(true),
@@ -443,10 +443,9 @@ export class RepoSync extends Context.Service<
               ),
             ),
           (scratch) =>
-            Effect.tryPromise({
-              try: () => rm(scratch, { recursive: true, force: true }),
-              catch: (cause) => new Caught({ cause }),
-            }).pipe(Effect.catch(() => Effect.void)),
+            tried(() => rm(scratch, { recursive: true, force: true })).pipe(
+              Effect.catch(() => Effect.void),
+            ),
         );
 
       /** The commit the clone's default branch was at when Code last saw it
@@ -619,10 +618,9 @@ export class RepoSync extends Context.Service<
               );
             return stranded
               ? Effect.void
-              : Effect.tryPromise({
-                  try: () => rm(scratch, { recursive: true, force: true }),
-                  catch: (cause) => new Caught({ cause }),
-                }).pipe(Effect.catch(() => Effect.void));
+              : tried(() => rm(scratch, { recursive: true, force: true })).pipe(
+                  Effect.catch(() => Effect.void),
+                );
           },
         );
 

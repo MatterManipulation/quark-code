@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Caught, CodedError } from "../domain/coded.ts";
+import { CodedError, tried } from "../domain/coded.ts";
 import type { GitFailure } from "../domain/git/failures.ts";
 import { Worktree } from "../domain/thread.ts";
 import { branchName } from "../domain/worktrees/branch.ts";
@@ -344,12 +344,7 @@ export class Copies extends Context.Service<
           if (all.length === 0) return;
           for (const { source, taken: branch } of all)
             yield* worktrees.untake(source.worktree, branch);
-          yield* Effect.ignore(
-            Effect.tryPromise({
-              try: () => rmdir(folder),
-              catch: (cause) => new Caught({ cause }),
-            }),
-          );
+          yield* Effect.ignore(tried(() => rmdir(folder)));
         });
 
       const plan = Effect.fn("Copies.plan")(function* ({

@@ -14,7 +14,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { type Guard, whenAllowed } from "../allowed.ts";
-import { Caught } from "../domain/coded.ts";
+import { tried } from "../domain/coded.ts";
 import type { GitFailure } from "../domain/git/failures.ts";
 import { Git } from "../domain/git/git.ts";
 import { branchName } from "../domain/worktrees/branch.ts";
@@ -206,10 +206,7 @@ export class Starts extends Context.Service<
               try: () => mkdir(folder, { recursive: true }),
               catch: (cause) => new ThreadNotMade({ cause }),
             }),
-            Effect.tryPromise({
-              try: () => rmdir(folder),
-              catch: (cause) => new Caught({ cause }),
-            }).pipe(Effect.catch(() => Effect.void)),
+            tried(() => rmdir(folder)).pipe(Effect.catch(() => Effect.void)),
           );
           yield* undoing(
             agents.make(thread, target),

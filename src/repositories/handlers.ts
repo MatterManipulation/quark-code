@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { whenAllowed } from "../allowed.ts";
-import { Caught } from "../domain/coded.ts";
+import { tried } from "../domain/coded.ts";
 import { Git } from "../domain/git/git.ts";
 import { localFolderOf } from "../domain/local-source.ts";
 import { PrLane } from "../domain/prs/lane.ts";
@@ -124,17 +124,15 @@ export const repositoriesHandlers = Effect.gen(function* () {
   // other handlers' startup). Only folders a removal itself renamed: a clone
   // with no row is never Code's to judge, since rows can be lost where a
   // person's commits are not.
-  const remnants = yield* Effect.tryPromise({
-    try: () => readdir(paths.clones),
-    catch: (cause) => new Caught({ cause }),
-  }).pipe(Effect.catch(() => Effect.succeed([] as string[])));
+  const remnants = yield* tried(() => readdir(paths.clones)).pipe(
+    Effect.catch(() => Effect.succeed([] as string[])),
+  );
   yield* Effect.forEach(
     remnants.filter((each) => each.startsWith(REMOVED)),
     (name) =>
-      Effect.tryPromise({
-        try: () => rm(join(paths.clones, name), { recursive: true, force: true }),
-        catch: (cause) => new Caught({ cause }),
-      }).pipe(Effect.catch(() => Effect.void)),
+      tried(() => rm(join(paths.clones, name), { recursive: true, force: true })).pipe(
+        Effect.catch(() => Effect.void),
+      ),
     { concurrency: 4, discard: true },
   );
 
@@ -420,11 +418,8 @@ export const repositoriesHandlers = Effect.gen(function* () {
       if ((yield* whenAllowed(quark, "repositories", agent)(repositories.remove(id))) === "inUse")
         return yield* yield* inUse(asked);
       yield* lane.accessChanged();
-      yield* Effect.tryPromise({
-        // Renamed first: from here on what is left of it is marked to go.
-        try: () => rename(folder, going),
-        catch: (cause) => new Caught({ cause }),
-      }).pipe(
+      // Renamed first: from here on what is left of it is marked to go.
+      yield* tried(() => rename(folder, going)).pipe(
         // Never cloned: there is nothing to delete.
         Effect.catchIf(
           ({ cause }) => (cause as NodeJS.ErrnoException).code === "ENOENT",
@@ -602,7 +597,4 @@ const REMOVED = ".removed-";
 
 /** Takes away a folder Code just made and made nothing of. */
 const removed = (folder: string) =>
-  Effect.tryPromise({
-    try: () => rm(folder, { recursive: true, force: true }),
-    catch: (cause) => new Caught({ cause }),
-  }).pipe(Effect.catch(() => Effect.void));
+  tried(() => rm(folder, { recursive: true, force: true })).pipe(Effect.catch(() => Effect.void));

@@ -9,7 +9,7 @@ import { constants, type Stats } from "node:fs";
 import { type FileHandle, lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import { isAbsolute, join, sep } from "node:path";
 import * as Effect from "effect/Effect";
-import { Caught } from "../domain/coded.ts";
+import { Caught, tried } from "../domain/coded.ts";
 import { BYTES_READ, FILES_READ } from "./read-limits.ts";
 
 const READ_CONCURRENCY = 8;
@@ -28,7 +28,7 @@ export const kindOf = (stat: Stats) =>
 
 /** A folder's names; none only when it isn't there. */
 export const listed = (folder: string) =>
-  Effect.tryPromise({ try: () => readdir(folder), catch: (cause) => new Caught({ cause }) }).pipe(
+  tried(() => readdir(folder)).pipe(
     Effect.catchIf(
       ({ cause }) => (cause as NodeJS.ErrnoException).code === "ENOENT",
       () => Effect.succeed([] as string[]),
@@ -41,10 +41,9 @@ const readBounded = Effect.fn(function* (handle: FileHandle, limit: number, posi
   let total = 0;
   let eof = false;
   while (total < limit) {
-    const { bytesRead } = yield* Effect.tryPromise({
-      try: () => handle.read(bytes, total, limit - total, position + total),
-      catch: (cause) => new Caught({ cause }),
-    });
+    const { bytesRead } = yield* tried(() =>
+      handle.read(bytes, total, limit - total, position + total),
+    );
     if (bytesRead === 0) {
       eof = true;
       break;
@@ -65,35 +64,23 @@ export const regularBytes = Effect.fn(function* (
 > {
   // Keeping the read's Exit makes a close failure take precedence, as finally did.
   const read = yield* Effect.acquireUseRelease(
-    Effect.tryPromise({
-      try: () =>
-        open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)),
-      catch: (cause) => new Caught({ cause }),
-    }),
+    tried(() =>
+      open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)),
+    ),
     (handle) =>
       Effect.gen(function* () {
-        const now = yield* Effect.tryPromise({
-          try: () => handle.stat(),
-          catch: (cause) => new Caught({ cause }),
-        });
+        const now = yield* tried(() => handle.stat());
         if (!now.isFile()) return { kind: kindOf(now) };
         if (!Number.isFinite(limit))
           return {
-            bytes: yield* Effect.tryPromise({
-              try: () => handle.readFile(),
-              catch: (cause) => new Caught({ cause }),
-            }),
+            bytes: yield* tried(() => handle.readFile()),
             size: now.size,
           };
         const capped = Math.min(now.size, limit);
         const { bytes } = yield* readBounded(handle, capped, 0);
         return { bytes, size: now.size };
       }).pipe(Effect.exit),
-    (handle) =>
-      Effect.tryPromise({
-        try: () => handle.close(),
-        catch: (cause) => new Caught({ cause }),
-      }),
+    (handle) => tried(() => handle.close()),
   );
   return yield* read;
 });
@@ -112,17 +99,12 @@ export const sniffedRegularBytes = Effect.fn(function* (
   Caught
 > {
   const read = yield* Effect.acquireUseRelease(
-    Effect.tryPromise({
-      try: () =>
-        open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)),
-      catch: (cause) => new Caught({ cause }),
-    }),
+    tried(() =>
+      open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)),
+    ),
     (handle) =>
       Effect.gen(function* () {
-        const now = yield* Effect.tryPromise({
-          try: () => handle.stat(),
-          catch: (cause) => new Caught({ cause }),
-        });
+        const now = yield* tried(() => handle.stat());
         if (!now.isFile()) return { kind: kindOf(now) };
         const totalLimit = Math.min(now.size, limit);
         const sniffLen = Math.min(totalLimit, sniff);
@@ -136,11 +118,7 @@ export const sniffedRegularBytes = Effect.fn(function* (
           rest.bytes.length === 0 ? head.bytes : Buffer.concat([head.bytes, rest.bytes]);
         return { binary: false as const, bytes, size: now.size };
       }).pipe(Effect.exit),
-    (handle) =>
-      Effect.tryPromise({
-        try: () => handle.close(),
-        catch: (cause) => new Caught({ cause }),
-      }),
+    (handle) => tried(() => handle.close()),
   );
   return yield* read;
 });
@@ -159,7 +137,7 @@ const readEntryContent = Effect.fn(function* (
   if (stat.isSymbolicLink())
     return {
       _tag: "raw",
-      text: `link\0${yield* Effect.tryPromise({ try: () => readlink(full), catch: (cause) => new Caught({ cause }) })}`,
+      text: `link\0${yield* tried(() => readlink(full))}`,
     };
   if (!stat.isFile()) return { _tag: "raw", text: `kind\0${kindOf(stat)}` };
   const read = yield* regularBytes(full);
@@ -187,10 +165,7 @@ export const filesRead = Effect.fn(function* (
     const stats = yield* Effect.forEach(
       eligible,
       ({ full, path }) =>
-        Effect.tryPromise({
-          try: () => lstat(full),
-          catch: (cause) => new Caught({ cause }),
-        }).pipe(Effect.map((stat) => ({ full, path, stat }))),
+        tried(() => lstat(full)).pipe(Effect.map((stat) => ({ full, path, stat }))),
       { concurrency: READ_CONCURRENCY },
     );
     for (const entry of stats) {
@@ -261,13 +236,7 @@ export const realInside = Effect.fn(function* <A, E, R>(
   if (path.includes("\0") || parts.includes("..") || isAbsolute(path)) return "outside";
   const look = Effect.gen(function* () {
     const [home, real] = yield* Effect.all(
-      [
-        Effect.tryPromise({ try: () => realpath(root), catch: (cause) => new Caught({ cause }) }),
-        Effect.tryPromise({
-          try: () => realpath(join(root, ...parts)),
-          catch: (cause) => new Caught({ cause }),
-        }),
-      ],
+      [tried(() => realpath(root)), tried(() => realpath(join(root, ...parts)))],
       { concurrency: 2 },
     );
     return real === home || real.startsWith(home + sep) ? ({ home, real } as const) : "outside";

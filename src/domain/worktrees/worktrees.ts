@@ -18,7 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type Captured, capture, headOf } from "../checkpoints/capture.ts";
 import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures.ts";
-import { Caught } from "../coded.ts";
+import { tried } from "../coded.ts";
 import type { GitFailure } from "../git/failures.ts";
 import { Git, RAW_HISTORY, text } from "../git/git.ts";
 import type { Programs } from "../programs.ts";
@@ -773,10 +773,7 @@ export class Worktrees extends Context.Service<
             yield* git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" });
           }
           // Only an empty folder goes: rmdir refuses one with anything in it.
-          yield* Effect.tryPromise({
-            try: () => rmdir(path),
-            catch: (cause) => new Caught({ cause }),
-          }).pipe(Effect.catch(() => Effect.void));
+          yield* tried(() => rmdir(path)).pipe(Effect.catch(() => Effect.void));
           return existsSync(path) ? ("left" as const) : ("cleared" as const);
         });
 
@@ -793,14 +790,8 @@ export class Worktrees extends Context.Service<
           // Made by Code, or already someone's (EEXIST); any other refusal of
           // the disk is said with the system's code.
           const made = yield* Effect.gen(function* () {
-            yield* Effect.tryPromise({
-              try: () => mkdir(dirname(path), { recursive: true }),
-              catch: (cause) => new Caught({ cause }),
-            });
-            yield* Effect.tryPromise({
-              try: () => mkdir(path),
-              catch: (cause) => new Caught({ cause }),
-            });
+            yield* tried(() => mkdir(dirname(path), { recursive: true }));
+            yield* tried(() => mkdir(path));
             return true;
           }).pipe(
             Effect.catchIf(
