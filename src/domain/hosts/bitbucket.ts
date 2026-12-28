@@ -172,16 +172,8 @@ export const readPr = (
     const path = pullPath(ref);
     const pull = yield* read(credential, ref);
     const open = stateOf(pull) === "open" || stateOf(pull) === "draft";
-    const readConflicting: Effect.Effect<boolean, HostFailure, Http> = open
-      ? send(credential, "GET", `${path}/mergeability/checks`, Mergeability).pipe(
-          Effect.map(({ body }) => {
-            const reason = body.values.find(
-              (each) => each.type === "git_mergeability_check",
-            )?.reason;
-            return reason === "conflicts" || reason === "merge_impossible";
-          }),
-          Effect.catchTag("HOST_REFUSED", () => Effect.succeed(false)),
-        )
+    const readConflicting = open
+      ? Effect.map(gitMergeability(credential, ref), conflicts)
       : Effect.succeed(false);
     // Whether it conflicts is Git's check, as the detail reads it; a check that fails on Bitbucket's side says nothing.
     const [checks, comments, tasks, conflicting] = yield* Effect.all(
@@ -394,6 +386,21 @@ const Mergeability = Schema.Struct({
   ),
 });
 
+/** Git's reason in the mergeability checks. One that fails on Bitbucket's side
+ * leaves it unknown, as T3's `recoverRead`. */
+const gitMergeability = (
+  credential: Credential,
+  ref: PrRef,
+): Effect.Effect<string | undefined, HostFailure, Http> =>
+  send(credential, "GET", `${pullPath(ref)}/mergeability/checks`, Mergeability).pipe(
+    Effect.map(
+      ({ body }) => body.values.find((each) => each.type === "git_mergeability_check")?.reason,
+    ),
+    Effect.catchTag("HOST_REFUSED", () => Effect.succeed(undefined)),
+  );
+const conflicts = (reason: string | undefined) =>
+  reason === "conflicts" || reason === "merge_impossible";
+
 const Permission = Schema.Struct({ permission: Schema.String });
 
 const ThreadComment = Schema.Struct({
@@ -507,20 +514,8 @@ export const detailOf = (
             );
       return { pull, stats };
     });
-    // A secondary read that fails on Bitbucket's side leaves it unknown, as T3's `recoverRead`.
-    const readGit: Effect.Effect<string | undefined, HostFailure, Http> = send(
-      credential,
-      "GET",
-      `${path}/mergeability/checks`,
-      Mergeability,
-    ).pipe(
-      Effect.map(
-        ({ body }) => body.values.find((each) => each.type === "git_mergeability_check")?.reason,
-      ),
-      Effect.catchTag("HOST_REFUSED", () => Effect.succeed(undefined)),
-    );
     const [{ pull, stats }, git, standing] = yield* Effect.all(
-      [readPullAndStats, readGit, standingOf(credential, ref)],
+      [readPullAndStats, gitMergeability(credential, ref), standingOf(credential, ref)],
       { concurrency: 3 },
     );
     const state = stateOf({ ...pull, participants: [] });
@@ -561,7 +556,7 @@ export const detailOf = (
       mergeability:
         git === "clean"
           ? ("mergeable" as const)
-          : git === "conflicts" || git === "merge_impossible"
+          : conflicts(git)
             ? ("conflicting" as const)
             : ("unknown" as const),
       behindBy: null,

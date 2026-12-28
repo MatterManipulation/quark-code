@@ -277,6 +277,42 @@ describe("A Bitbucket pull request's detail and activity", () => {
     }).pipe(Effect.provide(host.layer));
   });
 
+  it.effect(
+    "says a pull request conflicts when Git's check does, in its status and its detail",
+    () => {
+      const pull = "bitbucket/pull-5512.json";
+      const empty = { body: '{"values":[]}' };
+      const conflicting = (reason: string) =>
+        Effect.gen(function* () {
+          const at = { repo: aui, number: 5512 };
+          const status = yield* Bitbucket.readPr(credential, at, new Map(), "", {
+            standing: false,
+          });
+          const detail = yield* Bitbucket.detailOf(credential, at);
+          return [status.conflicting ?? false, detail.mergeability];
+        }).pipe(
+          Effect.provide(
+            replay({
+              [PULL]: pull,
+              [`${PULL}/statuses?pagelen=100`]: empty,
+              [`${PULL}/comments?pagelen=100`]: empty,
+              [`${PULL}/tasks?pagelen=100`]: empty,
+              [`${PULL}/mergeability/checks`]: {
+                body: JSON.stringify({ values: [{ type: "git_mergeability_check", reason }] }),
+              },
+              [`${API}/atlassian/aui/diffstat/0d2876c12425..62a30f5236e2?pagelen=50`]: empty,
+              [PERMISSION]: "bitbucket/permissions-hand-built.json",
+            }).layer,
+          ),
+        );
+      return Effect.gen(function* () {
+        assert.deepStrictEqual(yield* conflicting("conflicts"), [true, "conflicting"]);
+        assert.deepStrictEqual(yield* conflicting("merge_impossible"), [true, "conflicting"]);
+        assert.deepStrictEqual(yield* conflicting("clean"), [false, "mergeable"]);
+      });
+    },
+  );
+
   it.effect("dates a merge and a decline when Bitbucket says, else at its last change", () => {
     const pull = JSON.parse(fixture("bitbucket/pull-5512.json"));
     const settled = (state: string, more: Record<string, unknown> = {}) =>
