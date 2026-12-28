@@ -52,9 +52,9 @@ const filesCard = (
             repository: membership.folder,
             paths: own.map((mark) => mark.path),
             // An untick takes the mark away whatever its pair.
-            // Quoted as in the row, so a name that holds a newline reads as one name.
+            // Quoted as in the row: neither can hold a line break that reads as another file.
             lines: own.map(({ pair, path }) =>
-              viewed ? `${pair}  ${JSON.stringify(path)}` : JSON.stringify(path),
+              (viewed ? [pair, path] : [path]).map((each) => JSON.stringify(each)).join("  "),
             ),
           },
         ];

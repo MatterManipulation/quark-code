@@ -308,7 +308,7 @@ describe("An agent reviewing a Code thread", () => {
       // Each path whole, after the pair of sides its mark is kept for.
       assert.deepStrictEqual(
         named,
-        files.map((file) => `${file.pair}  ${JSON.stringify(file.path)}`),
+        files.map((file) => `${JSON.stringify(file.pair)}  ${JSON.stringify(file.path)}`),
       );
       assert.lengthOf(yield* quark.call(reviewService.viewed, { threadId: id }), 200);
     }),
@@ -332,7 +332,7 @@ describe("An agent reviewing a Code thread", () => {
       assert.strictEqual(card?.rows?.[0]?.value, JSON.stringify(path));
       assert.deepStrictEqual(
         (card?.details?.items ?? []).map((item) => item.body),
-        [`a:1>b:2  ${JSON.stringify(path)}`],
+        [`"a:1>b:2"  ${JSON.stringify(path)}`],
       );
     }),
   );

@@ -1035,7 +1035,7 @@ const ELSEWHERE: readonly Other[] = [
           rows: [{ label: code.repository.title, value: '"a.txt"' }],
           details: {
             label: "Every file, by the pair of sides it is marked for",
-            items: [{ title: code.repository.title, body: 'a:1>b:2  "a.txt"', code: true }],
+            items: [{ title: code.repository.title, body: '"a:1>b:2"  "a.txt"', code: true }],
           },
           confirmLabel: "Mark viewed",
         },
