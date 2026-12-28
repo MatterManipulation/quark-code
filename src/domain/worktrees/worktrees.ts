@@ -247,74 +247,38 @@ const sizeOf = (
     let complete = true;
     let bytes = 0;
     let seen = 0;
-    const dirs = [root];
+    const folders = [root];
     const files: string[] = [];
-    let active = 0;
-
-    const drain = async (): Promise<void> => {
-      while (!signal.aborted) {
-        const file = files.pop();
-        if (file !== undefined) {
-          try {
-            const stat = await lstat(file);
-            if (stat.isDirectory()) dirs.push(file);
-            else bytes += stat.size;
-          } catch {
-            complete = false;
-          }
-          continue;
-        }
-        const folder = dirs.pop();
-        if (folder === undefined) return;
+    const sized = async (path: string) => {
+      const stat = await lstat(path);
+      if (stat.isDirectory()) folders.push(path);
+      else bytes += stat.size;
+    };
+    const read = async (folder: string) => {
+      for (const entry of await readdir(folder, { withFileTypes: true })) {
         if (seen >= SIZE_ENTRIES) {
           complete = false;
           return;
         }
-        try {
-          const entries = await readdir(folder, { withFileTypes: true });
-          for (const entry of entries) {
-            if (seen >= SIZE_ENTRIES) {
-              complete = false;
-              break;
-            }
-            seen += 1;
-            const full = join(folder, entry.name);
-            // Dirent.isDirectory() is false for symlinks, so links are never followed.
-            if (entry.isDirectory()) dirs.push(full);
-            else files.push(full);
-          }
-          spawn();
-        } catch {
-          complete = false;
-        }
+        seen += 1;
+        // Dirent.isDirectory() is false for symlinks, so links are never followed.
+        (entry.isDirectory() ? folders : files).push(join(folder, entry.name));
       }
     };
-
-    const workers: Promise<void>[] = [];
-    const spawn = () => {
-      while (
-        !signal.aborted &&
-        active < SIZE_CONCURRENCY &&
-        (dirs.length > 0 || files.length > 0)
-      ) {
-        active += 1;
-        workers.push(
-          drain().finally(() => {
-            active -= 1;
-            if (!signal.aborted && (dirs.length > 0 || files.length > 0)) spawn();
-          }),
-        );
+    while (!signal.aborted && (files.length > 0 || folders.length > 0)) {
+      if (files.length === 0 && seen >= SIZE_ENTRIES) {
+        complete = false;
+        break;
       }
-    };
-    spawn();
-    while (workers.length > 0) {
-      const batch = workers.splice(0, workers.length);
-      await Promise.all(batch);
+      // A few at a time: one folder may hold hundreds of thousands of files.
+      const some =
+        files.length > 0
+          ? files.splice(-SIZE_CONCURRENCY).map(sized)
+          : folders.splice(-SIZE_CONCURRENCY).map(read);
+      for (const each of await Promise.allSettled(some))
+        if (each.status === "rejected") complete = false;
     }
-    return {
-      bytes,
-      complete: complete && !signal.aborted && dirs.length === 0 && files.length === 0,
-    };
+    return { bytes, complete: complete && !signal.aborted };
   });
 
 export class Worktrees extends Context.Service<
