@@ -127,20 +127,23 @@
 }
 
 /* A phone's open file: Back, its name, its folder quietly and Open in editor
-   on one row, the folder giving way first. The row stays at the top as the
-   file scrolls under it, on the panel's own colour. */
-.code-files-head[data-phone] {
+   on one row, the folder giving way first. The row stays at the top, with
+   why the editor didn't open under it, as the file scrolls below them. */
+.code-files-top {
   position: sticky;
   top: 0;
   z-index: 1;
-  flex-wrap: nowrap;
-  gap: 4px;
   margin-inline: -16px;
-  padding-inline: 10px 16px;
+  padding-inline: 16px;
   background: var(--matter-raised);
 }
+.code-files-head[data-phone] {
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-inline-start: -6px;
+}
 /* A line a link opened is never under the row. */
-.code-files-head[data-phone] ~ .code-files-text .code-files-line {
+.code-files-top ~ .code-files-text .code-files-line {
   scroll-margin-top: 52px;
 }
 .code-files-head[data-phone] > button,

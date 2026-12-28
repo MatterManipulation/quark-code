@@ -383,7 +383,7 @@ function FileShown({
           {open.notice}
         </header>
       ) : (
-        <>
+        <div className="code-files-top">
           <header className="code-files-head" data-phone>
             {back}
             <h3 className="code-files-path" title={path}>
@@ -395,7 +395,7 @@ function FileShown({
             {open.button}
           </header>
           {open.notice}
-        </>
+        </div>
       )}
       {shown.kind === "loading" && <ListState tone="loading">Reading the file…</ListState>}
       {shown.kind === "failed" && (
