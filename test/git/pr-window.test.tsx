@@ -151,7 +151,7 @@ test("a local change and window focus update the Git action without reopening", 
   expect(button(code.element, "Commit")?.getAttribute("aria-disabled")).toBe("true");
   changed = true;
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(button(code.element, "Commit")).toBeDefined();
+  expect(button(code.element, "Commit")?.getAttribute("aria-disabled")).not.toBe("true");
   changed = false;
   await code.set("localChanges", 2);
   expect(button(code.element, "Commit")?.getAttribute("aria-disabled")).toBe("true");
