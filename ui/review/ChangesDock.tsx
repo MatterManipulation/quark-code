@@ -5,28 +5,12 @@ import { createContext, type RefObject, useContext, useEffect } from "react";
 import type { MembershipId } from "../../src/stored/ids.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ActLink, useActLink } from "../git/act-link.ts";
-import { fileToward } from "./file-toward.ts";
+import { step } from "./FileJump.tsx";
 
 /** Says how many files a repository lists and how many of them are viewed. */
 export const CountFiles = createContext<(id: string, files: number, viewed: number) => void>(
   () => {},
 );
-
-/** Takes `body`'s view to the file before or after the one at its top, else
- * to its start or end. The focus stays on the arrow, for the next press. */
-function step(body: HTMLElement, by: 1 | -1) {
-  const top = body.getBoundingClientRect().top;
-  const tops = [...body.querySelectorAll("[data-anchor]")].map(
-    (file) =>
-      file.getBoundingClientRect().top -
-      top -
-      // A repository's header stays over its files.
-      (Number.parseFloat(getComputedStyle(file).getPropertyValue("--code-sticky-top")) || 0),
-  );
-  const to = fileToward(tops, by);
-  if (to !== undefined) body.scrollBy({ top: to });
-  else body.scrollTo({ top: by === 1 ? body.scrollHeight : 0 });
-}
 
 /** A repository whose section starts this near the top is the one in view:
  * a scroll lands on whole pixels. */

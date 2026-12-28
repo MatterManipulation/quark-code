@@ -47,6 +47,7 @@ export function FileTree({
           tabIndex={index === at ? 0 : -1}
           className="code-tree-row"
           data-kind={row.kind}
+          data-path={row.path}
           data-viewed={(row.kind === "file" && viewed.has(row.path)) || undefined}
           style={{ paddingInlineStart: `${8 + row.depth * 14}px` }}
           onClick={() => act(row, index)}

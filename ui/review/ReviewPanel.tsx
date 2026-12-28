@@ -37,12 +37,13 @@ import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { readKey, threadReads } from "../kept-reads.ts";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ChangesDock, CountFiles } from "./ChangesDock.tsx";
+import { ChangedCountSlot, FileChooser, FileJump } from "./FileJump.tsx";
 import { GoToFile } from "./Files.tsx";
 import { FileReadPanel } from "./file-admission.tsx";
 import { History } from "./History.tsx";
 import { OneCommit } from "./OneCommit.tsx";
 import { useReadAgainAt, useReviewValue, useSpaced, useThreadMoves } from "./reading.ts";
-import { ChangedCountSlot, Sections, type Shown, type View } from "./Sections.tsx";
+import { Sections, type Shown, type View } from "./Sections.tsx";
 import { SinceReview } from "./SinceReview.tsx";
 import { type TurnRow, turnRows } from "./turns.ts";
 import "./review.css";
@@ -118,13 +119,31 @@ export function ReviewPanel({
     setTree(tree === id ? null : id);
     if (tree === id) viewButton.current?.focus();
   };
+  // On a desktop, the file chooser's tree: where each repository draws its
+  // own while it is open, and what closes it once a file is picked.
+  const [chooserSlot, setChooserSlot] = useState<HTMLElement | null>(null);
+  const closer = useRef(() => {});
+  const chooser = useMemo(
+    () => ({ slot: chooserSlot, picked: () => closer.current() }),
+    [chooserSlot],
+  );
   const all = Object.values(counts);
   const files = all.reduce((sum, each) => sum + each.files, 0);
   const viewed = all.reduce((sum, each) => sum + each.viewed, 0);
   const bar = (
     <div className="code-review-bar">
       <ScopePicker scope={scope ?? "thread"} pick={setScope} />
-      {/* How many of the thread's repositories changed, where it has several (`Sections`). */}
+      {!compact && (
+        <FileJump
+          body={body}
+          on={!endPanelCollapsed}
+          slot={chooserSlot}
+          setSlot={setChooserSlot}
+          closer={closer}
+        />
+      )}
+      {/* How many files are viewed, or with several repositories how many
+          changed (`RepositoryFiles`, `Sections`). */}
       <span ref={setCountSlot} className="code-review-count-slot" />
       <div className="code-review-options" ref={options}>
         <Tooltip label="View">
@@ -171,21 +190,23 @@ export function ReviewPanel({
       <ChangedCountSlot.Provider value={countSlot}>
         <CountFiles.Provider value={count}>
           <GoToFile.Provider value={goTo}>
-            <div ref={body} className="code-review-body">
-              {/* On a compact page its line goes with the files. */}
-              {compact && bar}
-              {endPanelCollapsed ? null : scope === "thread" ? (
-                <WholeThread thread={thread} view={view} active={active} />
-              ) : scope === "turn" ? (
-                <ThisTurn thread={thread} view={view} active={active} />
-              ) : scope === "commit" ? (
-                <OneCommit thread={thread} view={view} />
-              ) : scope === "since" ? (
-                <SinceReview thread={thread} view={view} />
-              ) : (
-                <History thread={thread} />
-              )}
-            </div>
+            <FileChooser.Provider value={chooser}>
+              <div ref={body} className="code-review-body">
+                {/* On a compact page its line goes with the files. */}
+                {compact && bar}
+                {endPanelCollapsed ? null : scope === "thread" ? (
+                  <WholeThread thread={thread} view={view} active={active} />
+                ) : scope === "turn" ? (
+                  <ThisTurn thread={thread} view={view} active={active} />
+                ) : scope === "commit" ? (
+                  <OneCommit thread={thread} view={view} />
+                ) : scope === "since" ? (
+                  <SinceReview thread={thread} view={view} />
+                ) : (
+                  <History thread={thread} />
+                )}
+              </div>
+            </FileChooser.Provider>
           </GoToFile.Provider>
         </CountFiles.Provider>
         {compact && front && !endPanelCollapsed && (
@@ -248,7 +269,6 @@ function CompactGoToFiles({
 function ScopePicker({ scope, pick }: { scope: Scope; pick(scope: Scope): void }) {
   return (
     <span className="code-review-scope">
-      <span>Show</span>
       <MenuField
         size="sm"
         label="Show"

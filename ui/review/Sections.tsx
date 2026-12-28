@@ -5,7 +5,7 @@
 // no section.
 import { useCall, useLive, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { viewedKey } from "../../src/domain/diffs/review.ts";
 import type { Comparison, DiffFile, Whitespace } from "../../src/domain/diffs/shapes.ts";
@@ -22,6 +22,7 @@ import { useMarks } from "../git/marks.ts";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { standingOf as setupStanding } from "../thread/setup-state.ts";
 import { useRefusedForTrust } from "../thread/trust-wait.ts";
+import { ChangedCountSlot } from "./FileJump.tsx";
 import { RepositoryFiles, ThreadsAway } from "./Files.tsx";
 import { LineThreadsRead } from "./LineThreads.tsx";
 import { type Changed, jumpTo, Overview, SectionHead, sectionAnchor } from "./Overview.tsx";
@@ -258,6 +259,7 @@ export function Sections({
                 again={again}
                 nothing={nothing}
                 many={many}
+                name={many ? splitName(title, prefix).own : undefined}
                 active={active}
               />
             </section>
@@ -291,9 +293,6 @@ function FileCount({
   return null;
 }
 
-/** Where the review bar says how many of the thread's repositories changed. */
-export const ChangedCountSlot = createContext<HTMLElement | null>(null);
-
 function SectionBody({
   threadId,
   membership,
@@ -302,6 +301,7 @@ function SectionBody({
   again,
   nothing,
   many,
+  name,
   active,
 }: {
   threadId: ThreadId;
@@ -312,6 +312,8 @@ function SectionBody({
   nothing: string;
   /** One of several: its header says how many files are viewed. */
   many: boolean;
+  /** Its name among several, over its files in the file chooser. */
+  name: string | undefined;
   active: boolean;
 }) {
   const restore = useCall(threadsService.runSetup);
@@ -326,6 +328,7 @@ function SectionBody({
             view={view}
             nothing={nothing}
             counted={!many}
+            name={name}
             active={active}
           />
         );

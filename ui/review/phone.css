@@ -35,9 +35,6 @@
   border-bottom: 0;
   background: none;
 }
-.code-right[data-compact] .code-review-scope > span:first-child {
-  display: none;
-}
 .code-right[data-compact] .code-review-sections {
   gap: 0;
   padding: 0 0 24px;
