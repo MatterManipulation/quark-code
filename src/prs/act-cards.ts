@@ -27,7 +27,7 @@ const named = (items: readonly string[]) =>
 /** The pull request as one narrow read has it: GitHub's standing read, or
  * Bitbucket's own read of it beside its standing. */
 export interface PullRead {
-  readonly pull: Omit<NonNullable<StandingRead["pull"]>, "open">;
+  readonly pull: NonNullable<StandingRead["pull"]>;
   readonly standing: PrStanding;
 }
 

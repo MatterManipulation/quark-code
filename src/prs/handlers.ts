@@ -927,13 +927,7 @@ export const prHandlers = (acts: GitActs) =>
             asAgent,
             {
               pull: now.narrow.pull,
-              standing: {
-                standing: now.narrow.standing,
-                pull: {
-                  ...now.narrow.pull,
-                  open: now.narrow.pull.state === "open" || now.narrow.pull.state === "draft",
-                },
-              },
+              standing: now.narrow,
             },
           )
         : Effect.gen(function* () {
@@ -951,13 +945,7 @@ export const prHandlers = (acts: GitActs) =>
               ref,
               shown.credits,
               asAgent,
-              {
-                standing: now.narrow.standing,
-                pull: {
-                  ...now.narrow.pull,
-                  open: now.narrow.pull.state === "open" || now.narrow.pull.state === "draft",
-                },
-              },
+              now.narrow,
             );
             return done;
           });

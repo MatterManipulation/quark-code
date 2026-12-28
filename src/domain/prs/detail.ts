@@ -347,14 +347,13 @@ export interface PrWorkflowRun {
 }
 
 /** The viewer's standing as a host's one read of it answers, and what
- * GitHub's same read says of the pull request: its title, whether it is
- * open, its fork, and whether its base merges through a queue. Bitbucket's
+ * GitHub's same read says of the pull request: its title,
+ * its fork, and whether its base merges through a queue. Bitbucket's
  * read names none of these. */
 export interface StandingRead {
   readonly standing: PrStanding;
   readonly pull?: {
     readonly title: string;
-    readonly open: boolean;
     /** Open, a draft, closed or merged: each its own. */
     readonly state: PrState;
     readonly head: ReadHead;
