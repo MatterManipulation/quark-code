@@ -13,7 +13,7 @@ import { inLane, makeLanes } from "../domain/lanes.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../stored/ids.ts";
 import { Failure } from "../stored/repositories.ts";
-import { checked, published, type Reading, rowJson, Store } from "../stored/store.ts";
+import { checked, published, type Reading, rowJson, Store, type Writing } from "../stored/store.ts";
 import {
   FirstMessage,
   type Held,
@@ -477,6 +477,10 @@ export class Threads extends Context.Service<
       /** Each thread's lane, while something holds or waits for it. */
       const lanes = yield* makeLanes<ThreadId>();
 
+      /** A write that answers nothing: the copy is published when it changed a row. */
+      const changing = (work: (db: Writing) => number) =>
+        changeIf((db) => ({ changed: work(db) > 0, answer: undefined }));
+
       return Threads.of({
         state,
         deleted,
@@ -545,37 +549,17 @@ export class Threads extends Context.Service<
             const changed = db.run(made, branch, base, port, id) === 1;
             return { changed, answer: changed ? ("kept" as const) : ("gone" as const) };
           }),
-        startChosen: (id, start) =>
-          changeIf((db) => ({
-            changed: db.run(restarted, start, id, start) > 0,
-            answer: undefined,
-          })),
-        branchMoved: (id, branch) =>
-          changeIf((db) => ({ changed: db.run(moved, branch, id, branch) > 0, answer: undefined })),
+        startChosen: (id, start) => changing((db) => db.run(restarted, start, id, start)),
+        branchMoved: (id, branch) => changing((db) => db.run(moved, branch, id, branch)),
         worktreeSettling: (id, state) =>
-          changeIf((db) => ({
-            changed: db.run(worktreeSettling, state, id, state) > 0,
-            answer: undefined,
-          })),
-        worktreeRemoved: (id) =>
-          changeIf((db) => ({ changed: db.run(removed, id) > 0, answer: undefined })),
-        setupBegan: (id) =>
-          changeIf((db) => ({ changed: db.run(forgetSetup, id) > 0, answer: undefined })),
-        setupEnded: (id, ended) =>
-          changeIf((db) => ({
-            changed: db.run(endSetup, setupEnded.encode(ended), id) > 0,
-            answer: undefined,
-          })),
+          changing((db) => db.run(worktreeSettling, state, id, state)),
+        worktreeRemoved: (id) => changing((db) => db.run(removed, id)),
+        setupBegan: (id) => changing((db) => db.run(forgetSetup, id)),
+        setupEnded: (id, ended) => changing((db) => db.run(endSetup, setupEnded.encode(ended), id)),
         retitle: (id, from, to) =>
-          from === to
-            ? Effect.void
-            : changeIf((db) => ({ changed: db.run(title, to, id, from) > 0, answer: undefined })),
-        sent: (id) => changeIf((db) => ({ changed: db.run(dropSend, id) > 0, answer: undefined })),
-        sendFailed: (id, why) =>
-          changeIf((db) => ({
-            changed: db.run(failSend, failure.encode(why), id) > 0,
-            answer: undefined,
-          })),
+          from === to ? Effect.void : changing((db) => db.run(title, to, id, from)),
+        sent: (id) => changing((db) => db.run(dropSend, id)),
+        sendFailed: (id, why) => changing((db) => db.run(failSend, failure.encode(why), id)),
         settle: (id, at, reason) =>
           changeIf((db) => {
             const changed =
@@ -647,13 +631,12 @@ export class Threads extends Context.Service<
         earlierAgents: (id) =>
           store.read((db) => db.all(earlierRows, id).map((row) => row.agent_key)),
         touched: (who, at, returnToTop = false) =>
-          changeIf((db) => {
-            let count =
+          changing((db) => {
+            const count =
               "thread" in who
                 ? db.run(touchThread, at, who.thread, at)
                 : db.run(touchAgent, at, who.agent, at);
-            if (returnToTop && "agent" in who) count += db.run(lift, -at, who.agent);
-            return { changed: count > 0, answer: undefined };
+            return returnToTop && "agent" in who ? count + db.run(lift, -at, who.agent) : count;
           }),
         placeAt: (id, to, where) =>
           changeIf((db) => {

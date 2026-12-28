@@ -53,6 +53,7 @@ import { Paths } from "../stored/paths.ts";
 import { waitedOf } from "../threads/conversation.ts";
 import type { ThreadNotFound } from "../threads/service.ts";
 import { targetChoices } from "../threads/service.ts";
+import { cutTo } from "../threads/text.ts";
 import { askAboutStop } from "./ask.ts";
 import { baseTip, headCommit, mergeBase, readChange } from "./checkout.ts";
 import { type GuideAt, KeptGuides } from "./kept.ts";
@@ -146,9 +147,6 @@ const atOf = ({ repository, ref }: Located): GuideAt => ({
   repositoryId: repository.id,
   number: ref.number,
 });
-
-const cut = (text: string, max: number) =>
-  [...text].length <= max ? text : `${[...text].slice(0, max - 1).join("")}…`;
 
 export class Guides extends Context.Service<
   Guides,
@@ -256,11 +254,11 @@ export class Guides extends Context.Service<
           const thread = yield* targets.threadOf(at.ref);
           yield* person.notify({
             title: failure === null ? "Review guide ready" : "Review guide failed",
-            body: cut(
+            body: cutTo(
               failure === null ? named : `${named}: ${failure}`,
               NOTIFICATION_LIMITS.bodyChars,
             ),
-            key: cut(`guide:${prKey(at.ref)}`, NOTIFICATION_LIMITS.keyChars),
+            key: cutTo(`guide:${prKey(at.ref)}`, NOTIFICATION_LIMITS.keyChars),
             ...(thread === null
               ? {}
               : {
@@ -380,7 +378,7 @@ export class Guides extends Context.Service<
                 const agent = yield* Effect.acquireRelease(
                   agents.open({
                     key: agentKey,
-                    name: cut(`Review guide for #${ref.number}`, 64),
+                    name: cutTo(`Review guide for #${ref.number}`, 64),
                     folder: path,
                     access: "read",
                     // Read-only is the engine's plan mode, where a writer

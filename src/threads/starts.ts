@@ -44,7 +44,7 @@ import {
   ThreadNotMade,
   threadsService,
 } from "./service.ts";
-import { Setups, type Wish } from "./setups.ts";
+import { Setups } from "./setups.ts";
 import { Threads } from "./threads.ts";
 import { worktreeFolder } from "./worktree-folder.ts";
 
@@ -267,36 +267,24 @@ export class Starts extends Context.Service<
             ),
           );
           const [membership, ...others] = thread.repositories;
-          if (membership === undefined) return yield* messages.deliver(thread.id);
+          if (membership === undefined) return void (yield* messages.deliver(thread.id));
           const inTime = answered(naming).pipe(
             Effect.timeoutOption(NAMING),
             Effect.map((name) => (name._tag === "Some" ? name.value : null)),
           );
-          const wish: Wish =
-            on === undefined
-              ? Effect.all([prefix, inTime]).pipe(
-                  Effect.map(([under, name]) =>
-                    branchName(under, (name ?? fallbackName(words)).branch),
-                  ),
-                )
-              : Effect.succeed(on);
-          if (others.length === 0) return yield* setups.start(thread.id, membership, wish);
           // One branch name for every repository it starts in; a pull
           // request's head is the first repository's alone.
-          const branch = yield* Effect.cached(wish);
-          const name: Wish =
-            on === undefined
-              ? branch
-              : Effect.all([prefix, inTime]).pipe(
-                  Effect.map(([under, named]) =>
-                    branchName(under, (named ?? fallbackName(words)).branch),
-                  ),
-                );
-          yield* setups.start(thread.id, membership, branch);
+          const name = yield* Effect.cached(
+            Effect.all([prefix, inTime]).pipe(
+              Effect.map(([under, named]) =>
+                branchName(under, (named ?? fallbackName(words)).branch),
+              ),
+            ),
+          );
+          yield* setups.start(thread.id, membership, on === undefined ? name : Effect.succeed(on));
           yield* Effect.forEach(others, (each) => setups.start(thread.id, each, name), {
             discard: true,
           });
-          return true;
         });
 
       /** The model's name once it answers; none if it was let go. */
