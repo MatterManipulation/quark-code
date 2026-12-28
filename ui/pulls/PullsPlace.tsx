@@ -67,6 +67,7 @@ import { PrDetail } from "../pr/PrDetail.tsx";
 import { usePrShown } from "../pr/reading.ts";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
+import { keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
 import {
   closing,
   codeAt,
@@ -495,7 +496,10 @@ function Column({
     (entry: ListEntry, resting: boolean) => intentStore.set(resting ? entry.ref : null),
     [intentStore],
   );
-  const openEvent = useEffectEvent(open);
+  const openEvent = useEffectEvent((entry: ListEntry, keyboard: boolean) => {
+    if (compact) keepScroll(scroller.current?.scrollTop ?? 0);
+    open(entry, keyboard);
+  });
   const onOpen = useCallback(
     (entry: ListEntry, keyboard: boolean) => openEvent(entry, keyboard),
     [],
@@ -504,6 +508,13 @@ function Column({
   const [searching, setSearching] = useState(false);
   const marker = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  // Back from a pull request on a phone: the list where it was, once its rows are drawn.
+  const drawnRows = groups !== undefined;
+  useLayoutEffect(() => {
+    if (!compact || !drawnRows || scroller.current === null) return;
+    const top = takeScroll();
+    if (top > 0) scroller.current.scrollTop = top;
+  }, [compact, drawnRows]);
   // The head condenses once the controls have scrolled away, as T3's does.
   // It sits above the list's scroller, as T3's top bar does: nothing passes under it.
   useEffect(() => {
@@ -1152,6 +1163,26 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const hasActive = activeRef !== null;
   const compact = useCompact();
   const computer = useComputer();
+  // On a phone an opened pull request is a page of its own, and the list
+  // comes back as it was left: opened with no place of its own, it takes the
+  // one kept; a place that has one open (kept from before, or from a wider
+  // window) opens it there.
+  const arrived = useRef(Object.keys(params).length === 0 ? keptList() : undefined);
+  const settle = useEffectEvent((place: PullsParams, phone: boolean) => {
+    // Only as the list arrives: a list cleared to its defaults later stays so.
+    const back = arrived.current;
+    arrived.current = undefined;
+    if (!phone) return;
+    if (back !== undefined && Object.keys(back).length > 0) return void navigate("pulls", back);
+    keepList(place);
+    if (place.active !== undefined)
+      navigate("pull", {
+        page: place.active,
+        ...(place.tab === undefined ? {} : { tab: place.tab }),
+        ...(place.commit === undefined ? {} : { commit: place.commit }),
+      });
+  });
+  useLayoutEffect(() => settle(params, compact), [params, compact]);
   const [besideKept, keepBeside] = useBesideKept();
   // Unsent general comment drafts stay local to this window and computer.
   const commentDrafts = useRef(new Map<string, string>());
@@ -1176,14 +1207,13 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     observer.observe(pane);
     return () => observer.disconnect();
   }, [compact]);
-  // A phone keeps the panel's own Maximise; a desktop fills the window unless
-  // a pull request is active, the person chose beside, and the pane has room.
+  // A desktop fills the window unless a pull request is active, the person
+  // chose beside, and the pane has room. A phone opens one as a page of its own.
   const whole = !compact && (!hasActive || !besideKept || params.maximised === true || narrowPane);
   const showBeside = !compact && !whole;
   const showStrip = whole ? opened.length > 0 : hasActive;
-  const maximised = compact ? params.maximised === true && hasActive : whole && hasActive;
-  // On a desktop, `maximised` is only while Guide shows over a beside choice.
-  const unmax = !compact ? { maximised: undefined } : {};
+  // `maximised` is only while Guide shows over a beside choice.
+  const unmax = { maximised: undefined };
   // One steady DOM host for desktop PrDetail, portalled once inside Frame and
   // moved between the full-window slot and Frame's review panel so nothing in
   // PrDetail unmounts when the layout changes or the pane crosses 680 px.
@@ -1220,14 +1250,12 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     event.preventDefault();
     toList(true);
   });
-  const toggle = compact
-    ? () => change({ maximised: maximised ? undefined : true })
-    : (keyboard: boolean) => {
-        if (keyboard) focusStrip.current = "toggle";
-        if (whole) setRevealEnd((n) => n + 1);
-        keepBeside(whole);
-        if (params.maximised === true) change({ maximised: undefined });
-      };
+  const toggle = (keyboard: boolean) => {
+    if (keyboard) focusStrip.current = "toggle";
+    if (whole) setRevealEnd((n) => n + 1);
+    keepBeside(whole);
+    if (params.maximised === true) change({ maximised: undefined });
+  };
   const closeTab = (url: string, keyboard: boolean) => {
     const next = closing(params, url);
     if (keyboard) {
@@ -1256,14 +1284,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       ? ""
       : (repositories.find((each) => each.title.toLowerCase() === activeRef.repo.name.toLowerCase())
           ?.title ?? activeRef.repo.name);
-  const stripMaximised = compact ? maximised : whole;
-  const toggleLabel = compact
-    ? stripMaximised
-      ? "Restore panel"
-      : "Maximise panel"
-    : stripMaximised
-      ? "Show beside the list"
-      : "Fill the window";
+  const toggleLabel = whole ? "Show beside the list" : "Fill the window";
   const strip = (
     <PullsStrip
       stripRef={stripRef}
@@ -1272,9 +1293,9 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       activeRef={activeRef}
       titles={titles.current}
       showAllTab={whole}
-      showToggle={hasActive && (compact || !narrowPane)}
+      showToggle={hasActive && !narrowPane}
       toggleLabel={toggleLabel}
-      maximised={stripMaximised}
+      maximised={whole}
       toList={toList}
       pickTab={(url) => {
         if (!compact && besideKept && !narrowPane) setRevealEnd((n) => n + 1);
@@ -1342,6 +1363,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       open={(entry, keyboard) => {
         const key = prKey(entry.ref);
         const url = prPage(entry.ref);
+        if (compact) return navigate("pull", { page: url });
         openedFrom.current = key;
         if (!compact && besideKept && !narrowPane) setRevealEnd((n) => n + 1);
         if (keyboard) {
@@ -1359,18 +1381,11 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       <DetailSlot host={detailHost} saved={savedDetail} />
     </section>
   );
-  const phoneBeside =
-    !compact || !hasActive ? undefined : (
-      <div className="code-pulls-beside">
-        {strip}
-        {detail}
-      </div>
-    );
   // On a desktop, the list stays in one steady stage and PrDetail renders once
   // through a portal inside Frame into detailHost, moved between full-window
   // and Frame's resizable review panel so nothing in either unmounts (and
   // switching computer remounts both with SidebarLayout's installation key).
-  // On a phone, the detail uses the end panel or takes the page when maximised.
+  // On a phone, the list alone: a pull request opens as a page of its own.
   return (
     <ClientContext value={client}>
       {!compact ? (
@@ -1420,19 +1435,8 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           </div>
           {createPortal(<Suspense fallback={<Waits />}>{detail}</Suspense>, detailHost)}
         </Frame>
-      ) : maximised ? (
-        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
-          {phoneBeside}
-        </Frame>
       ) : (
-        <Frame
-          at={{ place: "pulls" }}
-          navigate={navigate}
-          stage
-          {...(phoneBeside === undefined
-            ? {}
-            : { review: phoneBeside, reviewLabel: "Pull request", reviewWidth: BESIDE_WIDTH })}
-        >
+        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
           {column}
         </Frame>
       )}

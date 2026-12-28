@@ -777,3 +777,42 @@ export const failureLines = (
   hint: string,
 ): readonly string[] =>
   problem.code === "HOST_REFUSED" ? [problem.message, hint] : [problem.message];
+
+/** What holds a pull request up, on a phone's one line under its title: each
+ * thing in a word or two, the gravest's colour; none while all is well. Once
+ * merged or closed, that is what it says. */
+export interface Hold {
+  readonly words: string;
+  readonly tone: "danger" | "warn" | "quiet";
+}
+
+export const holdOf = (
+  detail: Pick<PrDetail, "state" | "mergeability" | "behindBy" | "base">,
+  checks: ChecksState | null,
+  reviewers: readonly Pick<ReviewerEntry, "outcome" | "stale" | "team">[],
+): Hold | null => {
+  if (detail.state === "merged") return { words: "Merged", tone: "quiet" };
+  if (detail.state === "closed") return { words: "Closed", tone: "quiet" };
+  const parts: { readonly words: string; readonly tone: Hold["tone"] }[] = [];
+  if (detail.state === "draft") parts.push({ words: "Draft", tone: "quiet" });
+  if (detail.mergeability === "conflicting") parts.push({ words: "Conflicts", tone: "danger" });
+  if (checks === "failing") parts.push({ words: "Checks failed", tone: "danger" });
+  if (reviewers.some((each) => each.outcome === "changes-requested" && !each.stale))
+    parts.push({ words: "Changes requested", tone: "warn" });
+  if (detail.behindBy !== null && detail.behindBy > 0 && detail.mergeability !== "conflicting")
+    parts.push({ words: `Behind ${detail.base}`, tone: "warn" });
+  if (checks === "pending") parts.push({ words: "Checks running", tone: "warn" });
+  const waiting = reviewers.filter((each) => each.outcome === null).length;
+  if (waiting > 0)
+    parts.push({
+      words: `${waiting} ${waiting === 1 ? "review" : "reviews"} waiting`,
+      tone: "warn",
+    });
+  if (parts.length === 0) return null;
+  const tone = parts.some((each) => each.tone === "danger")
+    ? "danger"
+    : parts.some((each) => each.tone === "warn")
+      ? "warn"
+      : "quiet";
+  return { words: parts.map((each) => each.words).join(" · "), tone };
+};

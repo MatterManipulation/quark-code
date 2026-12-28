@@ -232,6 +232,8 @@ async function setup(
     frame,
     element,
     location: () => win.location,
+    navigate: (at: { view: string; params: object }) => act(async () => win.navigate(at as never)),
+    titles: win.titleChanges,
   };
 }
 
@@ -484,4 +486,58 @@ test("on a phone: no title or row of buttons, what waits for you first, one stat
   );
   expect(items[0]).toBe("Sort: Merge readiness");
   expect(items.at(-1)).toBe("Refresh");
+});
+
+test("on a phone a row opens its pull request as a page of its own, named for it, and the list comes back as it was left", async () => {
+  const view = await setup({ state: "closed", query: "login" }, { compact: true });
+  const row = view.element.querySelector<HTMLButtonElement>(
+    `.code-pulls-phone-button[data-pr="${prKey(ref)}"]`,
+  );
+  await act(async () => row?.click());
+  expect(view.location()).toMatchObject({ view: "pull", params: { page: url } });
+  expect(view.element.querySelector(".code-pr-phone-title")?.textContent).toBe("Fix login");
+  expect(view.titles.at(-1)).toBe("app · #7");
+  // No strip of opened pull requests, no Maximise.
+  expect(view.element.querySelector(".code-pulls-strip")).toBeNull();
+  expect(button(view.element, "Maximise panel")).toBeUndefined();
+  // Back goes to the list with no place of its own: it takes the one left.
+  await view.navigate({ view: "pulls", params: {} });
+  expect(view.location()).toEqual({ view: "pulls", params: { state: "closed", query: "login" } });
+});
+
+test("on a phone a place kept with a pull request open opens its page, its tab with it", async () => {
+  const view = await setup({ opened: [url], active: url, tab: "timeline" }, { compact: true });
+  expect(view.location()).toEqual({ view: "pull", params: { page: url, tab: "timeline" } });
+});
+
+test("a pull request's page made wide goes back to the list with it open", async () => {
+  const view = await setup({}, { compact: false });
+  await view.navigate({ view: "pull", params: { page: url, tab: "code" } });
+  expect(view.location()).toMatchObject({
+    view: "pulls",
+    params: { opened: [url], active: url, tab: "code" },
+  });
+});
+
+test("on a phone the pull request's one act is in the dock beside Write a comment, its other acts in the title's menu, and Merge asks first", async () => {
+  const view = await setup({}, { compact: true });
+  await view.navigate({ view: "pull", params: { page: url } });
+  const said = view.frame.actions();
+  expect(said.dock?.label).toBe("Merge");
+  expect(button(document.body, "Write a comment")).toBeDefined();
+  const menu = said.more.flat().map((each) => each.label);
+  expect(menu.slice(0, 3)).toEqual(["Open app on GitHub", "Edit title", "Edit description"]);
+  expect(menu).toContain("Close pull request");
+  expect(menu).toContain("Copy link");
+  // Nothing holds it up: a quiet Details, which opens the details sheet.
+  const hold = view.element.querySelector<HTMLButtonElement>(".code-pr-hold");
+  expect(hold?.textContent).toBe("Details");
+  await act(async () => hold?.click());
+  expect(
+    document.querySelector('[role="dialog"][aria-label="Pull request details"]'),
+  ).not.toBeNull();
+  // Merge confirms in Matter's dialog before it merges.
+  await act(async () => said.dock?.onSelect());
+  expect(document.body.textContent).toContain("Merge #7?");
+  expect(view.calls.some(([member]) => member === "merge")).toBe(false);
 });

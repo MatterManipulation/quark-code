@@ -37,8 +37,18 @@ export const PullsParams = Schema.Struct({
   /** The detail's tab and commit, as the thread's PR tab keeps its own. */
   tab: Schema.optionalKey(Schema.Literals(["guide", "timeline", "code"])),
   commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/))),
-  /** The detail takes the whole page: on a phone by Maximise; on a desktop,
-   * where the person keeps pull requests beside the list, while the Guide shows. */
+  /** The detail takes the whole page: on a desktop, where the person keeps
+   * pull requests beside the list, while the Guide shows. A phone opens a
+   * pull request as a page of its own (`pull`). */
   maximised: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PullsParams = typeof PullsParams.Type;
+
+/** A pull request opened on a phone, a page of its own whose parent is the
+ * list: its page's address, and its tab and commit as the list's had them. */
+export const PullParams = Schema.Struct({
+  page: Opened,
+  tab: Schema.optionalKey(Schema.Literals(["guide", "timeline", "code"])),
+  commit: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{7,64}$/))),
+});
+export type PullParams = typeof PullParams.Type;

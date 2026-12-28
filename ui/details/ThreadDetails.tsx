@@ -93,7 +93,7 @@ const TAB_STOPS =
   "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 /** The sheet is modal: Tab and Shift+Tab go round inside it. */
-const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
+export const keepTabIn = (event: KeyboardEvent<HTMLElement>) => {
   if (event.key !== "Tab") return;
   const stops = [...event.currentTarget.querySelectorAll<HTMLElement>(TAB_STOPS)].filter(
     (each) => each.closest("[hidden]") === null,
