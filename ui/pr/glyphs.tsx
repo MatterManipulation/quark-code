@@ -3,7 +3,7 @@
 // them; Matter's own where it has the shape.
 import { Icon, IconFrame, type IconName } from "@matter/ui";
 
-const drawings = {
+export const drawings = {
   pullRequest: (
     <>
       <circle cx="18" cy="18" r="3" />
@@ -147,15 +147,7 @@ const drawings = {
       <path d="M10 18h4" />
     </>
   ),
-  // The Pull requests page's column: T3's sort, host, search and group shapes.
-  sort: (
-    <>
-      <path d="m3 16 4 4 4-4" />
-      <path d="M7 20V4" />
-      <path d="m21 8-4-4-4 4" />
-      <path d="M17 4v16" />
-    </>
-  ),
+  // The Pull requests page's column: T3's host and group shapes.
   plug: (
     <>
       <path d="M9 2v6" />
@@ -163,12 +155,6 @@ const drawings = {
       <path d="M12 17v5" />
       <path d="M5 8h14" />
       <path d="M6 11V8h12v3a6 6 0 1 1-12 0Z" />
-    </>
-  ),
-  search: (
-    <>
-      <path d="m21 21-4.34-4.34" />
-      <circle cx="11" cy="11" r="8" />
     </>
   ),
   penLine: (
@@ -195,12 +181,6 @@ const drawings = {
       <rect width="18" height="18" x="3" y="3" rx="2" />
       <path d="M21 9H3" />
       <path d="M21 15H3" />
-    </>
-  ),
-  split: (
-    <>
-      <rect width="18" height="18" x="3" y="3" rx="2" />
-      <path d="M12 3v18" />
     </>
   ),
   collapseAll: (
@@ -256,25 +236,11 @@ const drawings = {
       <path d="M8.656 3H20a2 2 0 0 1 2 2v11.344" />
     </>
   ),
-  info: (
-    <>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 16v-4" />
-      <path d="M12 8h.01" />
-    </>
-  ),
   circle: <circle cx="12" cy="12" r="10" />,
   send: (
     <>
       <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" />
       <path d="m21.854 2.147-10.94 10.939" />
-    </>
-  ),
-  alert: (
-    <>
-      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
-      <path d="M12 9v4" />
-      <path d="M12 17h.01" />
     </>
   ),
 } as const;
@@ -301,6 +267,10 @@ const SHARED = {
   eye: "show",
   question: "question",
   scroll: "read",
+  search: "search",
+  split: "splitVertical",
+  info: "note",
+  alert: "warning",
 } as const satisfies Record<string, IconName>;
 
 export type GlyphName = keyof typeof drawings | keyof typeof SHARED;

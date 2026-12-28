@@ -93,7 +93,7 @@ export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
     <>
       <Tooltip label={`Sort pull requests: ${SORT_LABELS[sort]}`}>
         <Button
-          icon={<Glyph name="sort" />}
+          icon={<Glyph name="order" />}
           aria-label={`Sort pull requests: ${SORT_LABELS[sort]}`}
           {...menu.button}
         >
