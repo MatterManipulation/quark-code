@@ -327,7 +327,7 @@ export function DraftBox({
     if (text.trim().length > 0) add(text.trim());
   };
   return (
-    <div className="code-pr-draft">
+    <div className="code-pr-draft-card">
       <span className="code-pr-draft-place code-truncate">{label}</span>
       <CompletingField
         autoFocus
