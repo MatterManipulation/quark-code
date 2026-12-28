@@ -24,6 +24,15 @@ import {
 /** Agents are allowed to add and remove repositories: every test here calls an agent's door. */
 const allowed = { permissions: { repositories: true } };
 
+/** A release in `clone` that is on no branch, only its tag's. */
+const released = (clone: string) =>
+  Effect.gen(function* () {
+    git(clone, "switch", "--quiet", "--detach");
+    yield* commit(clone, { "release.txt": "1\n" }, "release");
+    git(clone, "tag", "v1");
+    git(clone, "switch", "--quiet", "main");
+  });
+
 describe("Repository management tools", () => {
   for (const act of ["remove", "cloneAgain"] as const) {
     it.effect(
@@ -101,12 +110,12 @@ describe("Repository management tools", () => {
   );
 
   it.effect(
-    "Remove asks the remote for its tags once, and refuses a branch made after its card",
+    "Remove asks the remote for its tags once when its card lists every commit on no branch, and refuses a branch made after it",
     () =>
       Effect.gen(function* () {
         let asks = 0;
         let clone = "";
-        const { quark, repository, origin } = yield* withRepository(
+        const { quark, repository } = yield* withRepository(
           {},
           {
             answer: () => {
@@ -122,21 +131,47 @@ describe("Repository management tools", () => {
           },
         );
         clone = join(quark.dataDir, "c", repository.id);
-        // A release on no branch, which the remote has by its tag.
-        git(clone, "switch", "--quiet", "--detach");
-        yield* commit(clone, { "release.txt": "1\n" }, "release");
-        git(clone, "tag", "v1");
-        git(clone, "switch", "--quiet", "main");
-        git(origin, "fetch", "--quiet", clone, "tag", "v1");
+        yield* released(clone);
         const refused = yield* Effect.flip(
           quark.call(repositoriesService.remove, { id: repository.id }),
         );
         assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
-        assert.deepStrictEqual(quark.asked[0]?.input.rows, []);
+        assert.deepStrictEqual(quark.asked[0]?.input.rows, [
+          { label: "On no branch", value: "1 commit", warn: true },
+        ]);
         assert.strictEqual(asks, 1);
         assert.strictEqual(git(clone, "branch", "--list", "late").trim(), "late");
       }),
   );
+
+  for (const act of ["remove", "cloneAgain"] as const)
+    it.effect(`${act} keeps a release whose tag its remote dropped while the card waited`, () =>
+      Effect.gen(function* () {
+        let remote = "";
+        const { quark, repository, origin } = yield* withRepository(
+          {},
+          {
+            ...allowed,
+            answer: () => {
+              git(remote, "tag", "-d", "v1");
+              return "confirmed";
+            },
+          },
+        );
+        remote = origin;
+        const clone = join(quark.dataDir, "c", repository.id);
+        yield* released(clone);
+        git(origin, "fetch", "--quiet", clone, "tag", "v1");
+        const { id } = repository;
+        const refused = yield* act === "remove"
+          ? Effect.flip(quark.agent.call(repositoriesService.removeRepository, { id }))
+          : Effect.flip(quark.agent.call(repositoriesService.cloneRepositoryAgain, { id }));
+        assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        // The card had nothing to say of it: the remote held it then.
+        assert.deepStrictEqual(quark.asked[0]?.input.rows ?? [], []);
+        assert.strictEqual(git(clone, "show", "v1:release.txt"), "1");
+      }),
+    );
 
   it.effect(
     "an agent's Remove that waited after the yes deletes nothing once the action is off",

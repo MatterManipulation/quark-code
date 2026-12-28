@@ -98,6 +98,17 @@ const keptByTags = (repository: Repository, clone: string) =>
     return commits.filter((commit) => there.has(commit)).slice(0, MOST_KEPT);
   });
 
+/** Those of the card's `kept` that the remote still holds, asked after the
+ * yes: it may have dropped a tag meanwhile, and the card said nothing of its
+ * commits. One it no longer holds, or doesn't answer for, counts as only here
+ * at the last check, which then refuses. */
+export const stillKept = (repository: Repository, clone: string, kept: readonly string[]) =>
+  kept.length === 0
+    ? Effect.succeed(kept)
+    : Effect.map(keptByTags(repository, clone), (now) =>
+        kept.filter((commit) => now.includes(commit)),
+      );
+
 /** What only `clone` holds; none for a clone never made. A branch at
  * `fromOrigin` (the sync record's: a commit Code saw inside the remote's
  * branch) holds only what came from the remote, so it is never listed as
@@ -105,7 +116,7 @@ const keptByTags = (repository: Repository, clone: string) =>
  * again (`replacing`), the files `.worktreeinclude` takes into the fresh
  * clone aren't listed as lost, though the digest still binds them. The remote
  * is asked before the look, which checks the clone's settings once for all it
- * reads. The last check gives the card's `kept`, so it waits for no remote. */
+ * reads. The last check is given `kept`, so it waits for no remote. */
 export const onlyHere = (
   repository: Repository,
   clone: string,
