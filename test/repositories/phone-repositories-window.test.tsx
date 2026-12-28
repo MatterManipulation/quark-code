@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Repositories on a phone: the list alone, the search and Add a repository's
 // sign in the dock, and adding a sheet that says a refusal and keeps the
-// words, and closes once an add starts. With none yet, adding is the page.
+// words, also when closed, and closes once an add starts. With none yet,
+// adding is the page.
 import { testClient, testFrame } from "@matter/testing";
 import { act } from "react";
 import { afterEach, expect, test } from "vitest";
@@ -34,7 +35,7 @@ const typeInto = (field: HTMLInputElement, words: string) =>
 
 async function phone(
   rows: readonly ReturnType<typeof repository>[],
-  answer: (member: string) => Answer = () => ({ ok: true, value: [] }),
+  answer: (member: string) => Answer | Promise<Answer> = () => ({ ok: true, value: [] }),
 ) {
   const code = backend(answer);
   for (const [member, value] of Object.entries({
@@ -73,7 +74,7 @@ test("on a phone the list stands alone, and the dock's sign opens Add a reposito
   expect(view.sheet()?.textContent).toContain("Code works in its own copy");
   expect(view.field()).toBeDefined();
   // Its close button puts it away.
-  await act(async () => button(document.body, "Close Add a repository")?.click());
+  await act(async () => button(view.sheet() ?? document.body, "Close Add a repository")?.click());
   expect(view.sheet()).toBeUndefined();
 });
 
@@ -101,6 +102,22 @@ test("a refused add is said in the sheet with the words kept; one that starts cl
   await act(async () => button(view.sheet() ?? document.body, "Add")?.click());
   expect(view.code.calls.filter(([member]) => member === "clone")).toHaveLength(2);
   expect(view.sheet()).toBeUndefined();
+  // Started, the words are gone: the sheet opens empty.
+  await act(async () => view.frame.actions().dock?.onSelect());
+  expect(view.field()?.value).toBe("");
+});
+
+test("closed and opened again, the sheet keeps the address typed", async () => {
+  const view = await phone([harbor]);
+  await act(async () => view.frame.actions().dock?.onSelect());
+  const address = "https://github.com/tidewater/lighthouse.git";
+  const field = view.field();
+  if (field === undefined) throw new Error("no field");
+  await typeInto(field, address);
+  await act(async () => button(view.sheet() ?? document.body, "Close Add a repository")?.click());
+  expect(view.sheet()).toBeUndefined();
+  await act(async () => view.frame.actions().dock?.onSelect());
+  expect(view.field()?.value).toBe(address);
 });
 
 test("with no repository yet, adding is the page's one button; the dock's search finds rows or says none match", async () => {
@@ -120,4 +137,27 @@ test("with no repository yet, adding is the page's one button; the dock's search
   expect(view.names()).toEqual(["harbor-web"]);
   await typeInto(search, "zebra");
   expect(view.element.textContent).toContain("No repository matches “zebra”.");
+});
+
+test("while an add is under way the sheet holds open: its × is off, and Escape or a press outside leave it", async () => {
+  const view = await phone([harbor], (member) =>
+    member === "clone" ? new Promise<Answer>(() => {}) : { ok: true, value: [] },
+  );
+  await act(async () => view.frame.actions().dock?.onSelect());
+  const field = view.field();
+  if (field === undefined) throw new Error("no field");
+  await typeInto(field, "https://github.com/tidewater/lighthouse.git");
+  await act(async () => button(view.sheet() ?? document.body, "Add")?.click());
+  expect(button(view.sheet() ?? document.body, "Close Add a repository")?.disabled).toBe(true);
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+  await act(async () => {
+    document
+      .querySelector(".code-add-sheet-frame")
+      ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  });
+  expect(view.sheet()).toBeDefined();
 });

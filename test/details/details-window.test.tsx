@@ -475,3 +475,16 @@ test("on a compact page the two acts are the sheet's rows and Thread details ope
   });
   expect(code.shown()).toBeNull();
 });
+
+// Fails if going between a sheet and a wide card draws its sections anew,
+// losing a commit or pull request half written in one.
+test("going between a sheet and a wide card moves its sections, drawing neither anew", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  const sections = () => [...code.card().querySelectorAll(".code-details-section")];
+  const [repository, where] = sections();
+  expect(repository?.querySelector('fieldset[aria-label="Git"]')).not.toBeNull();
+  await act(async () => frame.setCompact(false));
+  expect(sections()[0]).toBe(where);
+  expect(sections()[1]).toBe(repository);
+});

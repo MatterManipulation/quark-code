@@ -254,8 +254,10 @@ function Folder({
 
 /** Opens the file in the editor chosen in Code's settings, else in the
  * system's app: the same open a diff's path makes. Away from the thread's
- * computer, in an editor on the person's own, over SSH (`remote.tsx`). */
-function OpenFile({ thread, path }: { thread: Thread; path: string }) {
+ * computer, in an editor on the person's own, over SSH (`remote.tsx`). Its
+ * button, none where it can't open, and its failure, which a phone says on
+ * a line of its own. */
+function useOpenFile(thread: Thread, path: string): { button: ReactNode; notice: ReactNode } {
   const client = useContext(ClientContext);
   const opening = useCall(openInService.openFile);
   // The editor opens on the thread's computer's screen: only for the person at it.
@@ -265,7 +267,7 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
     readonly message: string;
     readonly guidance?: string;
   }>();
-  if (!here && remote === undefined) return null;
+  if (!here && remote === undefined) return { button: null, notice: null };
   const press = () => {
     if (remote !== undefined) {
       setProblem(undefined);
@@ -276,8 +278,8 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
       if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
     });
   };
-  return (
-    <>
+  return {
+    button: (
       <Tooltip label="Open in editor">
         <Button
           size="sm"
@@ -288,9 +290,9 @@ function OpenFile({ thread, path }: { thread: Thread; path: string }) {
           onClick={press}
         />
       </Tooltip>
-      <ProblemNotice problem={opening.problem ?? problem} />
-    </>
-  );
+    ),
+    notice: <ProblemNotice problem={opening.problem ?? problem} />,
+  };
 }
 
 const HighlightedFile = memo(function HighlightedFile({
@@ -371,24 +373,29 @@ function FileShown({
     marked.current?.scrollIntoView({ block: "center" });
   }, [ready, at, endPanelCollapsed]);
   const markedAt = at?.line;
+  const open = useOpenFile(thread, path);
   return (
     <article className="code-files-file" aria-label={path}>
       {back === undefined ? (
         <header className="code-files-head">
           <h3 className="code-files-path">{path}</h3>
-          <OpenFile thread={thread} path={path} />
+          {open.button}
+          {open.notice}
         </header>
       ) : (
-        <header className="code-files-head" data-phone>
-          {back}
-          <h3 className="code-files-path" title={path}>
-            <span className="code-files-file-name">{path.slice(path.lastIndexOf("/") + 1)}</span>
-            {path.includes("/") && (
-              <span className="code-files-folder">{path.slice(0, path.lastIndexOf("/"))}</span>
-            )}
-          </h3>
-          <OpenFile thread={thread} path={path} />
-        </header>
+        <>
+          <header className="code-files-head" data-phone>
+            {back}
+            <h3 className="code-files-path" title={path}>
+              <span className="code-files-file-name">{path.slice(path.lastIndexOf("/") + 1)}</span>
+              {path.includes("/") && (
+                <span className="code-files-folder">{path.slice(0, path.lastIndexOf("/"))}</span>
+              )}
+            </h3>
+            {open.button}
+          </header>
+          {open.notice}
+        </>
       )}
       {shown.kind === "loading" && <ListState tone="loading">Reading the file…</ListState>}
       {shown.kind === "failed" && (

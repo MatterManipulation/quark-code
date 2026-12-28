@@ -125,7 +125,13 @@ function PhoneRow({
           </span>
         </button>
         {kept ? (
-          <Button size="sm" variant="danger" busy={remove.busy} onClick={remove.press}>
+          <Button
+            size="sm"
+            variant="danger"
+            className="code-wt-delete"
+            busy={remove.busy}
+            onClick={remove.press}
+          >
             Delete now
           </Button>
         ) : (
@@ -321,7 +327,6 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
             icon={<ChromeIcon name="more" />}
             aria-label="More"
             active={more.open}
-            busy={list.kind === "loading"}
           />
           <ActionMenu
             menu={more}
@@ -330,7 +335,12 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
               more.open
                 ? [
                     [
-                      { label: "Refresh", onSelect: list.again },
+                      // Only Refresh waits while the list is read.
+                      {
+                        label: "Refresh",
+                        disabled: list.kind === "loading" ? "Reading the worktrees…" : false,
+                        onSelect: list.again,
+                      },
                       {
                         label: "Cleanup settings",
                         onSelect: () => void client?.openSettings("storage"),

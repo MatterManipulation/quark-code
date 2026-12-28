@@ -42,10 +42,13 @@ const chart = row("chart", "Fix the tide chart", false, { changed: 7, settling: 
 const ferry = row("ferry", "Write tests for the ferry timetable", false);
 const bundler = row("bundler", "Try the new bundler", true, { changed: 5, settling: "keeps" });
 
-async function phone(rows: readonly ReturnType<typeof row>[]) {
+/** `rows` null: the list is never read. */
+async function phone(rows: readonly ReturnType<typeof row>[] | null) {
   const code = backend((member) =>
     member === "worktrees"
-      ? { ok: true, value: rows }
+      ? rows === null
+        ? new Promise<never>(() => {})
+        : { ok: true, value: rows }
       : member === "worktreeSize"
         ? { ok: true, value: { bytes: 1.5 * 1024 ** 3, complete: true } }
         : { ok: true, value: [] },
@@ -105,5 +108,17 @@ test("a group with nothing in it isn't drawn; the dock's dots hold Refresh and C
   await pick("Refresh");
   expect(read()).toBe(before + 1);
   await pick("Cleanup settings");
+  expect(view.opened).toEqual(["storage"]);
+});
+
+test("while the list is read the dots still open Cleanup settings; only Refresh waits", async () => {
+  const view = await phone(null);
+  await act(async () => button(document.body, "More")?.click());
+  const item = (words: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((each) =>
+      each.textContent?.includes(words),
+    );
+  expect(item("Refresh")?.hasAttribute("aria-disabled")).toBe(true);
+  await act(async () => item("Cleanup settings")?.click());
   expect(view.opened).toEqual(["storage"]);
 });

@@ -16,13 +16,21 @@ import {
   useCompact,
   WindowDock,
 } from "@matter/ui";
-import { Suspense, useContext, useEffect, useId, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type SetStateAction,
+  Suspense,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { commands } from "../../src/service.ts";
 import type { RepositoryId } from "../../src/stored/ids.ts";
 import type { Repository } from "../../src/stored/repositories.ts";
 import { ClientContext } from "../client.ts";
-import { keepTabIn } from "../details/ThreadDetails.tsx";
 import { Frame } from "../Frame.tsx";
 import type { views } from "../views.ts";
 import { additionOf } from "./add-state.ts";
@@ -39,12 +47,25 @@ const COPY_WORDS = "Code works in its own copy. Push sends commits to the source
 /** One field: an address is cloned, a plain name makes a new repository. In
  * a phone's sheet (`sheet`) the sheet names it, its controls are a thumb's
  * size, and an add that starts closes it (`onAdded`). */
-export function Add({ sheet = false, onAdded }: { sheet?: boolean; onAdded?: () => void } = {}) {
+export function Add({
+  sheet = false,
+  onAdded,
+  onBusy,
+  draft,
+}: {
+  sheet?: boolean;
+  onAdded?: () => void;
+  /** Whether a folder is being chosen or an add is under way: a sheet holds open meanwhile. */
+  onBusy?: (busy: boolean) => void;
+  /** The words typed, held by the page so a sheet closed and opened again keeps them. */
+  draft?: readonly [string, Dispatch<SetStateAction<string>>];
+} = {}) {
   const clone = useCall(repositoriesService.clone);
   const create = useCall(repositoriesService.create);
   const client = useContext(ClientContext);
   const here = useHere();
-  const [text, setText] = useState("");
+  const own = useState("");
+  const [text, setText] = draft ?? own;
   const [choosing, setChoosing] = useState(false);
   const [pickerProblem, setPickerProblem] = useState<{ message: string; guidance?: string }>();
   const acting = useRef(false);
@@ -60,6 +81,7 @@ export function Add({ sheet = false, onAdded }: { sheet?: boolean; onAdded?: () 
   useCommand(commands.addRepository, () => field.current?.focus());
   const { entry, cloning, refused, hint } = additionOf(text);
   const busy = choosing || clone.busy || create.busy;
+  useEffect(() => onBusy?.(busy), [busy, onBusy]);
   const add = async (value: string, folder = false) => {
     const request = additionOf(value);
     const answer = await (folder || request.cloning
@@ -145,7 +167,8 @@ export function Add({ sheet = false, onAdded }: { sheet?: boolean; onAdded?: () 
           aria-label="Repository address, folder or new name"
           aria-describedby={hintId}
           size={sheet ? "md" : "sm"}
-          autoFocus={sheet}
+          // The sheet's dialog puts the focus here first, and back on + after.
+          {...(sheet ? { "data-modal-initial-focus": "" } : {})}
           mono={cloning}
           disabled={busy}
           invalid={refused}
@@ -301,6 +324,8 @@ function PhonePage(
 ) {
   const { rows, wanted } = useAsked(props);
   const [adding, setAdding] = useState(false);
+  // What was typed stays when the sheet closes, until an add starts.
+  const draft = useState("");
   const open = () => setAdding(true);
   return (
     <div className="code-repos" data-phone>
@@ -327,7 +352,7 @@ function PhonePage(
       ) : (
         <Rows rows={rows} query={props.query} wanted={wanted} />
       )}
-      {adding && <AddSheet close={() => setAdding(false)} />}
+      {adding && <AddSheet close={() => setAdding(false)} draft={draft} />}
     </div>
   );
 }
@@ -335,15 +360,23 @@ function PhonePage(
 /** Add a repository on a phone: a sheet from the bottom over Matter's scrim,
  * as the pull request's details sheet is; Escape, Back and a press outside
  * close it. */
-function AddSheet({ close }: { close: () => void }) {
+function AddSheet({
+  close,
+  draft,
+}: {
+  close: () => void;
+  draft: readonly [string, Dispatch<SetStateAction<string>>];
+}) {
   const heading = useId();
+  // Choosing a folder or adding, it holds open: what comes back is said in it.
+  const [busy, setBusy] = useState(false);
   return (
-    <ModalBackdrop onClose={close} label="Close Add a repository">
+    <ModalBackdrop onClose={close} label="Close Add a repository" dismissible={!busy}>
       <div
         className="code-details code-add-sheet-frame"
         data-mode="sheet"
         onPointerDown={(event) => {
-          if (event.target === event.currentTarget) close();
+          if (event.target === event.currentTarget && !busy) close();
         }}
       >
         <div
@@ -351,7 +384,6 @@ function AddSheet({ close }: { close: () => void }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby={heading}
-          onKeyDown={keepTabIn}
         >
           <div className="code-details-grab" aria-hidden="true" />
           <div className="code-details-head">
@@ -362,10 +394,11 @@ function AddSheet({ close }: { close: () => void }) {
               variant="ghost"
               icon={<Icon name="close" />}
               aria-label="Close Add a repository"
+              disabled={busy}
               onClick={close}
             />
           </div>
-          <Add sheet onAdded={close} />
+          <Add sheet onAdded={close} onBusy={setBusy} draft={draft} />
         </div>
       </div>
     </ModalBackdrop>

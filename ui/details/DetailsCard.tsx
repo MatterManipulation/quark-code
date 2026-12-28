@@ -569,8 +569,10 @@ export function DetailsCard({
     repositoriesService.repositories,
     (rows) => rows.find((row) => row.id === thread.repositories[0]?.repositoryId)?.title ?? "",
   );
+  // Each keeps its key: going between a sheet and a wide card moves them,
+  // and a commit or pull request half written in one stays.
   const where = (
-    <div className="code-details-section">
+    <div key="where" className="code-details-section">
       <ComputerRow thread={thread} client={client} shown={shown} />
       <Part waits={useEditorArrived}>
         <OpenIn thread={thread} client={client} shown={shown} />
@@ -582,7 +584,7 @@ export function DetailsCard({
     </div>
   );
   const repository = (
-    <div className="code-details-section">
+    <div key="repository" className="code-details-section">
       {thread.repositories.length === 0 ? (
         <>
           <p className="code-details-quiet code-details-note">
@@ -610,8 +612,7 @@ export function DetailsCard({
   );
   return (
     <>
-      {repositoryFirst ? repository : where}
-      {repositoryFirst ? where : repository}
+      {repositoryFirst ? [repository, where] : [where, repository]}
       {thread.repositories.length > 0 && (
         <WorktreesFoot thread={thread} client={client} shown={shown} />
       )}

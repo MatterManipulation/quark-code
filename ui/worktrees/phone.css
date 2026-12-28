@@ -113,6 +113,16 @@
   content: "·";
   padding-inline: 0.3em;
 }
+/* Delete now's press reaches a thumb's height, the row as tall as it was. */
+.code-wt-delete {
+  position: relative;
+  flex: none;
+}
+.code-wt-delete::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 22px) 0;
+}
 /* The dock's dots: a thumb's size. */
 .code-wt-more {
   flex: none;
