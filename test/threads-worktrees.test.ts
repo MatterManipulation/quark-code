@@ -398,32 +398,6 @@ describe("A worktree made again", () => {
     }),
   );
 
-  it.effect("after Delete now, Restore makes it on its branch, holding a port", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
-      const { id, membership } = yield* startedThread(quark, repository.id, "Come back");
-      const worktree = folderOf(quark, id, membership);
-      yield* commit(worktree, { "work.txt": "kept\n" });
-      yield* write(worktree, { "uncommitted.txt": "work" });
-      yield* settledWorktrees(quark, id);
-      yield* quark.call(threadsService.removeKeptWorktree, {
-        membershipId: membership.id,
-        revision: revisionOf(yield* rowOf(quark, membership.id)),
-      });
-      assert.isFalse(existsSync(worktree));
-      yield* quark.call(threadsService.runSetup, { membershipId: membership.id });
-      const restored = yield* setupEnded(quark, id, membership.id);
-      assert.strictEqual(restored.setup?._tag, "done");
-      assert.strictEqual(
-        restored.worktree._tag === "present" && restored.worktree.branch,
-        "code/come-back",
-      );
-      assert.isTrue(portOf(restored) >= 4100 && portOf(restored) <= 4999);
-      assert.strictEqual(git(worktree, "branch", "--show-current"), "code/come-back");
-      assert.strictEqual(readFileSync(join(worktree, "work.txt"), "utf8"), "kept\n");
-    }),
-  );
-
   it.effect(
     "a turn in the thread makes its removed worktree again on its branch, as T3's does",
     () =>

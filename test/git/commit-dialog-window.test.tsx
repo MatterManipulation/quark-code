@@ -150,7 +150,7 @@ test("commit and push keeps the successful commit and retries only its exact hea
     if (member === "push" && refused)
       return {
         ok: false,
-        error: { code: "PUSH_FAILED", message: "The hook refused this push." } as never,
+        error: { code: "PUSH_FAILED", message: "The hook refused this push." },
       };
     return {
       ok: true,

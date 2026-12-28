@@ -177,10 +177,10 @@ test("the GitHub CLI's sign-in that didn't finish says why, and offers the token
   const failed = new GhSignInFailed({ reason: "expired" });
   const view = await show([], [], (member, input) =>
     member === "connect" && (input as { way: string }).way === "github-gh"
-      ? ({
+      ? {
           ok: false,
           error: { code: failed.code, message: failed.message, guidance: failed.guidance },
-        } as never)
+        }
       : { ok: true, value: { id: "c00000000001", account: "octocat" } },
   );
   const row = view.row("GitHub");

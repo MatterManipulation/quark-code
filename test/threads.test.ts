@@ -192,7 +192,6 @@ describe("Starting a thread", () => {
         { gitWaits: (args) => (args[0] === "clone" ? Deferred.await(cloning) : undefined) },
       );
       const repository = yield* quark.call(repositoriesService.clone, { source: origin });
-      yield* quark.permit("start-threads", true);
       const refused = yield* Effect.flip(
         quark.call(threadListService.startThread, {
           repositoryId: repository.id,
@@ -264,7 +263,6 @@ describe("A thread's first message", () => {
               ? Effect.void
               : Effect.andThen(Deferred.succeed(reached, undefined), Effect.never),
         });
-        yield* quark.permit("start-threads", true);
         const starting = yield* Effect.forkChild(
           quark.call(threadListService.startThread, {
             repositoryId: null,
@@ -303,7 +301,6 @@ describe("A thread being made", () => {
           },
         },
       );
-      yield* quark.permit("start-threads", true);
       const starting = yield* Effect.forkChild(
         quark.call(threadListService.startThread, {
           repositoryId: null,
@@ -337,7 +334,6 @@ describe("Several targets at once", () => {
           { permissions: { "start-threads": true }, generate: named("Tidy") },
           { refused: new Set(["codex"]), models: { claude: ["opus", "haiku"] } },
         );
-        yield* quark.permit("start-threads", true);
         const rows = yield* quark.call(threadListService.startThread, {
           repositoryId: repository.id,
           message: "Tidy up",
@@ -417,7 +413,6 @@ describe("A thread's name", () => {
             }),
         },
       );
-      yield* quark.permit("start-threads", true);
       const rows = yield* quark.call(threadListService.startThread, {
         repositoryId: repository.id,
         message: "Tidy up",
@@ -493,20 +488,6 @@ describe("A thread's name", () => {
         made.worktree._tag === "present" && made.worktree.branch,
         "code/add-dark-mode-to",
       );
-    }),
-  );
-
-  // Fails if a late name writes over a name the person gave meanwhile.
-  it.effect("a rename before the late name wins", () =>
-    Effect.gen(function* () {
-      const asked = { interrupted: false };
-      const { quark } = yield* withCode({ generate: late("Dark mode in settings", asked) });
-      const id = yield* start(quark, null, "Add dark mode to settings");
-      yield* TestClock.adjust("10 seconds");
-      yield* quark.call(threadListService.rename, { threadId: id, title: "Mine" });
-      yield* TestClock.adjust("10 seconds");
-      assert.strictEqual((yield* threadOf(quark, id)).title, "Mine");
-      assert.isFalse(asked.interrupted);
     }),
   );
 

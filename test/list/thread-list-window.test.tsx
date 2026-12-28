@@ -197,7 +197,7 @@ test("Generate name reads Naming… while Code names it, then keeps its name wit
 test("when no model can name it, the row keeps its title and says why", async () => {
   const { element, calls } = await list((member) =>
     member === "nameAgain"
-      ? ({
+      ? {
           ok: false,
           error: {
             // No failure of Matter's own, whose words are Matter's to change.
@@ -205,7 +205,7 @@ test("when no model can name it, the row keeps its title and says why", async ()
             message: "No name came.",
             guidance: "Name it yourself.",
           },
-        } as never)
+        }
       : { ok: true, value: null },
   );
   await click(element.querySelector('[aria-label="More for Thread B"]'));
@@ -778,7 +778,7 @@ test("a snoozed question stays snoozed; a question asked after the snooze wakes 
 test("a settle the agent refused leaves the window on its thread", async () => {
   const code = backend((member) =>
     member === "settle"
-      ? ({ ok: false, error: { code: "AGENT_WORKING", message: "Its agent is working." } } as never)
+      ? { ok: false, error: { code: "AGENT_WORKING", message: "Its agent is working." } }
       : { ok: true, value: null },
   );
   for (const [key, value] of Object.entries({
