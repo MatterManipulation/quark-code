@@ -1145,7 +1145,7 @@ const ELSEWHERE: readonly Other[] = [
         state: code.quark.call(reviewService.viewed, { threadId: id }),
         card: {
           title: "Mark 1 file viewed as yours?",
-          rows: [{ label: code.repository.title, value: "a.txt" }],
+          rows: [{ label: code.repository.title, value: '"a.txt"' }],
           details: {
             label: "Every file, by the pair of sides it is marked for",
             items: [{ title: code.repository.title, body: "a:1>b:2  a.txt", code: true }],
