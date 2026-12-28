@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { repositoriesService } from "../../src/repositories/service.ts";
+import { trustCard } from "../../src/repositories/trusting.ts";
 import { startCode } from "../harness.ts";
 import {
   cloned,
@@ -13,6 +14,7 @@ import {
   holding,
   originRepo,
   refetching,
+  shownByMatter,
   start,
   withRepository,
 } from "../threads-testing.ts";
@@ -443,4 +445,39 @@ describe("Repository management tools", () => {
         assert.lengthOf(quark.asked, 0);
       }),
   );
+});
+
+describe("The card that asks for trust", () => {
+  const hook = (name: string, text: string) => ({
+    key: `hooks/${name}`,
+    shown: `hooks/${name}`,
+    digest: name,
+    text,
+    path: `/clone/.git/hooks/${name}`,
+  });
+  const cardOf = (hooks: readonly ReturnType<typeof hook>[]) =>
+    trustCard({ title: "app", clone: "/clone" }, hooks);
+
+  it("shows a long hook whole, and names whatever it can't show as not shown", () => {
+    const long = "echo a line of a long hook\n".repeat(1_000);
+    const whole = cardOf([hook("pre-commit", long)]);
+    assert.isTrue(shownByMatter(whole));
+    assert.strictEqual(whole.details?.items.map(({ body }) => body).join(""), long);
+
+    const cut = cardOf([hook("pre-commit", long.repeat(20)), hook("pre-push", "echo push\n")]);
+    assert.isTrue(shownByMatter(cut));
+    assert.deepStrictEqual(cut.rows?.at(-1), {
+      label: "Not shown whole",
+      value: "hooks/pre-commit",
+      warn: true,
+    });
+    assert.strictEqual(cut.details?.items.at(-1)?.body, "echo push\n");
+
+    const many = cardOf(Array.from({ length: 60 }, (_, at) => hook(`helper-${at}`, "echo\n")));
+    assert.isTrue(shownByMatter(many));
+    const left = many.rows?.find(({ label }) => label === "Not shown")?.value.split(", ") ?? [];
+    assert.lengthOf(left, 60 - 49);
+    for (const name of left)
+      assert.include(many.details?.items.at(-1)?.body, `/clone/.git/${name}`);
+  });
 });
