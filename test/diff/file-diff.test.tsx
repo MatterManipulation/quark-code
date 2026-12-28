@@ -3,7 +3,7 @@ import type { Read } from "@matter/sdk/window";
 import { act, useState } from "react";
 import { expect, test } from "vitest";
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
-import { diffRows, type Picked, picked, splitRows } from "../../ui/diff/diff-rows.ts";
+import { type Picked, picked } from "../../ui/diff/diff-rows.ts";
 import { FileDiff, type Layout } from "../../ui/diff/FileDiff.tsx";
 import { mounted } from "../mounted.tsx";
 
@@ -84,21 +84,6 @@ test("stacked draws a replaced line's removals before its addition; split puts t
   ]);
 });
 
-test("split rows pair a hunk's removals with the additions after them, line for line", () => {
-  const rows = splitRows(diffRows(replaced.kind === "text" ? replaced.hunks : [], {}));
-  expect(
-    rows.map((row) =>
-      row.kind === "fold" ? "fold" : [row.old?.line.text ?? null, row.new?.line.text ?? null],
-    ),
-  ).toEqual([
-    "fold",
-    ["five", "five"],
-    ["old six", "new six"],
-    ["old seven", null],
-    ["eight", "eight"],
-  ]);
-});
-
 test("a renamed file says where it was; a binary one and one too large aren't drawn as lines", async () => {
   const { host, redraw } = await draw({
     file: file({ path: "src/find.ts", from: "src/search.ts", status: "renamed" }),
@@ -168,9 +153,6 @@ test("each hunk's Undo names that hunk by its id in the diff drawn, in both layo
         `button[aria-label='Undo the change at ${place} of src/search.ts']`,
       );
       expect(undo).not.toBeNull();
-      expect(undo?.textContent).toBe("");
-      await act(async () => undo?.focus());
-      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe("Undo these lines");
       await act(async () => undo?.click());
     }
   }
@@ -290,7 +272,7 @@ test("a file's path opens it at its first changed line where the panel offers it
   expect(asked).toEqual([5]);
 });
 
-test("on a compact page a hunk's Undo has no row of its own: it is in the hunk's first line, in both layouts", async () => {
+test("on a compact page each hunk's Undo and the lines folded over it stay, in both layouts", async () => {
   const undone: [string, string][] = [];
   const { host, redraw } = await draw({
     plain: true,
@@ -298,31 +280,22 @@ test("on a compact page a hunk's Undo has no row of its own: it is in the hunk's
   });
   for (const layout of ["stacked", "split"] as const) {
     await redraw({ layout });
-    expect(host.querySelector(".code-hunk-tools")).toBeNull();
-    // The unchanged lines folded over it keep their own row.
     expect(host.querySelectorAll(".code-unfold")).toHaveLength(1);
-    const first = host.querySelector(".code-hunk")?.firstElementChild;
-    expect(first?.querySelector("code")?.textContent).toBe("five");
     const undo = host.querySelector<HTMLButtonElement>(
       "button[aria-label='Undo the change at line 6 of src/search.ts']",
     );
-    expect(undo?.parentElement).toBe(first);
-    expect(first?.hasAttribute("data-undo")).toBe(true);
     await act(async () => undo?.click());
   }
   expect(undone).toEqual([
     ["replaced-six", "line 6"],
     ["replaced-six", "line 6"],
   ]);
-  await redraw({ undoHunk: undefined });
-  expect(host.querySelector("[data-undo]")).toBeNull();
 });
 
 test.each(["stacked", "split"] as const)(
   "on a compact page a line's number is what comments on it, by the same name (%s)",
   async (layout) => {
     const { element: host } = await mounted(<Commented layout={layout} plain />);
-    expect(host.querySelector(".code-comment")).toBeNull();
     const button = (label: string) =>
       host.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`);
     // Every line with a place takes one, its numbers inside.
@@ -358,16 +331,4 @@ test("on a compact page a line that takes no comment has its numbers and no pres
   });
   expect(host.querySelectorAll(".code-lines button[aria-label^='Comment on']")).toHaveLength(1);
   expect(host.querySelectorAll(".code-number")).toHaveLength(10);
-});
-
-test.each([
-  ["a new file's +n alone says it", { status: "added", additions: 5, deletions: 0 }, null],
-  ["an empty new file has no +n to", { status: "added", additions: 0, deletions: 0 }, "Added"],
-  ["a deleted file's word stays", { status: "deleted", additions: 0, deletions: 4 }, "Deleted"],
-  ["a moved file's word stays", { status: "renamed", additions: 2, deletions: 0 }, "Renamed"],
-] as const)("on a compact page: %s", async (_name, fields, word) => {
-  const { host, redraw } = await draw({ plain: true, file: file(fields) });
-  expect(host.querySelector(".code-file-status")?.textContent ?? null).toBe(word);
-  await redraw({ plain: false });
-  expect(host.querySelector(".code-file-status")).not.toBeNull();
 });

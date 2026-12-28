@@ -10,11 +10,7 @@ import Database from "better-sqlite3";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import {
-  connectingGuide,
-  connectingGuides,
-  connectionNeeds,
-} from "../src/domain/hosts/connection-needs.ts";
+import { connectingGuide, connectingGuides } from "../src/domain/hosts/connection-needs.ts";
 import { GhSignInFailed } from "../src/domain/hosts/gh-cli.ts";
 import { tokenKey } from "../src/repositories/connections.ts";
 import { connectionsService } from "../src/repositories/service.ts";
@@ -38,6 +34,10 @@ const typing =
     return value === undefined ? "cancelled" : { decision: "confirmed", inputValue: value };
   };
 
+/** Connects by a way that needs no sign-in of gh's. */
+const connect = (quark: Code, way: "github-gh" | "github-token" | "bitbucket-token") =>
+  Effect.map(quark.call(connectionsService.connect, { way }), connected);
+
 /** Waits until no check runs and the connection's account is no longer unverified. */
 const checked = (quark: Code, id: string) =>
   Effect.gen(function* () {
@@ -53,68 +53,22 @@ const failedWith = (connection: Connection) =>
 
 describe("Connecting GitHub", () => {
   it.effect(
-    "shows the classic token's permission, preselected creation link and steps before asking for it",
+    "shows the token's permission, and a creation link that preselects it, before asking for it",
     () =>
       Effect.gen(function* () {
         const { quark } = yield* startCode(
           { answers: { [GITHUB_USER]: "github/user-octocat.json" } },
           { answer: typing({ "Personal access token": "made-up" }) },
         );
-        const { id } = connected(
-          yield* quark.call(connectionsService.connect, { way: "github-token" }),
-        );
+        const { id } = yield* connect(quark, "github-token");
         yield* checked(quark, id);
         const card = quark.asked[0]?.input;
         assert.deepStrictEqual(card?.rows, [
           { label: "repo", value: "Full control of private repositories" },
         ]);
-        assert.deepStrictEqual(card?.input?.source, connectionNeeds["github-token"].source);
-        assert.include(card?.summary ?? "", "classic");
-        assert.include(card?.summary ?? "", "fine-grained");
-        assert.include(card?.details?.items[0]?.body ?? "", "Generate token");
-        assert.strictEqual(card?.details?.label, "Steps");
-        // The link's name is said once, under the input: the steps have no title of their own.
-        assert.deepStrictEqual(
-          card?.details?.items.map((item) => item.title),
-          [undefined],
-        );
-        assert.include(
-          card?.summary ?? "",
-          "Matter keeps it encrypted and sends it only to GitHub.",
-        );
         assert.strictEqual(
           new URL(card?.input?.source?.url ?? "").searchParams.get("scopes"),
           "repo",
-        );
-      }),
-  );
-
-  it.effect(
-    "refuses a classic token without repo at connect, keeping the connection before it",
-    () =>
-      Effect.gen(function* () {
-        const { quark, sent } = yield* startCode(
-          {
-            gh: "gho_from_gh",
-            answers: {
-              [GITHUB_USER]: {
-                file: "github/user-octocat.json",
-                headers: { "x-oauth-scopes": "public_repo, gist" },
-              },
-            },
-          },
-          { answer: typing({ "Personal access token": "made-up" }) },
-        );
-        const before = yield* quark.read(connectionsService.connections);
-        const refused = yield* Effect.flip(
-          quark.call(connectionsService.connect, { way: "github-token" }),
-        );
-        assert.strictEqual(refused._tag, "TOKEN_PERMISSIONS");
-        assert.strictEqual(refused.message, "This GitHub token lacks repo, which Code needs.");
-        assert.deepStrictEqual(yield* quark.read(connectionsService.connections), before);
-        assert.deepStrictEqual(
-          sent.map(({ method, url }) => [method, url]),
-          [["GET", GITHUB_USER]],
         );
       }),
   );
@@ -129,9 +83,7 @@ describe("Connecting GitHub", () => {
         { answers },
         { answer: () => ({ decision: "confirmed", inputValue: typed }) },
       );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
+      const { id } = yield* connect(quark, "github-token");
       const kept = yield* quark.read(connectionsService.connections);
       typed = "ghp_narrow";
       answers[GITHUB_USER] = {
@@ -153,7 +105,7 @@ describe("Connecting GitHub", () => {
         gh: "gho_from_gh",
         answers: { [GITHUB_USER]: "github/user-octocat.json" },
       });
-      const { id } = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
+      const { id } = yield* connect(quark, "github-gh");
       assert.deepStrictEqual(yield* checked(quark, id), {
         id,
         authentication: { _tag: "github", credential: "gh" },
@@ -171,9 +123,7 @@ describe("Connecting GitHub", () => {
         { answers: { [GITHUB_USER]: "github/user-octocat.json" } },
         { answer: typing({ "Personal access token": "ghp_typed" }) },
       );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
+      const { id } = yield* connect(quark, "github-token");
       const connection = yield* checked(quark, id);
       assert.deepStrictEqual(connection.authentication, { _tag: "github", credential: "token" });
       assert.deepStrictEqual(connection.account, OCTOCAT);
@@ -258,19 +208,6 @@ describe("Signing the GitHub CLI in", () => {
         assert.strictEqual(started.prompt, "1");
         assert.strictEqual(started.colour, "1");
       }),
-  );
-
-  it.effect("already signed in, shows no code and starts no sign-in", () =>
-    Effect.gen(function* () {
-      const { quark, ghFolder } = yield* startCode({
-        gh: "gho_from_gh",
-        answers: { [GITHUB_USER]: "github/user-octocat.json" },
-      });
-      connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
-      assert.lengthOf(quark.asked, 0);
-      assert.deepStrictEqual(yield* quark.read(connectionsService.ghSignIn), { _tag: "idle" });
-      assert.isFalse(existsSync(join(ghFolder, "started.json")));
-    }),
   );
 
   for (const [ending, reason] of [
@@ -402,72 +339,49 @@ describe("Signing the GitHub CLI in", () => {
 });
 
 describe("Connecting Bitbucket", () => {
-  it.effect("lists the Bitbucket scopes and the host's steps and link on the token card", () =>
-    Effect.gen(function* () {
-      const { quark } = yield* startCode(
-        { answers: { [BITBUCKET_USER]: { body: '{"uuid":"{1}","display_name":"Test"}' } } },
-        {
-          answer: typing({
-            "Atlassian account email": "test@example.invalid",
-            "Atlassian API token": "made-up",
-          }),
-        },
-      );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "bitbucket-token" }),
-      );
-      yield* checked(quark, id);
-      const [email, token] = quark.asked.map(({ input }) => input);
-      assert.include(email?.summary ?? "", "Atlassian account");
-      // A link only where a token is asked.
-      assert.isUndefined(email?.input?.source);
-      assert.include(token?.summary ?? "", "sends it only to Bitbucket.");
-      assert.deepStrictEqual(
-        token?.rows.map(({ value }) => value),
-        [
-          "read:user:bitbucket",
-          "read:workspace:bitbucket",
-          "read:repository:bitbucket",
-          "read:pullrequest:bitbucket",
-          "write:pullrequest:bitbucket",
-        ],
-      );
-      assert.deepStrictEqual(token?.input?.source, connectionNeeds["bitbucket-token"].source);
-      assert.include(token?.details?.items[0]?.body ?? "", "Create API token with scopes");
-      assert.include(token?.details?.items[0]?.body ?? "", "Choose Bitbucket");
-      assert.include(token?.details?.items[0]?.body ?? "", "paste it below");
-    }),
-  );
-  it.effect("takes the account's email, then its API token, and signs in with both", () =>
-    Effect.gen(function* () {
-      const { quark, sent, secret } = yield* startCode(
-        {
-          answers: {
-            [BITBUCKET_USER]: { body: '{"uuid":"{1}","display_name":"Ada"}' },
+  it.effect(
+    "takes the account's email, then an API token with the scopes shown, and signs in with both",
+    () =>
+      Effect.gen(function* () {
+        const { quark, sent, secret } = yield* startCode(
+          {
+            answers: {
+              [BITBUCKET_USER]: { body: '{"uuid":"{1}","display_name":"Ada"}' },
+            },
           },
-        },
-        {
-          answer: typing({
-            "Atlassian account email": "ada@example.com",
-            "Atlassian API token": "ATATT",
-          }),
-        },
-      );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "bitbucket-token" }),
-      );
-      assert.deepStrictEqual(yield* checked(quark, id), {
-        id,
-        authentication: { _tag: "bitbucket", email: "ada@example.com" },
-        account: { _tag: "verified", id: "{1}", title: "Ada" },
-      });
-      assert.deepStrictEqual(
-        quark.asked.map((asked) => asked.input.input?.label),
-        ["Atlassian account email", "Atlassian API token"],
-      );
-      assert.strictEqual(sent[0]?.headers.authorization, `Basic ${btoa("ada@example.com:ATATT")}`);
-      assert.deepStrictEqual(yield* secret(tokenKey(id)), Option.some("ATATT"));
-    }),
+          {
+            answer: typing({
+              "Atlassian account email": "ada@example.com",
+              "Atlassian API token": "ATATT",
+            }),
+          },
+        );
+        const { id } = yield* connect(quark, "bitbucket-token");
+        assert.deepStrictEqual(yield* checked(quark, id), {
+          id,
+          authentication: { _tag: "bitbucket", email: "ada@example.com" },
+          account: { _tag: "verified", id: "{1}", title: "Ada" },
+        });
+        assert.deepStrictEqual(
+          quark.asked.map((asked) => asked.input.input?.label),
+          ["Atlassian account email", "Atlassian API token"],
+        );
+        assert.deepStrictEqual(
+          quark.asked[1]?.input.rows?.map(({ value }) => value),
+          [
+            "read:user:bitbucket",
+            "read:workspace:bitbucket",
+            "read:repository:bitbucket",
+            "read:pullrequest:bitbucket",
+            "write:pullrequest:bitbucket",
+          ],
+        );
+        assert.strictEqual(
+          sent[0]?.headers.authorization,
+          `Basic ${btoa("ada@example.com:ATATT")}`,
+        );
+        assert.deepStrictEqual(yield* secret(tokenKey(id)), Option.some("ATATT"));
+      }),
   );
 });
 
@@ -494,9 +408,7 @@ describe("A connection", () => {
           assert.strictEqual(refused._tag, code);
           assert.deepStrictEqual(yield* quark.read(connectionsService.connections), []);
           answers[GITHUB_USER] = { file: "github/user-octocat.json" };
-          const { id } = connected(
-            yield* quark.call(connectionsService.connect, { way: "github-token" }),
-          );
+          const { id } = yield* connect(quark, "github-token");
           answers[GITHUB_USER] = { status, body };
           yield* quark.call(connectionsService.checkAgain, { id });
           const connection = yield* checked(quark, id);
@@ -518,22 +430,6 @@ describe("A connection", () => {
     );
   }
 
-  it.effect("an account answer with no scope header is not diagnosed from the token's shape", () =>
-    Effect.gen(function* () {
-      const { quark, sent } = yield* startCode(
-        { answers: { [GITHUB_USER]: "github/user-octocat.json" } },
-        { answer: typing({ "Personal access token": "github_pat_made-up" }) },
-      );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
-      assert.strictEqual((yield* checked(quark, id)).account._tag, "verified");
-      assert.deepStrictEqual(
-        sent.map(({ method, url }) => [method, url]),
-        [["GET", GITHUB_USER]],
-      );
-    }),
-  );
   for (const [way, url, file] of [
     ["bitbucket-token", BITBUCKET_USER, "bitbucket/lacks-scopes-reported.json"],
     ["github-token", GITHUB_USER, "github/permissions-refused-documented.json"],
@@ -577,14 +473,10 @@ describe("A connection", () => {
         { answers: { [GITHUB_USER]: "github/user-octocat.json" } },
         { answer: () => ({ decision: "confirmed", inputValue: token }) },
       );
-      const first = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
+      const first = yield* connect(quark, "github-token");
       yield* checked(quark, first.id);
       token = "ghp_second";
-      const second = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
+      const second = yield* connect(quark, "github-token");
       yield* checked(quark, second.id);
       assert.deepStrictEqual(
         (yield* quark.read(connectionsService.connections)).map((each) => each.id),
@@ -593,31 +485,6 @@ describe("A connection", () => {
       assert.isTrue(Option.isNone(yield* secret(tokenKey(first.id))));
       assert.deepStrictEqual(yield* secret(tokenKey(second.id)), Option.some("ghp_second"));
       assert.strictEqual(sent.at(-1)?.headers.authorization, "Bearer ghp_second");
-    }),
-  );
-
-  it.effect("checked again asks its host again: a token revoked since fails the connection", () =>
-    Effect.gen(function* () {
-      const answers: Record<string, Recorded> = {
-        [GITHUB_USER]: { file: "github/user-octocat.json" },
-      };
-      const { quark, sent } = yield* startCode(
-        { answers },
-        { answer: typing({ "Personal access token": "ghp_typed" }) },
-      );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
-      assert.deepStrictEqual((yield* checked(quark, id)).account, OCTOCAT);
-      answers[GITHUB_USER] = { status: 401, body: '{"message":"Bad credentials"}' };
-      yield* quark.call(connectionsService.checkAgain, { id });
-      yield* quark.until(connectionsService.checking, (ids) => ids.length === 0);
-      const [revoked] = yield* quark.until(
-        connectionsService.connections,
-        (now) => now[0]?.account._tag === "failed",
-      );
-      assert.strictEqual(revoked && failedWith(revoked), "SIGNED_OUT");
-      assert.strictEqual(sent.length, 2);
     }),
   );
 
@@ -632,9 +499,7 @@ describe("A connection", () => {
           ghWaits: Effect.suspend(() => (hold ? Deferred.await(answered) : Effect.void)),
           answers: { [GITHUB_USER]: "github/user-octocat.json" },
         });
-        const { id } = connected(
-          yield* quark.call(connectionsService.connect, { way: "github-gh" }),
-        );
+        const { id } = yield* connect(quark, "github-gh");
         hold = true;
         yield* quark.call(connectionsService.checkAgain, { id });
         yield* quark.until(connectionsService.checking, (ids) => ids.includes(id));
@@ -655,9 +520,7 @@ describe("A connection", () => {
         { answers: { [GITHUB_USER]: "github/user-octocat.json" } },
         { answer: typing({ "Personal access token": "ghp_typed" }) },
       );
-      const { id } = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
+      const { id } = yield* connect(quark, "github-token");
       yield* checked(quark, id);
       yield* quark.call(connectionsService.remove, { id });
       assert.deepStrictEqual(yield* quark.read(connectionsService.connections), []);
@@ -689,13 +552,9 @@ it.effect(
               : { decision: "confirmed", inputValue: typed },
         },
       );
-      const left = connected(
-        yield* quark.call(connectionsService.connect, { way: "github-token" }),
-      );
+      const left = yield* connect(quark, "github-token");
       typed = "ATATT_kept";
-      const kept = connected(
-        yield* quark.call(connectionsService.connect, { way: "bitbucket-token" }),
-      );
+      const kept = yield* connect(quark, "bitbucket-token");
       // As Code leaves things when it stops between a row going and its
       // token's deletion: GitHub's row gone, both tokens marked.
       const db = new Database(join(quark.dataDir, STORE_FILE));

@@ -130,6 +130,17 @@ export const startedThread = (quark: Code, repositoryId: RepositoryId, message =
     return { id, membership };
   });
 
+/** Clones a second repository, adds it to the thread and waits for its setup. */
+export const libAdded = (quark: Code, id: ThreadId) =>
+  Effect.gen(function* () {
+    const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
+    const added = yield* quark.call(threadsService.addRepository, {
+      threadId: id,
+      repositoryId: lib.id,
+    });
+    return { lib, membership: yield* setupEnded(quark, id, added.id) };
+  });
+
 /** A membership's worktree folder, by the name it was given when it joined. */
 export const folderOf = (quark: Code, thread: ThreadId, membership: { readonly folder: string }) =>
   join(quark.dataDir, "t", thread, membership.folder);
