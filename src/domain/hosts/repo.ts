@@ -24,6 +24,10 @@ export const hostName = (host: Host): string => (host === "github.com" ? "GitHub
 /** `owner/name`, as both hosts write a repository. */
 export const repoSlug = (repo: HostRepo): string => `${repo.owner}/${repo.name}`;
 
+/** Whether two name one repository: hosts compare them without case. */
+export const sameRepo = (one: HostRepo, other: HostRepo) =>
+  one.host === other.host && repoSlug(one).toLowerCase() === repoSlug(other).toLowerCase();
+
 const SCHEME_PORTS: Readonly<Record<string, string>> = { https: "443", ssh: "22", git: "9418" };
 const SCP = /^(?:[^@/:]+@)?([^/:@]+):(?!\/\/)(.+)$/;
 

@@ -20,7 +20,6 @@ import type { Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "../threads/agents.ts";
 import { Threads } from "../threads/threads.ts";
 import type { Found } from "./service.ts";
-import type { TurnLive } from "./status.ts";
 import { Turns } from "./turns.ts";
 
 /** Entries Matter gives a journal page. */
@@ -84,15 +83,6 @@ export class Search extends Context.Service<
         new Map<string, { readonly entries: number; readonly through: number }>(),
       );
 
-      const hasUnindexed = (
-        shown: Readonly<Record<string, TurnLive>>,
-        done: ReadonlyMap<string, { readonly entries: number; readonly through: number }>,
-      ) => {
-        for (const [key, turn] of Object.entries(shown))
-          if (turn._tag === "done" && (done.get(key)?.through ?? -1) < turn.at) return true;
-        return false;
-      };
-
       /** Reads the thread's agent's journal on from where this run left it. */
       const index = (thread: Thread, ended: number) =>
         Effect.gen(function* () {
@@ -153,11 +143,7 @@ export class Search extends Context.Service<
 
       // Each turn that ends has its journal read into the index.
       yield* turns.state.changes.pipe(
-        Stream.runForEach((shown) =>
-          Effect.flatMap(Ref.get(read), (done) =>
-            hasUnindexed(shown, done) ? caughtUp.pipe(Effect.ignore) : Effect.void,
-          ),
-        ),
+        Stream.runForEach(() => caughtUp.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
 

@@ -18,9 +18,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { type Captured, capture, headOf } from "../checkpoints/capture.ts";
 import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures.ts";
-import { Caught } from "../coded.ts";
+import { tried } from "../coded.ts";
+import { commitOf } from "../git/commit-of.ts";
 import type { GitFailure } from "../git/failures.ts";
-import { Git, RAW_HISTORY, text } from "../git/git.ts";
+import { Git, RAW_HISTORY } from "../git/git.ts";
 import type { Programs } from "../programs.ts";
 import { FORK_HEADS } from "../push/push.ts";
 import { type CloneNotReplaced, type RepoGone, RepoSync, type Synced } from "../sync/sync.ts";
@@ -53,7 +54,7 @@ import {
 } from "./failures.ts";
 import { copyIncluded, type Included } from "./include.ts";
 import { freePort } from "./ports.ts";
-import { startCommit } from "./start.ts";
+import { startCommit, validBranch } from "./start.ts";
 
 /** Each step of making a worktree, as the person watches it. */
 export type SetupEvent =
@@ -246,74 +247,38 @@ const sizeOf = (
     let complete = true;
     let bytes = 0;
     let seen = 0;
-    const dirs = [root];
+    const folders = [root];
     const files: string[] = [];
-    let active = 0;
-
-    const drain = async (): Promise<void> => {
-      while (!signal.aborted) {
-        const file = files.pop();
-        if (file !== undefined) {
-          try {
-            const stat = await lstat(file);
-            if (stat.isDirectory()) dirs.push(file);
-            else bytes += stat.size;
-          } catch {
-            complete = false;
-          }
-          continue;
-        }
-        const folder = dirs.pop();
-        if (folder === undefined) return;
+    const sized = async (path: string) => {
+      const stat = await lstat(path);
+      if (stat.isDirectory()) folders.push(path);
+      else bytes += stat.size;
+    };
+    const read = async (folder: string) => {
+      for (const entry of await readdir(folder, { withFileTypes: true })) {
         if (seen >= SIZE_ENTRIES) {
           complete = false;
           return;
         }
-        try {
-          const entries = await readdir(folder, { withFileTypes: true });
-          for (const entry of entries) {
-            if (seen >= SIZE_ENTRIES) {
-              complete = false;
-              break;
-            }
-            seen += 1;
-            const full = join(folder, entry.name);
-            // Dirent.isDirectory() is false for symlinks, so links are never followed.
-            if (entry.isDirectory()) dirs.push(full);
-            else files.push(full);
-          }
-          spawn();
-        } catch {
-          complete = false;
-        }
+        seen += 1;
+        // Dirent.isDirectory() is false for symlinks, so links are never followed.
+        (entry.isDirectory() ? folders : files).push(join(folder, entry.name));
       }
     };
-
-    const workers: Promise<void>[] = [];
-    const spawn = () => {
-      while (
-        !signal.aborted &&
-        active < SIZE_CONCURRENCY &&
-        (dirs.length > 0 || files.length > 0)
-      ) {
-        active += 1;
-        workers.push(
-          drain().finally(() => {
-            active -= 1;
-            if (!signal.aborted && (dirs.length > 0 || files.length > 0)) spawn();
-          }),
-        );
+    while (!signal.aborted && (files.length > 0 || folders.length > 0)) {
+      if (files.length === 0 && seen >= SIZE_ENTRIES) {
+        complete = false;
+        break;
       }
-    };
-    spawn();
-    while (workers.length > 0) {
-      const batch = workers.splice(0, workers.length);
-      await Promise.all(batch);
+      // A few at a time: one folder may hold hundreds of thousands of files.
+      const some =
+        files.length > 0
+          ? files.splice(-SIZE_CONCURRENCY).map(sized)
+          : folders.splice(-SIZE_CONCURRENCY).map(read);
+      for (const each of await Promise.allSettled(some))
+        if (each.status === "rejected") complete = false;
     }
-    return {
-      bytes,
-      complete: complete && !signal.aborted && dirs.length === 0 && files.length === 0,
-    };
+    return { bytes, complete: complete && !signal.aborted };
   });
 
 export class Worktrees extends Context.Service<
@@ -392,11 +357,6 @@ export class Worktrees extends Context.Service<
       forget: Effect.Effect<void, E>,
       beforeRemove?: Effect.Effect<void>,
     ) => Effect.Effect<Settled, RemovalFailure | E>;
-    /** Removes a kept worktree, changes and all, as long as its facts are
-     * still the ones shown (`revision`); the branch stays. Its owner writes
-     * the removal down (`forget`) in the step that removes it. `ready` is
-     * the last look before the folder goes, after the teardown (an agent's
-     * allowed action). */
     /** The scripts a worktree's repository names, as trusted now. */
     readonly scripts: (
       worktree: Worktree,
@@ -412,6 +372,11 @@ export class Worktrees extends Context.Service<
       Stream.Stream<CommandEvent, NoLoginShell | CommandNotStarted>,
       GitFailure | ScriptUnavailable
     >;
+    /** Removes a kept worktree, changes and all, as long as its facts are
+     * still the ones shown (`revision`); the branch stays. Its owner writes
+     * the removal down (`forget`) in the step that removes it. `ready` is
+     * the last look before the folder goes, after the teardown (an agent's
+     * allowed action). */
     readonly deleteNow: <E, F = never>(
       worktree: Worktree,
       revision: string,
@@ -458,6 +423,30 @@ export class Worktrees extends Context.Service<
           concurrency: 2,
         }).pipe(Effect.map(([there, pointer]) => there || pointer));
 
+      /** Makes `branch` at `base` only if nothing has the name: whether it did. */
+      const takeName = Effect.fnUntraced(function* (
+        repository: string,
+        clone: string,
+        branch: string,
+        base: string,
+      ) {
+        const ref = `refs/heads/${branch}`;
+        // An empty old value: only if the ref isn't there. The ref itself,
+        // never one it points at: a symbolic ref under the name is taken too.
+        const made = (ok: readonly number[]) =>
+          git.run(["update-ref", "--no-deref", ref, base, ""], {
+            cwd: clone,
+            repository,
+            kind: "write",
+            ok,
+          });
+        if ((yield* made([128])).code === 0) return true;
+        if (yield* refTaken(repository, clone, ref)) return false;
+        // Refused for a reason other than the name being taken: in Git's own words.
+        yield* made([]);
+        return true;
+      });
+
       /** Makes a new branch at `base` under the first free name: `wish`,
        * then `wish-2`, `wish-3`. Git makes it only if no branch has the
        * name, so the name is this worktree's from here on and another's
@@ -468,32 +457,11 @@ export class Worktrees extends Context.Service<
         wish: string,
         base: string,
       ) {
-        const valid = yield* git.run(["check-ref-format", "--branch", wish], {
-          cwd: clone,
-          repository,
-          ok: [1, 128],
-        });
-        if (valid.code !== 0 || wish.startsWith("-"))
-          return yield* new BranchInvalid({ branch: wish });
+        yield* validBranch(repository, clone, wish);
         for (let n = 1; n < 100; n += 1) {
           const branch = n === 1 ? wish : `${wish}-${n}`;
-          const ref = `refs/heads/${branch}`;
           if (yield* refThere(repository, clone, `refs/remotes/origin/${branch}`)) continue;
-          // An empty old value: only if the ref isn't there. The ref itself,
-          // never one it points at: a symbolic ref under the name is taken too.
-          const made = (ok: readonly number[]) =>
-            git.run(["update-ref", "--no-deref", ref, base, ""], {
-              cwd: clone,
-              repository,
-              kind: "write",
-              ok,
-            });
-          if ((yield* made([128])).code === 0) return branch;
-          // Refused for a reason other than the name being taken: in Git's own words.
-          if (!(yield* refTaken(repository, clone, ref))) {
-            yield* made([]);
-            return branch;
-          }
+          if (yield* takeName(repository, clone, branch, base)) return branch;
         }
         return yield* new BranchInvalid({ branch: wish });
       });
@@ -506,24 +474,9 @@ export class Worktrees extends Context.Service<
         branch: string,
         base: string,
       ) {
-        const valid = yield* git.run(["check-ref-format", "--branch", branch], {
-          cwd: clone,
-          repository,
-          ok: [1, 128],
-        });
-        if (valid.code !== 0 || branch.startsWith("-")) return yield* new BranchInvalid({ branch });
-        const ref = `refs/heads/${branch}`;
-        const made = (ok: readonly number[]) =>
-          git.run(["update-ref", "--no-deref", ref, base, ""], {
-            cwd: clone,
-            repository,
-            kind: "write",
-            ok,
-          });
-        if ((yield* made([128])).code === 0) return branch;
-        if (yield* refTaken(repository, clone, ref)) return yield* new BranchTaken({ branch });
-        // Refused for another reason: in Git's own words.
-        yield* made([]);
+        yield* validBranch(repository, clone, branch);
+        if (!(yield* takeName(repository, clone, branch, base)))
+          return yield* new BranchTaken({ branch });
         return branch;
       });
 
@@ -533,19 +486,13 @@ export class Worktrees extends Context.Service<
       ) {
         yield* git.inLook(
           Effect.gen(function* () {
-            const valid = yield* git.run(["check-ref-format", "--branch", branch], {
-              cwd: clone,
-              repository: id,
-              ok: [1, 128],
-            });
-            if (valid.code !== 0 || branch.startsWith("-"))
-              return yield* new BranchInvalid({ branch });
+            yield* validBranch(id, clone, branch);
             for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`])
               if (yield* refTaken(id, clone, ref))
                 return yield* new BranchExists({ branch, repository: name });
           }),
         );
-      });
+      }, Effect.provide(context));
 
       /** Makes the new branch of that name at `base`, or refuses: looked for
        * again, since the fetch may have brought it, and taken by Git alone. */
@@ -572,12 +519,9 @@ export class Worktrees extends Context.Service<
             repository,
             kind: "fetch",
           });
-        const found = yield* git.run(
-          ["rev-parse", "--verify", "--quiet", "--end-of-options", `${on.ref}^{commit}`],
-          { cwd: clone, repository, ok: [1] },
-        );
-        if (found.code !== 0) return yield* new BranchGone({ branch: on.branch, repository: name });
-        return text(found.stdout).trim();
+        const found = yield* commitOf(repository, clone, on.ref);
+        if (found === null) return yield* new BranchGone({ branch: on.branch, repository: name });
+        return found;
       });
 
       /** Takes back a branch `takeBranch` made, unless it has changed since:
@@ -604,26 +548,16 @@ export class Worktrees extends Context.Service<
           Effect.gen(function* () {
             const ref = yield* defaultRef(repository, clone);
             if (ref !== "HEAD") {
-              const found = yield* git.run(
-                ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
-                { cwd: clone, repository, ok: [1] },
-              );
+              const found = yield* commitOf(repository, clone, ref);
               // Origin's HEAD names no branch the clone has: an empty repository's, or one gone.
-              if (found.code !== 0) return yield* new DefaultBranchMissing();
-              return text(found.stdout).trim();
+              if (found === null) return yield* new DefaultBranchMissing();
+              return found;
             }
             return yield* git.serial(clone)(
               git.inLook(
                 Effect.gen(function* () {
-                  const born = yield* git.run(
-                    ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                    {
-                      cwd: clone,
-                      repository,
-                      ok: [1],
-                    },
-                  );
-                  if (born.code === 0) return text(born.stdout).trim();
+                  const born = yield* commitOf(repository, clone, "HEAD");
+                  if (born !== null) return born;
                   // Git reads no input here, so `mktree` writes the empty tree.
                   const tree = (yield* git.read(["mktree"], {
                     cwd: clone,
@@ -773,10 +707,7 @@ export class Worktrees extends Context.Service<
             yield* git.run(["worktree", "prune"], { cwd: clone, repository, kind: "write" });
           }
           // Only an empty folder goes: rmdir refuses one with anything in it.
-          yield* Effect.tryPromise({
-            try: () => rmdir(path),
-            catch: (cause) => new Caught({ cause }),
-          }).pipe(Effect.catch(() => Effect.void));
+          yield* tried(() => rmdir(path)).pipe(Effect.catch(() => Effect.void));
           return existsSync(path) ? ("left" as const) : ("cleared" as const);
         });
 
@@ -793,14 +724,8 @@ export class Worktrees extends Context.Service<
           // Made by Code, or already someone's (EEXIST); any other refusal of
           // the disk is said with the system's code.
           const made = yield* Effect.gen(function* () {
-            yield* Effect.tryPromise({
-              try: () => mkdir(dirname(path), { recursive: true }),
-              catch: (cause) => new Caught({ cause }),
-            });
-            yield* Effect.tryPromise({
-              try: () => mkdir(path),
-              catch: (cause) => new Caught({ cause }),
-            });
+            yield* tried(() => mkdir(dirname(path), { recursive: true }));
+            yield* tried(() => mkdir(path));
             return true;
           }).pipe(
             Effect.catchIf(
@@ -1184,23 +1109,6 @@ export class Worktrees extends Context.Service<
               )
               .pipe(Effect.map((said) => said.split("\n").filter((id) => id !== "")));
 
-      /** What Delete now is bound to, as of now: no size walk. */
-      const revisionNow = Effect.fnUntraced(function* (worktree: Worktree) {
-        return yield* git.listingOnce(
-          Effect.gen(function* () {
-            const [status, index, captured] = yield* Effect.all(
-              [
-                statusOf(worktree),
-                indexOf(worktree),
-                capture(worktree.path, worktree.repositoryId),
-              ],
-              { concurrency: 3 },
-            );
-            return revisionOf(status, index, captured, yield* looseAt(worktree, captured.head));
-          }),
-        );
-      });
-
       const facts = Effect.fn("Worktrees.facts")(
         function* (worktree: Worktree) {
           const [status, index, captured] = yield* Effect.all(
@@ -1326,9 +1234,9 @@ export class Worktrees extends Context.Service<
         beforeRemove: Effect.Effect<void, F> = Effect.void as Effect.Effect<void, F>,
       ) =>
         Effect.gen(function* () {
-          const still = revisionNow(worktree).pipe(
+          const still = facts(worktree).pipe(
             Effect.flatMap((now) =>
-              now === revision
+              now.revision === revision
                 ? Effect.void
                 : Effect.fail(new FactsChanged({ path: worktree.path })),
             ),
@@ -1420,9 +1328,7 @@ export type RemovalFailure =
   | CommandNotStarted;
 
 export type WorktreeFailure =
-  | GitFailure
-  | WorktreeMoved
-  | OperationUnfinished
+  | RemovalFailure
   | BranchExists
   | BranchInvalid
   | BranchTaken
@@ -1431,6 +1337,4 @@ export type WorktreeFailure =
   | StartBranchMissing
   | FolderTaken
   | FolderNotMade
-  | NoLoginShell
-  | CommandNotStarted
   | CloneNotReplaced;

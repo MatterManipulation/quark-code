@@ -270,6 +270,42 @@ describe("A Bitbucket pull request's detail and activity", () => {
     }).pipe(Effect.provide(host.layer));
   });
 
+  it.effect(
+    "says a pull request conflicts when Git's check does, in its status and its detail",
+    () => {
+      const pull = "bitbucket/pull-5512.json";
+      const empty = { body: '{"values":[]}' };
+      const conflicting = (reason: string) =>
+        Effect.gen(function* () {
+          const at = { repo: aui, number: 5512 };
+          const status = yield* Bitbucket.readPr(credential, at, new Map(), "", {
+            standing: false,
+          });
+          const detail = yield* Bitbucket.detailOf(credential, at);
+          return [status.conflicting ?? false, detail.mergeability];
+        }).pipe(
+          Effect.provide(
+            replay({
+              [PULL]: pull,
+              [`${PULL}/statuses?pagelen=100`]: empty,
+              [`${PULL}/comments?pagelen=100`]: empty,
+              [`${PULL}/tasks?pagelen=100`]: empty,
+              [`${PULL}/mergeability/checks`]: {
+                body: JSON.stringify({ values: [{ type: "git_mergeability_check", reason }] }),
+              },
+              [`${API}/atlassian/aui/diffstat/0d2876c12425..62a30f5236e2?pagelen=50`]: empty,
+              [PERMISSION]: "bitbucket/permissions-hand-built.json",
+            }).layer,
+          ),
+        );
+      return Effect.gen(function* () {
+        assert.deepStrictEqual(yield* conflicting("conflicts"), [true, "conflicting"]);
+        assert.deepStrictEqual(yield* conflicting("merge_impossible"), [true, "conflicting"]);
+        assert.deepStrictEqual(yield* conflicting("clean"), [false, "mergeable"]);
+      });
+    },
+  );
+
   it.effect("dates a merge and a decline when Bitbucket says, else at its last change", () => {
     const pull = JSON.parse(fixture("bitbucket/pull-5512.json"));
     const settled = (state: string, more: Record<string, unknown> = {}) =>
@@ -315,10 +351,10 @@ describe("A Bitbucket pull request's detail and activity", () => {
         [`${MERGED}/commits?pagelen=50`]: { body: '{"values":[]}' },
       });
       return Effect.gen(function* () {
-        const activity = yield* Bitbucket.activityOf(
+        const activity = yield* Bitbucket.activityWith(
           credential,
           { repo: extensions, number: 1115 },
-          ME,
+          Effect.succeed(ME),
         );
         assert.deepStrictEqual(
           activity.threads.map((each) => [each.id, each.path, each.line, each.comments.length]),
@@ -345,7 +381,11 @@ describe("A Bitbucket pull request's detail and activity", () => {
       [`${PULL}/commits?pagelen=50`]: "bitbucket/commits-5512.json",
     });
     return Effect.gen(function* () {
-      const activity = yield* Bitbucket.activityOf(credential, { repo: aui, number: 5512 }, ME);
+      const activity = yield* Bitbucket.activityWith(
+        credential,
+        { repo: aui, number: 5512 },
+        Effect.succeed(ME),
+      );
       assert.deepStrictEqual(
         activity.commits.map((each) => each.oid.slice(0, 7)),
         ["504c83f", "6d48696", "0d2876c"],

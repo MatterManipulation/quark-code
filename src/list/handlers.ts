@@ -13,7 +13,7 @@ import { Drawers } from "../around/drawers.ts";
 import { Servers } from "../around/servers.ts";
 import type { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
-import type { Comparison, DiffFile, Hunk } from "../domain/diffs/shapes.ts";
+import type { Comparison, Hunk } from "../domain/diffs/shapes.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
 import { type WorktreeFacts, Worktrees } from "../domain/worktrees/worktrees.ts";
@@ -48,7 +48,7 @@ import { Starts } from "../threads/starts.ts";
 import { boundedText } from "../threads/text.ts";
 import { type PlaceWhere, Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription, toolThread } from "../threads/tool-thread.ts";
-import { looseWords } from "../threads/worktree-words.ts";
+import { looseWords, count as plural } from "../threads/worktree-words.ts";
 import { cursorOf, digestOf, fitting, linesFitting, startOf } from "./pages.ts";
 import { publishThreads } from "./palette.ts";
 import { checkedChoices, runOn, runsOnLine } from "./runs-on.ts";
@@ -99,8 +99,6 @@ const restRows = ({ worktrees, rest }: Reviewed) => {
   });
   return [{ label: "Its folder", value: pathsNamed(named, NAMED), warn: true as const }];
 };
-
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /** Subagents' worktrees a card names, those with something to lose first,
  * before it says how many more: a card takes fifty rows. */
@@ -248,20 +246,16 @@ export const threadListHandlers = Effect.gen(function* () {
     publishThreads.pipe(Effect.provide(yield* Effect.context<Threads | Repositories | Palette>())),
   );
 
-  /** Asks the person with what goes, as Git says it is now, then deletes
-   * exactly that: its agents and conversation, its worktrees (each still as
-   * shown), its checkpoints, its folder, and last its row. Until the row
-   * goes the thread is listed, and deleting it again starts from what is
-   * left. */
   const drawers = yield* Drawers;
   // At rest when asked and again when it goes: a turn writes where Delete
   // has looked, and keeps writing, so it is stopped first, by the person.
   const resting = (thread: Thread) =>
     atRest(thread).pipe(Effect.provideService(ThreadAgents, agents));
   /** Deletes a thread as its card showed it: its agents, each worktree still
-   * as shown, its checkpoints, its folder, and last its row. An agent's
-   * delete reads its allowed action (`guard`) as the last thing before the
-   * first step. */
+   * as shown, its checkpoints, its folder, and last its row: until that
+   * goes the thread is listed, and a second delete starts from what is
+   * left. An agent's delete reads its allowed action (`guard`) as the last
+   * thing before the first step. */
   const deleteNow = Effect.fn(function* (shown: Reviewed, guard: Guard) {
     const { thread } = shown;
     // A turn may have started while the card was open.
@@ -397,7 +391,6 @@ export const threadListHandlers = Effect.gen(function* () {
     });
     if (left.length > 0) return yield* new ThreadsNotDeleted({ left });
   });
-  /** One thread, on its own card as before; several, on one. */
   /** The engine a thread's agent is on: as this run opened it, else as Matter keeps it. */
   const engineOf = (thread: Thread) =>
     Effect.gen(function* () {
@@ -472,15 +465,8 @@ export const threadListHandlers = Effect.gen(function* () {
   /** One file's changes in the whole thread, as unified lines, or why none. */
   const fileDiffOf = (worktree: Worktree, comparison: Comparison, path: string) =>
     Effect.gen(function* () {
-      // Wherever it is in the list: page by page until it is found or the list ends.
-      let after: string | undefined;
-      let file: DiffFile | undefined;
-      for (;;) {
-        const page = yield* diffs.files(worktree, comparison, "shown", after);
-        file = page.files.find((each) => each.path === path);
-        if (file !== undefined || page.next === null) break;
-        after = page.next;
-      }
+      const files = yield* diffs.all(worktree, comparison, "shown");
+      const file = files.find((each) => each.path === path);
       if (file === undefined) return { ...said("Nothing changed in it."), file: null };
       const drawn = yield* diffs.file(worktree, comparison, file, "shown");
       return {
@@ -491,20 +477,6 @@ export const threadListHandlers = Effect.gen(function* () {
       };
     }).pipe(Effect.catch((failure) => Effect.succeed({ ...said(failure.message), file: null })));
 
-  /** Every changed file of a comparison, in path order. */
-  const allFiles = (worktree: Worktree, comparison: Comparison) =>
-    Effect.gen(function* () {
-      const files: DiffFile[] = [];
-      let after: string | undefined;
-      for (;;) {
-        const page = yield* diffs.files(worktree, comparison, "shown", after);
-        files.push(...page.files);
-        if (page.next === null) return files;
-        after = page.next;
-      }
-    });
-
-  /** Each repository's changed files in the whole thread, or why none. */
   /** Each repository's changed files, or with `only` that one's from just after `after`. */
   const filesOf = (
     thread: Thread,
@@ -540,7 +512,7 @@ export const threadListHandlers = Effect.gen(function* () {
         const shown = sections.find((section) => section.membershipId === membership.id)?.shown;
         if (shown?._tag !== "compared") return none(whyNone(shown));
         const comparison = shown.comparison;
-        return yield* allFiles(there.worktree, comparison).pipe(
+        return yield* diffs.all(there.worktree, comparison, "shown").pipe(
           Effect.map((files) => {
             const after = only?.after;
             const found = after === undefined ? 0 : files.findIndex((row) => row.path > after);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
+- A pull request's address that isn't one is refused with a reason.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
 - Search finds every thread where the words were said, not only the busiest.
 - **Remove** and **Clone again** no longer warn of commits the host still has by a tag, and ask the host again after your yes when a tag was the reason. **Clone again** names a file it couldn't take along.

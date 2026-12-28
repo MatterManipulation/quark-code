@@ -118,13 +118,8 @@ function mergeExcerpts(excerpts: ReadonlyArray<GuideExcerpt>): Array<GuideExcerp
 
 const nonEmpty = (value: string) => value.trim() !== "";
 
-/** A submission, or a guide whose stops are normalised again. */
-interface Stops {
-  readonly stops: ReadonlyArray<GuideStop>;
-}
-
 export function normalizeReviewGuide(
-  guide: Stops,
+  guide: { readonly stops: ReadonlyArray<GuideStop> },
   change: ReviewGuideChange,
 ): { readonly stops: Array<GuideStop> } {
   const changed = new Set(change.files);

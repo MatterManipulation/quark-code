@@ -1,6 +1,6 @@
 // Git, as every service of Code runs it: exact arguments, no shell, no
 // terminal, a deadline, an output limit, and a coded failure for each way it
-// can fail. Ported from Code's `src/git.ts` and `src/git-errors.ts`.
+// can fail.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { lstat, readFile } from "node:fs/promises";
@@ -499,42 +499,35 @@ export class Git extends Context.Service<
                       Effect.forEach(text(chunk).split(/[\r\n]+/), progress, { discard: true }),
                     ),
                   );
+            const activity = yield* Queue.make<void>({ capacity: 1, strategy: "sliding" });
+            const heard = (stream: Stream.Stream<Uint8Array>) =>
+              silence === undefined
+                ? stream
+                : stream.pipe(Stream.tap(() => Queue.offer(activity, undefined)));
+            const output = Effect.all(
+              [
+                collect(heard(program.stdout), limit, command),
+                collect(heard(said), OUTPUT_LIMIT, command),
+                program.exited,
+              ],
+              { concurrency: "unbounded" },
+            );
             const [stdout, stderr, ended] = yield* silence === undefined
-              ? Effect.all(
-                  [
-                    collect(program.stdout, limit, command),
-                    collect(said, OUTPUT_LIMIT, command),
-                    program.exited,
-                  ],
-                  { concurrency: "unbounded" },
-                )
-              : Effect.gen(function* () {
-                  const activity = yield* Queue.make<void>({ capacity: 1, strategy: "sliding" });
-                  const heard = (stream: Stream.Stream<Uint8Array>) =>
-                    stream.pipe(Stream.tap(() => Queue.offer(activity, undefined)));
-                  const output = Effect.all(
-                    [
-                      collect(heard(program.stdout), limit, command),
-                      collect(heard(said), OUTPUT_LIMIT, command),
-                      program.exited,
-                    ],
-                    { concurrency: "unbounded" },
-                  );
-                  return yield* Effect.raceFirst(
-                    output,
-                    Effect.forever(
-                      Queue.take(activity).pipe(
-                        Effect.timeoutOrElse({
-                          duration: silence,
-                          orElse: () =>
-                            Effect.fail(
-                              new GitTimeout({ command, seconds: Duration.toSeconds(silence) }),
-                            ),
-                        }),
-                      ),
+              ? output
+              : Effect.raceFirst(
+                  output,
+                  Effect.forever(
+                    Queue.take(activity).pipe(
+                      Effect.timeoutOrElse({
+                        duration: silence,
+                        orElse: () =>
+                          Effect.fail(
+                            new GitTimeout({ command, seconds: Duration.toSeconds(silence) }),
+                          ),
+                      }),
                     ),
-                  );
-                });
+                  ),
+                );
             const code = ended.kind === "exited" ? ended.code : -1;
             if (code === 0 || call.ok?.includes(code)) return { code, stdout, stderr };
             const words = reasonOf(text(stderr)).slice(-FAILURE_OUTPUT);
@@ -608,8 +601,6 @@ export class Git extends Context.Service<
             onSome: ({ listings }) =>
               Effect.gen(function* () {
                 const key = useCache ? cwd : `fresh\0${cwd}`;
-                const existing = HashMap.get(yield* Ref.get(listings), key);
-                if (Option.isSome(existing)) return yield* existing.value;
                 const fresh = yield* Effect.cached(listConfig(cwd, useCache));
                 // The first to ask lists them; whoever asks after it shares that listing.
                 return yield* yield* Ref.modify(listings, (all) =>
@@ -682,8 +673,6 @@ export class Git extends Context.Service<
             onSome: (cache) =>
               Effect.gen(function* () {
                 const key = `${asPerson ? "1" : "0"}\0${repository}\0${cwd}`;
-                const existing = HashMap.get(yield* Ref.get(cache.gates), key);
-                if (Option.isSome(existing)) return yield* existing.value;
                 const fresh = yield* Effect.cached(
                   Effect.provideService(gateNow(cwd, repository, asPerson), Listings, cache),
                 );

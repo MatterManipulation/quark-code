@@ -26,7 +26,7 @@ import {
   withGitHub,
 } from "../git/git-testing.ts";
 import { git, threadOf } from "../threads-testing.ts";
-import { anotherPr, KEY, readUntil, withPr, withPrOn } from "./prs-testing.ts";
+import { anotherPr, KEY, readAgain, readUntil, withPr, withPrOn } from "./prs-testing.ts";
 
 const NONE_ALLOWED = {
   "start-threads": false,
@@ -214,6 +214,31 @@ describe("Pull request tools", () => {
       yield* TestClock.adjust("1 minute");
       yield* own.call(gitToolsService.readPullRequestActivity, at);
       assert.isAbove(sent.length, requests);
+    }),
+  );
+
+  it.effect("a closed pull request keeps its last state while Code reads only others", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = prAnswers();
+      const code = yield* withPr(answers as ReturnType<typeof prAnswers>);
+      const { quark, sent } = code;
+      yield* readUntil(quark, (state) => state === "open");
+      const pull = `${API}/pulls/15001`;
+      answers[pull] = {
+        body: JSON.stringify({
+          ...JSON.parse(fixture("github/pull-15001.json")),
+          state: "closed",
+        }),
+      };
+      yield* readUntil(quark, (state) => state === "closed");
+      const other = "github.com/acme/app#15002";
+      yield* anotherPr(code, answers, 15002);
+      yield* readUntil(quark, (state) => state === "open", other);
+      const asked = sent.filter((each) => each.url === pull).length;
+      yield* readAgain(quark, other);
+      assert.strictEqual(sent.filter((each) => each.url === pull).length, asked);
+      const all = yield* quark.read(gitService.prStatuses);
+      assert.strictEqual(all[KEY]?.status?.state, "closed");
     }),
   );
 

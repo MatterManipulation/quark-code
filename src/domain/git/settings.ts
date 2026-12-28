@@ -144,10 +144,10 @@ export const originsFrom = (entries: readonly ParsedOwnEntry[]): string[] =>
     return address === undefined ? [] : [address];
   });
 
-/** The addresses the clone says its origin has. */
-export const originsIn = (listing: Uint8Array): string[] => originsFrom(parseOwn(listing));
-
-/** The settings beyond the plain ones from already-parsed own entries. */
+/** The settings beyond the plain ones in `LIST_SETTINGS`' output, in Git's
+ * order, each name with each value once; `madeFrom` says whether the clone
+ * was made from an address. Every value a name has is here, so each is
+ * trusted or not on its own: which of them Git lets win is not kept. */
 export const ownSettingsFrom = (
   entries: readonly ParsedOwnEntry[],
   madeFrom: (address: string) => boolean,
@@ -170,15 +170,6 @@ export const ownSettingsFrom = (
   }
   return [...own.values()];
 };
-
-/** The settings beyond the plain ones in `LIST_SETTINGS`' output, in Git's
- * order, each name with each value once; `madeFrom` says whether the clone
- * was made from an address. Every value a name has is here, so each is
- * trusted or not on its own: which of them Git lets win is not kept. */
-export const ownSettings = (
-  listing: Uint8Array,
-  madeFrom: (address: string) => boolean,
-): readonly OwnSetting[] => ownSettingsFrom(parseOwn(listing), madeFrom);
 
 /** The names of settings, each once, in order. */
 export const namesOf = (settings: readonly OwnSetting[]): string[] =>

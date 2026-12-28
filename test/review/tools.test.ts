@@ -328,7 +328,7 @@ describe("An agent reviewing a Code thread", () => {
         },
       });
       const card = quark.asked.at(-1)?.input;
-      assert.strictEqual(card?.rows?.[0]?.value, path);
+      assert.strictEqual(card?.rows?.[0]?.value, JSON.stringify(path));
       assert.deepStrictEqual(
         (card?.details?.items ?? []).map((item) => item.body),
         [`a:1>b:2  ${path}`],
