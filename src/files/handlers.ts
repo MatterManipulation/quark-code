@@ -120,12 +120,7 @@ export const filesHandlers = Effect.gen(function* () {
         threadId,
         path,
         Effect.fn(function* (real) {
-          const dirents = yield* tried(() => readdir(real, { withFileTypes: true })).pipe(
-            Effect.catchIf(
-              ({ cause }) => (cause as NodeJS.ErrnoException).code === "ENOENT",
-              () => Effect.succeed([] as Dirent[]),
-            ),
-          );
+          const dirents = yield* tried(() => readdir(real, { withFileTypes: true }));
           const visible = dirents.filter((dirent) => hidden || !dirent.name.startsWith("."));
           // Classify from d_type; fall back to lstat only on filesystems reporting DT_UNKNOWN.
           const prelim = yield* Effect.forEach(
