@@ -7,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { repositoriesService } from "../../src/repositories/service.ts";
+import { heldPoint } from "../domain/testing.ts";
 import { commit, git, refetching, withRepository } from "../threads-testing.ts";
 
 /** Code with a clean clone the remote's rewrite left behind, Clone again's
@@ -14,17 +15,14 @@ import { commit, git, refetching, withRepository } from "../threads-testing.ts";
 const rewritten = (answer: () => "confirmed" | "cancelled") =>
   Effect.gen(function* () {
     const fetching = refetching();
-    const release = yield* Deferred.make<void>();
-    const reached = yield* Deferred.make<void>();
+    const { reached, release, wait } = yield* heldPoint;
     const held = { on: false };
     const { quark, repository, origin } = yield* withRepository(
       {},
       { answer },
       {
         gitWaits: (args) =>
-          args[0] === "clone" && held.on
-            ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
-            : fetching.outside.gitWaits?.(args),
+          args[0] === "clone" && held.on ? wait : fetching.outside.gitWaits?.(args),
       },
     );
     const clone = join(quark.dataDir, "c", repository.id);

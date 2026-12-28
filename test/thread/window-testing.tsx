@@ -5,6 +5,7 @@ import type { FollowRef, GluonRef, MethodRef, SettingRef, StateRef } from "@matt
 import type { QuarkClient } from "@matter/sdk/window";
 import {
   type TestPeerRequest,
+  type TestProblem,
   type TestWindowOptions,
   type TestWindowPort,
   testClient,
@@ -126,7 +127,7 @@ export function setLive(port: TestWindowPort, member: string, value: unknown, in
 }
 
 /** Registers `handler` on every method of Code's services on `port`. */
-export function onAllMethods(
+function onAllMethods(
   port: TestWindowPort,
   handler: (member: string, input: unknown, signal: AbortSignal, service: string) => unknown,
 ) {
@@ -164,23 +165,10 @@ export const PAGE_STATES: Readonly<Record<string, unknown>> = {
   diffColors: "red-green",
 };
 
-export type Answer = { ok: true; value?: unknown } | { ok: false; error: never };
+export type Answer = { ok: true; value?: unknown } | { ok: false; error: TestProblem };
 
 const unwrap = (reply: Answer) => {
-  if (!reply.ok) {
-    const err = reply.error as unknown as {
-      code?: string;
-      message?: string;
-      guidance?: string;
-      detail?: Record<string, unknown>;
-    };
-    throw testFailure({
-      code: err?.code ?? "FAILED",
-      message: err?.message ?? "Failed",
-      ...(err?.guidance !== undefined ? { guidance: err.guidance } : {}),
-      ...(err?.detail !== undefined ? { detail: err.detail } : {}),
-    });
-  }
+  if (!reply.ok) throw testFailure(reply.error);
   return reply.value;
 };
 

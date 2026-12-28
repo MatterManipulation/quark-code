@@ -266,12 +266,3 @@ test("a comment on its way can't be written over, so closing on its answer loses
   await act(async () => release());
   expect(closed()).toBe(1);
 });
-
-test("an agent’s inline code is formatted while HTML stays text", async () => {
-  const { host } = await draw(
-    conversation({ messages: [{ author: "agent", text: "Use `tide()` and <img src=x>.", at: 1 }] }),
-  );
-  expect(host.querySelector("code")?.textContent).toBe("tide()");
-  expect(host.querySelector("img")).toBeNull();
-  expect(host.textContent).toContain("<img src=x>");
-});

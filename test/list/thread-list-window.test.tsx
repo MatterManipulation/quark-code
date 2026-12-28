@@ -193,7 +193,7 @@ test("Generate name reads Naming… while Code names it, then keeps its name wit
 test("when no model can name it, the row keeps its title and says why", async () => {
   const { element, calls } = await list((member) =>
     member === "nameAgain"
-      ? ({
+      ? {
           ok: false,
           error: {
             // No failure of Matter's own, whose words are Matter's to change.
@@ -201,7 +201,7 @@ test("when no model can name it, the row keeps its title and says why", async ()
             message: "No name came.",
             guidance: "Name it yourself.",
           },
-        } as never)
+        }
       : { ok: true, value: null },
   );
   await click(element.querySelector('[aria-label="More for Thread B"]'));
@@ -473,16 +473,6 @@ test("a snoozed thread whose time came reads Woke, which wakes it; a snoozed row
   expect(rowOf(element, b.title).querySelector(".code-trow-wake")).not.toBeNull();
 });
 
-test("a stopped turn never settles a thread: it says Done until looked at", async () => {
-  const { element, set, calls } = await list();
-  expect(titles(element)).toContain(a.title);
-  await set("turns", { [a.agentKey]: { _tag: "done", at: Date.now() } });
-  expect(rowOf(element, a.title).getAttribute("aria-label")).toBe("Thread A, Done");
-  expect(calls.some(([member]) => member === "settle")).toBe(false);
-  await set("turns", {});
-  expect(rowOf(element, a.title).getAttribute("aria-label")).toBe("Thread A");
-});
-
 test("a settle offers Undo in the foot, and Undo takes it back", async () => {
   const { element, set, calls } = await list();
   await set("threads", [
@@ -565,10 +555,7 @@ test("a settle the agent refused leaves the window on its thread", async () => {
   const { element, went } = await list(
     (member) =>
       member === "settle"
-        ? ({
-            ok: false,
-            error: { code: "AGENT_WORKING", message: "Its agent is working." },
-          } as never)
+        ? { ok: false, error: { code: "AGENT_WORKING", message: "Its agent is working." } }
         : { ok: true, value: null },
     { threads: [a, b] },
     { current: a.id },

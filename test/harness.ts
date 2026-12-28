@@ -8,15 +8,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser } from "@matter/browser/browser";
 import {
-  type AgentEngineChoice,
   type AgentEngineOptions,
-  type AgentEntry,
   type AgentJournal,
   type AgentNews,
   type CallAgent,
   DependencyUnavailable,
-  type MatterFailure,
-  type PaletteEntry,
 } from "@matter/sdk";
 import { Agents, Call, Palette, type Poller, Secrets, Settings } from "@matter/sdk/backend";
 import { terminal } from "@matter/terminal/terminal";
@@ -32,6 +28,8 @@ import { Desktop } from "../src/around/desktop.ts";
 import { Ports } from "../src/around/ports.ts";
 import { type ProgramOptions, Programs } from "../src/domain/programs.ts";
 import definition from "../src/index.ts";
+import { type ConnectionWay, connectionsService } from "../src/repositories/service.ts";
+import type { Connection } from "../src/stored/repositories.ts";
 import { nodePrograms } from "./domain/node-programs.ts";
 import { type Recorded, replay } from "./domain/testing.ts";
 
@@ -54,24 +52,16 @@ export interface Outside {
   /** What Git waits for before it runs a command given these arguments, so a
    * test holds Code mid-way: a clone, a worktree being made. */
   readonly gitWaits?: (args: readonly string[]) => Effect.Effect<void> | undefined;
-  /** The engines the person can start an agent on, as Matter lists them;
-   * the runner's own four otherwise. */
-  readonly engines?: readonly AgentEngineChoice[];
   /** The models each engine offers; none offers any otherwise. */
   readonly models?: Readonly<Record<string, readonly string[]>>;
   /** What Matter waits for before it opens an agent, so a test holds a thread mid-make. */
   readonly openWaits?: () => Effect.Effect<void> | undefined;
   /** Agents Matter refuses to open, by engine or by key: a test adds and removes them. */
   readonly refused?: Set<string>;
-  /** The person has no default agent: Matter refuses an open that names no engine. */
-  readonly noDefaultAgent?: true;
   /** The person's own Git settings (a file, as `~/.gitconfig`), as every
    * Git command Code starts reads them: a `url.<folder>.insteadOf` makes a
    * host's address a folder of the test's, as a person's rewrite would. */
   readonly gitConfig?: string;
-  /** What each agent's journal holds, by key, in place of the runner's,
-   * whose journals are empty: a test writes what was said. */
-  readonly journal?: ReadonlyMap<string, readonly AgentEntry[]>;
   /** A journal frame as an upstream delivers it, including a send before its turn starts. */
   readonly journalView?: (value: AgentJournal) => Effect.Effect<AgentJournal>;
   /** The computer Open in looks for apps on; by default one it looks on for nothing. */
@@ -189,6 +179,23 @@ export const connected = <A extends { readonly signingIn: string } | { readonly 
   return answer as Exclude<A, { readonly signingIn: string }>;
 };
 
+type Code = Effect.Success<ReturnType<typeof startCode>>["quark"];
+
+/** Connects a host from the window, straight away. */
+export const connect = (quark: Code, way: ConnectionWay) =>
+  Effect.map(quark.call(connectionsService.connect, { way }), connected);
+
+/** Waits until the connection's account is known and its check has ended, in
+ * the order a check writes them, and answers the connection. */
+export const checked = (quark: Code, id: string) =>
+  Effect.gen(function* () {
+    const all = yield* quark.until(connectionsService.connections, (rows) =>
+      rows.some((row) => row.id === id && row.account._tag !== "unverified"),
+    );
+    yield* quark.until(connectionsService.checking, (ids) => !ids.some((each) => each === id));
+    return all.find((row) => row.id === id) as Connection;
+  });
+
 /** What gh's sign-in stand-in was started with, once it has started. */
 export const ghStarted = (ghFolder: string) =>
   JSON.parse(readFileSync(join(ghFolder, "started.json"), "utf8")) as {
@@ -257,50 +264,23 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
     readonly text: string;
     readonly context?: readonly unknown[];
   }[] = [];
-  /** How many of them there are, for a test to wait on. */
-  let sends: SubscriptionRef.SubscriptionRef<number> | undefined;
-  /** The engine Code asked for each new agent, by key: Matter refuses by key. */
-  const engines = new Map<string, string>();
-  const nativeStops = new Map<string, Effect.Effect<void, MatterFailure>>();
-  const refuseAgent: PersonOptions["refuseAgent"] = ({ op, key, engine: asked }) => {
-    if (op === "open" && asked === undefined && outside.noDefaultAgent)
-      return {
-        code: "AGENT_NO_ENGINE",
-        message: "No default agent: pass engine in its descriptor to agents.get.",
-      };
-    const engine = engines.get(key);
-    return op === "open" &&
-      (outside.refused?.has(key) || (engine !== undefined && outside.refused?.has(engine)))
+  const refuseAgent: PersonOptions["refuseAgent"] = ({ op, key, engine }) =>
+    op === "open" &&
+    (outside.refused?.has(key) || (engine !== undefined && outside.refused?.has(engine)))
       ? { code: "AGENT_ENGINE_DOWN", message: `${engine ?? key} isn't set up.` }
       : undefined;
-  };
   /** The agents whose journal Code read, by key, once a read. */
   const journals: string[] = [];
-  /** The agents running a turn, by key: the runner's own never run one. */
+  /** The agents running a turn, by key: the test's own turns stand in for the
+   * runner's, so a started thread is at rest until the test says otherwise. */
   let turning: SubscriptionRef.SubscriptionRef<ReadonlySet<string>> | undefined;
-  /** The agents Code deleted, by key: the runner deletes none itself. */
-  const deleted: string[] = [];
-  /** Code's palette index as it last published it: the runner keeps none. */
-  let published: SubscriptionRef.SubscriptionRef<readonly PaletteEntry[]> | undefined;
-  const palette = Layer.effect(
-    Palette,
-    Effect.gen(function* () {
-      const index = yield* SubscriptionRef.make<readonly PaletteEntry[]>([]);
-      published = index;
-      return Palette.of({ publish: (entries) => SubscriptionRef.set(index, entries) });
-    }),
-  );
-  /** Each agent's ended turns, by key, as its journal lists them: the
-   * runner's journals have none. */
+  /** The turns the test ended, by agent key, as its journal lists them beside
+   * the runner's own. */
   const ended = new Map<string, string[]>();
-  /** The forks Code made: from which agent, at which turn, into which key. */
-  const forks: { readonly from: string; readonly turn: string; readonly key: string }[] = [];
   const agents = Layer.effect(
     Agents,
     Effect.gen(function* () {
       const matter = yield* Agents;
-      const sent = yield* SubscriptionRef.make(0);
-      sends = sent;
       const running = yield* SubscriptionRef.make<ReadonlySet<string>>(new Set());
       turning = running;
       return Agents.of({
@@ -318,7 +298,6 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
               }),
             ),
         ),
-        engines: outside.engines === undefined ? matter.engines : Effect.succeed(outside.engines),
         options: (engine) =>
           Effect.succeed<AgentEngineOptions>({
             options: [
@@ -331,15 +310,7 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
             ],
           }),
         open: (agent) =>
-          Effect.suspend(() => {
-            if (agent.engine !== undefined) engines.set(agent.key, agent.engine);
-            return Effect.andThen(outside.openWaits?.() ?? Effect.void, matter.open(agent));
-          }).pipe(
-            Effect.tap((opened) =>
-              Effect.sync(() => {
-                nativeStops.set(agent.key, opened.stop());
-              }),
-            ),
+          matter.open(agent).pipe(
             Effect.map((opened) => ({
               ...opened,
               changes: Stream.suspend(() => {
@@ -372,22 +343,11 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
                   ),
                 );
               }),
-              fork: (at: Parameters<typeof opened.fork>[0]) =>
-                opened.fork(at).pipe(
-                  Effect.map((fork) => {
-                    forks.push({ from: agent.key, turn: at.turn, key: at.key });
-                    return { ...fork, delete: () => Effect.sync(() => void deleted.push(at.key)) };
-                  }),
-                ),
               read: (page) =>
                 Effect.suspend(() => {
                   journals.push(agent.key);
-                  const written = outside.journal?.get(agent.key);
-                  return written === undefined
-                    ? opened.read(page)
-                    : Effect.succeed(written.slice(page * 100, (page + 1) * 100));
+                  return opened.read(page);
                 }),
-              delete: () => Effect.sync(() => void deleted.push(agent.key)),
               tell: (message) =>
                 Effect.suspend(() => {
                   const value = typeof message === "string" ? { text: message } : message;
@@ -402,10 +362,7 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
                     text: message.text,
                     ...(message.context === undefined ? {} : { context: message.context }),
                   });
-                  return Effect.andThen(
-                    SubscriptionRef.set(sent, told.length),
-                    opened.send(message),
-                  );
+                  return opened.send(message);
                 }),
             })),
           ),
@@ -414,7 +371,7 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
   );
   // startQuark deliberately has no main for attached parts. Keep its domain
   // tests on the real handlers, recording the parts here; runQuark verifies
-  // the actual endpoint's gluon delivery in list/tools.test.ts.
+  // the actual endpoint's gluon delivery in run-quark.test.ts.
   const attached: unknown[] = [];
   const testingDefinition = {
     ...definition,
@@ -448,12 +405,13 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
     // window's calls never need one.
     ...(outside.gluons === undefined ? {} : { gluons: outside.gluons }),
     refuseAgent,
+    agentWaits: ({ op }) => (op === "open" ? outside.openWaits?.() : undefined),
     provide: Layer.mergeAll(
       programs,
       host.layer,
       agents,
       reading,
-      palette,
+      Layer.succeed(Palette, Palette.of({ publish: () => Effect.void })),
       Layer.succeed(Desktop, outside.desktop ?? NO_DESKTOP),
       Layer.succeed(terminal.v1, outside.terminal ?? NO_TERMINAL),
       Layer.succeed(browser.v1, outside.browser ?? NO_BROWSER),
@@ -477,22 +435,12 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
       told,
       quarkTold,
       journals,
-      deleted,
-      /** Waits until Code's palette index holds what `done` says. */
-      indexed: (done: (entries: readonly PaletteEntry[]) => boolean) =>
-        Effect.suspend(() =>
-          published === undefined
-            ? Effect.die(new Error("Code hasn't started"))
-            : Stream.runHead(Stream.filter(SubscriptionRef.changes(published), done)),
-        ).pipe(Effect.map(Option.getOrThrow)),
-      forks,
       /** Waits until Code has sent `count` messages as the person's. */
       sentTimes: (count: number) =>
-        Effect.suspend(() =>
-          sends === undefined
-            ? Effect.die(new Error("Code hasn't started"))
-            : Stream.runHead(Stream.filter(SubscriptionRef.changes(sends), (now) => now >= count)),
-        ).pipe(Effect.asVoid),
+        quark.agents.until(
+          ({ messages }) =>
+            messages.filter((each) => each.kind === "quark" && each.person).length >= count,
+        ),
       /** Matter lists the agent under `key` running a turn, or at rest. */
       turn: (key: string, running: boolean) =>
         Effect.suspend(() =>
@@ -513,9 +461,6 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
                 return now;
               }),
         ),
-      /** Matter's native conversation Stop, bypassing a quark's tool route. */
-      stopAgent: (key: string) =>
-        Effect.suspend(() => nativeStops.get(key) ?? Effect.die(new Error("No open agent"))),
       /** The secret Matter keeps under `key` now, if any. */
       secret: (key: string) =>
         Effect.suspend(() =>

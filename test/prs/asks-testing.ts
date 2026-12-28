@@ -27,7 +27,15 @@ export const answersOf = () => ({
     body: JSON.stringify({
       data: {
         repository: {
-          pullRequest: { files: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
+          pullRequest: {
+            files: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [
+                { path: "src/a.ts", additions: 3, deletions: 1 },
+                { path: "src/a.test.ts", additions: 2, deletions: 0 },
+              ],
+            },
+          },
         },
       },
     }),
@@ -203,44 +211,3 @@ export const started = (
     const own = code.quark.ownAgent((yield* threadOf(code.quark, code.at.threadId)).agentKey);
     return { ...code, own, decision };
   });
-
-/** Code as `started` makes it, the person saying yes after `onYes` changes
- * the host's answers: what changes while a card waits. */
-export const startedChanging = (
-  answers: Record<string, unknown>,
-  onYes: (all: Record<string, unknown>) => void,
-  state = "open",
-  permission: "pull-requests" | "git" = "pull-requests",
-) =>
-  Effect.gen(function* () {
-    const all: Record<string, unknown> = { ...answersOf(), ...answers };
-    const code = yield* withPr(
-      all as never,
-      {},
-      {
-        answer: () => {
-          onYes(all);
-          return "confirmed";
-        },
-      },
-    );
-    yield* readUntil(code.quark, (now) => now === state);
-    yield* code.quark.permit(permission, true);
-    const own = code.quark.ownAgent((yield* threadOf(code.quark, code.at.threadId)).agentKey);
-    return { ...code, own };
-  });
-
-export const RUNS = `${API}/actions/runs?head_sha=${PR_HEAD}&branch=${encodeURIComponent(HEAD_BRANCH)}&event=pull_request&status=action_required&per_page=100&page=1`;
-export const runsAnswer = (ids: readonly number[]) => ({
-  body: JSON.stringify({
-    total_count: ids.length,
-    workflow_runs: ids.map((id) => ({
-      id,
-      name: "CI",
-      run_number: id + 5,
-      head_branch: HEAD_BRANCH,
-      status: "completed",
-      conclusion: "action_required",
-    })),
-  }),
-});

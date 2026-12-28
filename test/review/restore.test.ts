@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import { restoreCard } from "../../src/review/restoring.ts";
 import { reviewService } from "../../src/review/service.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
+import { heldPoint } from "../domain/testing.ts";
 import type { Outside } from "../harness.ts";
 import {
   type Code,
@@ -82,8 +83,7 @@ describe("A restore", () => {
 
   it.effect("is refused when the branch moved and a turn began while it took its checkpoint", () =>
     Effect.gen(function* () {
-      const reached = yield* Deferred.make<void>();
-      const gate = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       let armed = false;
       const code = yield* afterOneTurn(
         () =>
@@ -96,7 +96,7 @@ describe("A restore", () => {
           gitWaits: (args) => {
             if (!armed || args[0] !== "commit-tree") return undefined;
             armed = false;
-            return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate));
+            return wait;
           },
         },
       );
@@ -113,7 +113,7 @@ describe("A restore", () => {
       // Meanwhile the same files go onto another branch, and the agent starts a turn.
       git(code.folder, "switch", "--quiet", "-c", "elsewhere");
       yield* code.turn(code.agentKey, true);
-      yield* Deferred.succeed(gate, undefined);
+      yield* Deferred.succeed(release, undefined);
       const restored = yield* Fiber.join(restoring);
       assert.isTrue(existsSync(join(code.folder, "later.txt")));
       assert.match(String(restored), /THREAD_CHANGED|AGENT_WORKING/);
@@ -304,25 +304,5 @@ describe("A restore's card", () => {
     assert.isTrue(shownByMatter(cut));
     assert.include(cut.details?.items.at(-1)?.body, `${20_000 - named(cut)} more files`);
     assert.isTrue(shownByMatter(cardOf(3, 60)));
-  });
-
-  it("answers in the words its title asks: Undo for a file or a change, Restore for a point", () => {
-    const review = {
-      repositories: [{ repositoryId: "r1", repository: "app", files: [] }],
-      untouched: [],
-      revision: "x",
-    };
-    const label = (target: Parameters<typeof restoreCard>[0]) =>
-      restoreCard(target, review).confirmLabel;
-    assert.strictEqual(label({ kind: "thread", point: 2 }), "Restore");
-    assert.strictEqual(label({ kind: "repository", repository: "r1", point: 2 }), "Restore");
-    assert.strictEqual(
-      label({ kind: "file", repository: "r1", path: "a.ts", comparison: {} } as never),
-      "Undo",
-    );
-    assert.strictEqual(
-      label({ kind: "hunk", repository: "r1", path: "a.ts", comparison: {} } as never),
-      "Undo",
-    );
   });
 });

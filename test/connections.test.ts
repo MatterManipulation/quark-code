@@ -17,7 +17,7 @@ import { connectionsService } from "../src/repositories/service.ts";
 import type { Connection } from "../src/stored/repositories.ts";
 import { STORE_FILE } from "../src/stored/store.ts";
 import type { Recorded } from "./domain/testing.ts";
-import { connected, ghStarted, startCode } from "./harness.ts";
+import { checked, connect, ghStarted, startCode } from "./harness.ts";
 import { storedJson } from "./stored.ts";
 
 const GITHUB_USER = "https://api.github.com/user";
@@ -33,20 +33,6 @@ const typing =
     const value = asked.input?.label === undefined ? undefined : typed[asked.input.label];
     return value === undefined ? "cancelled" : { decision: "confirmed", inputValue: value };
   };
-
-/** Connects by a way that needs no sign-in of gh's. */
-const connect = (quark: Code, way: "github-gh" | "github-token" | "bitbucket-token") =>
-  Effect.map(quark.call(connectionsService.connect, { way }), connected);
-
-/** Waits until no check runs and the connection's account is no longer unverified. */
-const checked = (quark: Code, id: string) =>
-  Effect.gen(function* () {
-    yield* quark.until(connectionsService.checking, (ids) => ids.length === 0);
-    const all = yield* quark.until(connectionsService.connections, (now) =>
-      now.some((each) => each.id === id && each.account._tag !== "unverified"),
-    );
-    return all.find((each) => each.id === id) as Connection;
-  });
 
 const failedWith = (connection: Connection) =>
   connection.account._tag === "failed" ? connection.account.failure.code : undefined;
