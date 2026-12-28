@@ -105,12 +105,13 @@ export function restoreCard(
     ? [{ label: "Files", value: `${files} in ${review.repositories.length} repositories` }]
     : each;
   const title = titleOf(target, point);
+  const shortened = codePoints(title) > TITLE_AT_MOST;
   const tooLong =
     taken !== undefined &&
     (codePoints(taken.before) > SIDE_AT_MOST || codePoints(taken.after) > SIDE_AT_MOST);
   return {
-    // The row names the file whole.
-    title: codePoints(title) > TITLE_AT_MOST ? "Undo the changes to this file?" : title,
+    // The details name the file whole: a row is cut to three lines.
+    title: shortened ? "Undo the changes to this file?" : title,
     summary: "Code keeps a checkpoint of the files as they are now first, so this can be undone.",
     rows: [
       ...rows,
@@ -127,7 +128,7 @@ export function restoreCard(
         ? [{ label: "Left as they are", value: review.untouched.join(", ") }]
         : []),
     ],
-    ...(crowded || review.repositories.some(({ files }) => files.length > NAMED)
+    ...(crowded || shortened || review.repositories.some(({ files }) => files.length > NAMED)
       ? { details: filesListed(review.repositories) }
       : {}),
     ...(taken === undefined || tooLong ? {} : { diffs: [taken] }),
