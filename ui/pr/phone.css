@@ -68,7 +68,7 @@
   padding: 14px 16px 4px;
 }
 /* The dock: Write a comment takes its room, the one act at its end. */
-.matter-dock > .code-pr-dock-write {
+.code-pr-dock-write {
   flex: 1 1 auto;
   min-width: 0;
   height: 40px;
@@ -84,7 +84,7 @@
   text-overflow: ellipsis;
   cursor: text;
 }
-.matter-dock > .code-pr-dock-write[data-drafted] {
+.code-pr-dock-write[data-drafted] {
   color: var(--matter-text);
 }
 .code-pr-composer[data-dock] {
