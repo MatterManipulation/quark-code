@@ -186,14 +186,16 @@ export const connect = (quark: Code, way: ConnectionWay) =>
   Effect.map(quark.call(connectionsService.connect, { way }), connected);
 
 /** Waits until the connection's account is known and its check has ended, in
- * the order a check writes them, and answers the connection. */
+ * the order a check writes them, and answers the connection as it is then: one
+ * checked again holds its earlier account until that check ends. */
 export const checked = (quark: Code, id: string) =>
   Effect.gen(function* () {
-    const all = yield* quark.until(connectionsService.connections, (rows) =>
+    yield* quark.until(connectionsService.connections, (rows) =>
       rows.some((row) => row.id === id && row.account._tag !== "unverified"),
     );
     yield* quark.until(connectionsService.checking, (ids) => !ids.some((each) => each === id));
-    return all.find((row) => row.id === id) as Connection;
+    const rows = yield* quark.read(connectionsService.connections);
+    return rows.find((row) => row.id === id) as Connection;
   });
 
 /** What gh's sign-in stand-in was started with, once it has started. */
