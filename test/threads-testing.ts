@@ -2,9 +2,7 @@
 // rows as the window reads them, a setup waited to its end, and Code's
 // database read, or changed while Code is stopped.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { GenerateUnavailable } from "@matter/sdk";
 import type { PersonOptions } from "@matter/testing";
 import Database from "better-sqlite3";
@@ -17,7 +15,7 @@ import type { MembershipId, RepositoryId, ThreadId } from "../src/stored/ids.ts"
 import { STORE_FILE } from "../src/stored/store.ts";
 import type { Membership } from "../src/stored/threads.ts";
 import { type Started, threadsService } from "../src/threads/service.ts";
-import { tempDir, write } from "./domain/testing.ts";
+import { repo, write } from "./domain/testing.ts";
 import { type Outside, startCode } from "./harness.ts";
 
 export const git = (cwd: string, ...args: string[]) =>
@@ -31,65 +29,11 @@ export const commit = (cwd: string, files: Readonly<Record<string, string>>, mes
     git(cwd, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", message);
   });
 
-const ORIGIN_TEMPLATES_KEY = Symbol.for("@matter/code/test/originTemplates");
-const originTemplates = globalThis as { [ORIGIN_TEMPLATES_KEY]?: Map<string, string> };
-const MAX_ORIGIN_TEMPLATES = 32;
-
-/** Builds and caches one single-commit Git template per worker for each unique
- * `files` map so repeated `originRepo(files)` calls copy via `cpSync` instead
- * of spawning `git init` + `add` + `commit` each time. */
-function getOriginTemplate(files: Readonly<Record<string, string>>): string | null {
-  let cache = originTemplates[ORIGIN_TEMPLATES_KEY];
-  if (cache === undefined) {
-    cache = new Map();
-    originTemplates[ORIGIN_TEMPLATES_KEY] = cache;
-    const dirs = cache;
-    process.once("exit", () => {
-      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true });
-    });
-  }
-  const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const key = JSON.stringify(entries);
-  const hit = cache.get(key);
-  if (hit !== undefined) return hit;
-  if (cache.size >= MAX_ORIGIN_TEMPLATES) return null;
-  const dir = mkdtempSync(join(tmpdir(), "code-origin-tpl-"));
-  try {
-    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: dir });
-    for (const [path, content] of entries) {
-      const target = join(dir, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, content);
-    }
-    execFileSync("git", ["add", "--all"], { cwd: dir });
-    execFileSync(
-      "git",
-      ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
-      { cwd: dir },
-    );
-  } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
-    throw error;
-  }
-  cache.set(key, dir);
-  return dir;
-}
-
 /** A repository with one commit of `files` on `main`, made with Git outside
  * Code. Never through the domain's Git layer: provided to a test, it would be
  * the one Code builds too, over real programs, past the harness's. */
-export const originRepo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
-  Effect.gen(function* () {
-    const dir = yield* tempDir;
-    const template = getOriginTemplate(files);
-    if (template !== null) {
-      cpSync(template, dir, { recursive: true });
-      return dir;
-    }
-    git(dir, "init", "--quiet", "--initial-branch=main");
-    yield* commit(dir, files, "first");
-    return dir;
-  });
+export const originRepo = (files?: Readonly<Record<string, string>>) =>
+  repo(files, { named: false });
 
 /** A variable as the repository's commands read it: they run in cmd.exe on Windows. */
 export const v = (name: string) => (process.platform === "win32" ? `%${name}%` : `"$${name}"`);

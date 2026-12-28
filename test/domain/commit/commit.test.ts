@@ -13,14 +13,13 @@ import { type CommitEvent, Commits } from "../../../src/domain/commit/commit.ts"
 import type { CommitFailed, Shown } from "../../../src/domain/commit/failures.ts";
 import { RepositoryUntrusted } from "../../../src/domain/commit/failures.ts";
 import { Git } from "../../../src/domain/git/git.ts";
-import { Programs } from "../../../src/domain/programs.ts";
 import type { Worktree } from "../../../src/domain/thread.ts";
 import { commandsHash } from "../../../src/domain/worktrees/commands.ts";
-import { nodePrograms } from "../node-programs.ts";
 import {
   failureOf,
   gitLayer,
   gitOver,
+  programsNoting,
   repo,
   sh,
   tempDir,
@@ -534,19 +533,8 @@ describe("Commits", () => {
 /** Commits whose `git commit` says when it started. */
 const signalledCommits = Effect.gen(function* () {
   const started = yield* Deferred.make<void>();
-  const real = yield* Effect.provide(Effect.service(Programs), nodePrograms);
-  const programs = Layer.succeed(
-    Programs,
-    Programs.of({
-      command: (file, args, options) =>
-        real
-          .command(file, args, options)
-          .pipe(
-            Effect.tap(() =>
-              args.includes("commit") ? Deferred.succeed(started, undefined) : Effect.void,
-            ),
-          ),
-    }),
+  const programs = programsNoting((_, args) =>
+    args.includes("commit") ? Deferred.succeed(started, undefined) : Effect.void,
   );
   return {
     started,

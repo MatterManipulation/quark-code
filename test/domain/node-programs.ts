@@ -40,14 +40,7 @@ function endGroup(pid: number) {
 
 /** Reads `readable` into `queue` from the moment the program starts: Node
  * discards what a finished program printed that no one was reading yet. */
-function listen(
-  readable: NodeJS.ReadableStream | null,
-  queue: Queue.Queue<Uint8Array, Cause.Done>,
-) {
-  if (readable === null) {
-    Queue.endUnsafe(queue);
-    return;
-  }
+function listen(readable: NodeJS.ReadableStream, queue: Queue.Queue<Uint8Array, Cause.Done>) {
   readable.on("data", (chunk: Buffer) => Queue.offerUnsafe(queue, new Uint8Array(chunk)));
   readable.once("end", () => Queue.endUnsafe(queue));
   readable.once("close", () => Queue.endUnsafe(queue));

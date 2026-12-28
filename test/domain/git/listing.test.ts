@@ -16,6 +16,7 @@ import { nodePrograms } from "../node-programs.ts";
 import {
   clone,
   gitLayer,
+  programsNoting,
   repo,
   sh,
   tempDir,
@@ -28,17 +29,11 @@ import {
 /** Git over real programs that counts its listings of a folder's settings, by folder. */
 const counted = () => {
   const listed: string[] = [];
-  const programs = Layer.effect(
-    Programs,
-    Effect.map(Effect.service(Programs), (real) =>
-      Programs.of({
-        command: (file, args, options) => {
-          if (args.includes("--show-scope")) listed.push(options?.cwd ?? "");
-          return real.command(file, args, options);
-        },
-      }),
-    ),
-  ).pipe(Layer.provide(nodePrograms));
+  const programs = programsNoting((_, args, options) =>
+    Effect.sync(() => {
+      if (args.includes("--show-scope")) listed.push(options?.cwd ?? "");
+    }),
+  );
   const git = Layer.fresh(Git.layer).pipe(Layer.provide([trusted, programs]));
   return {
     listed,

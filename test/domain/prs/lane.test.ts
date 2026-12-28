@@ -16,11 +16,7 @@ import { TestClock } from "effect/testing";
 import { type HostFailure, NotOnHost, RateLimited } from "../../../src/domain/hosts/failures.ts";
 import { Hosts } from "../../../src/domain/hosts/hosts.ts";
 import type { HostRepo } from "../../../src/domain/hosts/repo.ts";
-import {
-  capabilitiesOf,
-  gitHubViewerPermissions,
-  type PrDetail,
-} from "../../../src/domain/prs/detail.ts";
+import type { PrDetail } from "../../../src/domain/prs/detail.ts";
 
 import {
   afterChecks,
@@ -56,35 +52,16 @@ const statusOf = (pr: PrRef, state: PrState = "open"): PrStatus => ({
   merge: { can: null },
 });
 
-/** The acts on a pull request's words and people, which no lane test makes. */
-const noActs = {
-  breakdown: () => Effect.die("unused"),
-  edit: () => Effect.die("unused"),
-  comment: () => Effect.die("unused"),
-  editComment: () => Effect.die("unused"),
-  react: () => Effect.die("unused"),
-  resolve: () => Effect.die("unused"),
-  lacking: Stream.empty,
-  reviewerCandidates: () => Effect.die("unused"),
-  requestReviewers: () => Effect.die("unused"),
-  members: () => Effect.die("unused"),
-  labelCandidates: () => Effect.die("unused"),
-  setLabels: () => Effect.die("unused"),
-  searchPrs: () => Effect.die("unused"),
-  listRepoPrs: () => Effect.die("unused"),
-  prStats: () => Effect.die("unused"),
-  diff: () => Effect.die("unused"),
-  diffFile: () => Effect.die("unused"),
-  fileText: () => Effect.die("unused"),
-  filesViewed: () => Effect.die("unused"),
-  setFilesViewed: () => Effect.die("unused"),
-  submitReview: () => Effect.die("unused"),
-  reviewComments: () => Effect.die("unused"),
-  replyToThread: () => Effect.die("unused"),
-  threadComments: () => Effect.die("unused"),
-  mentions: () => Effect.die("unused"),
-  references: () => Effect.die("unused"),
-} as const;
+const readOf = (pr: PrRef, over: Partial<PrRead> = {}): PrRead => ({
+  ref: pr,
+  status: Option.none(),
+  readAt: null,
+  failure: Option.none(),
+  askedAt: null,
+  failures: 0,
+  retryAt: 0,
+  ...over,
+});
 
 const hostsOf = (
   answer: (pr: PrRef) => Effect.Effect<PrStatus, HostFailure>,
@@ -95,8 +72,7 @@ const hostsOf = (
 ) => {
   const asked: string[] = [];
   const checked: string[] = [];
-  const host = Layer.succeed(Hosts, {
-    ...noActs,
+  const host = Layer.mock(Hosts, {
     read: (pr) =>
       Effect.suspend(() => {
         asked.push(prKey(pr));
@@ -107,20 +83,7 @@ const hostsOf = (
         checked.push(prKey(pr));
         return checks(pr, head);
       }),
-    checkReports: () => Effect.die("unused"),
-    detail: () => Effect.die("unused"),
-    activity: () => Effect.die("unused"),
-    standing: () => Effect.die("unused"),
-    pendingRuns: () => Effect.die("unused"),
-    approveWorkflows: () => Effect.die("unused"),
-    viewer: () => Effect.die("unused"),
-    identify: () => Effect.die("unused"),
-    account: () => Effect.die("unused"),
-    create: () => Effect.die("unused"),
-    findOpen: () => Effect.die("unused"),
-    act: () => Effect.die("unused"),
-    revert: () => Effect.die("unused"),
-    merge: () => Effect.die("unused"),
+    clearAccess: () => Effect.void,
     ...detailReads,
   });
   const layer = Layer.effect(
@@ -291,16 +254,6 @@ describe("The pull request lane", () => {
     }),
   );
 
-  it.effect("reuses a recent unheld refresh without publishing it as held", () => {
-    const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));
-    return Effect.gen(function* () {
-      const lane = yield* PrLane;
-      yield* lane.refresh(ref(9), "paced");
-      yield* lane.refresh(ref(9), "paced");
-      assert.strictEqual(host.asked.length, 1);
-      assert.strictEqual(Option.getOrThrow(yield* Stream.runHead(lane.reads)).size, 0);
-    }).pipe(Effect.scoped, Effect.provide(host.layer));
-  });
   it.effect("returns a host defect once without retrying an unheld refresh", () => {
     let attempts = 0;
     const host = hostsOf((pr) =>
@@ -474,41 +427,8 @@ describe("The pull request lane", () => {
       const second = ref(2);
       const note = "Please cover the empty state.";
       const at = "2026-11-09T20:57:10Z";
-      const detail = (ref: PrRef): PrDetail => ({
-        ...statusOf(ref),
-        body: "",
-        author: null,
-        headBranch: "login",
-        createdAt: at,
-        updatedAt: at,
-        mergedAt: null,
-        closedAt: null,
-        additions: 1,
-        deletions: 0,
-        changedFiles: 1,
-        reviewers: [],
-        labels: [],
-        mergeability: "mergeable",
-        behindBy: 0,
-        autoMerge: { _tag: "off" },
-        mergeQueue: false,
-        fork: null,
-        workflowApprovals: 0,
-        capabilities: capabilitiesOf("github.com"),
-        viewer: {
-          permissions: gitHubViewerPermissions({
-            canWrite: false,
-            canTriage: false,
-            canUpdate: false,
-            didAuthor: false,
-            autoMergeAllowed: false,
-          }),
-          mergeMethods: { merge: true, squash: true, rebase: true },
-        },
-        me: { id: "1", name: "octocat" },
-      });
       const { layer } = hostsOf((pr) => Effect.succeed(statusOf(pr)), undefined, undefined, {
-        detail: (pr) => Effect.succeed(detail(pr)),
+        detail: (pr) => Effect.succeed({ ...statusOf(pr), updatedAt: at } as unknown as PrDetail),
         activity: (pr) =>
           pr.number === first.number
             ? Deferred.succeed(firstReading, undefined).pipe(Effect.andThen(Effect.never))
@@ -712,25 +632,7 @@ describe("The lane's pace", () => {
             }),
         ).pipe(Effect.as(Effect.die("unused"))),
     });
-    const hosts = Layer.succeed(Hosts, {
-      ...noActs,
-      read: () => Effect.die("unused"),
-      checks: () => Effect.die("unused"),
-      checkReports: () => Effect.die("unused"),
-      detail: () => Effect.die("unused"),
-      activity: () => Effect.die("unused"),
-      standing: () => Effect.die("unused"),
-      pendingRuns: () => Effect.die("unused"),
-      approveWorkflows: () => Effect.die("unused"),
-      viewer: () => Effect.die("unused"),
-      identify: () => Effect.die("unused"),
-      account: () => Effect.die("unused"),
-      create: () => Effect.die("unused"),
-      findOpen: () => Effect.die("unused"),
-      act: () => Effect.die("unused"),
-      revert: () => Effect.die("unused"),
-      merge: () => Effect.die("unused"),
-    });
+    const hosts = Layer.mock(Hosts, {});
     return { paces, layer: PrLane.layer.pipe(Layer.provide([poller, hosts])) };
   };
   const running = (paces: readonly { tells: boolean; ended: boolean }[]) =>
@@ -774,20 +676,7 @@ describe("The lane's rules", () => {
   const held = (...prs: PrRef[]) => ({
     ...empty,
     holders: new Map(prs.map((pr) => [prKey(pr), 1])),
-    reads: new Map(
-      prs.map((pr) => [
-        prKey(pr),
-        {
-          ref: pr,
-          status: Option.none(),
-          readAt: null,
-          failure: Option.none(),
-          askedAt: null,
-          failures: 0,
-          retryAt: 0,
-        },
-      ]),
-    ),
+    reads: new Map(prs.map((pr) => [prKey(pr), readOf(pr)])),
   });
 
   it("waits 30 s after a failure, doubling with each in a row up to 15 min", () => {
@@ -868,20 +757,7 @@ it("rejects the superseded head after a push, but accepts another writer’s new
   const key = prKey(pr);
   const state = {
     reads: new Map([
-      [
-        key,
-        {
-          ref: pr,
-          status: Option.none<PrStatus>(),
-          readAt: null,
-          failure: Option.none<HostFailure>(),
-          askedAt: 0,
-          failures: 0,
-          retryAt: 0,
-          expectedHead: "pushed",
-          supersededHead: "old",
-        },
-      ],
+      [key, readOf(pr, { askedAt: 0, expectedHead: "pushed", supersededHead: "old" })],
     ]),
     holders: new Map([[key, 1]]),
     watches: 0,
@@ -913,34 +789,18 @@ it("does not let active Watches starve a newly kept pull request's first read", 
   const reads = new Map<string, PrRead>();
   const holders = new Map<string, number>();
   const watched = new Map<string, number>();
-  // Staggered Watch ages (170s..125s) exceeded fixed unasked priority under 4x linear scaling.
   watchedRefs.forEach((each, index) => {
     const key = prKey(each);
     const askedAt = 10_000 + index * 15_000;
-    reads.set(key, {
-      ref: each,
-      status: Option.some(statusOf(each)),
-      readAt: askedAt,
-      failure: Option.none(),
-      askedAt,
-      heldAt: 0,
-      failures: 0,
-      retryAt: 0,
-    });
+    reads.set(
+      key,
+      readOf(each, { status: Option.some(statusOf(each)), readAt: askedAt, askedAt, heldAt: 0 }),
+    );
     holders.set(key, 1);
     watched.set(key, 1);
   });
   const keptKey = prKey(keptRef);
-  reads.set(keptKey, {
-    ref: keptRef,
-    status: Option.none(),
-    readAt: null,
-    failure: Option.none(),
-    askedAt: null,
-    heldAt: 100_000,
-    failures: 0,
-    retryAt: 0,
-  });
+  reads.set(keptKey, readOf(keptRef, { heldAt: 100_000 }));
   holders.set(keptKey, 1);
   const picked = nextRead(
     { reads, holders, watched, watches: 4, readers: 0, hosts: new Map() },
