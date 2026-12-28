@@ -345,6 +345,7 @@ function ShortRow({
   shown: boolean;
 }) {
   const keep = useCall(gitService.choose);
+  const kept = useLive(gitService.chosen, (all) => all[thread.id]);
   const restore = useCall(threadsService.runSetup);
   const unreached = useComputer()?.reached === false;
   const own = splitName(known.title, prefix).own;
@@ -360,7 +361,7 @@ function ShortRow({
         onClick={(event) => {
           // This row becomes the chosen one's: the focus stays in the card.
           event.currentTarget.closest<HTMLElement>(".code-details-card")?.focus();
-          choose(thread.id, known.id as MembershipId);
+          choose(thread.id, known.id as MembershipId, kept);
           void keep.run({ threadId: thread.id, membershipId: known.id as MembershipId });
         }}
       >
