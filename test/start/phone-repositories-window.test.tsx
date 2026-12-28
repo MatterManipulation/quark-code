@@ -6,10 +6,16 @@
 import { testClient, testFrame } from "@matter/testing";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { type RepositoryChoice, RepositoryRows } from "../../ui/start/Repositories.tsx";
 import { StartPlace } from "../../ui/start/StartPlace.tsx";
 import { backend, button, drawn, PAGE_STATES } from "../thread/window-testing.tsx";
+
+// Matter's box needs a quark's window around it; what is picked doesn't.
+vi.mock("@matter/ui", async (original) => ({
+  ...(await original<typeof import("@matter/ui")>()),
+  NewConversation: () => null,
+}));
 
 const choices: readonly RepositoryChoice<string>[] = [
   { id: "harbor", title: "harbor", cloning: null },

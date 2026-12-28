@@ -619,7 +619,9 @@ test("narrowed and widened again, an unsent comment and the other opened pull re
   const view = await setup({ opened: [otherUrl, url], active: url });
   await press(view.element, "Comment on pull request");
   await typeIn(
-    view.element.querySelector<HTMLTextAreaElement>(".code-pr-composer-pop textarea"),
+    view.element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on this pull request"]',
+    ),
     "Half a thought",
   );
   await act(async () => view.frame.setCompact(true));
@@ -631,7 +633,9 @@ test("narrowed and widened again, an unsent comment and the other opened pull re
   });
   await press(view.element, "Comment on pull request");
   expect(
-    view.element.querySelector<HTMLTextAreaElement>(".code-pr-composer-pop textarea")?.value,
+    view.element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on this pull request"]',
+    )?.value,
   ).toBe("Half a thought");
 });
 

@@ -1158,6 +1158,7 @@ test("on a phone, with the thread's panel put away, its pull request's acts leav
 test("from Guide on a picked commit, opening a file goes to Code on every commit in one move of the thread's place", async () => {
   const code = await setup(
     {
+      ...codeStates,
       guide: {
         guide: {
           headSha: HEAD,
