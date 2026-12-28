@@ -4,10 +4,11 @@
 // pull request's whole diff, or a commit's), or GitHub's file list, whose
 // entries carry only their hunks. Each file keeps the blob its head names,
 // which a Viewed mark Code keeps holds for.
-import { hunksOf, isTestPath } from "../diffs/parse.ts";
+import { hunksOf } from "../diffs/parse.ts";
 import type { DiffLine, FileStatus, Hunk } from "../diffs/shapes.ts";
 import { unquoteGitPatchPath } from "../git/patch-path.ts";
 import type { PrDiffFile } from "./diff.ts";
+import { isTestPath } from "./file-kind.ts";
 
 const ENTRY = "diff --git ";
 

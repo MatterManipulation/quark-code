@@ -10,13 +10,13 @@ import {
   blobId,
   hunkRanges,
   hunksOf,
-  isTestPath,
   kindOf,
   parseNumstat,
   parseRaw,
   parseRawAndNumstat,
   revertHunk,
 } from "../../../src/domain/diffs/parse.ts";
+import { isTestPath } from "../../../src/domain/prs/file-kind.ts";
 
 const temporary = <A>(run: (dir: string) => A): A => {
   const dir = mkdtempSync(join(tmpdir(), "code-diffs-"));
@@ -275,6 +275,7 @@ it("uses T3's test and support conventions with generated files taking precedenc
     "a_test.py",
     "FooTest.java",
     "a.e2e.ts",
+    "src/Button.stories.tsx",
     "conftest.py",
     "jest.setup.js",
     "src\\TESTS\\a.ts",

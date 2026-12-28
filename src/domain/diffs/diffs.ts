@@ -10,12 +10,12 @@ import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures
 import { CodedError } from "../coded.ts";
 import type { GitFailure } from "../git/failures.ts";
 import { Git, text } from "../git/git.ts";
+import { isTestPath } from "../prs/file-kind.ts";
 import { GitInputInvalid, objectId, type Worktree } from "../thread.ts";
 import { startRef } from "../worktrees/start.ts";
 import { authoredPaths, brought } from "./authored.ts";
 import {
   hunksOf,
-  isTestPath,
   kindOf,
   parseNumstat,
   parseRaw,
