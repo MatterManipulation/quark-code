@@ -9,38 +9,18 @@ import { openInService } from "../../src/around/service.ts";
 import { tempDir } from "../domain/testing.ts";
 import type { Outside } from "../harness.ts";
 import { folderOf, start, startedThread, threadOf, withRepository } from "../threads-testing.ts";
+import { linux } from "./linux.ts";
 
-/** A Linux computer with Zed on PATH, its launches recorded. */
-const linux = Effect.gen(function* () {
-  const home = yield* tempDir;
-  const bin = join(home, "bin");
-  mkdirSync(bin, { recursive: true });
-  writeFileSync(join(bin, "zed"), "#!/bin/sh\n", { mode: 0o755 });
-  const launched: (readonly string[])[] = [];
+/** The Linux computer, with Code's settings there as the test sets them. */
+const configured = Effect.map(linux(), (computer) => {
   const settings = new Map<string, unknown>();
-  const outside: Outside = {
-    settings,
-    desktop: {
-      platform: "linux",
-      env: { PATH: bin, DISPLAY: ":1" },
-      home,
-      user: "me",
-      hostname: "box",
-    },
-    programs: (file, args) => {
-      if (file !== "systemd-run") return undefined;
-      if (args[0] === "--version") return { stdout: "systemd 255 (test)\n", code: 0 };
-      launched.push(args.slice(args.indexOf("--") + 1));
-      return { stdout: "", code: 0 };
-    },
-  };
-  return { outside, launched, settings, zed: join(bin, "zed") };
+  return { ...computer, settings, outside: { ...computer.outside, settings } };
 });
 
 describe("A file at a line", () => {
   it.effect("an agent opens the chosen editor with its exact folder or file and line", () =>
     Effect.gen(function* () {
-      const { outside, launched, settings, zed } = yield* linux;
+      const { outside, launched, settings, zed } = yield* configured;
       const { quark, repository } = yield* withRepository({ "a.txt": "x" }, {}, outside);
       const { id, membership } = yield* startedThread(quark, repository.id);
       const { agentKey } = yield* threadOf(quark, id);
@@ -77,7 +57,7 @@ describe("A file at a line", () => {
 
   it.effect("an explicitly selected missing worktree opens no substitute folder", () =>
     Effect.gen(function* () {
-      const { outside, launched, settings } = yield* linux;
+      const { outside, launched, settings } = yield* configured;
       const { quark, repository } = yield* withRepository({}, {}, outside);
       const { id, membership } = yield* startedThread(quark, repository.id);
       rmSync(folderOf(quark, id, membership), { recursive: true, force: true });
@@ -95,7 +75,7 @@ describe("A file at a line", () => {
     "asked for Files alone, opens no editor though one is chosen, and answers the file's place",
     () =>
       Effect.gen(function* () {
-        const { outside, launched, settings } = yield* linux;
+        const { outside, launched, settings } = yield* configured;
         const { quark, repository } = yield* withRepository({ "src/a.ts": "x\n" }, {}, outside);
         const { id, membership } = yield* startedThread(quark, repository.id);
         settings.set("editor", "zed");
@@ -116,7 +96,7 @@ describe("A file at a line", () => {
 
   it.effect("opens a worktree's file in the chosen editor, or answers its path with none", () =>
     Effect.gen(function* () {
-      const { outside, launched, settings, zed } = yield* linux;
+      const { outside, launched, settings, zed } = yield* configured;
       const { quark, repository } = yield* withRepository({ "src/a.ts": "x\n" }, {}, outside);
       const { id, membership } = yield* startedThread(quark, repository.id);
       const at = { threadId: id, membershipId: membership.id };
@@ -152,7 +132,7 @@ describe("A file at a line", () => {
 
   it.effect("opens a path an agent's answer names, from its folder or in full, never outside", () =>
     Effect.gen(function* () {
-      const { outside } = yield* linux;
+      const { outside } = yield* configured;
       const { quark, repository } = yield* withRepository({ "src/a.ts": "x\n" }, {}, outside);
       const { id, membership } = yield* startedThread(quark, repository.id);
       // The agent works in the thread's folder; its worktrees are inside it.
@@ -193,7 +173,7 @@ it.effect(
   "opens a scratch thread's file from its folder, and nothing a link leads outside it",
   () =>
     Effect.gen(function* () {
-      const { outside, launched, settings, zed } = yield* linux;
+      const { outside, launched, settings, zed } = yield* configured;
       const { quark } = yield* withRepository({}, {}, outside);
       const id = yield* start(quark, null, "Notes");
       const folder = join(quark.dataDir, "t", id);

@@ -2,9 +2,7 @@
 // GitHub address that the person's own Git rewrites to a folder of the
 // test's (a plain bare origin), trusted, with GitHub connected through gh
 // and its answers recorded; and a thread's worktree there.
-import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
@@ -13,7 +11,16 @@ import { connectionsService, repositoriesService } from "../../src/repositories/
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
 import { fixture, tempDir } from "../domain/testing.ts";
 import { connected, type Outside } from "../harness.ts";
-import { type Code, cloned, folderOf, named, startedThread, withCode } from "../threads-testing.ts";
+import {
+  type Code,
+  cloned,
+  folderOf,
+  git,
+  named,
+  originRepo,
+  startedThread,
+  withCode,
+} from "../threads-testing.ts";
 
 export const SOURCE = "https://github.com/acme/app";
 export const GITHUB_USER = "https://api.github.com/user";
@@ -22,48 +29,14 @@ export const PULLS = "https://api.github.com/repos/acme/app/pulls";
 export const openPulls = (branch: string) =>
   `${PULLS}?state=open&per_page=1&head=${encodeURIComponent(`acme:${branch}`)}`;
 
-const BARE_ORIGIN_TEMPLATE_KEY = Symbol.for("@matter/code/test/bareOriginTemplate");
-const bareOriginTemplates = globalThis as { [BARE_ORIGIN_TEMPLATE_KEY]?: string };
-
-/** Builds one bare three-file origin template per worker and copies it via
- * `cpSync` for every `withGitHub` / `withBitbucket` test. */
-function getBareOriginTemplate(): string {
-  const existing = bareOriginTemplates[BARE_ORIGIN_TEMPLATE_KEY];
-  if (existing !== undefined) return existing;
-  const work = mkdtempSync(join(tmpdir(), "code-bare-src-"));
-  const bare = mkdtempSync(join(tmpdir(), "code-bare-tpl-"));
-  try {
-    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: work });
-    writeFileSync(join(work, "a.txt"), "one\n");
-    writeFileSync(join(work, "b.txt"), "one\n");
-    writeFileSync(join(work, "c.txt"), "one\n");
-    execFileSync("git", ["add", "--all"], { cwd: work });
-    execFileSync(
-      "git",
-      ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
-      { cwd: work },
-    );
-    execFileSync("git", ["clone", "--quiet", "--bare", work, bare], { cwd: work });
-  } catch (error) {
-    rmSync(bare, { recursive: true, force: true });
-    throw error;
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
-  process.once("exit", () => {
-    rmSync(bare, { recursive: true, force: true });
-  });
-  bareOriginTemplates[BARE_ORIGIN_TEMPLATE_KEY] = bare;
-  return bare;
-}
-
 /** A bare origin with three files, and the person's Git settings that
  * rewrite `source` to it, with their name and email. */
 const originAt = (source: string) =>
   Effect.gen(function* () {
     const dir = yield* tempDir;
     const origin = join(dir, "origin.git");
-    cpSync(getBareOriginTemplate(), origin, { recursive: true });
+    const from = yield* originRepo({ "a.txt": "one\n", "b.txt": "one\n", "c.txt": "one\n" });
+    git(from, "clone", "--quiet", "--bare", from, origin);
     const gitConfig = join(dir, "gitconfig");
     writeFileSync(
       gitConfig,
@@ -176,6 +149,27 @@ export const looked = (
     };
   });
 
+/** Commits everything the dialog shows now: how a test gets work to push. */
+export const commitAll = (
+  quark: Code,
+  at: { threadId: ThreadId; membershipId: MembershipId },
+  message = "Fix it",
+) =>
+  Effect.gen(function* () {
+    const { shown } = yield* looked(quark, at);
+    return yield* quark.call(gitService.commit, { ...at, shown, message });
+  });
+
+/** Someone else's commit on origin's `branch`, from a clone of their own. */
+export const theirs = (origin: string, branch: string, file: string) => {
+  const other = join(origin, "..", `other-${file}`);
+  git(origin, "clone", "--quiet", "--branch", branch, origin, other);
+  writeFileSync(join(other, file), "theirs\n");
+  git(other, "add", file);
+  git(other, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", file);
+  git(other, "push", "--quiet", "origin", branch);
+};
+
 export const API = "https://api.github.com/repos/acme/app";
 /** The head GitHub's recorded pull request 15001 is at. */
 export const PR_HEAD = "7c981936881a9e27d0a462d5ee9675701c1dfdbd";
@@ -225,3 +219,19 @@ export const acted = <A, E, R>(call: Effect.Effect<A, E, R>) =>
       ? Effect.void
       : Effect.die(defect),
   );
+
+/** GitHub has none for `code/fix-login`, then makes 14998, with nothing on it yet. */
+export const newPrAnswers = {
+  [openPulls("code/fix-login")]: { body: "[]" },
+  [`POST ${PULLS}`]: "github/pull-14998.json",
+  [`${API}/pulls/14998`]: "github/pull-14998.json",
+  [`${API}/commits/5508161b56af188c7a8845254048a3acfc3edcda/check-runs?per_page=100`]: {
+    body: '{"check_runs":[]}',
+  },
+  [`${API}/commits/5508161b56af188c7a8845254048a3acfc3edcda/status?per_page=100`]: {
+    body: '{"statuses":[]}',
+  },
+  [`${API}/issues/14998/comments?per_page=100`]: { body: "[]" },
+  [`${API}/pulls/14998/comments?per_page=100`]: { body: "[]" },
+  [`${API}/pulls/14998/reviews?per_page=100`]: { body: "[]" },
+};

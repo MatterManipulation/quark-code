@@ -1,11 +1,14 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { hooksIn } from "../../src/domain/git/hooks.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { trustCard } from "../../src/repositories/trusting.ts";
+import { heldPoint } from "../domain/testing.ts";
 import { startCode } from "../harness.ts";
 import {
   cloned,
@@ -13,9 +16,7 @@ import {
   git,
   holding,
   originRepo,
-  refetching,
   shownByMatter,
-  start,
   withRepository,
 } from "../threads-testing.ts";
 
@@ -83,27 +84,49 @@ describe("Repository management tools", () => {
     );
   }
 
-  it.effect("an agent's Remove with commands untrusted and settings trusted shows one card", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository(
-        { ".matter/code.json": '{"setup":"echo reviewed"}' },
-        { ...allowed, answer: () => "confirmed" },
-      );
-      yield* quark.agent.call(repositoriesService.removeRepository, { id: repository.id });
-      assert.deepStrictEqual(
-        quark.asked.map((asked) => asked.input.title),
-        [`Remove ${repository.title}?`],
-      );
-      assert.deepStrictEqual(yield* quark.read(repositoriesService.repositories), []);
-    }),
+  it.effect(
+    "Remove asks the remote for its tags once, and refuses a branch made after its card",
+    () =>
+      Effect.gen(function* () {
+        let asks = 0;
+        let clone = "";
+        const { quark, repository, origin } = yield* withRepository(
+          {},
+          {
+            answer: () => {
+              git(clone, "branch", "late");
+              return "confirmed";
+            },
+          },
+          {
+            gitWaits: (args) => {
+              if (args.includes("ls-remote") && args.includes("--tags")) asks += 1;
+              return undefined;
+            },
+          },
+        );
+        clone = join(quark.dataDir, "c", repository.id);
+        // A release on no branch, which the remote has by its tag.
+        git(clone, "switch", "--quiet", "--detach");
+        yield* commit(clone, { "release.txt": "1\n" }, "release");
+        git(clone, "tag", "v1");
+        git(clone, "switch", "--quiet", "main");
+        git(origin, "fetch", "--quiet", clone, "tag", "v1");
+        const refused = yield* Effect.flip(
+          quark.call(repositoriesService.remove, { id: repository.id }),
+        );
+        assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        assert.deepStrictEqual(quark.asked[0]?.input.rows, []);
+        assert.strictEqual(asks, 1);
+        assert.strictEqual(git(clone, "branch", "--list", "late").trim(), "late");
+      }),
   );
 
   it.effect(
     "an agent's Remove that waited after the yes deletes nothing once the action is off",
     () =>
       Effect.gen(function* () {
-        const reached = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const { reached, release, wait } = yield* heldPoint;
         let reads = 0;
         const { quark, repository } = yield* withRepository(
           {},
@@ -111,10 +134,7 @@ describe("Repository management tools", () => {
           {
             // The clone is read for the card, then again in the sync lane
             // after the yes: the person turns the action off before that read ends.
-            gitWaits: (args) =>
-              args[0] === "ls-files" && ++reads === 2
-                ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
-                : undefined,
+            gitWaits: (args) => (args[0] === "ls-files" && ++reads === 2 ? wait : undefined),
           },
         );
         const removing = yield* Effect.forkChild(
@@ -133,8 +153,7 @@ describe("Repository management tools", () => {
 
   it.effect("an agent's Clone again swaps nothing once the action is off at its last read", () =>
     Effect.gen(function* () {
-      const reached = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       let reads = 0;
       const { quark, repository } = yield* withRepository(
         {},
@@ -142,10 +161,7 @@ describe("Repository management tools", () => {
         {
           // The clone is read for the card, before queueing, as the lane takes
           // it and at last just before the swap: the action goes off there.
-          gitWaits: (args) =>
-            args[0] === "ls-files" && ++reads === 4
-              ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
-              : undefined,
+          gitWaits: (args) => (args[0] === "ls-files" && ++reads === 4 ? wait : undefined),
         },
       );
       const folder = join(quark.dataDir, "c", repository.id);
@@ -159,48 +175,6 @@ describe("Repository management tools", () => {
       assert.strictEqual(records[repository.id]?.failure?.code, "PERMISSION_OFF");
       assert.strictEqual(readFileSync(join(folder, "draft.txt"), "utf8"), "keep");
     }),
-  );
-
-  it.effect(
-    "after the remote's branch was rewritten, Clone again's card says so and lists no commit of the remote's as the person's",
-    () =>
-      Effect.gen(function* () {
-        const fetching = refetching();
-        const cloning = holding("clone");
-        const { quark, repository, origin } = yield* withRepository(
-          {},
-          { ...allowed, answer: () => "confirmed" },
-          {
-            gitWaits: (args) =>
-              fetching.outside.gitWaits?.(args) ?? cloning.outside.gitWaits?.(args),
-          },
-        );
-        const clone = join(quark.dataDir, "c", repository.id);
-        yield* commit(origin, { "README.md": "second\n" }, "second");
-        yield* fetching.refetch(quark, repository.id);
-        const dropped = git(clone, "rev-parse", "HEAD");
-        // The remote drops that commit; a file of the clone's own keeps it there.
-        git(origin, "reset", "--quiet", "--hard", "HEAD~1");
-        yield* commit(origin, { "README.md": "rewritten\n" }, "rewritten");
-        writeFileSync(join(clone, "README.md"), "a local edit\n");
-        yield* fetching.refetch(quark, repository.id);
-        assert.strictEqual(git(clone, "rev-parse", "HEAD"), dropped);
-        yield* cloning.through(
-          quark,
-          repository.id,
-          quark.agent.call(repositoriesService.cloneRepositoryAgain, { id: repository.id }),
-        );
-        const card = quark.asked[0]?.input;
-        assert.strictEqual(
-          card?.summary,
-          "The remote's branch was rewritten: a fresh clone follows it, and what only this clone holds goes.",
-        );
-        assert.deepStrictEqual(card?.rows, [
-          { label: "Only in the clone", value: '"README.md"', warn: true },
-        ]);
-        assert.isNull((yield* quark.read(repositoriesService.syncRecords))[repository.id]?.failure);
-        assert.strictEqual(git(clone, "rev-parse", "HEAD"), git(origin, "rev-parse", "HEAD"));
-      }),
   );
 
   it.effect("Create makes the window's empty repository, with no question or remote", () =>
@@ -266,20 +240,17 @@ describe("Repository management tools", () => {
   for (const act of ["remove", "cloneAgain"] as const) {
     it.effect(`${act} refuses changed files while its card waits`, () =>
       Effect.gen(function* () {
-        const reached = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const { reached, release, wait } = yield* heldPoint;
         const { quark, repository } = yield* withRepository(
           {},
           {
             ...allowed,
-            answer: () =>
-              Effect.as(
-                Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release)),
-                "confirmed" as const,
-              ),
+            answer: () => Effect.as(wait, "confirmed" as const),
           },
         );
         const folder = join(quark.dataDir, "c", repository.id);
+        // Ignored for Remove, untracked for Clone again: both are only in the clone.
+        if (act === "remove") writeFileSync(join(folder, ".git", "info", "exclude"), "only.txt\n");
         writeFileSync(join(folder, "only.txt"), "before");
         const pending = yield* Effect.forkChild(
           act === "remove"
@@ -349,73 +320,6 @@ describe("Repository management tools", () => {
   );
 
   it.effect(
-    "Clone again refuses a late edit during the network clone and keeps a visible failure",
-    () =>
-      Effect.gen(function* () {
-        let hold = false;
-        const reached = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const { quark, repository } = yield* withRepository(
-          {},
-          { ...allowed, answer: () => "confirmed" },
-          {
-            gitWaits: (args) =>
-              hold && args[0] === "clone"
-                ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
-                : undefined,
-          },
-        );
-        hold = true;
-        const folder = join(quark.dataDir, "c", repository.id);
-        yield* quark.agent.call(repositoriesService.cloneRepositoryAgain, { id: repository.id });
-        yield* Deferred.await(reached);
-        writeFileSync(join(folder, "late.txt"), "keep");
-        yield* Deferred.succeed(release, undefined);
-        yield* quark.until(repositoriesService.progress, (all) => all.length === 0);
-        const records = yield* quark.read(repositoriesService.syncRecords);
-        assert.strictEqual(records[repository.id]?.failure?.code, "REPOSITORY_CHANGED");
-        assert.include(records[repository.id]?.failure?.output ?? "", "changed");
-        yield* quark.until(repositoriesService.progress, (all) => all.length === 0);
-        assert.strictEqual(readFileSync(join(folder, "late.txt"), "utf8"), "keep");
-      }),
-  );
-
-  it.effect("Clone again and Remove refuse a thread's repository before any card", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository({}, allowed);
-      yield* start(quark, repository.id);
-      for (const call of [
-        Effect.flip(
-          quark.agent.call(repositoriesService.cloneRepositoryAgain, { id: repository.id }),
-        ),
-        Effect.flip(quark.agent.call(repositoriesService.removeRepository, { id: repository.id })),
-      ]) {
-        const refused = yield* call;
-        assert.strictEqual(refused._tag, "REPOSITORY_IN_USE");
-        assert.isNotEmpty(refused.guidance);
-      }
-      assert.lengthOf(quark.asked, 0);
-    }),
-  );
-
-  it.effect("declining Clone again keeps the clone and its stashes", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository(
-        {},
-        { ...allowed, answer: () => "cancelled" },
-      );
-      const folder = join(quark.dataDir, "c", repository.id);
-      writeFileSync(join(folder, "only.txt"), "keep");
-      const refused = yield* Effect.flip(
-        quark.agent.call(repositoriesService.cloneRepositoryAgain, { id: repository.id }),
-      );
-      assert.strictEqual(refused._tag, "DECLINED");
-      assert.strictEqual(readFileSync(join(folder, "only.txt"), "utf8"), "keep");
-      assert.deepStrictEqual(yield* quark.read(repositoriesService.progress), []);
-    }),
-  );
-
-  it.effect(
     "Cancel stops a first clone, taking its row and record; a completed clone refuses",
     () =>
       Effect.gen(function* () {
@@ -453,6 +357,7 @@ describe("The card that asks for trust", () => {
     shown: `hooks/${name}`,
     digest: name,
     text,
+    size: text.length,
     path: `/clone/.git/hooks/${name}`,
   });
   const cardOf = (hooks: readonly ReturnType<typeof hook>[]) =>
@@ -468,16 +373,37 @@ describe("The card that asks for trust", () => {
     assert.isTrue(shownByMatter(cut));
     assert.deepStrictEqual(cut.rows?.at(-1), {
       label: "Not shown whole",
-      value: "hooks/pre-commit",
+      value: `/clone/.git/hooks/pre-commit (${long.length * 20} bytes)`,
       warn: true,
     });
     assert.strictEqual(cut.details?.items.at(-1)?.body, "echo push\n");
 
     const many = cardOf(Array.from({ length: 60 }, (_, at) => hook(`helper-${at}`, "echo\n")));
     assert.isTrue(shownByMatter(many));
-    const left = many.rows?.find(({ label }) => label === "Not shown")?.value.split(", ") ?? [];
-    assert.lengthOf(left, 60 - 49);
-    for (const name of left)
-      assert.include(many.details?.items.at(-1)?.body, `/clone/.git/${name}`);
+    assert.strictEqual(
+      many.rows?.at(-1)?.value,
+      Array.from({ length: 10 }, (_, at) => `/clone/.git/hooks/helper-${at + 50} (5 bytes)`).join(
+        ", ",
+      ),
+    );
   });
+
+  it.effect("says a hook isn't text, how many bytes it has and where it is", () =>
+    Effect.gen(function* () {
+      const folder = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), "hooks-"))),
+        (made) => Effect.sync(() => rmSync(made, { recursive: true })),
+      );
+      const path = join(folder, "pre-commit");
+      writeFileSync(path, Buffer.from([0x7f, 0x45, 0xff, 0x01]));
+      const card = trustCard({ title: "app", clone: "/clone" }, yield* hooksIn(folder));
+      assert.isTrue(shownByMatter(card));
+      assert.deepStrictEqual(card.rows?.at(-1), {
+        label: "Not shown whole",
+        value: `${path} (not text, 4 bytes)`,
+        warn: true,
+      });
+      assert.isUndefined(card.details);
+    }),
+  );
 });

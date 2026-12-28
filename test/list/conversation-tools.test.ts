@@ -5,7 +5,15 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { threadListService as list } from "../../src/list/service.ts";
 import { WAIT_MS } from "../../src/threads/conversation.ts";
-import { start, threadOf, withCode } from "../threads-testing.ts";
+import { type Code, start, threadOf, withCode } from "../threads-testing.ts";
+
+/** Waits until the thread's first message reached its agent, which starts its turn. */
+const firstTold = (quark: Code, agentKey: string) =>
+  quark.agents.until(({ messages }) =>
+    messages.some(
+      (message) => message.kind === "quark" && message.key === agentKey && message.person,
+    ),
+  );
 
 describe("Handing work to a Code thread", () => {
   it.effect("waits once for the journal's turn end, with its reply, then answers at rest", () =>
@@ -26,12 +34,7 @@ describe("Handing work to a Code thread", () => {
       );
       const id = yield* start(quark, null, "Work");
       const { agentKey } = yield* threadOf(quark, id);
-      yield* quark.agents.until(({ messages }) =>
-        messages.some(
-          (message) => message.kind === "quark" && message.key === agentKey && message.person,
-        ),
-      );
-      if (!quark.agents.journal(agentKey).state.running) yield* quark.agents.working(agentKey);
+      yield* firstTold(quark, agentKey);
       const wait = yield* quark.call(list.waitForThread, { threadId: id }).pipe(Effect.forkScoped);
       yield* quark.agents.finish(agentKey, "completed", "The work is done.");
       const answer = yield* Fiber.join(wait);
@@ -85,12 +88,7 @@ describe("Handing work to a Code thread", () => {
       const { quark } = yield* withCode();
       const id = yield* start(quark, null, "Work");
       const { agentKey } = yield* threadOf(quark, id);
-      yield* quark.agents.until(({ messages }) =>
-        messages.some(
-          (message) => message.kind === "quark" && message.key === agentKey && message.person,
-        ),
-      );
-      if (!quark.agents.journal(agentKey).state.running) yield* quark.agents.working(agentKey);
+      yield* firstTold(quark, agentKey);
       const cancelled = yield* quark
         .call(list.waitForThread, { threadId: id })
         .pipe(Effect.forkScoped);

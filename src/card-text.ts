@@ -31,12 +31,12 @@ export const packed = (
 export const packedBodies = (lines: readonly string[]): readonly string[] =>
   packed(lines).map(({ text }) => text);
 
-/** `text` as it is, in bodies of at most `CARD_TEXT`, each cut after a line's
- * end where it has one, never inside a character. */
-export const textBodies = (text: string): readonly string[] => {
+/** `text` as it is, in at most `most` bodies of at most `CARD_TEXT`, each cut
+ * after a line's end where it has one, never inside a character. */
+export const textBodies = (text: string, most: number): readonly string[] => {
   const bodies: string[] = [];
   let at = 0;
-  do {
+  while (bodies.length < most && (at < text.length || bodies.length === 0)) {
     let end = Math.min(at + CARD_TEXT, text.length);
     if (end < text.length) {
       const line = text.lastIndexOf("\n", end - 1) + 1;
@@ -45,6 +45,6 @@ export const textBodies = (text: string): readonly string[] => {
     }
     bodies.push(text.slice(at, end));
     at = end;
-  } while (at < text.length);
+  }
   return bodies;
 };
