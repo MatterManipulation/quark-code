@@ -2,6 +2,7 @@
 // keeps nothing Matter says of it: the windows read where each agent stands
 // from Matter's one list of the agents this run opened (`Agents.statuses`),
 // beside the opens Matter refused, each until an open of that agent succeeds.
+import { isDeepStrictEqual } from "node:util";
 import type { AgentEngine, AgentStatus, MatterFailure } from "@matter/sdk";
 import {
   Agents,
@@ -23,7 +24,7 @@ import type { StoreFailed } from "../stored/failures.ts";
 import type { ThreadId } from "../stored/ids.ts";
 import { Paths } from "../stored/paths.ts";
 import type { Failure } from "../stored/repositories.ts";
-import { jsonEqual, reconcile } from "../stored/store.ts";
+import { reconcile } from "../stored/store.ts";
 import type { Thread } from "../stored/threads.ts";
 import {
   type AgentLive,
@@ -116,7 +117,7 @@ export class ThreadAgents extends Context.Service<
         Stream.runForEach(([statuses, failures]) => {
           const next = liveOf(statuses, failures);
           return Effect.flatMap(state.get, (current) =>
-            jsonEqual(current, next)
+            isDeepStrictEqual(current, next)
               ? Effect.void
               : state.change((draft) => {
                   reconcile(draft, next);

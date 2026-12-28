@@ -5,6 +5,7 @@
 // Every kept pull request that hasn't merged is held on the lane; one that
 // merged is written so (`merged_at`), and a thread whose every pull request
 // merged settles.
+import { isDeepStrictEqual } from "node:util";
 import { type QuarkState, State } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,7 +21,6 @@ import { Settling } from "../list/settling.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import type { MembershipId } from "../stored/ids.ts";
 import type { KeptPrs } from "../stored/prs.ts";
-import { jsonEqual } from "../stored/store.ts";
 import { Threads } from "../threads/threads.ts";
 import { PullRequests } from "./prs.ts";
 
@@ -169,7 +169,7 @@ export class PrStatuses extends Context.Service<
           const shown = yield* state.get;
           const changed = [...reads].flatMap(([key, read]) => {
             const live = liveOf(read);
-            return jsonEqual(shown[key], live) ? [] : [[key, live] as const];
+            return isDeepStrictEqual(shown[key], live) ? [] : [[key, live] as const];
           });
           const removed = Object.keys(shown).filter(
             (key) => !reads.has(key) && !closedKeys.has(key),
