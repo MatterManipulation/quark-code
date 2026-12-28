@@ -13,7 +13,7 @@ import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import * as Effect from "effect/Effect";
 import { type Caught, tried } from "../coded.ts";
 import { GitHooksTooMany, GitHooksUnreadable } from "./failures.ts";
-import type { OwnSetting } from "./settings.ts";
+import { type OwnSetting, textOf } from "./settings.ts";
 
 /** Past this many files a hooks folder is listed as too large to read. */
 const MOST_FILES = 1000;
@@ -33,7 +33,6 @@ export const isHook = (setting: OwnSetting): setting is OwnHook =>
   setting.key.startsWith(KEY) && "text" in setting;
 
 const loose = new TextDecoder();
-const strict = new TextDecoder("utf-8", { fatal: true });
 
 /** Whether the hooks folder is one the person set themselves: the last
  * `core.hookspath` the listing has outside Code's own command line is from
@@ -64,11 +63,7 @@ export const folderOf = (printed: Uint8Array): Buffer | string | null => {
   const bytes = Buffer.from(printed.subarray(0, printed.length - 1));
   if (bytes.includes(0)) return null;
   if (process.platform !== "win32") return bytes;
-  try {
-    return strict.decode(bytes);
-  } catch {
-    return null;
-  }
+  return textOf(bytes) ?? null;
 };
 
 /** A path of `folder` as a person reads it, for a failure's words. */

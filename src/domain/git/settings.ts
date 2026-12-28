@@ -84,7 +84,7 @@ const loose = new TextDecoder();
  * the front stays (`ignoreBOM` keeps it), or a value with one would read,
  * and be judged plain, as the value without. */
 const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-const textOf = (bytes: Uint8Array): string | undefined => {
+export const textOf = (bytes: Uint8Array): string | undefined => {
   try {
     return strict.decode(bytes);
   } catch {
