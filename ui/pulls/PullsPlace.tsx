@@ -27,6 +27,7 @@ import {
   useCompact,
   useSidebar,
   useWindowKeys,
+  WindowDock,
 } from "@matter/ui";
 import {
   type ReactNode,
@@ -74,6 +75,8 @@ import {
   hostsOf,
   notConnected,
   opening,
+  type PhoneGroups,
+  phoneGroupsOf,
   placeOf,
   quoted,
   type Sizes,
@@ -84,7 +87,7 @@ import {
   versionOf,
 } from "./logic.ts";
 import type { PullsParams } from "./place.ts";
-import { Row } from "./Row.tsx";
+import { PhoneRow, Row } from "./Row.tsx";
 import "../pr/pr.css";
 import "./pulls.css";
 
@@ -369,11 +372,14 @@ function Search({
   change,
   autoFocus,
   busy,
+  phone = false,
 }: {
   query: string;
   change: Change;
   autoFocus?: boolean;
   busy: boolean;
+  /** In a phone's dock: quiet, its words short. */
+  phone?: boolean;
 }) {
   const [typed, setTyped] = useState(query);
   const sent = useRef(query);
@@ -407,8 +413,9 @@ function Search({
   return (
     <SearchField
       className="code-pulls-search"
+      variant={phone ? "quiet" : undefined}
       label="Search pull requests"
-      placeholder="Search pull requests, or label:bug"
+      placeholder={phone ? "Search pull requests" : "Search pull requests, or label:bug"}
       value={typed}
       autoFocus={autoFocus}
       aria-busy={busy || typed !== sent.current || undefined}
@@ -460,6 +467,7 @@ function Column({
   open: (entry: ListEntry, keyboard: boolean) => void;
   connect: () => void;
 }) {
+  const compact = useCompact();
   const sort = params.sort ?? "ready";
   const query = params.query ?? "";
   const rows = useMemo(
@@ -595,6 +603,31 @@ function Column({
       </section>
     );
   };
+  // On a phone: what waits for you, yours, then what else the filters bring.
+  const phoneGroupOf = (key: keyof PhoneGroups, title: string, entries: readonly ListEntry[]) =>
+    entries.length === 0 ? null : (
+      <section key={key} className="code-pulls-group" aria-label={title}>
+        <h2 className="code-pulls-group-head">{title}</h2>
+        <ul className="code-pulls-rows code-pulls-phone-rows" aria-label={title}>
+          {entries.map((entry) => {
+            const entryKey = prKey(entry.ref);
+            return (
+              <li key={entryKey}>
+                <PhoneRow
+                  entry={entry}
+                  entryKey={entryKey}
+                  asked={key !== "yours" && askedOf.has(entry)}
+                  onOpen={onOpen}
+                  onObserve={observe}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    );
+  const phoneGroups = compact && groups !== undefined ? phoneGroupsOf(groups) : undefined;
+  const askedOf = new Set(groups?.reviewRequested);
   const kind = emptyKindOf(params);
   const body = (() => {
     if (failure !== null)
@@ -679,8 +712,20 @@ function Column({
       );
     return (
       <>
-        {groups !== undefined && groupOf("authored", groups.authored)}
-        {groups !== undefined && groupOf("reviewRequested", groups.reviewRequested)}
+        {phoneGroups !== undefined ? (
+          <>
+            {phoneGroupOf("waiting", "Waiting for you", phoneGroups.waiting)}
+            {phoneGroupOf("yours", "Yours", phoneGroups.yours)}
+            {phoneGroupOf("asked", "Review requested", phoneGroups.asked)}
+          </>
+        ) : (
+          groups !== undefined && (
+            <>
+              {groupOf("authored", groups.authored)}
+              {groupOf("reviewRequested", groups.reviewRequested)}
+            </>
+          )
+        )}
         <footer className="code-pulls-foot">
           {loadingMore || (refreshing && hasMore) ? (
             <ListState tone="loading">
@@ -698,65 +743,84 @@ function Column({
     );
   })();
   return (
-    <div className="code-pulls-column">
+    <div className="code-pulls-column" data-phone={compact || undefined}>
       <AheadHost store={intentStore} />
-      <header className="code-pulls-top">
-        {condensed ? (
-          <div className="code-pulls-crumbs">
-            {!searching && <h1 className="code-pulls-title">Pull requests</h1>}
-            {!searching && (
-              <span aria-hidden="true" className="code-pr-muted">
-                ›
-              </span>
-            )}
-            <CompactMenu
-              label="Filter by state"
-              options={STATES}
-              value={params.state ?? "open"}
-              pick={(value) => change({ state: value })}
-            />
-            <CompactMenu
-              label="Filter by involvement"
-              options={INVOLVEMENTS}
-              value={params.involvement ?? "all"}
-              pick={(value) => change({ involvement: value })}
-            />
-            <HostMenu host={params.host} hosts={hosts} change={change} compact />
-            <span className="code-pulls-crumbs-end">
-              {searching ? (
-                <Search query={query} change={change} autoFocus busy={pending} />
-              ) : (
-                <Tooltip label="Search pull requests">
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    icon={<Glyph name="search" />}
-                    aria-label="Search pull requests"
-                    onClick={() => setSearching(true)}
-                  />
-                </Tooltip>
-              )}
-              {refreshButton("xs")}
-            </span>
-          </div>
-        ) : (
-          <h1 className="code-pulls-title">Pull requests</h1>
-        )}
-      </header>
-      <div ref={scroller} className="code-pulls-scroll">
-        <div className="code-pulls-controls">
-          <Search query={query} change={change} busy={pending && query.length > 0} />
-          <SortMenu sort={sort} change={change} />
+      {compact && (
+        // On a phone: the search and one button for the filters, the sort
+        // and Refresh, at the thumb; no title, no row of buttons.
+        <WindowDock label="Search pull requests">
+          <Search query={query} change={change} busy={pending && query.length > 0} phone />
           <FiltersMenu
             params={params}
             change={change}
             hosts={hosts}
             authors={facets.authors}
             labels={facets.labels}
+            phone={{ sort, refresh }}
           />
-          <HostMenu host={params.host} hosts={hosts} change={change} />
-          {refreshButton(undefined)}
-        </div>
+        </WindowDock>
+      )}
+      {!compact && (
+        <header className="code-pulls-top">
+          {condensed ? (
+            <div className="code-pulls-crumbs">
+              {!searching && <h1 className="code-pulls-title">Pull requests</h1>}
+              {!searching && (
+                <span aria-hidden="true" className="code-pr-muted">
+                  ›
+                </span>
+              )}
+              <CompactMenu
+                label="Filter by state"
+                options={STATES}
+                value={params.state ?? "open"}
+                pick={(value) => change({ state: value })}
+              />
+              <CompactMenu
+                label="Filter by involvement"
+                options={INVOLVEMENTS}
+                value={params.involvement ?? "all"}
+                pick={(value) => change({ involvement: value })}
+              />
+              <HostMenu host={params.host} hosts={hosts} change={change} compact />
+              <span className="code-pulls-crumbs-end">
+                {searching ? (
+                  <Search query={query} change={change} autoFocus busy={pending} />
+                ) : (
+                  <Tooltip label="Search pull requests">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      icon={<Glyph name="search" />}
+                      aria-label="Search pull requests"
+                      onClick={() => setSearching(true)}
+                    />
+                  </Tooltip>
+                )}
+                {refreshButton("xs")}
+              </span>
+            </div>
+          ) : (
+            <h1 className="code-pulls-title">Pull requests</h1>
+          )}
+        </header>
+      )}
+      <div ref={scroller} className="code-pulls-scroll">
+        {!compact && (
+          <div className="code-pulls-controls">
+            <Search query={query} change={change} busy={pending && query.length > 0} />
+            <SortMenu sort={sort} change={change} />
+            <FiltersMenu
+              params={params}
+              change={change}
+              hosts={hosts}
+              authors={facets.authors}
+              labels={facets.labels}
+            />
+            <HostMenu host={params.host} hosts={hosts} change={change} />
+            {refreshButton(undefined)}
+          </div>
+        )}
         <div ref={marker} className="code-pulls-marker" aria-hidden="true" />
         {list !== undefined && missing.length > 0 && missing.length < list.hosts.length && (
           <div className="code-pulls-banner" role="status">

@@ -169,7 +169,17 @@ afterEach(async () => {
 
 async function setup(
   initial: PullsParams = {},
-  { endPanel = true, onComment }: { endPanel?: boolean; onComment?: () => Promise<boolean> } = {},
+  {
+    endPanel = true,
+    onComment,
+    compact = false,
+    list = listOf([entryOf(ref, "Fix login", 9), entryOf(other, "Fix login redirect", 4)]),
+  }: {
+    endPanel?: boolean;
+    onComment?: () => Promise<boolean>;
+    compact?: boolean;
+    list?: PrList;
+  } = {},
 ) {
   const Places = ui.View;
   if (!Places) throw new Error("Code has no window");
@@ -192,14 +202,14 @@ async function setup(
       },
     ],
     connections: [connection],
-    list: listOf([entryOf(ref, "Fix login", 9), entryOf(other, "Fix login redirect", 4)]),
+    list,
     shown,
     live: { status, readAt: 1, failure: null },
     // The detail's acts read it; unset, the detail waits for it for good.
     handedOff: [],
   }))
     await code.set(member, value);
-  const frame = testFrame({ compact: false, endPanel });
+  const frame = testFrame({ compact, endPanel });
   const computer = testPeers([{ name: "here", port: code.port, here: true }]);
   const element = document.createElement("div");
   document.body.append(element);
@@ -414,4 +424,64 @@ test("sending clears the kept draft immediately, and a failed post restores it",
   await press(view.element, "#7 Fix login");
   await press(view.element, "Comment on pull request");
   expect(box()?.value).toBe("Try again");
+});
+
+test("on a phone: no title or row of buttons, what waits for you first, one state in words, and one button for the filters", async () => {
+  const open = (target: ListEntry["ref"], title: string, over: Partial<ListEntry>) => ({
+    ...entryOf(ref, title, 1),
+    ref: target,
+    state: "open" as const,
+    ...over,
+  });
+  const third = { ...ref, number: 30 };
+  const fourth = { ...ref, number: 31 };
+  const view = await setup(
+    {},
+    {
+      compact: true,
+      list: {
+        hosts: [
+          {
+            host: "github.com",
+            list: {
+              authored: [
+                open(ref, "Ready one", { reviewDecision: "approved", checks: "passing" }),
+                open(other, "Failing one", { checks: "failing" }),
+              ],
+              reviewRequested: [
+                open(third, "Asked of me", {}),
+                { ...open(fourth, "Asked, merged", {}), state: "merged" },
+              ],
+              failures: [],
+              more: false,
+              capped: false,
+            },
+            readAt: 1,
+            failure: null,
+          },
+        ],
+      },
+    },
+  );
+  expect(view.element.querySelector(".code-pulls-title")).toBeNull();
+  expect(view.element.querySelector(".code-pulls-controls")).toBeNull();
+  const groups = [...view.element.querySelectorAll<HTMLElement>(".code-pulls-group")].map(
+    (group) => [
+      group.querySelector("h2")?.textContent,
+      [...group.querySelectorAll(".code-pulls-phone-line")].map((line) => line.textContent),
+    ],
+  );
+  expect(groups).toEqual([
+    ["Waiting for you", ["Failing oneChecks failed", "Asked of meReview"]],
+    ["Yours", ["Ready oneReady to merge"]],
+    ["Review requested", ["Asked, mergedMerged"]],
+  ]);
+  expect(view.element.querySelector(".code-pulls-phone-meta")?.textContent).toMatch(/^app #12 · /);
+  // The sort and Refresh are in the one Filters button.
+  await press(document.body, "Filters");
+  const items = [...document.querySelectorAll('[role="menuitem"] .matter-action-label')].map(
+    (each) => each.textContent,
+  );
+  expect(items[0]).toBe("Sort: Merge readiness");
+  expect(items.at(-1)).toBe("Refresh");
 });

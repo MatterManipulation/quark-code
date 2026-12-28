@@ -37,7 +37,7 @@ import {
   StateGlyph,
   useOpen,
 } from "../pr/parts.tsx";
-import { checksShown } from "./logic.ts";
+import { checksShown, pressingOf } from "./logic.ts";
 
 /** T3's review decision glyphs. */
 const REVIEW: Readonly<
@@ -361,6 +361,83 @@ export const Row = memo(function Row({
         </span>
       </button>
       {card && <ChecksCard entry={entry} trigger={trigger} close={() => setCard(false)} />}
+      <ActionMenu
+        menu={menu}
+        label={`#${entry.ref.number}`}
+        groups={
+          menu.open
+            ? [
+                [
+                  {
+                    label: "Copy link",
+                    onSelect: () =>
+                      void navigator.clipboard?.writeText(page).catch(() => undefined),
+                  },
+                  { label: `Open on ${host}`, onSelect: () => go(page) },
+                ],
+              ]
+            : []
+        }
+      />
+    </div>
+  );
+});
+
+/** A row on a phone: its title and its one most pressing state, then its
+ * repository, number and time. Its menu (Copy link, Open on the host) opens
+ * as the desktop row's does; its checks, labels, lines and author are in the
+ * pull request's details. */
+export const PhoneRow = memo(function PhoneRow({
+  entry,
+  entryKey,
+  asked,
+  onOpen,
+  onObserve,
+}: {
+  entry: ListEntry;
+  entryKey: string;
+  /** A review is asked of the person. */
+  asked: boolean;
+  onOpen: (entry: ListEntry, keyboard: boolean) => void;
+  onObserve: (key: string, node: HTMLElement | null) => void;
+}) {
+  const go = useOpen();
+  const page = prPage(entry.ref);
+  const menu = useActionMenu();
+  const host = hostName(entry.ref.repo.host);
+  const updated = Date.parse(entry.updatedAt);
+  const pressing = pressingOf(entry, asked);
+  const setRowRef = useCallback(
+    (node: HTMLDivElement | null) => onObserve(entryKey, node),
+    [entryKey, onObserve],
+  );
+  return (
+    <div ref={setRowRef} className="code-pulls-phone-row">
+      <button
+        type="button"
+        className="code-pulls-phone-button"
+        data-pr={entryKey}
+        onClick={(event) => onOpen(entry, event.detail === 0)}
+        {...menu.target}
+      >
+        <span className="code-pulls-phone-line">
+          <span className="code-pulls-phone-title code-truncate">{entry.title}</span>
+          {pressing !== null && (
+            <span className="code-pulls-phone-state" data-tone={pressing.tone}>
+              {pressing.words}
+            </span>
+          )}
+        </span>
+        <span className="code-pulls-phone-meta code-truncate">
+          {entry.ref.repo.name} #{entry.ref.number}
+          {Number.isFinite(updated) && (
+            <>
+              {" · "}
+              <RelativeAge at={updated} />
+            </>
+          )}
+        </span>
+      </button>
       <ActionMenu
         menu={menu}
         label={`#${entry.ref.number}`}

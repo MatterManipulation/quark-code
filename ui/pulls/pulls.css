@@ -519,3 +519,98 @@
     left: 20px;
   }
 }
+
+/* A phone: no title and no row of buttons; the rows in cards by what waits
+   on you, each its title and one most pressing state, then where and when;
+   the search and the filters at the thumb. */
+.code-pulls-column[data-phone] .code-pulls-body {
+  padding: 10px 12px 84px;
+}
+.code-pulls-column[data-phone] .code-pulls-group + .code-pulls-group {
+  margin-top: 6px;
+}
+.code-pulls-column[data-phone] .code-pulls-group-head {
+  margin: 4px 14px 6px;
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.code-pulls-phone-rows {
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--matter-raised);
+}
+.code-pulls-phone-button {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.code-pulls-phone-button:active {
+  background: var(--matter-hover);
+}
+.code-pulls-phone-button:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
+}
+.code-pulls-phone-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.code-pulls-phone-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--matter-text-strong);
+}
+.code-pulls-phone-state,
+.code-pulls-phone-meta {
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--matter-text-secondary);
+  white-space: nowrap;
+}
+.code-pulls-phone-state {
+  flex: none;
+}
+.code-pulls-phone-state[data-tone="danger"] {
+  color: var(--matter-danger);
+}
+.code-pulls-phone-state[data-tone="warn"] {
+  color: var(--matter-warn);
+}
+.code-pulls-phone-state[data-tone="accent"] {
+  color: var(--matter-accent);
+}
+.code-pulls-phone-state[data-tone="ok"] {
+  color: var(--matter-ok);
+}
+.code-pulls-filters-button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+/* In the dock it keeps its size; the search takes the room. */
+.code-pulls-filters[data-phone] {
+  flex: none;
+  padding: 0;
+  overflow: visible;
+}
+.code-pulls-filters[data-phone] > .code-pulls-picker {
+  top: auto;
+  bottom: calc(100% + 6px);
+  right: 0;
+  left: auto;
+}

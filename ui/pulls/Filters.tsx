@@ -485,12 +485,16 @@ export function FiltersMenu({
   hosts,
   authors,
   labels,
+  phone,
 }: {
   params: PullsParams;
   change: Change;
   hosts: readonly Host[];
   authors: readonly AuthorFacet[];
   labels: readonly LabelFacet[];
+  /** On a phone the menu is the list's one button: the sort and Refresh are
+   * in it too, and it is its sign alone. */
+  phone?: { readonly sort: ListSort; readonly refresh: () => void } | undefined;
 }) {
   const menu = useActionMenu();
   const repositories = useLive(repositoriesService.repositories);
@@ -503,6 +507,25 @@ export function FiltersMenu({
   const groups: MenuGroups = !menu.open
     ? []
     : [
+        ...(phone === undefined
+          ? []
+          : [
+              [
+                {
+                  kind: "submenu" as const,
+                  label: `Sort: ${SORT_LABELS[phone.sort]}`,
+                  groups: [
+                    choices(
+                      (Object.keys(SORT_LABELS) as ListSort[]).map(
+                        (value) => [value, SORT_LABELS[value]] as const,
+                      ),
+                      phone.sort,
+                      (value) => change({ sort: value }),
+                    ),
+                  ],
+                },
+              ],
+            ]),
         [
           {
             kind: "submenu",
@@ -574,17 +597,33 @@ export function FiltersMenu({
             ],
           },
         ],
+        ...(phone === undefined ? [] : [[{ label: "Refresh", onSelect: phone.refresh }]]),
       ];
   return (
-    <span ref={anchor} className="code-pulls-filters">
-      <Button icon={<Glyph name="filter" />} {...menu.button}>
-        Filters
-        {count > 0 && (
-          <Pill size="xs" variant="accent" aria-label={`${count} set`}>
-            {count}
-          </Pill>
-        )}
-      </Button>
+    <span
+      ref={anchor}
+      className="code-pulls-filters"
+      data-phone={phone === undefined ? undefined : true}
+    >
+      {phone === undefined ? (
+        <Button icon={<Glyph name="filter" />} {...menu.button}>
+          Filters
+          {count > 0 && (
+            <Pill size="xs" variant="accent" aria-label={`${count} set`}>
+              {count}
+            </Pill>
+          )}
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          className="code-pulls-filters-button"
+          icon={<Glyph name="filter" />}
+          aria-label={count > 0 ? `Filters, ${count} set` : "Filters"}
+          active={menu.open}
+          {...menu.button}
+        />
+      )}
       <ActionMenu menu={menu} label="Filters" groups={groups} />
       {picking === "author" && (
         <AuthorPicker
