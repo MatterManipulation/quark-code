@@ -52,6 +52,7 @@ import type { ThreadId } from "../../src/stored/ids.ts";
 import { SETTLED_SHOWN, type Thread } from "../../src/stored/threads.ts";
 import { isWorking, offsOf } from "../acts/place.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
+import { useKeptOpen } from "../kept-open.ts";
 import { shortcutHint } from "../shortcut-hint.ts";
 import { ThreadShortcuts } from "../ThreadShortcuts.tsx";
 import { DeletedHere } from "../thread/deleted-here.ts";
@@ -125,19 +126,6 @@ import "./phone.css";
 /** Whether Needs you is on, for this window: each page's list starts as
  * the last one was left. Nothing is stored. */
 let needsOnlyKept = false;
-
-function useShelfOpen(shelf: "working" | "snoozed" | "settled", defaultOpen: boolean) {
-  const key = `code:sidebar:${shelf}-expanded`;
-  const [open, setOpen] = useState(() => {
-    const kept = localStorage.getItem(key);
-    return kept === null ? defaultOpen : kept === "true";
-  });
-  const remember = (next: boolean) => {
-    localStorage.setItem(key, String(next));
-    setOpen(next);
-  };
-  return [open, remember] as const;
-}
 
 /** What a row says when it waits on the person (Needs you): an approval,
  * a question, its setup, a plan to read, a failure, or a snooze that woke. */
@@ -413,9 +401,9 @@ export function ThreadList({
   const scroller = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const anchor = useRef<{ id: ThreadId; top: number } | null>(null);
-  const [workingOpen, setWorkingOpen] = useShelfOpen("working", true);
-  const [snoozedOpen, setSnoozedOpen] = useShelfOpen("snoozed", false);
-  const [settledOpen, setSettledOpen] = useShelfOpen("settled", false);
+  const [workingOpen, setWorkingOpen] = useKeptOpen("code:sidebar:working-expanded", true);
+  const [snoozedOpen, setSnoozedOpen] = useKeptOpen("code:sidebar:snoozed-expanded", false);
+  const [settledOpen, setSettledOpen] = useKeptOpen("code:sidebar:settled-expanded", false);
   const computers = useComputers(opened);
   /** The computers that may hold threads and aren't read now. */
   const unreached = useUnreached();

@@ -3,8 +3,7 @@
 // as one, anything else said for what it is), at a line when a path in the
 // agent's answer named one. Read again when the panel opens and when a turn
 // of the thread's agent ends; nothing polls.
-import { problemOf } from "@matter/sdk";
-import { useCall, useHere, useLive, useRead } from "@matter/sdk/window";
+import { useLive, useRead } from "@matter/sdk/window";
 import {
   Button,
   Icon,
@@ -15,34 +14,24 @@ import {
   useCompact,
   useSidebar,
 } from "@matter/ui";
-import {
-  Fragment,
-  memo,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { Fragment, memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { openInService } from "../../src/around/service.ts";
 import { filesService } from "../../src/files/service.ts";
 import { threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { useRemoteFile } from "../around/remote.tsx";
+import { useOpenFile } from "../around/open-file.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
-import { ClientContext } from "../client.ts";
 import { highlight, languageOf } from "../diff/highlight.ts";
 import { renderPiece } from "../diff/Lines.tsx";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { MiddleTruncate } from "../middle.tsx";
 import { useReadAgainAt } from "../review/reading.ts";
 import { useThreadLocation } from "../thread/location.tsx";
+import { bytesWords } from "../worktrees/words.ts";
 import "../review/review.css";
 import "./files.css";
-import { entryWords, pathIn, sizeWords } from "./shown.ts";
+import { entryWords, pathIn } from "./shown.ts";
 
 /** A file a path in the agent's answer named: its place in the thread's
  * folder, its line, and which click asked, so the same path asked again is
@@ -175,7 +164,7 @@ function Folder({
   const listed = useRead(filesService.folder, { threadId: thread.id, path, hidden });
   useReadAgainAt(ended, listed, active);
   const [expanded, setExpanded] = useState<ReadonlyMap<string, boolean>>(new Map());
-  // A repository's worktree at the top is named as the switcher names it:
+  // A repository's worktree at the top is named as the details card names it:
   // its own part, cut in its middle so the end that tells it apart stays.
   const titles = useLive(repositoriesService.repositories);
   const titleOf = (repositoryId: string) =>
@@ -262,33 +251,11 @@ function Folder({
   );
 }
 
-/** Opens the file in the editor chosen in Code's settings, else in the
- * system's app: the same open a diff's path makes. Away from the thread's
- * computer, in an editor on the person's own, over SSH (`remote.tsx`). Its
- * button, none where it can't open, and its failure, which a phone says on
- * a line of its own. */
-function useOpenFile(thread: Thread, path: string): { button: ReactNode; notice: ReactNode } {
-  const client = useContext(ClientContext);
-  const opening = useCall(openInService.openFile);
-  // The editor opens on the thread's computer's screen: only for the person at it.
-  const here = useHere();
-  const remote = useRemoteFile();
-  const [problem, setProblem] = useState<{
-    readonly message: string;
-    readonly guidance?: string;
-  }>();
-  if (!here && remote === undefined) return { button: null, notice: null };
-  const press = () => {
-    setProblem(undefined);
-    if (remote !== undefined) {
-      void remote(path, null).catch((error: unknown) => setProblem(problemOf(error)));
-      return;
-    }
-    void opening.run({ threadId: thread.id, membershipId: null, path }).then((ran) => {
-      if (ran.ok && !ran.value.opened)
-        client?.openPath(ran.value.path).catch((error: unknown) => setProblem(problemOf(error)));
-    });
-  };
+/** Open's button, none where the file can't open, and its failure, which a
+ * phone says on a line of its own. */
+function useOpenButton(thread: Thread, path: string): { button: ReactNode; notice: ReactNode } {
+  const { open, busy, problem } = useOpenFile(thread.id, null, path);
+  if (open === undefined) return { button: null, notice: null };
   return {
     button: (
       <Tooltip label="Open in editor">
@@ -296,13 +263,13 @@ function useOpenFile(thread: Thread, path: string): { button: ReactNode; notice:
           size="sm"
           variant="ghost"
           icon={<ChromeIcon name="open" />}
-          busy={opening.busy}
+          busy={busy}
           aria-label={`Open ${path} in your editor`}
-          onClick={press}
+          onClick={() => open()}
         />
       </Tooltip>
     ),
-    notice: <ProblemNotice problem={opening.problem ?? problem} />,
+    notice: <ProblemNotice problem={problem} />,
   };
 }
 
@@ -378,7 +345,7 @@ function FileShown({
     marked.current?.scrollIntoView({ block: "center" });
   }, [ready, at, endPanelCollapsed]);
   const markedAt = at?.line;
-  const open = useOpenFile(thread, path);
+  const open = useOpenButton(thread, path);
   return (
     <article className="code-files-file" aria-label={path}>
       {back === undefined ? (
@@ -421,7 +388,7 @@ function FileShown({
           />
           {shown.value.cut && (
             <p className="code-files-more">
-              The file is {sizeWords(shown.value.size)}; the rest is in your editor.
+              The file is {bytesWords(shown.value.size)}; the rest is in your editor.
             </p>
           )}
         </>
@@ -435,7 +402,7 @@ function FileShown({
       )}
       {shown.kind === "ready" && shown.value._tag === "other" && (
         <ListState>
-          {`A ${shown.value.kind}${shown.value.size > 0 ? `, ${sizeWords(shown.value.size)}` : ""}: Open shows it in your editor.`}
+          {`A ${shown.value.kind}${shown.value.size > 0 ? `, ${bytesWords(shown.value.size)}` : ""}: Open shows it in your editor.`}
         </ListState>
       )}
     </article>
