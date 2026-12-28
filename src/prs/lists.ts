@@ -24,12 +24,10 @@
 
 import { randomUUID } from "node:crypto";
 import { Poller } from "@matter/sdk/backend";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -39,7 +37,7 @@ import { STATS_PER_REQUEST } from "../domain/hosts/github-list.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
 import { fallbackCooldownMs } from "../domain/hosts/policy.ts";
 import { type Host, type HostRepo, repoSlug } from "../domain/hosts/repo.ts";
-import { hostWide, PrLane } from "../domain/prs/lane.ts";
+import { failureIn, hostWide, PrLane } from "../domain/prs/lane.ts";
 import {
   askOf,
   authorFilter,
@@ -304,15 +302,6 @@ export class PrLists extends Context.Service<
           until: waitUntil(failed.failure, failed.at, failures),
         });
       };
-      const failedOf = <A, E>(exit: { readonly cause: Cause.Cause<E> }) =>
-        Effect.gen(function* () {
-          const failure = Cause.hasDies(exit.cause)
-            ? Option.none()
-            : Cause.findErrorOption(exit.cause);
-          if (Option.isNone(failure))
-            return yield* Effect.failCause(exit.cause).pipe(Effect.orDie) as Effect.Effect<A>;
-          return failure.value;
-        });
 
       /** What each host of `scope` reads, from Code's repositories now. */
       const partsOf = Effect.fn("PrLists.partsOf")(function* (
@@ -432,7 +421,7 @@ export class PrLists extends Context.Service<
                   waits.delete(key);
                   return { repo, read: exit.value, failure: null };
                 }
-                const failure = yield* failedOf<never, HostFailure>(exit);
+                const failure = yield* failureIn(exit.cause);
                 // The host's as a whole holds them all.
                 if (hostWide(failure)) return yield* failure;
                 const at = yield* now;
@@ -469,7 +458,7 @@ export class PrLists extends Context.Service<
             lane.kept("list", key, part.host, work, asked, () => LIST_GAP),
           );
           if (exit._tag === "Success") return { read: exit.value.value, readAt: exit.value.readAt };
-          const failure = yield* failedOf<never, HostFailure>(exit);
+          const failure = yield* failureIn(exit.cause);
           const last = yield* lane.lastFailure("list", key);
           const at = last?.failure === failure ? last.at : yield* now;
           return yield* Effect.fail<Failed>({ failure, at });
