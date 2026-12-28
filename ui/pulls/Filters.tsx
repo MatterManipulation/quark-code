@@ -501,6 +501,8 @@ export function FiltersMenu({
   const [picking, setPicking] = useState<"author" | "labels" | null>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const count = filterCountOf(params);
+  // On a phone the sort is in this menu too: away from its default, it counts.
+  const phoneSet = count + (phone !== undefined && phone.sort !== "ready" ? 1 : 0);
   const state = params.state ?? "open";
   const involvement = params.involvement ?? "all";
   const repository = repositories.find((each) => each.id === params.repositoryId);
@@ -619,10 +621,17 @@ export function FiltersMenu({
           variant="ghost"
           className="code-pulls-filters-button"
           icon={<Glyph name="filter" />}
-          aria-label={count > 0 ? `Filters, ${count} set` : "Filters"}
-          active={menu.open}
+          aria-label={phoneSet > 0 ? `Filters, ${phoneSet} set` : "Filters"}
+          // Something set: the list may be missing rows, and the button says so.
+          active={menu.open || phoneSet > 0}
           {...menu.button}
-        />
+        >
+          {phoneSet > 0 ? (
+            <span className="code-pulls-filters-count" aria-hidden="true">
+              {phoneSet}
+            </span>
+          ) : undefined}
+        </Button>
       )}
       <ActionMenu menu={menu} label="Filters" groups={groups} />
       {picking === "author" && (
