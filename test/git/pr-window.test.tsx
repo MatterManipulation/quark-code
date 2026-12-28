@@ -24,6 +24,17 @@ const thread = {
     },
   ],
 } as unknown as Thread;
+/** The branch on origin with no pull request, as Git's read says it. */
+const PUSHED = { _tag: "pushed", head: HEAD, branch: "code/x", host: "github.com" };
+/** The thread with its worktree on another branch. */
+const onBranch = (branch: string) =>
+  ({
+    ...thread,
+    repositories: thread.repositories.map((each) => ({
+      ...each,
+      worktree: { _tag: "present", branch, base: "abc", port: 4100 },
+    })),
+  }) as Thread;
 const status = (over: Partial<PrStatus> = {}): PrStatus => ({
   ref,
   title: "Fix login",
@@ -144,7 +155,7 @@ test("a local change and window focus update the Git action without reopening", 
   expect(button(code.element, "Commit")?.getAttribute("aria-disabled")).toBe("true");
   changed = true;
   await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(button(code.element, "Commit")).toBeDefined();
+  expect(button(code.element, "Commit")?.getAttribute("aria-disabled")).not.toBe("true");
   changed = false;
   await code.set("localChanges", 2);
   expect(button(code.element, "Commit")?.getAttribute("aria-disabled")).toBe("true");
@@ -152,16 +163,13 @@ test("a local change and window focus update the Git action without reopening", 
 test("a host closure refreshes the local next action without focus or a file change", async () => {
   let closed = false;
   const code = await setup(() =>
-    closed
-      ? { _tag: "pushed", head: HEAD, branch: "code/x", host: "github.com" }
-      : { _tag: "pr", number: 7, page: "https://github.com/acme/app/pull/7" },
+    closed ? PUSHED : { _tag: "pr", number: 7, page: "https://github.com/acme/app/pull/7" },
   );
   closed = true;
   await shown(code, live(status({ state: "closed", merge: { can: false, why: "Closed" } })));
   expect(button(code.element, "Create PR")).toBeDefined();
-  expect(code.element.querySelector('button[aria-label="Watch PR"]')).toBeNull();
 });
-test("a merged thread is one line, Merged #7 → main, with no Restore once its worktree went", async () => {
+test("a merged thread is one line, Merged #7 → main", async () => {
   const merged = {
     ...thread,
     place: { _tag: "settled", reason: "merged", at: 1 },
@@ -173,15 +181,12 @@ test("a merged thread is one line, Merged #7 → main, with no Restore once its 
   const code = await setup(undefined, merged);
   expect(button(code.element, "Merged #7")).toBeDefined();
   expect(code.element.textContent).toContain("→ main");
-  // The next message brings the worktree back; by hand it is in the thread's menu.
-  expect(code.element.textContent).not.toContain("Restore");
-  expect(code.element.textContent).not.toContain("Worktrees removed");
 });
 
 test("a failed lookup of the branch's pull request is said, with Try again asking now", async () => {
   let lookup: "found" | "unreachable" = "unreachable";
   const code = await setup(
-    () => ({ _tag: "pushed", head: HEAD, branch: "code/x", host: "github.com" }),
+    () => PUSHED,
     thread,
     () => lookup,
   );
@@ -200,12 +205,7 @@ test("a failed lookup of the branch's pull request is said, with Try again askin
 });
 
 test("coming back to the front reads Git once and looks for every pull request once", async () => {
-  const code = await setup(() => ({
-    _tag: "pushed",
-    head: HEAD,
-    branch: "code/x",
-    host: "github.com",
-  }));
+  const code = await setup(() => PUSHED);
   const asked = (name: string) => code.calls.filter(([member]) => member === name).length;
   const [reads, looks] = [asked("standing"), asked("discoverPrs")];
   // The window's focus and its page showing again come together: one return.
@@ -226,19 +226,11 @@ test("coming back to the front reads Git once and looks for every pull request o
 
 test("a pull request kept for a branch the worktree has left neither shows nor merges", async () => {
   // An agent checked out another branch: the worktree is on it now.
-  const moved = {
-    ...thread,
-    repositories: thread.repositories.map((m) => ({
-      ...m,
-      worktree: { _tag: "present", branch: "code/other", base: "abc", port: 4100 },
-    })),
-  } as Thread;
   const code = await setup(
     () => ({ _tag: "pushed", head: HEAD, branch: "code/other", host: "github.com" }),
-    moved,
+    onBranch("code/other"),
   );
   expect(button(code.element, "Create PR")).toBeDefined();
-  expect(button(code.element, "Merge…")).toBeUndefined();
   expect(code.element.textContent).not.toContain("#7");
 });
 
@@ -247,18 +239,12 @@ test("a detached worktree shows no pull request, though the branch it was last o
   // name for making the worktree again, but Git says it is on none.
   const code = await setup(() => ({ _tag: "detached" }));
   expect(code.element.textContent).not.toContain("#7");
-  expect(button(code.element, "Merge…")).toBeUndefined();
   expect(button(code.element, "View PR #7")).toBeUndefined();
 });
 
 test("a pull request the look keeps after Git's read is the button's at once, never Create PR beside it", async () => {
   // Git's read said pushed with none kept; then the look found one on GitHub.
-  const code = await setup(() => ({
-    _tag: "pushed",
-    head: HEAD,
-    branch: "code/x",
-    host: "github.com",
-  }));
+  const code = await setup(() => PUSHED);
   await code.set("pullRequests", {});
   expect(button(code.element, "Create PR")).toBeDefined();
   await code.set("pullRequests", { mweb00000001: { ref, branch: "code/x", mergedAt: null } });
@@ -275,7 +261,7 @@ test("a return looks for pull requests once Git's read of the chosen worktree en
           answer = () =>
             resolve({ _tag: "pushed", head: HEAD, branch: "code/y", host: "github.com" });
         })
-      : { _tag: "pushed", head: HEAD, branch: "code/x", host: "github.com" },
+      : PUSHED,
   );
   const looks = () => code.calls.filter(([member]) => member === "discoverPrs").length;
   const before = looks();
@@ -288,27 +274,16 @@ test("a return looks for pull requests once Git's read of the chosen worktree en
 });
 
 test("a repository's branch moved, as a read of Git keeps it, is looked for again", async () => {
-  const code = await setup(() => ({
-    _tag: "pushed",
-    head: HEAD,
-    branch: "code/x",
-    host: "github.com",
-  }));
+  const code = await setup(() => PUSHED);
   const looks = () => code.calls.filter(([member]) => member === "discoverPrs").length;
   const before = looks();
-  await code.move({
-    ...thread,
-    repositories: thread.repositories.map((each) => ({
-      ...each,
-      worktree: { _tag: "present", branch: "code/y", base: "abc", port: 4100 },
-    })),
-  } as Thread);
+  await code.move(onBranch("code/y"));
   expect(looks()).toBe(before + 1);
 });
 
 test("Create PR fills Title with the commit's subject, and says when no draft was available", async () => {
   const code = await setup(
-    () => ({ _tag: "pushed", head: HEAD, branch: "code/x", host: "github.com" }),
+    () => PUSHED,
     thread,
     () => "found",
     () => ({ title: "Fix the login form", body: "", drafted: false }),

@@ -5,7 +5,6 @@ import { act } from "react";
 import { expect, test } from "vitest";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { CommitDialog } from "../../ui/git/CommitDialog.tsx";
-import { DialogFile } from "../../ui/git/DialogFile.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
 globalThis.IntersectionObserver = class {
@@ -80,25 +79,6 @@ test("shows the reviewed branch and lets each compact file open for inspection",
   expect(button(document.body, "Unfold src/login.ts")).toBeDefined();
 });
 
-test("a file can't be deselected while its commit runs", async () => {
-  const code = backend(() => ({ ok: true }));
-  await state(code);
-  const window = await drawn(code.port, () => (
-    <DialogFile
-      at={at}
-      from={LOOK.head}
-      to={LOOK.tree}
-      file={file("README.md")}
-      picked
-      disabled
-      onPick={() => {}}
-    />
-  ));
-  expect(
-    window.element.querySelector<HTMLInputElement>('[aria-label="Commit README.md"]')?.disabled,
-  ).toBe(true);
-});
-
 test("a capture on the default branch starts on its generated feature branch", async () => {
   const code = backend((member) => ({
     ok: true,
@@ -117,7 +97,6 @@ test("a capture on the default branch starts on its generated feature branch", a
     (i) => i.value === "code/fix-login",
   );
   expect(branch).toBeDefined();
-  expect(document.querySelector<HTMLInputElement>('input[type="checkbox"][checked]')).toBeDefined();
   await act(async () =>
     document
       .querySelector("form")

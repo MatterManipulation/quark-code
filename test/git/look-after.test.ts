@@ -9,34 +9,34 @@ import * as Effect from "effect/Effect";
 import { gitService } from "../../src/git/service.ts";
 import { tempDir, write } from "../domain/testing.ts";
 import { git } from "../threads-testing.ts";
-import { looked, threadIn, withGitHub } from "./git-testing.ts";
+import { commitAll, looked, threadIn, withGitHub } from "./git-testing.ts";
+
+/** What a sibling thread's agent does to the shared clone (`act`), once, as the next of
+ * `commands` runs. */
+const acting = (...commands: readonly string[]) => {
+  const during: { act?: () => void } = {};
+  const gitWaits = (args: readonly string[]) =>
+    commands.includes(args[0] ?? "") && during.act !== undefined
+      ? Effect.sync(() => {
+          during.act?.();
+          during.act = undefined;
+        })
+      : undefined;
+  return { during, gitWaits };
+};
 
 describe("A push", () => {
   it.effect(
     "goes to the repository's own address, and says the settings changed while it ran",
     () =>
       Effect.gen(function* () {
-        // What a sibling thread's agent does to the shared clone while the push runs.
-        const during: { act?: () => void } = {};
-        const { quark, origin, repository } = yield* withGitHub({
-          gitWaits: (args) =>
-            args[0] === "push" && during.act !== undefined
-              ? Effect.sync(() => {
-                  during.act?.();
-                  during.act = undefined;
-                })
-              : undefined,
-        });
+        const { during, gitWaits } = acting("push");
+        const { quark, origin, repository } = yield* withGitHub({ gitWaits });
         const elsewhere = join(yield* tempDir, "elsewhere.git");
         git(origin, "clone", "--quiet", "--bare", origin, elsewhere);
         const { at, worktree } = yield* threadIn(quark, repository.id);
         yield* write(worktree, { "a.txt": "two\n" });
-        const { shown } = yield* looked(quark, at);
-        const { commit } = yield* quark.call(gitService.commit, {
-          ...at,
-          shown,
-          message: "Fix it",
-        });
+        const { commit } = yield* commitAll(quark, at);
         during.act = () => git(worktree, "config", "remote.origin.pushurl", elsewhere);
         const refused = yield* Effect.flip(quark.call(gitService.push, { ...at, head: commit }));
         assert.deepInclude(refused, {
@@ -51,20 +51,11 @@ describe("A push", () => {
 
   it.effect("that Git failed still says the settings changed while it ran", () =>
     Effect.gen(function* () {
-      const during: { act?: () => void } = {};
-      const { quark, origin, repository } = yield* withGitHub({
-        gitWaits: (args) =>
-          args[0] === "push" && during.act !== undefined
-            ? Effect.sync(() => {
-                during.act?.();
-                during.act = undefined;
-              })
-            : undefined,
-      });
+      const { during, gitWaits } = acting("push");
+      const { quark, origin, repository } = yield* withGitHub({ gitWaits });
       const { at, worktree } = yield* threadIn(quark, repository.id);
       yield* write(worktree, { "a.txt": "two\n" });
-      const { shown } = yield* looked(quark, at);
-      const { commit } = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
+      const { commit } = yield* commitAll(quark, at);
       // As the push starts, a program for Git's SSH is set and the address goes:
       // Git exits 128, not 1, and the change is still what the person hears.
       during.act = () => {
@@ -83,24 +74,11 @@ describe("A setting that changed while Git ran", () => {
 
   it.effect("is named without a URL's userinfo, after a push and after a commit", () =>
     Effect.gen(function* () {
-      const during: { act?: () => void } = {};
-      const { quark, repository } = yield* withGitHub({
-        gitWaits: (args) =>
-          (args[0] === "push" || args[0] === "commit") && during.act !== undefined
-            ? Effect.sync(() => {
-                during.act?.();
-                during.act = undefined;
-              })
-            : undefined,
-      });
+      const { during, gitWaits } = acting("push", "commit");
+      const { quark, repository } = yield* withGitHub({ gitWaits });
       const { at, worktree } = yield* threadIn(quark, repository.id);
       yield* write(worktree, { "a.txt": "two\n" });
-      const first = yield* looked(quark, at);
-      const { commit } = yield* quark.call(gitService.commit, {
-        ...at,
-        shown: first.shown,
-        message: "Fix it",
-      });
+      const { commit } = yield* commitAll(quark, at);
       during.act = () => git(worktree, "config", SECRET, "https://example.invalid/x/");
       const pushRefused = yield* Effect.flip(quark.call(gitService.push, { ...at, head: commit }));
       assert.deepInclude(pushRefused, {
@@ -132,16 +110,8 @@ describe("A commit", () => {
     "says the settings it ran under changed while it ran, reading nothing back under them",
     () =>
       Effect.gen(function* () {
-        const during: { act?: () => void } = {};
-        const { quark, repository } = yield* withGitHub({
-          gitWaits: (args) =>
-            args[0] === "commit" && during.act !== undefined
-              ? Effect.sync(() => {
-                  during.act?.();
-                  during.act = undefined;
-                })
-              : undefined,
-        });
+        const { during, gitWaits } = acting("commit");
+        const { quark, repository } = yield* withGitHub({ gitWaits });
         const { at, worktree } = yield* threadIn(quark, repository.id);
         yield* write(worktree, { "a.txt": "two\n" });
         const { shown } = yield* looked(quark, at);
