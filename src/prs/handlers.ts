@@ -37,7 +37,14 @@ import {
   READ_GAP,
   samePart,
 } from "../domain/prs/lane.ts";
-import { isGitHub, type PrRef, prKey, prPage, type ReadHead } from "../domain/prs/model.ts";
+import {
+  type Check,
+  isGitHub,
+  type PrRef,
+  prKey,
+  prPage,
+  type ReadHead,
+} from "../domain/prs/model.ts";
 import { failureAt } from "../failure.ts";
 import type { At, GitActs } from "../git/acts.ts";
 import { limitWaits } from "../git/limits.ts";
@@ -248,17 +255,7 @@ export const prHandlers = (acts: GitActs) =>
       });
     /** A review's head and lines as the agent gave them, checked: the head is
      * the host's now, and each line is on its diff. Only reads. */
-    const reviewing = Effect.fn(function* (
-      ref: PrRef,
-      head: string,
-      given: readonly {
-        readonly path: string;
-        readonly line: number;
-        readonly side?: "right" | "left";
-        readonly startLine?: number;
-        readonly body: string;
-      }[],
-    ) {
+    const reviewing = Effect.fn(function* (ref: PrRef, head: string, given: GivenReview) {
       const detail = yield* detailOf(ref, "now");
       if (headNamed(detail.head, head) === null) return yield* new PrHeadMoved();
       const comments = positioned(given);
@@ -574,18 +571,14 @@ export const prHandlers = (acts: GitActs) =>
     /** The finding a window's Fix names, as the host last said it. */
     const findingOf = Effect.fn("PullRequests.findingOf")(function* (
       ref: PrRef,
-      checks: readonly {
-        readonly name: string;
-        readonly state: string;
-        readonly url: string | null;
-      }[],
+      checks: readonly Check[],
       asked:
         | { readonly _tag: "thread"; readonly id: string }
         | { readonly _tag: "comment"; readonly id: string }
         | { readonly _tag: "check"; readonly name: string; readonly url: string | null },
     ) {
       if (asked._tag === "check") {
-        const check = failingChecks(checks as Parameters<typeof failingChecks>[0]).find(
+        const check = failingChecks(checks).find(
           (each) => each.name === asked.name && each.url === asked.url,
         );
         if (check === undefined) return yield* new PrCommentNotFound();

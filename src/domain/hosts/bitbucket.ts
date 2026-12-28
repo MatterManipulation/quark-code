@@ -384,16 +384,8 @@ const Participant = Schema.Struct({
 });
 
 const DetailPull = Schema.Struct({
-  id: Schema.Int,
-  title: Schema.String,
-  description: Schema.String,
-  state: Schema.Literals(["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]),
-  draft: Schema.Boolean,
+  ...Pull.fields,
   author: Schema.NullOr(User),
-  source: Schema.Struct({
-    branch: Schema.Struct({ name: Schema.String }),
-    commit: Schema.Struct({ hash: Schema.String }),
-  }),
   destination: Schema.Struct({
     branch: Schema.Struct({ name: Schema.String }),
     commit: Schema.optionalKey(Schema.NullOr(Schema.Struct({ hash: Schema.String }))),
@@ -870,13 +862,6 @@ const DIFF_BYTES = 8 * 1024 * 1024;
 /** A file read whole to unfold its unchanged lines. */
 const FILE_BYTES = 1024 * 1024;
 
-const Commits = Schema.Struct({
-  source: Schema.Struct({ commit: Schema.Struct({ hash: Schema.String }) }),
-  destination: Schema.Struct({
-    commit: Schema.optionalKey(Schema.NullOr(Schema.Struct({ hash: Schema.String }))),
-  }),
-});
-
 const isCommit = (commit: string) => /^[0-9a-f]{7,64}$/.test(commit);
 
 /**
@@ -896,7 +881,7 @@ export const diffOf = (
       return yield* refusedIn(credential, "That isn't a commit of this pull request.");
     let spec = commit;
     if (spec === null) {
-      const pull = (yield* send(credential, "GET", pullPath(ref), Commits)).body;
+      const pull = (yield* send(credential, "GET", pullPath(ref), DetailPull)).body;
       const base = pull.destination.commit?.hash;
       spec =
         base === undefined

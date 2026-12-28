@@ -113,13 +113,7 @@ const threadOf = (
 
 /** A membership about to be kept, its worktree planned, with the folder
  * its worktree will be in, named as it joins (`threads/worktree-folder.ts`). */
-export interface NewMembership {
-  readonly id: MembershipId;
-  readonly repositoryId: RepositoryId;
-  readonly folder: string;
-  /** The branch on origin its worktree starts from; none: the default branch. */
-  readonly start: string | null;
-}
+export type NewMembership = Pick<Membership, "id" | "repositoryId" | "folder" | "start">;
 
 /** Where `placeAt` puts a thread: before a thread of this computer (none:
  * after every one), or at a position in the list of every computer's

@@ -13,7 +13,6 @@ import * as Schema from "effect/Schema";
 import { Caught } from "../coded.ts";
 import { fileDiffArgs } from "../diffs/diffs.ts";
 import { blobId, hunkRanges, hunksOf, parseRaw, revertHunk } from "../diffs/parse.ts";
-import type { GitFailure } from "../git/failures.ts";
 import { Git } from "../git/git.ts";
 import { pathBatches } from "../git/paths.ts";
 import { GitInputInvalid, type Worktree } from "../thread.ts";
@@ -22,12 +21,10 @@ import { type CheckpointFailure, Checkpoints } from "./checkpoints.ts";
 import {
   FileChanged,
   NothingToRestore,
-  type OperationUnfinished,
   RestoreLandedElsewhere,
   RestoreRefused,
   RestoreStale,
   RestoreStopped,
-  type WorktreeMoved,
 } from "./failures.ts";
 import { RESTORE_AT_MOST, RestoreTarget } from "./targets.ts";
 
@@ -59,11 +56,7 @@ export interface RestoreReview {
 }
 
 export type RestoreFailure =
-  | GitFailure
-  | GitInputInvalid
   | CheckpointFailure
-  | WorktreeMoved
-  | OperationUnfinished
   | RestoreRefused
   | FileChanged
   | RestoreStale

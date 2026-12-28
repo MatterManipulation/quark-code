@@ -11,31 +11,19 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type { ThreadId } from "../stored/ids.ts";
 import type { Thread } from "../stored/threads.ts";
 import { Threads } from "../threads/threads.ts";
 import { Ports } from "./ports.ts";
-import {
-  NO_SERVERS,
-  type Server,
-  type serversService,
-  type ThreadServers,
-} from "./servers-service.ts";
+import { NO_SERVERS, type Server, type serversService, ThreadServers } from "./servers-service.ts";
 
 /** How long between two looks: the least gap Matter's poller takes. */
 export const LOOK_GAP = "10 seconds";
 const PROBE_CONCURRENCY = 8;
 
-const sameServers = (a: ThreadServers, b: ThreadServers) =>
-  a.looked === b.looked &&
-  a.servers.length === b.servers.length &&
-  a.servers.every(
-    (each, i) =>
-      each.membershipId === b.servers[i]?.membershipId &&
-      each.port === b.servers[i]?.port &&
-      each.address === b.servers[i]?.address,
-  );
+const sameServers = Schema.toEquivalence(ThreadServers);
 
 type Shown = QuarkState<typeof serversService.servers>;
 

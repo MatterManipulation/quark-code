@@ -15,6 +15,7 @@ import {
   type PrBreakdown,
   type PrComment,
   type PrDetail,
+  PrLabel,
   type PrLabelCandidates,
   type PrReaction,
   type PrReactionContent,
@@ -576,23 +577,12 @@ export const findOpen = (
 // resolution (from T3's `ReviewThreads`).
 
 const DetailPull = Schema.Struct({
-  number: Schema.Int,
-  title: Schema.String,
-  body: Schema.NullOr(Schema.String),
-  state: Schema.Literals(["open", "closed"]),
-  draft: Schema.Boolean,
-  merged: Schema.Boolean,
-  mergeable: Schema.NullOr(Schema.Boolean),
-  mergeable_state: Schema.String,
+  ...Pull.fields,
   user: Author,
-  head: Schema.Struct({ sha: Schema.String, ref: Schema.String }),
-  base: Schema.Struct({ ref: Schema.String }),
   created_at: Schema.String,
   updated_at: Schema.String,
   merged_at: Schema.NullOr(Schema.String),
   closed_at: Schema.NullOr(Schema.String),
-  additions: Schema.optionalKey(Schema.Int),
-  deletions: Schema.optionalKey(Schema.Int),
   changed_files: Schema.optionalKey(Schema.Int),
   /** Armed auto-merge, by its method. */
   auto_merge: Schema.optionalKey(
@@ -600,15 +590,8 @@ const DetailPull = Schema.Struct({
       Schema.Struct({ merge_method: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
     ),
   ),
-  requested_reviewers: Schema.Array(User),
   requested_teams: Schema.Array(Schema.Struct({ slug: Schema.String, name: Schema.String })),
-  labels: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      color: Schema.NullOr(Schema.String),
-      description: Schema.NullOr(Schema.String),
-    }),
-  ),
+  labels: Schema.Array(PrLabel),
 });
 
 const VerdictReview = Schema.Struct({
@@ -1070,7 +1053,7 @@ export const detailOf = (
     const reviewed = [...reviews.values()].flatMap((review) =>
       review.user === null || requested.has(String(review.user.id)) ? [] : [review.user],
     );
-    const state = stateOf({ ...pull, head: pull.head, requested_reviewers: [] });
+    const state = stateOf(pull);
     const mergeability: PrDetail["mergeability"] =
       pull.mergeable === true ? "mergeable" : pull.mergeable === false ? "conflicting" : "unknown";
     return {
@@ -1551,24 +1534,13 @@ export const requestReviewers = (
     },
   ).pipe(Effect.asVoid);
 
-const RepositoryLabel = Schema.Struct({
-  name: Schema.String,
-  color: Schema.NullOr(Schema.String),
-  description: Schema.NullOr(Schema.String),
-});
-
 /** The repository's labels, its first hundred, each marked where `applied` has it. */
 export const labelCandidates = (
   credential: Credential,
   ref: PrRef,
   applied: ReadonlySet<string>,
 ): Effect.Effect<PrLabelCandidates, HostFailure, Http> =>
-  send(
-    credential,
-    "GET",
-    `${repoPath(ref.repo)}/labels?per_page=100`,
-    Schema.Array(RepositoryLabel),
-  ).pipe(
+  send(credential, "GET", `${repoPath(ref.repo)}/labels?per_page=100`, Schema.Array(PrLabel)).pipe(
     Effect.map(({ body, headers }) => ({
       candidates: body.map((label) => ({ ...label, applied: applied.has(label.name) })),
       truncated: /rel="next"/.test(headers.link ?? ""),

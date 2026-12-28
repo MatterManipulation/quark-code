@@ -106,19 +106,7 @@ export type PrViewerPermissions = typeof PrViewerPermissions.Type;
 const GITHUB: PrCapabilities = {
   diff: true,
   comment: true,
-  actions: [
-    "merge",
-    "ready",
-    "draft",
-    "close",
-    "reopen",
-    "delete-branch",
-    "update-branch",
-    "enable-auto-merge",
-    "disable-auto-merge",
-    "revert",
-    "approve-workflows",
-  ],
+  actions: PrAction.literals,
   mergeMethods: ["merge", "squash", "rebase"],
   deleteBranch: true,
   updateMethods: ["merge", "rebase"],
@@ -572,9 +560,7 @@ export type PrReviewerCandidates = typeof PrReviewerCandidates.Type;
 
 /** A label the repository has, and whether this pull request has it. */
 export const PrLabelCandidate = Schema.Struct({
-  name: Schema.String,
-  color: Schema.NullOr(Schema.String),
-  description: Schema.NullOr(Schema.String),
+  ...PrLabel.fields,
   applied: Schema.Boolean,
 });
 

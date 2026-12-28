@@ -57,7 +57,6 @@ import { hostRepo } from "../git/acts.ts";
 import { Connections } from "../repositories/connections.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { RepositoryNotFound } from "../repositories/service.ts";
-import type { StoreFailed } from "../stored/failures.ts";
 import { type Connection, type Failure, hostOf, type Repository } from "../stored/repositories.ts";
 import {
   type HostList,
@@ -246,21 +245,19 @@ export class PrLists extends Context.Service<
   {
     /** Keeps `scope` read at the list's pace while the caller's scope
      * lasts, into `shown`: its first page, and each Load more read since. */
-    readonly show: (
-      scope: ListScope,
-    ) => Effect.Effect<void, StoreFailed | RepositoryNotFound, Scope.Scope>;
+    readonly show: (scope: ListScope) => Effect.Effect<void, RepositoryNotFound, Scope.Scope>;
     /** A shown list as last read. */
     readonly shown: (scope: ListScope) => Stream.Stream<PrList | null>;
     /** Reads on from where a shown list ends, a page more of each host. */
-    readonly more: (scope: ListScope) => Effect.Effect<void, StoreFailed | RepositoryNotFound>;
+    readonly more: (scope: ListScope) => Effect.Effect<void, RepositoryNotFound>;
     /** Reads a shown list again now, whatever was read before: the person's Refresh. */
-    readonly refresh: (scope: ListScope) => Effect.Effect<void, StoreFailed | RepositoryNotFound>;
+    readonly refresh: (scope: ListScope) => Effect.Effect<void, RepositoryNotFound>;
     /** A page of `scope` from `cursors` on (from the start without), a
      * read within its pace answering as held: an agent's read. */
     readonly read: (
       scope: ListScope,
       cursors: ListCursors | null,
-    ) => Effect.Effect<readonly HostPage[], StoreFailed | RepositoryNotFound>;
+    ) => Effect.Effect<readonly HostPage[], RepositoryNotFound>;
     /** Keeps where an agent's list goes on, answering its handle. */
     readonly keep: (continuation: Continuation) => Effect.Effect<string>;
     /** The continuation a handle names, if it is still kept. */
@@ -271,7 +268,7 @@ export class PrLists extends Context.Service<
       kind: "authors" | "labels",
       query: string,
       scope: Pick<ListScope, "host" | "repositoryId">,
-    ) => Effect.Effect<FilterOptions, StoreFailed | RepositoryNotFound>;
+    ) => Effect.Effect<FilterOptions, RepositoryNotFound>;
     /** Code's GitHub pull requests' diff stats, each batch kept for its pace. */
     readonly stats: (refs: readonly PrRef[]) => Effect.Effect<{
       readonly stats: readonly { ref: PrRef; additions: number; deletions: number }[];

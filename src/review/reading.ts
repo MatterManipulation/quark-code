@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { capture } from "../domain/checkpoints/capture.ts";
 import { Checkpoints, type Point } from "../domain/checkpoints/checkpoints.ts";
-import type { Restores } from "../domain/checkpoints/restore.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
 import { parseNumstat } from "../domain/diffs/parse.ts";
 import { pointComparisons } from "../domain/diffs/review.ts";
@@ -19,7 +18,6 @@ import { Failure } from "../stored/repositories.ts";
 import type { Edge } from "../stored/review.ts";
 import { rowJson, Store } from "../stored/store.ts";
 import type { Membership, Thread } from "../stored/threads.ts";
-import type { Acts } from "../threads/acts.ts";
 import type { ThreadAgents } from "../threads/agents.ts";
 import { Threads } from "../threads/threads.ts";
 import { branchCommit, branchCommits } from "./commits.ts";
@@ -83,9 +81,9 @@ export const reviewReads = Effect.gen(function* () {
   // Whole-thread reads of every call between them, as a panel reads each
   // repository in a call of its own.
   const comparing = yield* Semaphore.make(REPOSITORIES_AT_ONCE);
-  // What a restore and the history read of Code's own, beside the call's Person.
+  // What the history reads of Code's own.
   const own = yield* Effect.context<
-    ThreadAgents | Restores | Paths | Points | Diffs | Checkpoints | Threads | Acts | Store | Git
+    ThreadAgents | Paths | Points | Diffs | Checkpoints | Store | Git
   >();
 
   /** Each of the thread's repositories in its order, `shown` by what is there. */

@@ -1420,9 +1420,7 @@ export type RemovalFailure =
   | CommandNotStarted;
 
 export type WorktreeFailure =
-  | GitFailure
-  | WorktreeMoved
-  | OperationUnfinished
+  | RemovalFailure
   | BranchExists
   | BranchInvalid
   | BranchTaken
@@ -1431,6 +1429,4 @@ export type WorktreeFailure =
   | StartBranchMissing
   | FolderTaken
   | FolderNotMade
-  | NoLoginShell
-  | CommandNotStarted
   | CloneNotReplaced;
