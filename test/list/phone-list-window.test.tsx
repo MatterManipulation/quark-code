@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// The list on a compact page, as it was drawn: Code's name and its places in
-// words, which scroll away with the rows; a row its title and one line, every
-// state it can say still said; the strip of icons gone, Undo still there.
+// The list on a compact page, as it was drawn: one row of Code's places over
+// the rows, which scrolls away with them (Threads, Needs you, Pull requests,
+// and More holding Worktrees and Repositories); a row its title and one line,
+// every state it can say still said; the strip of icons gone, Undo still there.
 import { testFrame } from "@matter/testing";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -92,28 +93,30 @@ const lines = (row: HTMLElement) =>
     return line.textContent;
   });
 
-test("its places as words, which go where the icons went; the title's pill says Code", async () => {
+test("one row of places: Threads, Pull requests, and More holding Worktrees and Repositories", async () => {
   const { element, went } = await list([A]);
   expect(element.querySelector(".code-threads h2")).toBeNull();
   const places = element.querySelector<HTMLElement>('nav[aria-label="Code\'s places"]');
-  expect([...(places?.children ?? [])].map((each) => each.textContent)).toEqual([
-    "Threads",
-    "Pull requests",
+  // Nothing waits on the person: no Needs you.
+  expect(
+    [...(places?.querySelectorAll(":scope > span, :scope > button") ?? [])].map(
+      (each) => each.textContent || each.getAttribute("aria-label"),
+    ),
+  ).toEqual(["Threads", "Pull requests", "More places"]);
+  expect(places?.querySelector("[aria-current]")?.textContent).toBe("Threads");
+  await act(async () => button(places as HTMLElement, "Pull requests")?.click());
+  expect(went).toEqual([["pulls", {}]]);
+  await act(async () => button(places as HTMLElement, "More places")?.click());
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items().map((each) => each.querySelector(".matter-action-label")?.textContent)).toEqual([
     "Worktrees",
     "Repositories",
   ]);
-  // The list is the threads; the window's page is named too.
-  expect(
-    [...(places?.querySelectorAll("[aria-current]") ?? [])].map((each) => [
-      each.textContent,
-      each.getAttribute("aria-current"),
-    ]),
-  ).toEqual([
-    ["Threads", "true"],
-    ["Worktrees", "page"],
+  await act(async () => items()[0]?.click());
+  expect(went).toEqual([
+    ["pulls", {}],
+    ["worktrees", {}],
   ]);
-  await act(async () => button(places as HTMLElement, "Pull requests")?.click());
-  expect(went).toEqual([["pulls", {}]]);
   // In the scroller, so they scroll away; the strip of icons is gone.
   expect(places?.closest(".code-threads")).not.toBeNull();
   expect(element.querySelector(".code-sidebar-foot")).toBeNull();
@@ -230,12 +233,20 @@ test("away, its row stays, quiet, with no menu", async () => {
   expect(button(element, "More for Fix the harbor")).toBeUndefined();
 });
 
-test("Needs you is over the places, and a search takes its room", async () => {
-  const { element } = await list([A], {
-    agents: { [A.agentKey]: agent({ standing: "input" }) },
+test("Needs you is a word among the places, filters as on a desktop, and a search takes its room", async () => {
+  const B = thread("tthreadbbbbb", "Second", { order: 2 });
+  const { element } = await list([A, B], {
+    agents: { [A.agentKey]: agent({ standing: "input" }), [B.agentKey]: agent() },
   });
-  const heading = element.querySelector(".code-list-heading");
-  expect(heading?.querySelector("button")?.textContent).toBe("Needs you 1");
+  const places = element.querySelector<HTMLElement>('nav[aria-label="Code\'s places"]');
+  const needs = places?.querySelector<HTMLButtonElement>(".code-places-needs");
+  expect(needs?.textContent).toBe("Needs you 1");
+  expect(needs?.previousElementSibling?.textContent).toBe("Threads");
+  await act(async () => needs?.click());
+  expect(needs?.getAttribute("aria-pressed")).toBe("true");
+  expect(element.querySelector('[data-row][aria-label^="Second"]')).toBeNull();
+  await act(async () => needs?.click());
+  expect(element.querySelector('[data-row][aria-label^="Second"]')).not.toBeNull();
   const field = element.querySelector<HTMLInputElement>(
     'input[aria-label="Search threads"]',
   ) as HTMLInputElement;
@@ -244,7 +255,7 @@ test("Needs you is over the places, and a search takes its room", async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "har");
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect(element.querySelector(".code-list-heading")).toBeNull();
+  expect(element.querySelector('nav[aria-label="Code\'s places"]')).toBeNull();
 });
 
 test("Undo has its line over the dock while there is something to take back", async () => {

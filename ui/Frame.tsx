@@ -5,7 +5,16 @@
 // hadn't, and the list is the way out of its page.
 
 import { type Navigate, useComputer } from "@matter/sdk/window";
-import { Button, ListState, SidebarLayout, Tooltip, useCompact, useSidebar } from "@matter/ui";
+import {
+  ActionMenu,
+  Button,
+  ListState,
+  SidebarLayout,
+  Tooltip,
+  useActionMenu,
+  useCompact,
+  useSidebar,
+} from "@matter/ui";
 import { type ReactElement, type ReactNode, Suspense } from "react";
 import type { ThreadId } from "../src/stored/ids.ts";
 import type { Thread } from "../src/stored/threads.ts";
@@ -46,10 +55,12 @@ function Side({
 }) {
   const { picked } = useSidebar();
   const compact = useCompact();
+  const more = useActionMenu();
   const pick: Navigate<typeof views> = (to, params) => {
     picked();
     navigate(to, params);
   };
+  const elsewhere = PLACES.filter((each) => each.place !== "pulls");
   return (
     <div className="code-side">
       <ThreadList
@@ -59,35 +70,56 @@ function Side({
         navigate={pick}
         picked={picked}
         places={
-          compact ? (
-            // As words under the list's name: the list itself first.
-            <nav className="code-places" aria-label="Code's places">
-              <span aria-current="true">Threads</span>
-              {PLACES.toReversed().map((each) => (
-                <button
-                  key={each.place}
-                  type="button"
-                  aria-current={each.place === place ? "page" : undefined}
-                  onClick={() => pick(each.place, {})}
-                >
-                  {each.title}
-                </button>
-              ))}
-            </nav>
-          ) : (
-            PLACES.map((each) => (
-              <Tooltip key={each.place} label={each.title}>
-                <Button
-                  variant="ghost"
-                  className="code-sidebar-icon"
-                  icon={<ChromeIcon name={each.icon} />}
-                  aria-label={each.title}
-                  aria-current={each.place === place ? "page" : undefined}
-                  onClick={() => pick(each.place, {})}
-                />
-              </Tooltip>
-            ))
-          )
+          compact
+            ? // One row over the list: the list itself, Needs you, Pull requests,
+              // and the places seldom wanted behind More.
+              (needsYou: ReactNode) => (
+                <nav className="code-places" aria-label="Code's places">
+                  <span aria-current="true">Threads</span>
+                  {needsYou}
+                  <button
+                    type="button"
+                    aria-current={place === "pulls" ? "page" : undefined}
+                    onClick={() => pick("pulls", {})}
+                  >
+                    Pull requests
+                  </button>
+                  <Button
+                    {...more.button}
+                    variant="ghost"
+                    className="code-places-more"
+                    icon={<ChromeIcon name="more" />}
+                    aria-label="More places"
+                    active={more.open}
+                  />
+                  <ActionMenu
+                    menu={more}
+                    label="More places"
+                    groups={
+                      more.open
+                        ? [
+                            elsewhere.toReversed().map((each) => ({
+                              label: each.title,
+                              onSelect: () => pick(each.place, {}),
+                            })),
+                          ]
+                        : []
+                    }
+                  />
+                </nav>
+              )
+            : PLACES.map((each) => (
+                <Tooltip key={each.place} label={each.title}>
+                  <Button
+                    variant="ghost"
+                    className="code-sidebar-icon"
+                    icon={<ChromeIcon name={each.icon} />}
+                    aria-label={each.title}
+                    aria-current={each.place === place ? "page" : undefined}
+                    onClick={() => pick(each.place, {})}
+                  />
+                </Tooltip>
+              ))
         }
       />
     </div>
