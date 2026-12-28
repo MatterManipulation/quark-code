@@ -6,7 +6,7 @@
 - A pull request's address that isn't one is refused with a reason.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
 - Search finds every thread where the words were said, not only the busiest.
-- **Remove** and **Clone again** no longer warn of commits the host still has by a tag, and ask the host again after your yes when a tag was the reason. **Clone again** names a file it couldn't take along.
+- **Remove** and **Clone again** no longer warn of commits the host still has by a tag. **Remove** asks the host again after your yes when a tag was the reason, and **Clone again** checks that the fresh clone has those commits before it replaces the old one, and names a file it couldn't take along.
 - When a repository can't be trusted, the commit dialog and the Git button say why. On a computer without Git, Code says so. Open says when your computer has no app for a file.
 - Searching a pull request's authors, labels and reviewers keeps up with your typing, and a refused reviewer search says so.
 - A pull request's text keeps tags in inline code, links badges to their page and sets nested steps under their parent. Drafts show their sign in the thread list again.

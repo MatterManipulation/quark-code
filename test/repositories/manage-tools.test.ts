@@ -128,18 +128,29 @@ describe("Repository management tools", () => {
       }),
   );
 
-  for (const act of ["remove", "cloneAgain"] as const)
-    it.effect(`${act} keeps a release whose tag its remote dropped while the card waited`, () =>
+  for (const [act, during] of [
+    ["remove", "the card waited"],
+    ["cloneAgain", "the fresh clone downloaded"],
+  ] as const)
+    it.effect(`${act} keeps a release whose tag its remote dropped while ${during}`, () =>
       Effect.gen(function* () {
         let remote = "";
+        const drop = () => git(remote, "tag", "-d", "v1");
+        const downloading = yield* Deferred.make<void>();
         const { quark, repository, origin } = yield* withRepository(
           {},
           {
             ...allowed,
             answer: () => {
-              git(remote, "tag", "-d", "v1");
+              if (act === "remove") drop();
               return "confirmed";
             },
+          },
+          {
+            gitWaits: (args) =>
+              remote !== "" && args[0] === "clone"
+                ? Effect.andThen(Effect.sync(drop), Deferred.succeed(downloading, undefined))
+                : undefined,
           },
         );
         remote = origin;
@@ -147,10 +158,18 @@ describe("Repository management tools", () => {
         yield* released(clone);
         git(origin, "fetch", "--quiet", clone, "tag", "v1");
         const { id } = repository;
-        const refused = yield* act === "remove"
-          ? Effect.flip(quark.agent.call(repositoriesService.removeRepository, { id }))
-          : Effect.flip(quark.agent.call(repositoriesService.cloneRepositoryAgain, { id }));
-        assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        if (act === "remove") {
+          const refused = yield* Effect.flip(
+            quark.agent.call(repositoriesService.removeRepository, { id }),
+          );
+          assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        } else {
+          yield* quark.agent.call(repositoriesService.cloneRepositoryAgain, { id });
+          yield* Deferred.await(downloading);
+          yield* quark.until(repositoriesService.progress, (all) => all.length === 0);
+          const records = yield* quark.read(repositoriesService.syncRecords);
+          assert.strictEqual(records[id]?.failure?.code, "REPOSITORY_CHANGED");
+        }
         // The card had nothing to say of it: the remote held it then.
         assert.deepStrictEqual(quark.asked[0]?.input.rows ?? [], []);
         assert.strictEqual(git(clone, "show", "v1:release.txt"), "1");

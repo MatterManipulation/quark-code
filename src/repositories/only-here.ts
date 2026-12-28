@@ -109,6 +109,20 @@ export const stillKept = (repository: Repository, clone: string, kept: readonly 
         kept.filter((commit) => now.includes(commit)),
       );
 
+/** Whether the `fresh` clone has each of the card's `kept` on a ref: the remote
+ * may have dropped a tag since. The commit alone isn't enough, as a clone from
+ * a folder copies what no ref holds, and Git deletes that later. */
+export const holds = (fresh: string, kept: readonly string[]) =>
+  Effect.gen(function* () {
+    if (kept.length === 0) return true;
+    const missing = yield* (yield* Git).run(
+      ["rev-list", "--max-count=1", ...kept, "--not", "--all", "--"],
+      // 128: a commit isn't there at all.
+      { cwd: fresh, repository: null, ok: [128] },
+    );
+    return missing.code === 0 && missing.stdout.length === 0;
+  });
+
 /** What only `clone` holds; none for a clone never made. A branch at
  * `fromOrigin` (the sync record's: a commit Code saw inside the remote's
  * branch) holds only what came from the remote, so it is never listed as
