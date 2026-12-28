@@ -896,14 +896,17 @@
   padding-left: 4px;
   list-style: none;
 }
+/* Its box, and all it holds beside it: its words, then what is under them. */
 .code-md li[data-task] {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+}
+.code-md li[data-task] > :not(input) {
+  grid-column: 2;
 }
 .code-md li[data-task] > input {
-  flex: none;
-  align-self: flex-start;
+  align-self: start;
   margin: 3px 0 0;
 }
 .code-md li[data-task] > input:not(:disabled) {
