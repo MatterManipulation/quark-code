@@ -202,7 +202,7 @@ export function ResolveButton({ id, resolved }: { id: string; resolved: boolean 
       </Button>
       {resolve.problem && (
         <span className="code-pr-said" role="status">
-          The conversation could not be updated
+          The conversation could not be updated. {resolve.problem.message}
         </span>
       )}
     </>

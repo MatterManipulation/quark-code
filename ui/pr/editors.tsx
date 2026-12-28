@@ -18,6 +18,27 @@ import {
 import { Markdown } from "./Markdown.tsx";
 import { useOpen } from "./parts.tsx";
 
+/** ⌘ or Ctrl with Enter sends; Escape cancels, where there is something to cancel. */
+export const submitKeys =
+  (send: () => void, cancel?: () => void) => (event: React.KeyboardEvent) => {
+    // Some input methods confirm a word with an Enter that says only keyCode 229.
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (
+      event.key === "Enter" &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) send();
+    } else if (event.key === "Escape" && cancel !== undefined) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+    }
+  };
+
 /** Write and Preview, Cancel and Save: ⌘ or Ctrl with Enter saves, Escape cancels. */
 export function MarkdownEditor({
   value,
@@ -47,24 +68,12 @@ export function MarkdownEditor({
     // biome-ignore lint/a11y/noStaticElementInteractions: its keys are the field's, heard as they bubble.
     <div
       className="code-pr-editor"
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
-        if (
-          event.key === "Enter" &&
-          (event.metaKey || event.ctrlKey) &&
-          !event.shiftKey &&
-          !event.altKey
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!disabled && !event.repeat) onSave(draft);
-          return;
-        }
-        if (event.key !== "Escape" || saving) return;
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-      }}
+      onKeyDown={submitKeys(
+        () => {
+          if (!disabled) onSave(draft);
+        },
+        saving ? undefined : onCancel,
+      )}
     >
       <Segmented
         label="Markdown editor mode"

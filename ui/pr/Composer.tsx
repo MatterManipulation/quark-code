@@ -22,6 +22,7 @@ import { prKey } from "../../src/domain/prs/model.ts";
 import { prService } from "../../src/prs/service.ts";
 import { CompletingField } from "./Completing.tsx";
 import { useInlineConfirm } from "./confirm.ts";
+import { submitKeys } from "./editors.tsx";
 import { Glyph } from "./glyphs.tsx";
 import { can } from "./logic.ts";
 import {
@@ -42,15 +43,6 @@ const VERDICTS: readonly {
   { value: "approve", label: "Approve", sent: "Pull request approved" },
   { value: "request-changes", label: "Request changes", sent: "Changes requested" },
 ];
-
-/** ⌘ or Ctrl with Enter sends. */
-const sends = (event: React.KeyboardEvent<HTMLTextAreaElement>) =>
-  !event.nativeEvent.isComposing &&
-  event.nativeEvent.keyCode !== 229 &&
-  event.key === "Enter" &&
-  (event.metaKey || event.ctrlKey) &&
-  !event.shiftKey &&
-  !event.altKey;
 
 /** An unsent general comment kept by the enclosing page across unmounts
  * without sharing across windows or re-rendering the page on each keystroke. */
@@ -116,12 +108,7 @@ function CommentForm({
         placeholder="Leave a comment"
         aria-label="Comment on this pull request"
         onValue={onBody}
-        onKeyDown={(event) => {
-          if (!sends(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) send();
-        }}
+        onKeyDown={submitKeys(send)}
       />
       {post.problem && (
         <p className="code-pr-said" role="status">
@@ -249,12 +236,7 @@ function ReviewForm({
           reviewStore.start(key, detail.head);
           reviewStore.setSummary(key, next);
         }}
-        onKeyDown={(event) => {
-          if (!sends(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          if (!event.repeat) send();
-        }}
+        onKeyDown={submitKeys(send)}
       />
       {older > 0 && (
         <p className="code-pr-said" role="status">
