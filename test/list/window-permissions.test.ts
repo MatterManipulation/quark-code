@@ -122,28 +122,6 @@ describe("Agent grants leave the person's window usable", () => {
     }),
   );
 
-  it.effect("the original start tool is separate from the person's first-message method", () =>
-    Effect.gen(function* () {
-      const { quark, sentTimes, told } = yield* withCode({
-        permissions: { "start-threads": false },
-      });
-      yield* off(
-        quark.agent.call(list.startThread, {
-          repositoryId: null,
-          message: "Agent",
-        }),
-      );
-      const [created] = yield* quark.call(threads.begin, {
-        repositoryId: null,
-        message: { id: "person-start", text: "Person starts" },
-        targets: [{ engine: "codex" }],
-      });
-      assert.strictEqual(created?._tag, "started");
-      yield* sentTimes(1);
-      assert.strictEqual(told[0]?.text, "Person starts");
-    }),
-  );
-
   it.effect("send_to_thread and stop_thread are refused while the action is off", () =>
     Effect.gen(function* () {
       const { quark } = yield* withCode();

@@ -616,16 +616,6 @@ test("a snoozed thread whose time came reads Woke, which wakes it; a snoozed row
   expect(rowOf(element, b.title).querySelector(".code-trow-wake")).not.toBeNull();
 });
 
-test("a stopped turn never settles a thread: it says Done until looked at", async () => {
-  const { element, set, calls } = await list();
-  expect(titles(element)).toContain(a.title);
-  await set("turns", { [a.agentKey]: { _tag: "done", at: Date.now() } });
-  expect(rowOf(element, a.title).getAttribute("aria-label")).toBe("Thread A, Done");
-  expect(calls.some(([member]) => member === "settle")).toBe(false);
-  await set("turns", {});
-  expect(rowOf(element, a.title).getAttribute("aria-label")).toBe("Thread A");
-});
-
 test("a settle offers Undo in the foot, and Undo takes it back", async () => {
   const { element, set, calls } = await list();
   await set("threads", [

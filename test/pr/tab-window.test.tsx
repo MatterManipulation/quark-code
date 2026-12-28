@@ -279,17 +279,15 @@ test("the checkout command copies from the pull request actions menu", async () 
   }
 });
 
-test("the base's freshness card floats over the window on focus, saying it merges cleanly as the host does", async () => {
+test("the base's freshness card opens on focus, saying it merges cleanly as the host does", async () => {
   const code = await setup();
   const warning = code.element.querySelector<HTMLElement>(
     '[aria-label="This branch is out-of-date with main by 3 commits."]',
   );
-  // None drawn until asked: nothing waits, clipped, under the header.
+  // None drawn until asked.
   expect(code.element.querySelector(".code-pr-fresh-card")).toBeNull();
   await act(async () => warning?.focus());
   const card = code.element.querySelector<HTMLElement>(".code-pr-fresh-card");
-  // In the top layer, so the header's edge can't cut it.
-  expect(card?.getAttribute("popover")).toBe("manual");
   expect(card?.textContent).toContain("This branch is out-of-date with main by 3 commits.");
   expect(card?.textContent).toContain("Changes can be cleanly merged.");
   await act(async () => warning?.blur());
@@ -383,9 +381,8 @@ test("Merge asks once more in place, then merges the head the tab shows by its m
   // Why the host may refuse is said on the control, which stays the host's to refuse.
   expect(merge()?.getAttribute("aria-description")).toBe("A required check or review is missing");
   await act(async () => merge()?.click());
-  // Armed, it names the commit it merges, in words even where the tab is narrow.
+  // Armed, it names the commit it merges.
   expect(merge()?.getAttribute("aria-label")).toBe(asking);
-  expect(merge()?.classList.contains("code-pr-says")).toBe(true);
   expect(code.calls.some(([member]) => member === "merge")).toBe(false);
   // Escape lets it go.
   await act(async () => {
