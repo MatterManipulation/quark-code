@@ -35,8 +35,7 @@ export function FileTree({
       else next.add(path);
       return next;
     });
-  const act = (row: TreeRow, index: number) => {
-    setCurrent(index);
+  const act = (row: TreeRow) => {
     if (row.kind === "folder") toggle(row.path);
     else pick(row.path);
   };
@@ -59,15 +58,15 @@ export function FileTree({
           aria-current={(row.kind === "file" && row.path === here) || undefined}
           data-viewed={(row.kind === "file" && viewed.has(row.path)) || undefined}
           style={{ paddingInlineStart: `${8 + row.depth * 14}px` }}
-          onClick={() => act(row, index)}
+          // The row with the focus, however it came, is the tree's current row.
+          onFocus={() => setCurrent(index)}
+          onClick={() => act(row)}
           onKeyDown={(event) => {
             const move = treeMove(rows, index, event.key);
             if (move.kind === "none") return;
             event.preventDefault();
-            if (move.kind === "focus") {
-              setCurrent(move.at);
-              items.current[move.at]?.focus();
-            } else if (move.kind === "toggle") toggle(move.path);
+            if (move.kind === "focus") items.current[move.at]?.focus();
+            else if (move.kind === "toggle") toggle(move.path);
             else pick(move.path);
           }}
         >

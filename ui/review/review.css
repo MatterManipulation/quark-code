@@ -525,6 +525,9 @@
   left: anchor(left);
   width: min(420px, calc(100vw - 32px));
   min-width: 0;
+  /* Taller than Matter's menus, for several repositories' trees; Matter's
+     placing still keeps it in the window. */
+  max-height: min(60dvh, 560px);
 }
 .code-file-menu .code-tree {
   max-height: none;

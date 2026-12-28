@@ -9,16 +9,9 @@
 // reaches the top.
 import { testWindowPort } from "@matter/testing";
 import { act, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  type ChooserActs,
-  type ChooserSlot,
-  FileChooser,
-  FileJump,
-} from "../../ui/review/FileJump.tsx";
-import { FileTree } from "../../ui/review/FileTree.tsx";
+import { ChooserTree, FileChooser, FileJump, makeFileChooser } from "../../ui/review/FileJump.tsx";
 import { jumpTo } from "../../ui/review/Overview.tsx";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
@@ -31,6 +24,10 @@ const run = testWindowPort();
 
 /** The view: what scrolls, and where it is scrolled to. */
 let body: HTMLDivElement | null = null;
+/** Hidden behind another tab, every file measures nothing. */
+let hidden = false;
+/** The panel in front or not, and each file drawn anew, as a live edit does. */
+let page: { front(on: boolean): void; redraw(): void } | undefined;
 const realRect = HTMLElement.prototype.getBoundingClientRect;
 const realIntoView = Element.prototype.scrollIntoView;
 beforeEach(() => {
@@ -42,6 +39,7 @@ beforeEach(() => {
   };
   // jsdom lays nothing out: each file is where its place in the list puts it.
   HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    if (hidden) return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 } as DOMRect;
     const at = PATHS.indexOf(this.dataset.anchor ?? "");
     const top = at < 0 ? 0 : at * HEIGHT - (body?.scrollTop ?? 0);
     return { top, bottom: top + HEIGHT, left: 0, right: 0, width: 0, height: HEIGHT } as DOMRect;
@@ -56,6 +54,8 @@ afterEach(async () => {
   await cleanup?.();
   cleanup = undefined;
   body = null;
+  hidden = false;
+  page = undefined;
   HTMLElement.prototype.getBoundingClientRect = realRect;
   Element.prototype.scrollIntoView = realIntoView;
   vi.unstubAllGlobals();
@@ -75,27 +75,23 @@ const scrollTo = (view: HTMLElement, top: number) => {
 
 /** Draws the chooser over the files, each of `repositories` a section of
  * the view, and drawing its own tree into the chooser from outside the menu,
- * as the page's repositories do. Under the files, a comment's box. */
+ * as the page's repositories do. Under the files, a comment's box and button. */
 async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
   function Page() {
     const scroller = useRef<HTMLDivElement>(null);
-    const [slot, setSlot] = useState<ChooserSlot | null>(null);
-    const acts = useRef<ChooserActs>({ picked: () => {}, moved: () => {} });
+    const [chooser] = useState(makeFileChooser);
+    const [front, setFront] = useState(true);
+    const [drawn, setDrawn] = useState(0);
+    page = { front: setFront, redraw: () => setDrawn((times) => times + 1) };
     return (
-      <FileChooser.Provider
-        value={{
-          slot,
-          picked: (file) => acts.current.picked(file),
-          moved: (file) => acts.current.moved(file),
-        }}
-      >
-        <FileJump body={scroller} on slot={slot} setSlot={setSlot} acts={acts} />
+      <FileChooser.Provider value={chooser}>
+        <FileJump body={scroller} on={front} />
         {/* As the overview's rows go to a repository. */}
         {repositories.map((paths, at) => (
           <button
             key={paths.join()}
             type="button"
-            onClick={() => acts.current.moved(jumpTo(scroller.current, `m${at}`, false))}
+            onClick={() => chooser.moved(jumpTo(scroller.current, `m${at}`, false))}
           >
             {`Go to repository ${at}`}
           </button>
@@ -113,33 +109,36 @@ async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
               data-membership={`m${at}`}
             >
               {paths.map((path) => (
-                <section key={path} data-anchor={path} aria-label={path} tabIndex={-1} />
+                <section
+                  key={`${path}:${drawn}`}
+                  data-anchor={path}
+                  aria-label={path}
+                  tabIndex={-1}
+                />
               ))}
             </section>
           ))}
           <textarea aria-label="Comment" />
+          <button type="button">Comment</button>
         </div>
         {/* As each repository's files draw their tree into the open chooser. */}
-        {slot !== null &&
-          repositories.map((paths, at) =>
-            createPortal(
-              <FileTree
-                paths={paths}
-                viewed={new Set()}
-                here={slot.path}
-                pick={(path) => {
-                  const target = scroller.current?.querySelector<HTMLElement>(
-                    `[data-anchor="${path}"]`,
-                  );
-                  if (scroller.current === null || target == null) return;
-                  scrollTo(scroller.current, PATHS.indexOf(path) * HEIGHT);
-                  acts.current.picked(target);
-                }}
-              />,
-              slot.element,
-              String(at),
-            ),
-          )}
+        {repositories.map((paths, at) => (
+          <ChooserTree
+            key={paths.join()}
+            membership={`m${at}`}
+            name={undefined}
+            paths={paths}
+            viewed={new Set()}
+            pick={(path) => {
+              const target = scroller.current?.querySelector<HTMLElement>(
+                `[data-anchor="${path}"]`,
+              );
+              if (scroller.current === null || target == null) return;
+              scrollTo(scroller.current, PATHS.indexOf(path) * HEIGHT);
+              chooser.picked(target);
+            }}
+          />
+        ))}
       </FileChooser.Provider>
     );
   }
@@ -194,6 +193,12 @@ test("the arrows step one file by its place, naming a last file that can't reach
   expect(named()).toBe("c.ts");
   // The view moves without the person, as files above grow once read: the name stays.
   await act(async () => scrollTo(view, 120));
+  await frame();
+  expect(named()).toBe("c.ts");
+  // A sideways wheel, along a long line, leaves it too.
+  await act(async () => {
+    view.dispatchEvent(new WheelEvent("wheel", { deltaX: 40, deltaY: 2 }));
+  });
   await frame();
   expect(named()).toBe("c.ts");
   // The person's own wheel: the file at the top is named again.
@@ -273,7 +278,7 @@ test("a jump to a repository names its first file, whatever was held", async () 
   expect(named()).toBe("a.ts");
 });
 
-test("a scrolling key ends the held file, but not one typed in a field or on a button", async () => {
+test("a scrolling key ends the held file, but not one typed in a field, nor Space on a button", async () => {
   const { host, view } = await draw();
   const named = () => chooser(host)?.textContent;
   await press(arrow(host, "Next file"), "Next file");
@@ -287,7 +292,45 @@ test("a scrolling key ends the held file, but not one typed in a field or on a b
   };
   await keyOn(view.querySelector("textarea"), "ArrowUp");
   expect(named()).toBe("c.ts");
-  await keyOn(view.querySelector('[data-anchor="src/c.ts"]'), "PageUp");
+  await keyOn(view.querySelector("button"), " ");
+  expect(named()).toBe("c.ts");
+  // Page Up on that button still scrolls the view.
+  await keyOn(view.querySelector("button"), "PageUp");
   // The view is where c.ts left it: b.ts is the file at the top.
   expect(named()).toBe("b.ts");
+});
+
+test("a held file drawn anew, as a live edit draws it, is still the one named", async () => {
+  const { host } = await draw();
+  const named = () => chooser(host)?.textContent;
+  await press(arrow(host, "Next file"), "Next file");
+  await press(arrow(host, "Next file"), "Next file");
+  expect(named()).toBe("c.ts");
+  const before = host.querySelector('[data-anchor="src/c.ts"]');
+  await act(async () => page?.redraw());
+  await frame();
+  expect(host.querySelector('[data-anchor="src/c.ts"]') !== before, "drawn anew").toBe(true);
+  expect(named()).toBe("c.ts");
+  expect(arrow(host, "Next file")?.disabled).toBe(true);
+});
+
+test("hidden behind another tab and shown again, the name is the one it was", async () => {
+  const { host, view } = await draw();
+  const named = () => chooser(host)?.textContent;
+  await press(arrow(host, "Next file"), "Next file");
+  expect(named()).toBe("b.ts");
+  // Hidden, every file measures nothing, and the files are drawn anew.
+  hidden = true;
+  await act(async () => page?.front(false));
+  await act(async () => {
+    page?.redraw();
+    view.dispatchEvent(new Event("scroll"));
+  });
+  await frame();
+  expect(named()).toBe("b.ts");
+  hidden = false;
+  await act(async () => page?.front(true));
+  await frame();
+  expect(named()).toBe("b.ts");
+  expect(arrow(host, "Previous file")?.disabled).toBe(false);
 });

@@ -37,13 +37,7 @@ import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { readKey, threadReads } from "../kept-reads.ts";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ChangesDock, CountFiles } from "./ChangesDock.tsx";
-import {
-  ChangedCountSlot,
-  type ChooserActs,
-  type ChooserSlot,
-  FileChooser,
-  FileJump,
-} from "./FileJump.tsx";
+import { ChangedCountSlot, FileChooser, FileJump, makeFileChooser } from "./FileJump.tsx";
 import { GoToFile } from "./Files.tsx";
 import { FileReadPanel } from "./file-admission.tsx";
 import { History } from "./History.tsx";
@@ -125,33 +119,15 @@ export function ReviewPanel({
     setTree(tree === id ? null : id);
     if (tree === id) viewButton.current?.focus();
   };
-  // On a desktop, the file chooser while it is open, where each repository
-  // draws its tree, and what a file picked in it does.
-  const [chooserSlot, setChooserSlot] = useState<ChooserSlot | null>(null);
-  const acts = useRef<ChooserActs>({ picked: () => {}, moved: () => {} });
-  const chooser = useMemo(
-    () => ({
-      slot: chooserSlot,
-      picked: (file: HTMLElement) => acts.current.picked(file),
-      moved: (file: HTMLElement | null) => acts.current.moved(file),
-    }),
-    [chooserSlot],
-  );
+  // On a desktop, the file chooser and the files it names and takes you to.
+  const [chooser] = useState(makeFileChooser);
   const all = Object.values(counts);
   const files = all.reduce((sum, each) => sum + each.files, 0);
   const viewed = all.reduce((sum, each) => sum + each.viewed, 0);
   const bar = (
     <div className="code-review-bar">
       <ScopePicker scope={scope ?? "thread"} pick={setScope} />
-      {!compact && (
-        <FileJump
-          body={body}
-          on={!endPanelCollapsed}
-          slot={chooserSlot}
-          setSlot={setChooserSlot}
-          acts={acts}
-        />
-      )}
+      {!compact && <FileJump body={body} on={active} />}
       {/* How many files are viewed, or with several repositories how many
           changed (`RepositoryFiles`, `Sections`). */}
       <span ref={setCountSlot} className="code-review-count-slot" />
@@ -196,11 +172,11 @@ export function ReviewPanel({
   );
   return (
     <FileReadPanel>
-      {!compact && bar}
-      <ChangedCountSlot.Provider value={countSlot}>
-        <CountFiles.Provider value={count}>
-          <GoToFile.Provider value={goTo}>
-            <FileChooser.Provider value={chooser}>
+      <FileChooser.Provider value={chooser}>
+        {!compact && bar}
+        <ChangedCountSlot.Provider value={countSlot}>
+          <CountFiles.Provider value={count}>
+            <GoToFile.Provider value={goTo}>
               <div ref={body} className="code-review-body">
                 {/* On a compact page its line goes with the files. */}
                 {compact && bar}
@@ -216,21 +192,21 @@ export function ReviewPanel({
                   <History thread={thread} />
                 )}
               </div>
-            </FileChooser.Provider>
-          </GoToFile.Provider>
-        </CountFiles.Provider>
-        {compact && front && !endPanelCollapsed && (
-          <>
-            <div ref={slot} className="code-act-said" />
-            <ChangesDock
-              body={body}
-              files={files}
-              viewed={viewed}
-              several={thread.repositories.length > 1}
-            />
-          </>
-        )}
-      </ChangedCountSlot.Provider>
+            </GoToFile.Provider>
+          </CountFiles.Provider>
+          {compact && front && !endPanelCollapsed && (
+            <>
+              <div ref={slot} className="code-act-said" />
+              <ChangesDock
+                body={body}
+                files={files}
+                viewed={viewed}
+                several={thread.repositories.length > 1}
+              />
+            </>
+          )}
+        </ChangedCountSlot.Provider>
+      </FileChooser.Provider>
     </FileReadPanel>
   );
 }

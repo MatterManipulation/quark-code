@@ -7,12 +7,16 @@ import {
   createContext,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import { ChromeIcon } from "../ChromeIcon.tsx";
+import { FileTree } from "./FileTree.tsx";
 import { fileToward } from "./file-toward.ts";
 
 /** Where the bar says how many files are viewed, or with several
@@ -27,7 +31,11 @@ export function BarCount({ count, of, words }: { count: number; of: number; word
       <span className="code-review-count-words">
         {count} of {of} {words}
       </span>
-      <span className="code-review-count-short" aria-hidden="true">
+      <span
+        className="code-review-count-short"
+        aria-hidden="true"
+        title={`${count} of ${of} ${words}`}
+      >
         {count}/{of}
       </span>
     </span>
@@ -43,7 +51,7 @@ export interface ChooserSlot {
 }
 
 /** What the chooser hears of the person's moves elsewhere in Changes. */
-export interface ChooserActs {
+interface ChooserActs {
   /** A file picked in the chooser, the view taken to it: it closes. */
   picked(file: HTMLElement): void;
   /** The view taken somewhere on the person's word (a repository, a line):
@@ -51,12 +59,68 @@ export interface ChooserActs {
   moved(file: HTMLElement | null): void;
 }
 
-/** The open chooser, and what it hears. */
-export const FileChooser = createContext<{ readonly slot: ChooserSlot | null } & ChooserActs>({
-  slot: null,
-  picked: () => {},
-  moved: () => {},
-});
+/** The chooser and the panel's files, one link for a panel: what reads it
+ * draws again only where it follows the open slot (`ChooserTree`), so
+ * opening the chooser draws no file again. */
+export const makeFileChooser = () => {
+  let slot: ChooserSlot | null = null;
+  let acts: ChooserActs = { picked: () => {}, moved: () => {} };
+  const hearing = new Set<() => void>();
+  return {
+    slot: () => slot,
+    subscribe: (hear: () => void) => {
+      hearing.add(hear);
+      return () => {
+        hearing.delete(hear);
+      };
+    },
+    open: (next: ChooserSlot | null) => {
+      if (next === slot) return;
+      slot = next;
+      for (const hear of hearing) hear();
+    },
+    hear: (next: ChooserActs) => {
+      acts = next;
+    },
+    picked: (file: HTMLElement) => acts.picked(file),
+    moved: (file: HTMLElement | null) => acts.moved(file),
+  };
+};
+
+export const FileChooser = createContext(makeFileChooser());
+
+const useSlot = () => {
+  const chooser = useContext(FileChooser);
+  return useSyncExternalStore(chooser.subscribe, chooser.slot);
+};
+
+/** A repository's tree in the open chooser, under its name among several,
+ * the file you are at marked where it is this repository's. */
+export function ChooserTree({
+  membership,
+  name,
+  paths,
+  viewed,
+  pick,
+}: {
+  membership: string;
+  name: string | undefined;
+  paths: readonly string[];
+  viewed: ReadonlySet<string>;
+  pick(path: string): void;
+}) {
+  const slot = useSlot();
+  if (slot === null) return null;
+  const here =
+    slot.membership === undefined || slot.membership === membership ? slot.path : undefined;
+  return createPortal(
+    <div className="code-file-menu-group" data-membership={membership}>
+      {name !== undefined && <h4 className="code-file-menu-name">{name}</h4>}
+      <FileTree paths={paths} viewed={viewed} here={here} pick={pick} />
+    </div>,
+    slot.element,
+  );
+}
 
 /** Each file in `body`, with its distance from the top of the view under
  * the headers held there: a repository's stays over its files, read once
@@ -93,16 +157,17 @@ export function step(body: HTMLElement, by: 1 | -1) {
 /** A file this near the top is the one there: a scroll lands on whole pixels. */
 const NEAR = 2;
 
-/** Which of `files` you are at: the one picked or stepped to, `held`, else
- * the last whose top has reached the view's, else the first. */
-const currentOf = (files: ReturnType<typeof filesIn>, held: HTMLElement | undefined) => {
-  const kept = held === undefined ? -1 : files.findIndex((each) => each.file === held);
-  return kept >= 0
-    ? kept
-    : Math.max(
-        0,
-        files.findLastIndex((each) => each.top <= NEAR),
-      );
+/** Which of `files` you are at: the one picked or stepped to, held by its
+ * anchor (a live edit draws it anew), else the last whose top has reached
+ * the view's, else the first. A held file no longer listed lets go. */
+const currentOf = (files: ReturnType<typeof filesIn>, held: { current: string | null }) => {
+  const kept = files.findIndex((each) => each.file.dataset.anchor === held.current);
+  if (kept >= 0) return kept;
+  held.current = null;
+  return Math.max(
+    0,
+    files.findLastIndex((each) => each.top <= NEAR),
+  );
 };
 
 /** The file you are at, and whether there is one before or after it. */
@@ -122,18 +187,20 @@ const same = (one: AtTop | null, other: AtTop | null) =>
     one.before === other.before &&
     one.after === other.after);
 
-/** Keys that scroll the view, and where they do something else. */
+/** Keys that scroll the view, and the fields where they type instead. */
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
-const TYPED = 'input, textarea, select, button, [contenteditable]:not([contenteditable="false"])';
+const FIELDS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
 
 /** The file you are at in `body`, as it scrolls and its files change, and
  * the way to another. A file picked or stepped to stays the one you are at
  * until you scroll yourself (wheel, touch, a scrolling key, or a press on
  * the scrollbar), so a short last file that can't reach the top is still
- * named, and files growing as they are read don't take its name away. */
+ * named, and files growing as they are read don't take its name away.
+ * Watched only while `on`: hidden, every file measures nothing, so the name
+ * and the hold stay as they were until it shows again. */
 function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
   const [at, setAt] = useState<AtTop | null>(null);
-  const held = useRef<HTMLElement | null>(null);
+  const held = useRef<string | null>(null);
   const again = useRef(() => {});
   useEffect(() => {
     const scroller = body.current;
@@ -142,7 +209,7 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
     const look = () => {
       frame = 0;
       const files = filesIn(scroller);
-      const index = currentOf(files, held.current ?? undefined);
+      const index = currentOf(files, held);
       const here = files[index];
       const now =
         here === undefined
@@ -168,17 +235,22 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
       held.current = null;
       schedule();
     };
-    // Not a key typed in a field or pressed on a button.
+    // A mostly sideways wheel (lines not wrapped) leaves the file where it is.
+    const wheeled = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) own();
+    };
+    // Not a key typed in a field, nor Space pressing a button.
     const keyed = (event: KeyboardEvent) => {
-      if (!SCROLL_KEYS.has(event.key)) return;
-      if (event.target instanceof Element && event.target.closest(TYPED) !== null) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!SCROLL_KEYS.has(event.key) || target?.closest(FIELDS)) return;
+      if (event.key === " " && target?.closest("button")) return;
       own();
     };
     // A press on the scroller itself, not on what it holds, is on its scrollbar.
     const pressed = (event: PointerEvent) => {
       if (event.target === scroller) own();
     };
-    scroller.addEventListener("wheel", own, { passive: true });
+    scroller.addEventListener("wheel", wheeled, { passive: true });
     scroller.addEventListener("touchmove", own, { passive: true });
     scroller.addEventListener("keydown", keyed);
     scroller.addEventListener("pointerdown", pressed);
@@ -187,20 +259,18 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
     changed.observe(scroller, { childList: true, subtree: true });
     return () => {
       scroller.removeEventListener("scroll", schedule);
-      scroller.removeEventListener("wheel", own);
+      scroller.removeEventListener("wheel", wheeled);
       scroller.removeEventListener("touchmove", own);
       scroller.removeEventListener("keydown", keyed);
       scroller.removeEventListener("pointerdown", pressed);
       changed.disconnect();
       cancelAnimationFrame(frame);
       again.current = () => {};
-      held.current = null;
-      setAt(null);
     };
   }, [body, on]);
   /** `file` is the one you are at, until you scroll; none, the one at the top. */
   const hold = useCallback((file: HTMLElement | null) => {
-    held.current = file;
+    held.current = file?.dataset.anchor ?? null;
     again.current();
   }, []);
   /** To the file before or after the one you are at, by its place in the list. */
@@ -208,7 +278,7 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
     const scroller = body.current;
     if (scroller === null) return;
     const files = filesIn(scroller);
-    const index = currentOf(files, held.current ?? undefined);
+    const index = currentOf(files, held);
     const here = files[index];
     const partway = by === -1 && held.current === null && here !== undefined && here.top < -NEAR;
     const to = files[partway ? index : index + by];
@@ -219,45 +289,40 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
   return { at, hold, go };
 }
 
-/** The chooser and its arrows, while `body` shows files. */
+/** The chooser and its arrows, while `body` shows files and `on`, in front. */
 export function FileJump({
   body,
   on,
-  slot,
-  setSlot,
-  acts,
 }: {
   /** What scrolls, holding the files. */
   body: RefObject<HTMLElement | null>;
   on: boolean;
-  slot: ChooserSlot | null;
-  setSlot(slot: ChooserSlot | null): void;
-  /** Holds what the chooser does with the person's moves (`ChooserActs`). */
-  acts: { current: ChooserActs };
 }) {
+  const chooser = useContext(FileChooser);
+  const slot = useSlot();
   const { at, hold, go } = useCurrentFile(body, on);
   const { open, setOpen, wrap, trigger, close } = usePopoverMenu(at === null);
   const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    acts.current = {
+    chooser.hear({
       picked: (file) => {
         hold(file);
         setOpen(false);
       },
       moved: hold,
-    };
-  }, [acts, hold, setOpen]);
+    });
+  }, [chooser, hold, setOpen]);
   // Opened, the trees are drawn in it, the file you are at marked.
   const opened = useEffectEvent(() => {
     const element = menu.current;
     if (element === null || at === null) return;
-    setSlot({ element, path: at.path, membership: at.membership });
+    chooser.open({ element, path: at.path, membership: at.membership });
   });
   useEffect(() => {
     if (!open) return;
     opened();
-    return () => setSlot(null);
-  }, [open, setSlot]);
+    return () => chooser.open(null);
+  }, [open, chooser]);
   // Once they are in, that file's row has the focus, in view.
   useEffect(() => {
     const element = slot?.element;

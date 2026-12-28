@@ -30,7 +30,7 @@ import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx"
 import { useThreadLocation } from "../thread/location.tsx";
 import { CountFiles } from "./ChangesDock.tsx";
 import { CommentBox } from "./CommentBox.tsx";
-import { BarCount, ChangedCountSlot, FileChooser } from "./FileJump.tsx";
+import { BarCount, ChangedCountSlot, ChooserTree, FileChooser } from "./FileJump.tsx";
 import { FileTree } from "./FileTree.tsx";
 import { useFileAdmission } from "./file-admission.tsx";
 import { LineThreadView, useLineThreads } from "./LineThreads.tsx";
@@ -114,32 +114,21 @@ export function RepositoryFiles({
       }),
     [],
   );
-  // The open chooser marks the file you are at, where it is this repository's.
-  const opened = chooser.slot;
-  const here =
-    opened !== null && (opened.membership === undefined || opened.membership === membershipId)
-      ? opened.path
-      : undefined;
-  const tree = (
-    <FileTree
-      paths={shown.map((file) => file.path)}
-      viewed={new Set(shown.filter(isViewed).map((file) => file.path))}
-      here={compact ? undefined : here}
-      pick={(path) => {
-        change?.({
-          file: path,
-          repository: comparison.repository as RepositoryId,
-          line: undefined,
-        });
-        const target = root.current?.querySelector<HTMLElement>(
-          `[data-anchor="${CSS.escape(anchorOf(membershipId, path))}"]`,
-        );
-        target?.scrollIntoView({ block: "start" });
-        target?.focus({ preventScroll: true });
-        if (target != null) chooser.picked(target);
-      }}
-    />
-  );
+  const paths = shown.map((file) => file.path);
+  const viewedPaths = new Set(shown.filter(isViewed).map((file) => file.path));
+  const pick = (path: string) => {
+    change?.({
+      file: path,
+      repository: comparison.repository as RepositoryId,
+      line: undefined,
+    });
+    const target = root.current?.querySelector<HTMLElement>(
+      `[data-anchor="${CSS.escape(anchorOf(membershipId, path))}"]`,
+    );
+    target?.scrollIntoView({ block: "start" });
+    target?.focus({ preventScroll: true });
+    if (target != null) chooser.picked(target);
+  };
   return (
     <div ref={root} className="code-repository-files">
       {/* On a desktop, the bar says the count, and its file chooser holds the tree. */}
@@ -148,22 +137,25 @@ export function RepositoryFiles({
         shown.length > 1 &&
         countSlot !== null &&
         createPortal(<BarCount count={viewedCount} of={shown.length} words="viewed" />, countSlot)}
-      {!compact &&
-        shown.length > 0 &&
-        opened !== null &&
-        createPortal(
-          <div className="code-file-menu-group" data-membership={membershipId}>
-            {name !== undefined && <h4 className="code-file-menu-name">{name}</h4>}
-            {tree}
-          </div>,
-          opened.element,
-        )}
+      {!compact && shown.length > 0 && (
+        <ChooserTree
+          membership={membershipId}
+          name={name}
+          paths={paths}
+          viewed={viewedPaths}
+          pick={pick}
+        />
+      )}
       {hidden > 0 && (
         <p className="code-hint">
           {hidden === 1 ? "1 test file hidden" : `${hidden} test files hidden`}
         </p>
       )}
-      {compact && shown.length > 6 && <Tree membershipId={membershipId}>{tree}</Tree>}
+      {compact && shown.length > 6 && (
+        <Tree membershipId={membershipId}>
+          <FileTree paths={paths} viewed={viewedPaths} pick={pick} />
+        </Tree>
+      )}
       <FilePage
         threadId={threadId}
         membershipId={membershipId}
