@@ -8,7 +8,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Thread } from "../../src/stored/threads.ts";
 import { Frame } from "../../ui/Frame.tsx";
-import { ThreadList } from "../../ui/list/ThreadList.tsx";
+import { typeInto } from "../mounted.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
 const NOW = Date.now();
@@ -43,10 +43,7 @@ const agent = (over: object = {}) => ({
   ...over,
 });
 
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
+afterEach(() => {
   localStorage.clear();
 });
 
@@ -78,7 +75,6 @@ async function list(
       </Frame>,
     ),
   );
-  gone = window.gone;
   const { element } = window;
   const row = (title: string) =>
     element.querySelector<HTMLElement>(`[data-row][aria-label^="${title}"]`) as HTMLElement;
@@ -251,37 +247,21 @@ test("Needs you is a word among the places, filters as on a desktop, and a searc
     'input[aria-label="Search threads"]',
   ) as HTMLInputElement;
   expect(field.placeholder).toBe("Search threads");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "har");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await typeInto(field, "har");
   expect(element.querySelector('nav[aria-label="Code\'s places"]')).toBeNull();
 });
 
 test("Undo has its line over the dock while there is something to take back", async () => {
   const B = thread("tthreadbbbbb", "Second", { order: 2 });
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [key, value] of Object.entries({
-    threads: [A, B],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(key, value);
-  const frame = testFrame({ compact: true });
-  const window = await drawn(code.port, () =>
-    frame.wrap(<ThreadList current={undefined} navigate={() => {}} />),
-  );
-  gone = window.gone;
-  expect(window.element.querySelector(".code-sidebar-foot")).toBeNull();
-  await act(async () => button(window.element, "More for Fix the harbor")?.click());
+  const { element } = await list([A, B]);
+  expect(element.querySelector(".code-sidebar-foot")).toBeNull();
+  await act(async () => button(element, "More for Fix the harbor")?.click());
   const down = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((each) =>
     each.textContent?.startsWith("Move down"),
   );
   await act(async () => down?.click());
   await act(async () => {});
-  expect(window.element.querySelector(".code-sidebar-foot .code-undo-button")).not.toBeNull();
+  expect(element.querySelector(".code-sidebar-foot .code-undo-button")).not.toBeNull();
 });
 
 /** A finger on a row, in order: what a phone's browser sends for it. */

@@ -22,11 +22,10 @@ import { write } from "../domain/testing.ts";
 import { looked, threadIn, withGitHub } from "../git/git-testing.ts";
 import {
   type Code,
-  cloned,
   FOREVER,
   folderOf,
+  libAdded,
   membershipOf,
-  originRepo,
   setupEnded,
   start,
   startedThread,
@@ -102,12 +101,7 @@ describe("Settling a thread by hand", () => {
       Effect.gen(function* () {
         const { quark, repository } = yield* withRepository();
         const { id, membership: busy } = yield* startedThread(quark, repository.id);
-        const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
-        const clean = yield* quark.call(threadsService.addRepository, {
-          threadId: id,
-          repositoryId: lib.id,
-        });
-        yield* setupEnded(quark, id, clean.id);
+        const { membership: clean } = yield* libAdded(quark, id);
         yield* write(folderOf(quark, id, busy), { "notes.txt": "mine\n" });
         yield* quark.call(threadListService.settle, { threadId: id });
         yield* TestClock.adjust(UNDO);

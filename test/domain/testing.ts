@@ -1,12 +1,8 @@
 // What the tests share: real Git in temporary repositories, removed with the
-// test's scope, and `untrusted`: a `Trust` that trusts no repository, as each
-// is until the person trusts it. `replay`: an HTTP client that answers each address with a
-// recorded host answer (`fixtures/`) and keeps every request it was sent, so
-// a test reads what Code asked a host as well as what it made of the answer;
-// an address with no answer is a test bug, and dies naming it. `pace`:
-// Matter's `Poller` as it keeps its pace, on the test clock.
+// test's scope, and stand-ins for Trust, hosts and Matter's Poller.
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -22,11 +18,13 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
 import { Caught } from "../../src/domain/coded.ts";
 import { Git } from "../../src/domain/git/git.ts";
+import type { Credential } from "../../src/domain/hosts/api.ts";
 import { Http } from "../../src/domain/hosts/http.ts";
-import { Programs } from "../../src/domain/programs.ts";
+import { type ProgramOptions, Programs } from "../../src/domain/programs.ts";
 import { PORTS, Worktree } from "../../src/domain/thread.ts";
 import { Trust } from "../../src/domain/trust.ts";
 import { nodePrograms, ProgramNotStarted } from "./node-programs.ts";
@@ -71,6 +69,18 @@ export const gitOver = (trust: Layer.Layer<Trust>) =>
 
 export const gitLayer = gitOver(untrusted);
 export const trustedGitLayer = gitOver(trusted);
+/** Git over a Trust that trusts the repository and exactly `digests` of its own. */
+export const gitTrusting = (digests: ReadonlySet<string>) =>
+  gitOver(
+    Layer.succeed(
+      Trust,
+      Trust.of({
+        trusts: () => Effect.succeed(true),
+        madeFrom: () => Effect.succeed(true),
+        settings: () => Effect.succeed(digests),
+      }),
+    ),
+  );
 
 /** A folder of its own, removed when the scope ends. */
 export const tempDir = Effect.acquireRelease(
@@ -85,28 +95,28 @@ export const IDENTITY = {
   GIT_COMMITTER_EMAIL: "test@example.invalid",
 };
 
-/** Runs git as a test sets things up, outside the service under test. */
 /** The test's own hand in a repository: plain Git, never Code's, with no
  * hook and nothing signed. */
-export const sh = (cwd: string, ...args: string[]) =>
-  Effect.sync(() =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
-        "-c",
-        "commit.gpgSign=false",
-        ...args,
-      ],
-      {
-        cwd,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, ...IDENTITY, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
-      },
-    ),
+const runGit = (cwd: string, ...args: string[]) =>
+  execFileSync(
+    "git",
+    [
+      "-c",
+      `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+      "-c",
+      "commit.gpgSign=false",
+      ...args,
+    ],
+    {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ...IDENTITY, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
+    },
   );
+
+/** `runGit` as a step of a test. */
+export const sh = (cwd: string, ...args: string[]) => Effect.sync(() => runGit(cwd, ...args));
 
 export const write = (root: string, files: Readonly<Record<string, string>>) =>
   Effect.sync(() => {
@@ -120,7 +130,30 @@ const DOMAIN_REPO_TEMPLATES_KEY = Symbol.for("@matter/code/test/domainRepoTempla
 const domainRepoTemplates = globalThis as { [DOMAIN_REPO_TEMPLATES_KEY]?: Map<string, string> };
 const MAX_DOMAIN_REPO_TEMPLATES = 32;
 
-function getDomainRepoTemplate(files: Readonly<Record<string, string>>): string | null {
+interface Identified {
+  /** Whether the repository names its own user, as a clone copies one. */
+  readonly named?: boolean;
+}
+
+function firstCommit(dir: string, files: Readonly<Record<string, string>>, named: boolean) {
+  runGit(dir, "init", "--quiet", "--initial-branch=main");
+  if (named) {
+    runGit(dir, "config", "user.name", "Test");
+    runGit(dir, "config", "user.email", "test@example.invalid");
+  }
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(dir, path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+  runGit(dir, "add", "--all");
+  runGit(dir, "commit", "--quiet", "-m", "first");
+}
+
+function getDomainRepoTemplate(
+  files: Readonly<Record<string, string>>,
+  named: boolean,
+): string | null {
   let cache = domainRepoTemplates[DOMAIN_REPO_TEMPLATES_KEY];
   if (cache === undefined) {
     cache = new Map();
@@ -131,39 +164,13 @@ function getDomainRepoTemplate(files: Readonly<Record<string, string>>): string 
     });
   }
   const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const key = JSON.stringify(entries);
+  const key = JSON.stringify([named, entries]);
   const hit = cache.get(key);
   if (hit !== undefined) return hit;
   if (cache.size >= MAX_DOMAIN_REPO_TEMPLATES) return null;
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "code-domain-tpl-")));
-  const runGit = (...args: string[]) =>
-    execFileSync(
-      "git",
-      [
-        "-c",
-        `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
-        "-c",
-        "commit.gpgSign=false",
-        ...args,
-      ],
-      {
-        cwd: dir,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, ...IDENTITY, LC_ALL: "C", GIT_TERMINAL_PROMPT: "0" },
-      },
-    );
   try {
-    runGit("init", "--quiet", "--initial-branch=main");
-    runGit("config", "user.name", "Test");
-    runGit("config", "user.email", "test@example.invalid");
-    for (const [path, content] of entries) {
-      const target = join(dir, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, content);
-    }
-    runGit("add", "--all");
-    runGit("commit", "--quiet", "-m", "first");
+    firstCommit(dir, files, named);
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
     throw error;
@@ -173,20 +180,18 @@ function getDomainRepoTemplate(files: Readonly<Record<string, string>>): string 
 }
 
 /** A repository with one commit of `files` on `main`. */
-export const repo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
+export const repo = (
+  files: Readonly<Record<string, string>> = { "README.md": "hello\n" },
+  { named = true }: Identified = {},
+) =>
   Effect.gen(function* () {
     const dir = yield* tempDir;
-    const template = getDomainRepoTemplate(files);
+    const template = getDomainRepoTemplate(files, named);
     if (template !== null) {
       cpSync(template, dir, { recursive: true });
       return dir;
     }
-    yield* sh(dir, "init", "--quiet", "--initial-branch=main");
-    yield* sh(dir, "config", "user.name", "Test");
-    yield* sh(dir, "config", "user.email", "test@example.invalid");
-    yield* write(dir, files);
-    yield* sh(dir, "add", "--all");
-    yield* sh(dir, "commit", "--quiet", "-m", "first");
+    yield* Effect.sync(() => firstCommit(dir, files, named));
     return dir;
   });
 
@@ -208,26 +213,61 @@ export const clone = (origin: string) =>
     return join(dir, "clone");
   });
 
+/** Real programs that run `note` as each has started. */
+export const programsNoting = (
+  note: (file: string, args: readonly string[], options?: ProgramOptions) => Effect.Effect<unknown>,
+) =>
+  Layer.effect(
+    Programs,
+    Effect.map(Effect.service(Programs), (real) =>
+      Programs.of({
+        command: (file, args, options) =>
+          Effect.tap(real.command(file, args, options), () => note(file, args, options)),
+      }),
+    ),
+  ).pipe(Layer.provide(nodePrograms));
+
+/** An executable hook in the clone at `clone`. */
+export const hook = (clone: string, name: string, script: string) => {
+  const path = join(clone, ".git", "hooks", name);
+  writeFileSync(path, `#!/bin/sh\n${script}\n`);
+  chmodSync(path, 0o755);
+};
+
 /** Programs that also say when each one has started, for tests that move
  * the clock while a real program runs. */
 export const signalledPrograms = Effect.gen(function* () {
   const started = yield* Deferred.make<void>();
-  const real = yield* Effect.provide(Effect.service(Programs), nodePrograms);
-  const layer = Layer.succeed(
-    Programs,
-    Programs.of({
-      command: (file, args, options) =>
-        real
-          .command(file, args, options)
-          .pipe(
-            Effect.tap(() =>
-              args.at(-1) === "--version" ? Effect.void : Deferred.succeed(started, undefined),
-            ),
-          ),
-    }),
+  const layer = programsNoting((_, args) =>
+    args.at(-1) === "--version" ? Effect.void : Deferred.succeed(started, undefined),
   );
   return { started, layer: Git.layer.pipe(Layer.provide(untrusted), Layer.provideMerge(layer)) };
 });
+
+/** Git whose first command matching `holds` waits, once started, to be let go. */
+export const holding = (holds: (args: readonly string[]) => boolean) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const go = yield* Deferred.make<void>();
+    let held = false;
+    const programs = Layer.effect(
+      Programs,
+      Effect.map(Effect.service(Programs), (real) =>
+        Programs.of({
+          command: (file, args, options) => {
+            if (held || !holds(args)) return real.command(file, args, options);
+            held = true;
+            return Effect.andThen(
+              Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(go)),
+              real.command(file, args, options),
+            );
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(nodePrograms));
+    const git = Layer.fresh(Git.layer).pipe(Layer.provide([untrusted, programs]));
+    return { started, go, git };
+  });
 
 /** A thread's worktree of `origin`, made with Git as Code would make it. */
 export const worktreeOf = (origin: string, folder: string, name = "app") =>
@@ -279,6 +319,19 @@ export interface Sent {
 
 export const fixture = (file: string): string =>
   readFileSync(join(import.meta.dirname, "fixtures", file), "utf8");
+
+/** Made-up sign-ins: no recorded answer needs a real one. */
+export const GITHUB_TOKEN = "gho_test_token";
+export const githubCredential: Credential = {
+  host: "github.com",
+  authorization: Redacted.make(`Bearer ${GITHUB_TOKEN}`),
+  secrets: [Redacted.make(GITHUB_TOKEN)],
+};
+export const bitbucketCredential: Credential = {
+  host: "bitbucket.org",
+  authorization: Redacted.make("Basic dGVzdA=="),
+  secrets: [Redacted.make("dGVzdA==")],
+};
 
 /** A client answering `answers[method + " " + url]` (or `answers[url]` for a
  * GET; `POST <url>#<name>` for a named GraphQL operation; `<url> <accept>`

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import {
   bitbucketScopes,
   bitbucketTokenNeeds,
@@ -16,10 +16,6 @@ import ui from "../../ui/index.tsx";
 import { Connections } from "../../ui/repositories/Connections.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
-const cleanup: (() => Promise<void>)[] = [];
-afterEach(async () => {
-  for (const gone of cleanup.splice(0)) await gone();
-});
 const press = async (element: HTMLElement | undefined) => {
   if (!element) throw new Error("No control");
   await act(async () => element.click());
@@ -44,7 +40,6 @@ async function show(
       opened.push(url);
     },
   });
-  cleanup.push(view.gone);
   const row = (host: string) =>
     [...view.element.querySelectorAll<HTMLElement>("[aria-labelledby]")].find(
       (row) =>
@@ -268,7 +263,6 @@ test("Code's Connections settings lists both hosts and opens their connection he
   const view = await drawn(source.port, () => (
     <Settings client={{ openExternal: async (url: string) => void opened.push(url) } as never} />
   ));
-  cleanup.push(view.gone);
   expect(view.element.querySelector('[aria-label="How Code signs in to GitHub"]')).not.toBeNull();
   expect(
     view.element.querySelector('[aria-label="How Code signs in to Bitbucket"]'),

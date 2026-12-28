@@ -13,15 +13,13 @@ import {
 } from "@matter/testing";
 import { ConfirmModal } from "@matter/ui";
 import { act, type ReactNode, Suspense, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { threadListService } from "../../src/list/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
+import type { ThreadParams } from "../../ui/thread/location-shape.ts";
+import { mounted } from "../mounted.tsx";
 import { onAllMethods, PAGE_STATES, setLive } from "./window-testing.tsx";
-
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
 
 vi.mock("../../ui/Frame.tsx", async () => {
   const { ThreadList } = await import("../../ui/list/ThreadList.tsx");
@@ -172,12 +170,6 @@ function backend(answer: (member: string, threadId: string) => Answer | Promise<
   return { run, calls, set };
 }
 
-let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await cleanup?.();
-  cleanup = undefined;
-});
-
 /** Code's window, drawn by its places as Matter draws it. */
 const placesOfCode = async () => {
   const { default: ui } = await import("../../ui/index.tsx");
@@ -191,24 +183,21 @@ const went = (page: { navigationRequests: readonly TestWindowRequest[] }) =>
     .filter((each) => each.how === "navigate")
     .map(({ view, params }) => [view, params]);
 
-/** Draws the window at A's page; `show` moves it to another thread, as Matter does. */
-async function drawn(run: ReturnType<typeof testWindowPort>, card?: () => ReactNode) {
+/** Draws the window at `params`, A's page if none; `show` moves it to another
+ * thread, as Matter does. */
+async function drawn(
+  run: ReturnType<typeof testWindowPort>,
+  { card, params = { id: A.id } }: { card?: () => ReactNode; params?: Partial<ThreadParams> } = {},
+) {
   const Places = await placesOfCode();
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   const win = run.window(
     <Suspense fallback={<p>Waiting</p>}>
       <Places client={testClient()} />
       {card?.()}
     </Suspense>,
-    { at: { view: "thread", params: { id: A.id } } },
+    { at: { view: "thread", params } },
   );
-  await act(async () => root.render(win.element));
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
+  const { element } = await mounted(win.element);
   return {
     element,
     navigationRequests: win.navigationRequests,
@@ -359,31 +348,12 @@ test("two windows on one thread at rest write nothing, whatever each shows", asy
     ok: true,
     value: member === "history" || member === "turns" ? [] : null,
   }));
-  const Places = await placesOfCode();
   const windows = [
-    { id: C.id, repository: "rone00000001", file: "a.txt" },
-    { id: C.id, repository: "rtwo00000001" },
-  ].map((params) => {
-    const element = document.createElement("div");
-    document.body.append(element);
-    const root = createRoot(element);
-    const win = code.run.window(
-      <Suspense fallback={<p>Waiting</p>}>
-        <Places client={testClient()} />
-      </Suspense>,
-      { at: { view: "thread", params } },
-    );
-    return { element, root, win };
-  });
-  for (const { root, win } of windows) await act(async () => root.render(win.element));
-  cleanup = async () => {
-    for (const { root, element } of windows) {
-      await act(async () => root.unmount());
-      element.remove();
-    }
-  };
+    await drawn(code.run, { params: { id: C.id, repository: "rone00000001", file: "a.txt" } }),
+    await drawn(code.run, { params: { id: C.id, repository: "rtwo00000001" } }),
+  ];
   // Each shows its own place; the thread's agent is opened, nothing else asked.
-  for (const { win } of windows) expect(win.navigationRequests).toEqual([]);
+  for (const { navigationRequests } of windows) expect(navigationRequests).toEqual([]);
   expect(code.calls.filter(([member]) => member === "choose")).toEqual([]);
   expect(new Set(code.calls.map(([member]) => member))).not.toContain("setDrawer");
   for (const { element } of windows)
@@ -397,39 +367,22 @@ test("the tab in front is the window's place: an item shown, an agent's open of 
     ok: true,
     value: member === "history" || member === "turns" ? [] : null,
   }));
-  const Places = await placesOfCode();
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
-  const win = code.run.window(
-    <Suspense fallback={<p>Waiting</p>}>
-      <Places client={{} as never} />
-    </Suspense>,
-    { at: { view: "thread", params: { id: A.id, panel: "changes" } } },
-  );
-  await act(async () => root.render(win.element));
-  const navigated = () => win.navigationRequests.map((each) => each.params);
-  // Matter moving the window, as an agent's matter_window_open does.
-  const opened = (params: Record<string, unknown>) => win.navigate({ view: "thread", params });
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
+  const { element, navigationRequests, showParams } = await drawn(code.run, {
+    params: { id: A.id, panel: "changes" },
+  });
+  const navigated = () => navigationRequests.map((each) => each.params);
   const shownTab = () => element.querySelector('[aria-label="Panel shown"]')?.textContent;
-  const press = (words: string) =>
-    act(async () =>
-      [...element.querySelectorAll("button")].find((each) => each.textContent === words)?.click(),
-    );
-  await press("Comes forward");
+  await press(element, "Comes forward");
   expect(shownTab()).toBe("held:new");
   expect(navigated()).toEqual([{ id: A.id, panel: "held", held: "new" }]);
-  await act(async () => opened({ id: A.id, panel: "changes" }));
+  // Matter moving the window, as an agent's matter_window_open does.
+  await showParams({ id: A.id, panel: "changes" });
   expect(shownTab()).toBe("changes");
-  await press("Comes forward");
-  await press("Pick Changes");
+  await press(element, "Comes forward");
+  await press(element, "Pick Changes");
   expect(shownTab()).toBe("changes");
   expect(navigated().at(-1)).toEqual({ id: A.id, panel: "changes" });
-  await press("Pick held");
+  await press(element, "Pick held");
   expect(navigated().at(-1)).toEqual({ id: A.id, panel: "held", held: "kept" });
   expect(shownTab()).toBe("held:kept");
 });
@@ -489,7 +442,7 @@ async function deleting(threads: readonly Thread[], older?: Thread) {
       )
     );
   };
-  const page = await drawn(code.run, () => <Card />);
+  const page = await drawn(code.run, { card: () => <Card /> });
   return { ...code, ...page, answer: (value: Answer) => act(async () => answer(value)) };
 }
 
@@ -653,25 +606,16 @@ test("a Delete over two computers with the open thread among them asks the open 
     mac.set(threadsService.deleted, [A.id]);
   });
   const tower = computerWith([B], () => tower.set(threadsService.threads, []));
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
-  await act(async () =>
-    root.render(
-      testPeers([
-        { name: "mac", port: mac },
-        { name: "tower", port: tower },
-      ]).window(
-        <Suspense>
-          <Places client={testClient()} />
-        </Suspense>,
-        { at: { view: "thread", params: { id: A.id } } },
-      ).element,
-    ),
+  const { element } = await mounted(
+    testPeers([
+      { name: "mac", port: mac },
+      { name: "tower", port: tower },
+    ]).window(
+      <Suspense>
+        <Places client={testClient()} />
+      </Suspense>,
+      { at: { view: "thread", params: { id: A.id } } },
+    ).element,
   );
   await act(async () => {});
   const rowOf = (title: string) =>

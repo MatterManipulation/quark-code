@@ -23,6 +23,7 @@ import {
   folderOf,
   git,
   inStore,
+  libAdded,
   membershipOf,
   named,
   originRepo,
@@ -684,13 +685,8 @@ describe("A repository added to a thread", () => {
   it.effect("is a repository thread's second, with its own branch, worktree and port", () =>
     Effect.gen(function* () {
       const { quark, repository } = yield* withRepository();
-      const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
       const { id, membership: first } = yield* startedThread(quark, repository.id, "Use the lib");
-      const added = yield* quark.call(threadsService.addRepository, {
-        threadId: id,
-        repositoryId: lib.id,
-      });
-      const second = yield* setupEnded(quark, id, added.id);
+      const { lib, membership: second } = yield* libAdded(quark, id);
       const worktree = folderOf(quark, id, second);
       assert.strictEqual(readFileSync(join(worktree, "LIB.md"), "utf8"), "lib\n");
       assert.strictEqual(git(worktree, "branch", "--show-current"), "code/use-the-lib");
