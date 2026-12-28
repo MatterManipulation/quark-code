@@ -100,7 +100,7 @@ export function RepositoryRow({
       threads.filter((thread) => thread.repositories.some((each) => each.repositoryId === row.id))
         .length,
   );
-  const state = stateOf(row, record, progress);
+  const state = stateOf(row, record, progress === undefined ? [] : [progress]);
   const busy = isBusy(state);
   const [problem, setProblem] = useState<Problem>();
   const [act] = useState(() => lastOutcome<Problem>(setProblem));

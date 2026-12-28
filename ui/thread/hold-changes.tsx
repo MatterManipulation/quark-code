@@ -9,16 +9,7 @@
 // the page is gone, and what waited is dropped, never run later.
 import type { GluonRef } from "@matter/sdk";
 import { type QuarkClient, type Ran, useCall, useHere } from "@matter/sdk/window";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { holdsService, type Opened } from "../../src/around/holds-service.ts";
 import { serversService } from "../../src/around/servers-service.ts";
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
@@ -98,15 +89,12 @@ export function useHoldChangesOf(threadId: ThreadId, client: QuarkClient | null)
       queue.current = [];
     };
   }, []);
-  const set = useCallback(
-    (id: number, next: Asked | undefined) =>
-      setAsked((now) =>
-        next === undefined
-          ? now.filter((each) => each.id !== id)
-          : now.map((each) => (each.id === id ? next : each)),
-      ),
-    [],
-  );
+  const set = (id: number, next: Asked | undefined) =>
+    setAsked((now) =>
+      next === undefined
+        ? now.filter((each) => each.id !== id)
+        : now.map((each) => (each.id === id ? next : each)),
+    );
   const next = () => {
     if (running.current || ended.current) return;
     const first = queue.current.shift();
@@ -156,15 +144,14 @@ export function useHoldChangesOf(threadId: ThreadId, client: QuarkClient | null)
     void client?.openExternal(ran.value.address);
     setOutside(ran.value.address);
   };
-  const openPageEvent = useEffectEvent((address: string) =>
+  const openPage = (address: string) =>
     ask(
       "page",
       [`Opening ${address}`, address],
       () => calls.openPage.run({ threadId, address }),
       opened,
-    ),
-  );
-  const openServerEvent = useEffectEvent((membershipId: MembershipId, address: string) => {
+    );
+  const openServer = (membershipId: MembershipId, address: string) => {
     const shown = address.replace(/^https?:\/\//, "");
     ask(
       `server:${membershipId}`,
@@ -186,49 +173,19 @@ export function useHoldChangesOf(threadId: ThreadId, client: QuarkClient | null)
         ),
       opened,
     );
-  });
-  const holdEvent = useEffectEvent((gluon: GluonRef) =>
+  };
+  const hold = (gluon: GluonRef) =>
     ask("gluons", [`Adding ${gluon.title}`, gluon.title], () =>
       calls.hold.run({ threadId, gluon }),
-    ),
-  );
-  const letGoEvent = useEffectEvent((key: string, title: string) =>
-    ask(`remove:${key}`, [`Removing ${title}`, title], () => calls.letGo.run({ threadId, key })),
-  );
-  const arrangeEvent = useEffectEvent((seen: readonly string[], nextOrder: readonly string[]) =>
+    );
+  const letGo = (key: string, title: string) =>
+    ask(`remove:${key}`, [`Removing ${title}`, title], () => calls.letGo.run({ threadId, key }));
+  const arrange = (seen: readonly string[], nextOrder: readonly string[]) =>
     ask("gluons", ["Arranging", "Beside this thread"], () =>
       calls.arrange.run({ threadId, seen: [...seen], next: [...nextOrder] }),
-    ),
-  );
-  const openPage = useCallback((address: string) => openPageEvent(address), []);
-  const openServer = useCallback(
-    (membershipId: MembershipId, address: string) => openServerEvent(membershipId, address),
-    [],
-  );
-  const hold = useCallback((gluon: GluonRef) => holdEvent(gluon), []);
-  const letGo = useCallback((key: string, title: string) => letGoEvent(key, title), []);
-  const arrange = useCallback(
-    (seen: readonly string[], nextOrder: readonly string[]) => arrangeEvent(seen, nextOrder),
-    [],
-  );
-  const dismiss = useCallback((id: number) => set(id, undefined), [set]);
-  const waiting = useCallback(
-    (control: ChangeFor) =>
-      asked.some((each) => each.control === control && each.state !== "failed"),
-    [asked],
-  );
-  return useMemo(
-    () => ({
-      openPage,
-      openServer,
-      hold,
-      letGo,
-      arrange,
-      waiting,
-      asked,
-      dismiss,
-      outside,
-    }),
-    [openPage, openServer, hold, letGo, arrange, waiting, asked, dismiss, outside],
-  );
+    );
+  const dismiss = (id: number) => set(id, undefined);
+  const waiting = (control: ChangeFor) =>
+    asked.some((each) => each.control === control && each.state !== "failed");
+  return { openPage, openServer, hold, letGo, arrange, waiting, asked, dismiss, outside };
 }

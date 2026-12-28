@@ -166,13 +166,6 @@ export const relativeLabel = (at: number, now: number): string => {
   return `${Math.floor(ago / (365 * DAY))}y`;
 };
 
-/** When a relative label next changes after `now`. */
-export const relativeTick = (at: number, now: number): number => {
-  const ago = Math.max(0, now - at);
-  const step = ago < HOUR ? MINUTE : ago < DAY ? HOUR : DAY;
-  return at + (Math.floor(ago / step) + 1) * step;
-};
-
 /** How long a turn has stood so: "51s", "4m 12s", "1h 4m". */
 export const durationLabel = (ms: number): string => {
   const shown = Math.max(0, ms);

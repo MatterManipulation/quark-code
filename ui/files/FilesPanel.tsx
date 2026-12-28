@@ -26,6 +26,7 @@ import { highlight, languageOf } from "../diff/highlight.ts";
 import { renderPiece } from "../diff/Lines.tsx";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { MiddleTruncate } from "../middle.tsx";
+import { ReadFailed } from "../ReadFailed.tsx";
 import { useReadAgainAt } from "../review/reading.ts";
 import { useThreadLocation } from "../thread/location.tsx";
 import { bytesWords } from "../worktrees/words.ts";
@@ -176,15 +177,7 @@ function Folder({
     return membership === undefined ? undefined : titleOf(membership.repositoryId) || undefined;
   };
   const indent = { paddingInlineStart: `${10 + depth * 14}px` };
-  if (listed.kind === "failed")
-    return (
-      <div className="code-review-state">
-        <ProblemNotice problem={listed.problem} />
-        <Button size="sm" onClick={listed.again}>
-          Try again
-        </Button>
-      </div>
-    );
+  if (listed.kind === "failed") return <ReadFailed problem={listed.problem} again={listed.again} />;
   if (listed.kind !== "ready") return <ListState tone="loading">Reading the folder…</ListState>;
   const { entries, more } = listed.value;
   if (entries.length === 0 && depth === 0)
@@ -370,14 +363,7 @@ function FileShown({
         </div>
       )}
       {shown.kind === "loading" && <ListState tone="loading">Reading the file…</ListState>}
-      {shown.kind === "failed" && (
-        <div className="code-review-state">
-          <ProblemNotice problem={shown.problem} />
-          <Button size="sm" onClick={shown.again}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {shown.kind === "failed" && <ReadFailed problem={shown.problem} again={shown.again} />}
       {shown.kind === "ready" && shown.value._tag === "text" && (
         <>
           <HighlightedFile

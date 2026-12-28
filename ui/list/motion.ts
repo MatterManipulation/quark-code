@@ -224,8 +224,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
             continue;
           }
           const delta = movedDelta.get(node);
-          // Computed progress includes easing; carry forward only our translation, never dnd-kit's
-          // transforms.
+          // Computed progress includes easing; carry forward only our translation,
+          // never the list's own transforms.
           if (delta !== undefined) move(node, delta);
         }
       }

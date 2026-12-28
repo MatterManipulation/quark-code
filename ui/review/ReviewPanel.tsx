@@ -37,6 +37,7 @@ import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ActLink } from "../git/act-link.ts";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { readKey, threadReads } from "../kept-reads.ts";
+import { ReadFailed } from "../ReadFailed.tsx";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ChangesDock, CountFiles } from "./ChangesDock.tsx";
 import { ChangedCountSlot, FileChooser, FileJump, makeFileChooser } from "./FileJump.tsx";
@@ -392,12 +393,11 @@ function WholeThread({ thread, view, active }: { thread: Thread; view: View; act
         />
       ))}
       {failed !== undefined ? (
-        <div className="code-review-note code-review-state">
-          <ProblemNotice problem={landed[failed.id]?.problem} />
-          <Button size="sm" onClick={again}>
-            Try again
-          </Button>
-        </div>
+        <ReadFailed
+          problem={landed[failed.id]?.problem}
+          again={again}
+          className="code-review-note"
+        />
       ) : (
         <Sections
           thread={thread}
@@ -484,14 +484,7 @@ function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active
   const [picked, setPicked] = useState<number | null>(null);
   const chooser = useContext(FileChooser);
   if (read.kind === "failed")
-    return (
-      <div className="code-review-note code-review-state">
-        <ProblemNotice problem={read.problem} />
-        <Button size="sm" onClick={read.again}>
-          Try again
-        </Button>
-      </div>
-    );
+    return <ReadFailed problem={read.problem} again={read.again} className="code-review-note" />;
   if (turns === undefined) return <ListState tone="loading">Reading the turns…</ListState>;
   const rows = turnRows(turns);
   const row =

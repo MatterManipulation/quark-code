@@ -24,6 +24,7 @@ import { useOpenFile } from "../around/open-file.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { diffRows, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
+import { ReadFailed } from "../ReadFailed.tsx";
 import { useThreadLocation } from "../thread/location.tsx";
 import { CountFiles } from "./ChangesDock.tsx";
 import { CommentBox } from "./CommentBox.tsx";
@@ -265,15 +266,7 @@ function FilePage({
     if (listedFiles !== undefined) listing(cursor, listedFiles);
   }, [listing, cursor, listedFiles]);
   useEffect(() => () => listing(cursor, null), [listing, cursor]);
-  if (read.kind === "failed")
-    return (
-      <div className="code-review-state">
-        <ProblemNotice problem={read.problem} />
-        <Button size="sm" onClick={read.again}>
-          Try again
-        </Button>
-      </div>
-    );
+  if (read.kind === "failed") return <ReadFailed problem={read.problem} again={read.again} />;
   if (page === undefined)
     return (
       <p className="code-hint" aria-busy="true">
