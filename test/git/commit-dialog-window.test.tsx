@@ -48,6 +48,7 @@ async function state(code: ReturnType<typeof backend>) {
   await code.set("stillWaiting", []);
   await code.set("diffLayout", "stacked");
   await code.set("diffWrap", true);
+  await code.set("diffColors", "red-green");
 }
 
 test("shows the reviewed branch and lets each compact file open for inspection", async () => {
@@ -192,4 +193,33 @@ test("commit and push keeps the successful commit and retries only its exact hea
     ["push", { ...at, head: committed.commit }],
     ["push", { ...at, head: committed.commit }],
   ]);
+});
+
+test("a repository that can't be trusted says why, and nothing is committed", async () => {
+  const code = backend((member) =>
+    member === "trust"
+      ? {
+          ok: false,
+          error: { code: "COMMANDS_INVALID", message: "The commands file is broken." } as never,
+        }
+      : {
+          ok: true,
+          value: member === "look" ? LOOK : member === "draftCommit" ? "Fix login" : null,
+        },
+  );
+  await state(code);
+  await code.set("repositories", [
+    { id: "r1", title: "app", source: { _tag: "created" }, trust: { _tag: "untrusted" } },
+  ]);
+  const window = await drawn(code.port, () => (
+    <CommitDialog at={at} repository={{ id: "r1" as never, title: "app" }} onClose={() => {}} />
+  ));
+  gone = window.gone;
+  await act(async () => {
+    document
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(document.body.textContent).toContain("The commands file is broken.");
+  expect(code.calls.some(([member]) => member === "commit")).toBe(false);
 });

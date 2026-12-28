@@ -426,6 +426,8 @@ function OnRepository({
       press: () =>
         void trust.run({ id: membership.repositoryId }).then((ran) => {
           if (ran.ok) acted(null, null);
+          else if (ran.problem !== undefined && ran.problem.code !== "DECLINED")
+            acted(null, ran.problem);
         }),
     },
   });
