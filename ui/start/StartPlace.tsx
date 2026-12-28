@@ -234,7 +234,8 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
       navigate("thread", { id: first });
     else setLast((before) => [...ran.value, ...before]);
     // The words stay in the box while no thread took them.
-    if (started.length === 0) throw new Error("No thread started: each row below says why.");
+    if (started.length === 0)
+      throw new Error("No thread started: each row under Just started says why.");
   };
   // Send and stay, wherever Matter's Shortcuts bind it: the box's own send.
   useCommand(commands.sendAndStay, () => {
@@ -395,6 +396,11 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
       </div>
     </>
   );
+  // A send that adds rows brings them into view: they are the list's top.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (compact && last.length > 0) scroller.current?.scrollTo?.({ top: 0 });
+  }, [compact, last]);
   const justStarted = last.length > 0 && (
     <JustStarted last={last} offered={offered} navigate={navigate} />
   );
@@ -406,7 +412,9 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
           {/* Which computer the thread starts on, while Code runs on more than one. */}
           <RunOn draft={DRAFT} />
         </div>
-        <div className="code-start-scroll">
+        <div ref={scroller} className="code-start-scroll">
+          {/* What was just started first, where the eye is after a send. */}
+          {justStarted}
           {showClone && addressForm}
           <RepositoryRows
             choices={choices}
@@ -430,7 +438,6 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
               )
             }
           />
-          {justStarted}
         </div>
         {notices}
         {boxAndMore}
