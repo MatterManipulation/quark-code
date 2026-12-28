@@ -563,6 +563,7 @@ describe("A pull request named by its page", () => {
       "https://github.com/acme/app/issues/7",
       "https://bitbucket.org/team/app/pull/12",
       "https://github.com/acme/app/pull/0",
+      "https://github.com/%zz/app/pull/12",
     ])
       assert.isNull(prOfUrl(address), address);
   });
