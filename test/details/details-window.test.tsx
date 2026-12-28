@@ -10,6 +10,7 @@ import { testClient, testFrame } from "@matter/testing";
 import type { MenuAction } from "@matter/ui";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { gitService } from "../../src/git/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { ThreadDetails } from "../../ui/details/ThreadDetails.tsx";
 import { backend, button, drawn, gitAct } from "../thread/window-testing.tsx";
@@ -270,8 +271,11 @@ test("fifteen repositories: the chosen one open, the next two short, and Show 12
   // Show more reads them all again, in one call.
   expect(code.calls.filter(([member]) => member === "standings").length).toBe(standingsBefore + 1);
   expect(button(card, "Show fewer")).toBeDefined();
-  // A short row's press chooses it: Code keeps the choice for the thread.
+  // A short row's press chooses it: Code keeps the choice for the thread,
+  // though the row has left the card before Code answers.
+  const release = code.port.hold(gitService.choose);
   await press([...card.querySelectorAll<HTMLButtonElement>("button[title]")][2]);
+  await act(async () => release());
   expect(code.calls).toContainEqual([
     "choose",
     { threadId: code.thread.id, membershipId: "mrepo0000003" },
