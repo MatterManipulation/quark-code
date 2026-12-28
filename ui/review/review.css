@@ -458,16 +458,16 @@
 .code-review-count-slot:empty + .code-review-options {
   margin-inline-start: auto;
 }
-/* With the file chooser the bar is one line: the file's name gives way
-   first, then the choice of what to show. */
+/* Its numbers alone are for a narrow bar. */
+.code-review-count-short {
+  display: none;
+}
+/* With the file chooser the bar is one line, and the file's name gives way. */
 .code-review-bar:has(> .code-file-jump) {
   flex-wrap: nowrap;
 }
 .code-review-bar:has(> .code-file-jump) > * {
   flex: none;
-}
-.code-review-bar > .code-review-scope {
-  flex: 0 1 auto;
 }
 /* The file at the top, and the arrows to the files before and after it. */
 .code-review-bar > .code-file-jump {
@@ -490,9 +490,28 @@
 .code-file-chooser > button {
   width: 100%;
 }
+/* Narrow, the count is its numbers ("1/7"), its words still read out, and
+   what to show shortens before the file's name does. */
 @container code-review (width < 420px) {
   .code-review-bar:has(> .code-file-jump) {
     column-gap: 10px;
+  }
+  .code-review-bar:has(> .code-file-jump) > .code-review-scope {
+    flex-shrink: 1000;
+    min-width: 88px;
+  }
+  .code-review-bar:has(> .code-file-jump) > .code-file-jump {
+    flex-shrink: 1;
+  }
+  .code-review-bar:has(> .code-file-jump) .code-review-count-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .code-review-bar:has(> .code-file-jump) .code-review-count-short {
+    display: inline;
   }
 }
 /* The chooser's tree: each repository's files, under its name where there are several. */
@@ -511,6 +530,10 @@
 }
 .code-file-menu .code-tree-row {
   border-radius: var(--matter-radius);
+}
+/* The file you are at, as the row you are on is marked across Code. */
+.code-tree-row[aria-current="true"] {
+  background: var(--matter-selection);
 }
 .code-file-menu-group + .code-file-menu-group {
   margin-top: 4px;

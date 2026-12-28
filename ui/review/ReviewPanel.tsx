@@ -37,7 +37,7 @@ import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { readKey, threadReads } from "../kept-reads.ts";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ChangesDock, CountFiles } from "./ChangesDock.tsx";
-import { ChangedCountSlot, FileChooser, FileJump } from "./FileJump.tsx";
+import { ChangedCountSlot, type ChooserSlot, FileChooser, FileJump } from "./FileJump.tsx";
 import { GoToFile } from "./Files.tsx";
 import { FileReadPanel } from "./file-admission.tsx";
 import { History } from "./History.tsx";
@@ -119,12 +119,12 @@ export function ReviewPanel({
     setTree(tree === id ? null : id);
     if (tree === id) viewButton.current?.focus();
   };
-  // On a desktop, the file chooser's tree: where each repository draws its
-  // own while it is open, and what closes it once a file is picked.
-  const [chooserSlot, setChooserSlot] = useState<HTMLElement | null>(null);
-  const closer = useRef(() => {});
+  // On a desktop, the file chooser while it is open, where each repository
+  // draws its tree, and what a file picked in it does.
+  const [chooserSlot, setChooserSlot] = useState<ChooserSlot | null>(null);
+  const picked = useRef((_file: HTMLElement) => {});
   const chooser = useMemo(
-    () => ({ slot: chooserSlot, picked: () => closer.current() }),
+    () => ({ slot: chooserSlot, picked: (file: HTMLElement) => picked.current(file) }),
     [chooserSlot],
   );
   const all = Object.values(counts);
@@ -139,7 +139,7 @@ export function ReviewPanel({
           on={!endPanelCollapsed}
           slot={chooserSlot}
           setSlot={setChooserSlot}
-          closer={closer}
+          picked={picked}
         />
       )}
       {/* How many files are viewed, or with several repositories how many

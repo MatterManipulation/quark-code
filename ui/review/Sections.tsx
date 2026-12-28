@@ -22,7 +22,7 @@ import { useMarks } from "../git/marks.ts";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { standingOf as setupStanding } from "../thread/setup-state.ts";
 import { useRefusedForTrust } from "../thread/trust-wait.ts";
-import { ChangedCountSlot } from "./FileJump.tsx";
+import { BarCount, ChangedCountSlot } from "./FileJump.tsx";
 import { RepositoryFiles, ThreadsAway } from "./Files.tsx";
 import { LineThreadsRead } from "./LineThreads.tsx";
 import { type Changed, jumpTo, Overview, SectionHead, sectionAnchor } from "./Overview.tsx";
@@ -163,9 +163,7 @@ export function Sections({
         reading.length === 0 &&
         countSlot !== null &&
         createPortal(
-          <span className="code-review-count">
-            {changed.length} of {thread.repositories.length} changed
-          </span>,
+          <BarCount count={changed.length} of={thread.repositories.length} words="changed" />,
           countSlot,
         )}
       {many &&

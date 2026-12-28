@@ -1,9 +1,17 @@
-// Changes' file chooser on a desktop: the file at the top of the view, its
-// name on a button that opens the changed files' tree (each repository's
+// Changes' file chooser on a desktop: the file you are at, its name on a
+// button that opens the changed files' tree (each repository's
 // `RepositoryFiles` draws its own into it), and arrows to the file before
-// and after. The phone's dock steps the same way (`ChangesDock.tsx`).
+// and after. The phone's dock steps by the view's top (`step`).
 import { Button, Icon, Tooltip, usePopoverMenu } from "@matter/ui";
-import { createContext, type RefObject, useEffect, useEffectEvent, useState } from "react";
+import {
+  createContext,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { fileToward } from "./file-toward.ts";
 
@@ -11,24 +19,53 @@ import { fileToward } from "./file-toward.ts";
  * repositories how many of them changed. */
 export const ChangedCountSlot = createContext<HTMLElement | null>(null);
 
-/** Where each repository draws its tree while the chooser is open, and
- * what closes it once a file is picked. */
+/** A count in the bar, in words; on a narrow panel its numbers alone, the
+ * words still there for a screen reader. */
+export function BarCount({ count, of, words }: { count: number; of: number; words: string }) {
+  return (
+    <span className="code-review-count">
+      <span className="code-review-count-words">
+        {count} of {of} {words}
+      </span>
+      <span className="code-review-count-short" aria-hidden="true">
+        {count}/{of}
+      </span>
+    </span>
+  );
+}
+
+/** The open chooser: where each repository draws its tree, and the file
+ * it opened at, by its path and its repository's membership. */
+export interface ChooserSlot {
+  readonly element: HTMLElement;
+  readonly path: string;
+  readonly membership: string | undefined;
+}
+
+/** The open chooser, and what takes the view to a file picked in it. */
 export const FileChooser = createContext<{
-  readonly slot: HTMLElement | null;
-  readonly picked: () => void;
+  readonly slot: ChooserSlot | null;
+  readonly picked: (file: HTMLElement) => void;
 }>({ slot: null, picked: () => {} });
 
 /** Each file in `body`, with its distance from the top of the view under
- * the headers held there. */
+ * the headers held there: a repository's stays over its files, read once
+ * for each repository. */
 const filesIn = (body: HTMLElement) => {
   const top = body.getBoundingClientRect().top;
+  const sticky = new Map<Element, number>();
+  const stickyOf = (file: HTMLElement) => {
+    const section = file.closest("[data-section]") ?? body;
+    const known = sticky.get(section);
+    if (known !== undefined) return known;
+    const read =
+      Number.parseFloat(getComputedStyle(section).getPropertyValue("--code-sticky-top")) || 0;
+    sticky.set(section, read);
+    return read;
+  };
   return [...body.querySelectorAll<HTMLElement>("[data-anchor]")].map((file) => ({
     file,
-    top:
-      file.getBoundingClientRect().top -
-      top -
-      // A repository's header stays over its files.
-      (Number.parseFloat(getComputedStyle(file).getPropertyValue("--code-sticky-top")) || 0),
+    top: file.getBoundingClientRect().top - top - stickyOf(file),
   }));
 };
 
@@ -46,7 +83,19 @@ export function step(body: HTMLElement, by: 1 | -1) {
 /** A file this near the top is the one there: a scroll lands on whole pixels. */
 const NEAR = 2;
 
-/** The file at the top of the view, and whether there is one before or after. */
+/** Which of `files` you are at: the one picked or stepped to, `held`, else
+ * the last whose top has reached the view's, else the first. */
+const currentOf = (files: ReturnType<typeof filesIn>, held: HTMLElement | undefined) => {
+  const kept = held === undefined ? -1 : files.findIndex((each) => each.file === held);
+  return kept >= 0
+    ? kept
+    : Math.max(
+        0,
+        files.findLastIndex((each) => each.top <= NEAR),
+      );
+};
+
+/** The file you are at, and whether there is one before or after it. */
 interface AtTop {
   readonly path: string;
   readonly membership: string | undefined;
@@ -63,47 +112,79 @@ const same = (one: AtTop | null, other: AtTop | null) =>
     one.before === other.before &&
     one.after === other.after);
 
-/** The file at the top of `body` as it scrolls and its files change:
- * the last whose top has reached it, else the first; none without files. */
-function useFileAtTop(body: RefObject<HTMLElement | null>, on: boolean): AtTop | null {
+/** The file you are at in `body`, as it scrolls and its files change, and
+ * the way to another. A file picked or stepped to stays the one you are at
+ * until the view moves from where that left it, so a short last file that
+ * can't reach the top is still named; your own scroll moves it. */
+function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
   const [at, setAt] = useState<AtTop | null>(null);
+  const held = useRef<{ readonly file: HTMLElement; readonly scrollTop: number } | null>(null);
+  const again = useRef(() => {});
   useEffect(() => {
     const scroller = body.current;
     if (!on || scroller === null) return;
     let frame = 0;
     const look = () => {
       frame = 0;
+      if (held.current !== null && Math.abs(scroller.scrollTop - held.current.scrollTop) > NEAR)
+        held.current = null;
       const files = filesIn(scroller);
-      const here = files.findLast((each) => each.top <= NEAR) ?? files[0];
-      const tops = files.map((each) => each.top);
-      const end = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR;
+      const index = currentOf(files, held.current?.file);
+      const here = files[index];
       const now =
         here === undefined
           ? null
           : {
               path: here.file.getAttribute("aria-label") ?? "",
               membership: here.file.closest<HTMLElement>("[data-membership]")?.dataset.membership,
-              before: fileToward(tops, -1) !== undefined,
-              after: !end && fileToward(tops, 1) !== undefined,
+              // Partway into the first file, Previous goes to its start.
+              before: index > 0 || (held.current === null && here.top < -NEAR),
+              after: index < files.length - 1,
             };
       setAt((before) => (same(before, now) ? before : now));
     };
-    const again = () => {
+    const schedule = () => {
       frame ||= requestAnimationFrame(look);
     };
+    again.current = schedule;
     look();
-    scroller.addEventListener("scroll", again, { passive: true });
+    scroller.addEventListener("scroll", schedule, { passive: true });
     // Files come, go and grow as they are read: looked at again, once a frame.
-    const changed = new MutationObserver(again);
+    const changed = new MutationObserver(schedule);
     changed.observe(scroller, { childList: true, subtree: true });
     return () => {
-      scroller.removeEventListener("scroll", again);
+      scroller.removeEventListener("scroll", schedule);
       changed.disconnect();
       cancelAnimationFrame(frame);
+      again.current = () => {};
+      held.current = null;
       setAt(null);
     };
   }, [body, on]);
-  return at;
+  /** `file` is the one you are at, the view where it is now. */
+  const hold = useCallback(
+    (file: HTMLElement) => {
+      const scroller = body.current;
+      if (scroller === null) return;
+      held.current = { file, scrollTop: scroller.scrollTop };
+      again.current();
+    },
+    [body],
+  );
+  /** To the file before or after the one you are at, by its place in the list. */
+  const go = (by: 1 | -1) => {
+    const scroller = body.current;
+    if (scroller === null) return;
+    const files = filesIn(scroller);
+    const index = currentOf(files, held.current?.file);
+    const here = files[index];
+    const partway = by === -1 && held.current === null && here !== undefined && here.top < -NEAR;
+    const to = files[partway ? index : index + by];
+    if (to === undefined) return;
+    scroller.scrollBy({ top: to.top });
+    hold(to.file);
+  };
+  return { at, hold, go };
 }
 
 /** The chooser and its arrows, while `body` shows files. */
@@ -112,35 +193,54 @@ export function FileJump({
   on,
   slot,
   setSlot,
-  closer,
+  picked,
 }: {
   /** What scrolls, holding the files. */
   body: RefObject<HTMLElement | null>;
   on: boolean;
-  slot: HTMLElement | null;
-  setSlot(slot: HTMLElement | null): void;
-  /** Holds what closes the chooser, for a file picked in it. */
-  closer: { current: () => void };
+  slot: ChooserSlot | null;
+  setSlot(slot: ChooserSlot | null): void;
+  /** Holds what a file picked in the chooser does: there, it is the one you are at. */
+  picked: { current: (file: HTMLElement) => void };
 }) {
-  const at = useFileAtTop(body, on);
+  const { at, hold, go } = useCurrentFile(body, on);
   const { open, setOpen, wrap, trigger, close } = usePopoverMenu(at === null);
+  const menu = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    closer.current = () => setOpen(false);
-  }, [closer, setOpen]);
-  // Opened, the file at the top is the tree's row in focus, once the trees are in.
-  const focusAt = useEffectEvent((menu: HTMLElement) => {
-    const group =
-      at?.membership === undefined
-        ? menu
-        : (menu.querySelector(`[data-membership="${CSS.escape(at.membership)}"]`) ?? menu);
-    const row =
-      group.querySelector<HTMLElement>(`[data-path="${CSS.escape(at?.path ?? "")}"]`) ??
-      menu.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
-    row?.focus({ preventScroll: true });
+    picked.current = (file) => {
+      hold(file);
+      setOpen(false);
+    };
+  }, [picked, hold, setOpen]);
+  // Opened, the trees are drawn in it, the file you are at marked.
+  const opened = useEffectEvent(() => {
+    const element = menu.current;
+    if (element === null || at === null) return;
+    setSlot({ element, path: at.path, membership: at.membership });
   });
   useEffect(() => {
-    if (open && slot !== null) focusAt(slot);
-  }, [open, slot]);
+    if (!open) return;
+    opened();
+    return () => setSlot(null);
+  }, [open, setSlot]);
+  // Once they are in, that file's row has the focus, in view.
+  useEffect(() => {
+    const element = slot?.element;
+    if (element === undefined) return;
+    const row =
+      element.querySelector<HTMLElement>('[aria-current="true"]') ??
+      element.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]');
+    row?.focus({ preventScroll: true });
+    // Once Matter has placed the menu.
+    const frame = requestAnimationFrame(() => {
+      if (row == null) return;
+      const box = element.getBoundingClientRect();
+      const place = row.getBoundingClientRect();
+      if (place.top < box.top || place.bottom > box.bottom)
+        element.scrollTop += place.top - box.top - (box.height - place.height) / 2;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [slot]);
   if (at === null) return null;
   const name = at.path.slice(at.path.lastIndexOf("/") + 1);
   const arrow = (label: string, icon: "up" | "down", by: 1 | -1, can: boolean) => (
@@ -151,7 +251,7 @@ export function FileJump({
         aria-label={label}
         icon={<ChromeIcon name={icon} />}
         disabled={!can}
-        onClick={() => body.current && step(body.current, by)}
+        onClick={() => go(by)}
       />
     </Tooltip>
   );
@@ -174,7 +274,7 @@ export function FileJump({
         </button>
         {open && (
           <div
-            ref={setSlot}
+            ref={menu}
             role="dialog"
             aria-label="Changed files"
             className="matter-menu code-file-menu"

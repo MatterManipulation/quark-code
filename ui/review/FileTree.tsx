@@ -8,15 +8,23 @@ import { type TreeRow, treeMove, treeRows } from "./file-tree.ts";
 export function FileTree({
   paths,
   viewed,
+  here,
   pick,
 }: {
   paths: readonly string[];
   /** The files marked Viewed, by path: drawn quieter. */
   viewed: ReadonlySet<string>;
+  /** The file you are at, by path: marked, and the row in the tab order. */
+  here?: string | undefined;
   pick(path: string): void;
 }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-  const [current, setCurrent] = useState(0);
+  const [current, setCurrent] = useState(() =>
+    Math.max(
+      0,
+      treeRows(paths, new Set()).findIndex((row) => row.path === here),
+    ),
+  );
   const items = useRef<(HTMLDivElement | null)[]>([]);
   const rows = treeRows(paths, closed);
   const at = Math.min(current, rows.length - 1);
@@ -48,6 +56,7 @@ export function FileTree({
           className="code-tree-row"
           data-kind={row.kind}
           data-path={row.path}
+          aria-current={(row.kind === "file" && row.path === here) || undefined}
           data-viewed={(row.kind === "file" && viewed.has(row.path)) || undefined}
           style={{ paddingInlineStart: `${8 + row.depth * 14}px` }}
           onClick={() => act(row, index)}

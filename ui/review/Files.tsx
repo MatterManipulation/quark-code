@@ -30,7 +30,7 @@ import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx"
 import { useThreadLocation } from "../thread/location.tsx";
 import { CountFiles } from "./ChangesDock.tsx";
 import { CommentBox } from "./CommentBox.tsx";
-import { ChangedCountSlot, FileChooser } from "./FileJump.tsx";
+import { BarCount, ChangedCountSlot, FileChooser } from "./FileJump.tsx";
 import { FileTree } from "./FileTree.tsx";
 import { useFileAdmission } from "./file-admission.tsx";
 import { LineThreadView, useLineThreads } from "./LineThreads.tsx";
@@ -114,10 +114,17 @@ export function RepositoryFiles({
       }),
     [],
   );
+  // The open chooser marks the file you are at, where it is this repository's.
+  const opened = chooser.slot;
+  const here =
+    opened !== null && (opened.membership === undefined || opened.membership === membershipId)
+      ? opened.path
+      : undefined;
   const tree = (
     <FileTree
       paths={shown.map((file) => file.path)}
       viewed={new Set(shown.filter(isViewed).map((file) => file.path))}
+      here={compact ? undefined : here}
       pick={(path) => {
         change?.({
           file: path,
@@ -129,7 +136,7 @@ export function RepositoryFiles({
         );
         target?.scrollIntoView({ block: "start" });
         target?.focus({ preventScroll: true });
-        chooser.picked();
+        if (target != null) chooser.picked(target);
       }}
     />
   );
@@ -140,21 +147,16 @@ export function RepositoryFiles({
         !compact &&
         shown.length > 1 &&
         countSlot !== null &&
-        createPortal(
-          <span className="code-review-count">
-            {viewedCount} of {shown.length} viewed
-          </span>,
-          countSlot,
-        )}
+        createPortal(<BarCount count={viewedCount} of={shown.length} words="viewed" />, countSlot)}
       {!compact &&
         shown.length > 0 &&
-        chooser.slot !== null &&
+        opened !== null &&
         createPortal(
           <div className="code-file-menu-group" data-membership={membershipId}>
             {name !== undefined && <h4 className="code-file-menu-name">{name}</h4>}
             {tree}
           </div>,
-          chooser.slot,
+          opened.element,
         )}
       {hidden > 0 && (
         <p className="code-hint">
