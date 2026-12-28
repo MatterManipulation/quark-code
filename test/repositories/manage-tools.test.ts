@@ -297,6 +297,9 @@ describe("Repository management tools", () => {
               ),
         );
         yield* Deferred.await(reached);
+        assert.deepStrictEqual(quark.asked[0]?.input.rows, [
+          { label: "Only in the clone", value: '"only.txt"', warn: true },
+        ]);
         writeFileSync(join(folder, "only.txt"), "after");
         yield* Deferred.succeed(release, undefined);
         const refused = yield* Fiber.join(pending);
