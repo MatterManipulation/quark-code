@@ -27,7 +27,6 @@ import { type Found, threadListService } from "../../src/list/service.ts";
 import { runsOn, statusOf } from "../../src/list/status.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
-import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import type { views } from "../views.ts";
 import { type Computer, rowKey } from "./computers.tsx";
@@ -76,24 +75,16 @@ function Item({
   const kept = useLive(gitService.pullRequests);
   const live = useLive(gitService.prStatuses);
   const hover = useHoverCard(thread === undefined);
+  const names = (thread?.repositories ?? []).map(
+    (member) => repositories.find((each) => each.id === member.repositoryId)?.title ?? "",
+  );
   const where =
     thread === undefined
       ? null
-      : thread.repositories.length === 0
+      : names.length === 0
         ? "No repository"
-        : thread.repositories
-            .map(
-              (each) =>
-                repositories.find((repository) => repository.id === each.repositoryId)?.title,
-            )
-            .filter(Boolean)
-            .join(", ") || null;
+        : names.filter(Boolean).join(", ") || null;
   const detail = found.said ?? (found.matched === "branch" ? "Branch or repository" : "");
-  const [first] = thread?.repositories ?? [];
-  const repository =
-    first === undefined
-      ? undefined
-      : repositories.find((each) => each.id === first.repositoryId)?.title;
   const settled = thread?.place._tag === "settled";
   const status = thread === undefined ? null : statusOf(thread, agent, undefined);
   return (
@@ -110,10 +101,10 @@ function Item({
         {...hover.trigger}
       >
         <span className="code-search-mark">
-          {repository === undefined ? (
-            <Icon name="folder" className="code-repo-none" />
+          {names[0] ? (
+            <RepoMark title={names[0]} />
           ) : (
-            <RepoMark title={repository} />
+            <Icon name="folder" className="code-repo-none" />
           )}
         </span>
         <span className="code-search-text">
@@ -146,9 +137,7 @@ function Item({
           anchor={hover.anchor}
           facts={{
             title: thread.title,
-            repositories: thread.repositories.map(
-              (member) => repositories.find((each) => each.id === member.repositoryId)?.title ?? "",
-            ),
+            repositories: names,
             branches: branchesOf(thread)?.all ?? [],
             computer: computer.said ? computer : null,
             agent,
@@ -198,16 +187,6 @@ function Searching({
   return null;
 }
 
-/** A computer listed, as search reads it. */
-interface Searched {
-  readonly on: OnKey;
-  readonly name: string;
-  readonly icon: Computer["icon"];
-  readonly own: boolean;
-  /** Its threads as the list has them, whose positions order the hits. */
-  readonly threads: readonly Thread[];
-}
-
 export function SearchResults({
   query,
   computers,
@@ -216,7 +195,8 @@ export function SearchResults({
   picked,
 }: {
   query: string;
-  computers: readonly Searched[];
+  /** Those listed: their threads' positions order the hits. */
+  computers: readonly Computer[];
   /** The open thread's key in the list (`rowKey`). */
   current: ThreadId | undefined;
   navigate: Navigate<typeof views>;
@@ -256,7 +236,7 @@ export function SearchResults({
     answer.kind === "searching" ? [computer.name] : [],
   );
   /** A hit's thread's position in the list; a thread it doesn't hold, last. */
-  const positionOf = (computer: Searched, id: ThreadId) =>
+  const positionOf = (computer: Computer, id: ThreadId) =>
     computer.threads.find((thread) => thread.id === id)?.order ?? Number.POSITIVE_INFINITY;
   const hits = (spoken: boolean) => {
     const found = answered.flatMap(({ computer, answer }) =>

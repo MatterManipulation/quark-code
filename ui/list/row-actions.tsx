@@ -15,7 +15,7 @@ import {
   useActionMenu,
   useCommandKeys,
 } from "@matter/ui";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { prName, prPage } from "../../src/domain/prs/model.ts";
 import { commands } from "../../src/service.ts";
 import type { RepositoryId } from "../../src/stored/ids.ts";
@@ -112,13 +112,7 @@ export function QuickActions({
   useEffect(() => {
     if (!snoozable && open) close();
   }, [snoozable, open, close]);
-  // Told only as it changes: a row is drawn again for nothing otherwise.
-  const told = useRef(open);
-  useEffect(() => {
-    if (told.current === open) return;
-    told.current = open;
-    onMenu(open);
-  }, [open, onMenu]);
+  useEffect(() => onMenu(open), [open, onMenu]);
   const { title } = thread;
   return (
     <span className="code-trow-quick">

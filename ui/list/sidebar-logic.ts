@@ -125,14 +125,6 @@ export const recedes = (top: TopStatus | null, open: boolean, picked: boolean): 
 /** What a drop says it does to the dragged row (T3's `resolveSidebarDropVerb`). */
 export type DropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake";
 
-export const DROP_WORDS: Readonly<Record<DropVerb, string>> = {
-  pin: "Pin",
-  unpin: "Unpin",
-  settle: "Settle",
-  unsettle: "Un-settle",
-  wake: "Wake",
-};
-
 export const dropVerbOf = (from: Section, to: Section | null): DropVerb | null => {
   if (to === null || to === from || to === "working" || to === "snoozed") return null;
   if (to === "pinned") return "pin";

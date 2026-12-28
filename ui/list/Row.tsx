@@ -49,7 +49,7 @@ import type { ThreadId } from "../../src/stored/ids.ts";
 import type { KeptPr } from "../../src/stored/prs.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { type AgentLive, threadsService } from "../../src/threads/service.ts";
-import { isWorking } from "../acts/place.ts";
+import { isWorking, VERBS } from "../acts/place.ts";
 import { usePlaceCalls } from "../acts/use-place-calls.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { MiddleTruncate } from "../middle.tsx";
@@ -65,7 +65,6 @@ import { SnoozeDialog } from "./SnoozeDialog.tsx";
 import { type Press, pressOf } from "./selection.ts";
 import {
   branchesOf,
-  DROP_WORDS,
   type DropVerb,
   type PrItem,
   prBadgeOf,
@@ -160,7 +159,7 @@ function VerbBadge({ verb }: { verb: DropVerb }) {
   return (
     <span className="code-trow-verb" role="status">
       <Glyph name={VERB_GLYPHS[verb]} />
-      {DROP_WORDS[verb]}
+      {VERBS[verb].verb}
     </span>
   );
 }
@@ -220,75 +219,9 @@ const sameDeep = (a: unknown, b: unknown): boolean => {
   return true;
 };
 
-const sameTop = (a: TopStatus | null, b: TopStatus | null): boolean =>
-  a === b ||
-  (a !== null && b !== null && a.kind === b.kind && a.since === b.since && a.why === b.why);
-
-const sameDrag = (a: RowDrag | null, b: RowDrag | null): boolean =>
-  a === b ||
-  (a !== null && b !== null && a.shift === b.shift && a.lifted === b.lifted && a.verb === b.verb);
-
-const sameComputer = (a: RowProps["computer"], b: RowProps["computer"]): boolean =>
-  a === b ||
-  (a.name === b.name &&
-    a.icon === b.icon &&
-    a.own === b.own &&
-    a.away === b.away &&
-    a.said === b.said);
-
-const sameStrings = (a: readonly string[], b: readonly string[]): boolean => {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-};
-
-const samePrs = (a: readonly PrItem[], b: readonly PrItem[]): boolean => {
-  if (a === b) return true;
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (
-      x !== y &&
-      (x === undefined ||
-        y === undefined ||
-        x.key !== y.key ||
-        x.number !== y.number ||
-        x.title !== y.title ||
-        x.tone !== y.tone)
-    )
-      return false;
-  }
-  return true;
-};
-
-/** Props alike by value: fast field comparison without JSON serialization,
- * so a row is drawn again only when what it shows changed. The handlers and
- * namers are one object for the list's life. */
-const sameProps = (was: RowProps, now: RowProps): boolean =>
-  was.rowKey === now.rowKey &&
-  was.section === now.section &&
-  was.current === now.current &&
-  was.picked === now.picked &&
-  was.namers === now.namers &&
-  was.pickedNote === now.pickedNote &&
-  was.twin === now.twin &&
-  was.canUp === now.canUp &&
-  was.canDown === now.canDown &&
-  was.swept === now.swept &&
-  was.dragging === now.dragging &&
-  was.draggable === now.draggable &&
-  was.unreadable === now.unreadable &&
-  was.deletingHere === now.deletingHere &&
-  was.handlers === now.handlers &&
-  sameTop(was.top, now.top) &&
-  sameDrag(was.drag, now.drag) &&
-  sameComputer(was.computer, now.computer) &&
-  sameStrings(was.repositories, now.repositories) &&
-  samePrs(was.prs, now.prs) &&
-  sameDeep(was.agent, now.agent) &&
-  sameDeep(was.thread, now.thread);
+/** Props alike by value, so a row is drawn again only when what it shows
+ * changed. The handlers and namers are one object for the list's life. */
+const sameProps = (was: RowProps, now: RowProps): boolean => sameDeep(was, now);
 
 export const Row = memo(function Row({
   thread,
