@@ -24,7 +24,7 @@ import type { Repository } from "../stored/repositories.ts";
 import { Copies } from "../threads/copies.ts";
 import { Threads } from "../threads/threads.ts";
 import { addingCard, type Planned, refusedOf, toAdd } from "./adding.ts";
-import { onlyHere, stillKept } from "./only-here.ts";
+import { holds, onlyHere, stillKept } from "./only-here.ts";
 import { Repositories } from "./repositories.ts";
 import {
   type AddResult,
@@ -331,7 +331,6 @@ export const repositoriesHandlers = Effect.gen(function* () {
     const fromOrigin = (yield* syncing.records.get)[id]?.files?.fromOrigin;
     const how = { fromOrigin, replacing: true };
     const shown = yield* inspect(repository, folder, agent, how);
-    let kept = shown.kept;
     if (shown.branches.length > 0)
       return yield* new RepositoryInUse({
         repository: repository.title,
@@ -339,7 +338,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
         threads: [],
         branches: [...shown.branches],
       });
-    if (agent || shown.rows.length > 0) {
+    if (agent || shown.rows.length > 0)
       yield* Person.confirm({
         title: `Clone ${repository.title} again?`,
         summary: shown.rewritten
@@ -353,19 +352,18 @@ export const repositoriesHandlers = Effect.gen(function* () {
         confirmLabel: "Clone again",
         danger: true,
       });
-      kept = yield* stillKept(repository, folder, kept).pipe(Effect.provide(reading));
-    }
     const read = (current: Repository) =>
-      onlyHere(current, folder, { ...how, kept }).pipe(Effect.provide(reading));
+      onlyHere(current, folder, { ...how, kept: shown.kept }).pipe(Effect.provide(reading));
     // The swap follows this at once (`RepoSync.cloneAgain`): the grant is
     // its last read, after the clone and its threads are read again.
-    const reviewed = Effect.gen(function* () {
+    const reviewed = Effect.fn(function* (fresh: string | null) {
       const current = yield* repositories.find(id);
       if (
         current.title !== repository.title ||
         !hasRemote(current) ||
         current.source.url !== repository.source.url ||
-        (yield* read(current)).digest !== shown.digest
+        (yield* read(current)).digest !== shown.digest ||
+        (fresh !== null && !(yield* holds(fresh, shown.kept).pipe(Effect.provide(reading))))
       )
         return yield* new RepositoryChanged();
       yield* unused(current);
@@ -373,7 +371,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
     });
     // Read once before queueing so drift on the card fails the call itself,
     // then again inside the sync lane and immediately before its swap.
-    yield* reviewed;
+    yield* reviewed(null);
     yield* syncing.idle(id);
     yield* start(
       id,
