@@ -11,6 +11,7 @@ import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { threadListService } from "../../src/list/service.ts";
+import { heldPoint } from "../domain/testing.ts";
 import { acted, mergedPull, openPulls, PULLS, prAnswers, withGitHub } from "../git/git-testing.ts";
 import type { Outside } from "../harness.ts";
 import { running, threadOf } from "../threads-testing.ts";
@@ -222,16 +223,11 @@ describe("Watch PR", () => {
   );
 
   /** Git's worktree removal held until `release`, saying when it starts. */
-  const holdingRemoval = () =>
-    Effect.gen(function* () {
-      const held = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const gitWaits = (args: readonly string[]) =>
-        args[0] === "worktree" && args[1] === "remove"
-          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(release))
-          : undefined;
-      return { held, release, gitWaits };
-    });
+  const holdingRemoval = Effect.map(heldPoint, (point) => ({
+    ...point,
+    gitWaits: (args: readonly string[]) =>
+      args[0] === "worktree" && args[1] === "remove" ? point.wait : undefined,
+  }));
 
   /** No wake, after letting what was told run on a while. */
   const stillNoWake = (quark: Effect.Success<ReturnType<typeof withPr>>["quark"]) =>
@@ -245,7 +241,7 @@ describe("Watch PR", () => {
     () =>
       Effect.gen(function* () {
         const answers = answering();
-        const hold = yield* holdingRemoval();
+        const hold = yield* holdingRemoval;
         const { quark, at } = yield* withPr(answers, { gitWaits: hold.gitWaits });
         // Released whatever happens, before Code stops, so a failed test ends.
         yield* Effect.addFinalizer(() => Deferred.succeed(hold.release, undefined));
@@ -253,11 +249,11 @@ describe("Watch PR", () => {
         // Settled by hand: past its Undo, it removes the clean worktree in the thread's lane.
         yield* quark.call(threadListService.settle, { threadId: at.threadId });
         // Its Undo time waits on Matter's clock from whenever its wait began.
-        for (let steps = 0; steps < 30 && !(yield* Deferred.isDone(hold.held)); steps += 1) {
+        for (let steps = 0; steps < 30 && !(yield* Deferred.isDone(hold.reached)); steps += 1) {
           yield* TestClock.adjust("1 second");
           yield* Effect.promise(() => new Promise((done) => setTimeout(done, 2)));
         }
-        yield* Deferred.await(hold.held);
+        yield* Deferred.await(hold.reached);
         Object.assign(answers, {
           [ISSUE_COMMENTS]: comments([30, "sam-example", "During the act"]),
         });
@@ -272,7 +268,7 @@ describe("Watch PR", () => {
   it.effect("reaches no agent for a thread deleted while its wake waited", () =>
     Effect.gen(function* () {
       const answers = answering();
-      const hold = yield* holdingRemoval();
+      const hold = yield* holdingRemoval;
       let opens = 0;
       const { quark, at } = yield* withPr(answers, {
         gitWaits: hold.gitWaits,
@@ -287,7 +283,7 @@ describe("Watch PR", () => {
       const deleting = yield* Effect.forkChild(
         quark.call(threadListService.delete, { threadIds: [at.threadId] }),
       );
-      yield* Deferred.await(hold.held);
+      yield* Deferred.await(hold.reached);
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([31, "sam-example", "Too late"]) });
       yield* readAgain(quark);
       yield* Deferred.succeed(hold.release, undefined);
@@ -300,29 +296,22 @@ describe("Watch PR", () => {
   );
 
   /** Matter's opening of an agent held, once `hold.on`, until `release`. */
-  const holdingOpen = () =>
-    Effect.gen(function* () {
-      const held = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const hold = { on: false };
-      const openWaits = () =>
-        hold.on
-          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(release))
-          : undefined;
-      return { hold, held, release, openWaits };
-    });
+  const holdingOpen = Effect.map(heldPoint, (point) => {
+    const hold = { on: false };
+    return { ...point, hold, openWaits: () => (hold.on ? point.wait : undefined) };
+  });
 
   it.effect("sends no wake that Turn off stopped while the agent opened", () =>
     Effect.gen(function* () {
       const answers = answering();
-      const opening = yield* holdingOpen();
+      const opening = yield* holdingOpen;
       const { quark, at } = yield* withPr(answers, { openWaits: opening.openWaits });
       yield* Effect.addFinalizer(() => Deferred.succeed(opening.release, undefined));
       yield* watching({ quark, at });
       opening.hold.on = true;
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([40, "sam-example", "Stopped"]) });
       yield* readAgain(quark);
-      yield* Deferred.await(opening.held);
+      yield* Deferred.await(opening.reached);
       yield* quark.call(gitService.watch, { threadId: at.threadId, on: false });
       yield* Deferred.succeed(opening.release, undefined);
       yield* stillNoWake(quark);
@@ -332,7 +321,7 @@ describe("Watch PR", () => {
   it.effect("keeps a wake for later when a turn began while the agent opened", () =>
     Effect.gen(function* () {
       const answers = answering();
-      const opening = yield* holdingOpen();
+      const opening = yield* holdingOpen;
       const code = yield* withPr(answers, { openWaits: opening.openWaits });
       const { quark, at } = code;
       yield* Effect.addFinalizer(() => Deferred.succeed(opening.release, undefined));
@@ -341,7 +330,7 @@ describe("Watch PR", () => {
       opening.hold.on = true;
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([41, "sam-example", "Later"]) });
       yield* readAgain(quark);
-      yield* Deferred.await(opening.held);
+      yield* Deferred.await(opening.reached);
       // The person sends something: a turn begins before the wake can go.
       yield* code.turn(key, true);
       yield* running(quark, key, true);

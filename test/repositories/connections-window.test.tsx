@@ -25,6 +25,12 @@ const press = async (element: HTMLElement | undefined) => {
   await act(async () => element.click());
 };
 
+const signedInToBitbucket = {
+  id: "c00000000001",
+  authentication: { _tag: "bitbucket", email: "test@example.invalid" },
+  account: { _tag: "verified", id: "{acc}", title: "Pat" },
+} as Connection;
+
 async function show(
   connections: readonly Connection[] = [],
   tokensToDelete: readonly { connection: string; failed: boolean }[] = [],
@@ -45,11 +51,14 @@ async function show(
     },
   });
   cleanup.push(view.gone);
-  const row = (host: string) =>
-    [...view.element.querySelectorAll<HTMLElement>("[aria-labelledby]")].find(
-      (row) =>
-        document.getElementById(row.getAttribute("aria-labelledby") ?? "")?.textContent === host,
+  const row = (host: string) => {
+    const found = [...view.element.querySelectorAll<HTMLElement>("[aria-labelledby]")].find(
+      (each) =>
+        document.getElementById(each.getAttribute("aria-labelledby") ?? "")?.textContent === host,
     );
+    if (found === undefined) throw new Error("No host");
+    return found;
+  };
   return { ...source, ...view, opened, row };
 }
 
@@ -57,7 +66,6 @@ test("connections stay quiet until What it needs is opened, then show the list a
   const view = await show();
   expect(view.element.textContent).not.toContain("read:user:bitbucket");
   const row = view.row("Bitbucket");
-  if (!row) throw new Error("No host");
   await press(button(row, "What it needs"));
   expect(row.textContent).toContain(permissionList(connectionNeeds["bitbucket-token"]));
   expect(row.textContent).toContain("Create API token with scopes");
@@ -68,35 +76,21 @@ test("connections stay quiet until What it needs is opened, then show the list a
 
 test("a signed-in token refused a read for a scope says which, beside Replace token", async () => {
   const view = await show(
-    [
-      {
-        id: "c00000000001",
-        authentication: { _tag: "bitbucket", email: "test@example.invalid" },
-        account: { _tag: "verified", id: "{acc}", title: "Pat" },
-      } as Connection,
-    ],
+    [signedInToBitbucket],
     [],
     () => ({ ok: true }),
     { _tag: "idle" },
     { "bitbucket.org": bitbucketScopes },
   );
   const row = view.row("Bitbucket");
-  if (!row) throw new Error("No host");
   expect(row.textContent).toContain("Signed in as Pat");
   expect(row.textContent).toContain(bitbucketTokenNeeds);
   expect(button(row, "Replace token")).toBeDefined();
 });
 
 test("a signed-in Bitbucket account can open the token card before any call is refused", async () => {
-  const view = await show([
-    {
-      id: "c00000000001",
-      authentication: { _tag: "bitbucket", email: "test@example.invalid" },
-      account: { _tag: "verified", id: "{acc}", title: "Pat" },
-    } as Connection,
-  ]);
+  const view = await show([signedInToBitbucket]);
   const row = view.row("Bitbucket");
-  if (!row) throw new Error("No host");
   expect(row.textContent).toContain("Signed in as Pat");
   await press(button(row, "Replace token"));
   expect(view.calls).toContainEqual(["connect", { way: "bitbucket-token" }]);
@@ -111,7 +105,6 @@ test("the GitHub CLI way explains its required scopes and opens its sign-in help
     } as Connection,
   ]);
   const row = view.row("GitHub");
-  if (!row) throw new Error("No host");
   await press(button(row, "What it needs"));
   expect(row.textContent).toContain("repo, read:org, gist");
   expect(row.textContent).toContain("Code shows a code");
@@ -155,7 +148,6 @@ for (const [title, way, authentication, refusal] of [
       } as Connection,
     ]);
     const row = view.row(title);
-    if (!row) throw new Error("No host");
     expect(row.querySelector("[role=alert]")?.textContent).toBe(
       refusal.guidance === undefined
         ? refusal.message
@@ -192,7 +184,6 @@ test("the GitHub CLI's sign-in that didn't finish says why, and offers the token
       : { ok: true, value: { id: "c00000000001", account: "octocat" } },
   );
   const row = view.row("GitHub");
-  if (!row) throw new Error("No host");
   await press(
     row.querySelector<HTMLElement>('button[aria-label="How Code signs in to GitHub"]') ?? undefined,
   );
@@ -220,7 +211,6 @@ test("the GitHub CLI signing in shows its code large in GitHub's row, copies it 
   });
   const view = await show([], [], () => ({ ok: true }), { _tag: "waiting", code: "WXYZ-2468" });
   const row = view.row("GitHub");
-  if (!row) throw new Error("No host");
   // Read whole by a screen reader, drawn a character to a cell.
   expect(row.querySelector(".code-read-only")?.textContent).toBe("WXYZ-2468");
   expect(row.textContent).toContain("sign in the GitHub CLI on this computer");
@@ -235,8 +225,6 @@ test("the GitHub CLI signing in shows its code large in GitHub's row, copies it 
   expect(view.opened).toEqual([GH_DEVICE_PAGE]);
   await press(button(row, "Cancel"));
   expect(view.calls).toEqual([["cancelSignIn", undefined]]);
-  // Bitbucket's row knows nothing of it.
-  expect(view.row("Bitbucket")?.textContent).not.toContain("3BAA");
 });
 
 test("the GitHub CLI's sign-in that ended without one says why in GitHub's row, with the token beside it", async () => {
@@ -246,7 +234,6 @@ test("the GitHub CLI's sign-in that ended without one says why in GitHub's row, 
     failure: { code: failed.code, reason: failed.message, guidance: failed.guidance ?? "", at: 1 },
   });
   const row = view.row("GitHub");
-  if (!row) throw new Error("No host");
   expect(row.querySelector("[role=alert]")?.textContent).toBe(
     `${failed.message.replace(/\.$/, "")}. ${failed.guidance}`,
   );

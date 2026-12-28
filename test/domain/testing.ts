@@ -72,6 +72,15 @@ export const gitOver = (trust: Layer.Layer<Trust>) =>
 export const gitLayer = gitOver(untrusted);
 export const trustedGitLayer = gitOver(trusted);
 
+/** A point a test holds Code at: `wait` says it was reached, then goes on once
+ * the test gives `release`. */
+export const heldPoint = Effect.gen(function* () {
+  const reached = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const wait = Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release));
+  return { reached, release, wait };
+});
+
 /** A folder of its own, removed when the scope ends. */
 export const tempDir = Effect.acquireRelease(
   Effect.sync(() => realpathSync(mkdtempSync(join(tmpdir(), "code-domain-")))),

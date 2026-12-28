@@ -28,6 +28,8 @@ import { Desktop } from "../src/around/desktop.ts";
 import { Ports } from "../src/around/ports.ts";
 import { type ProgramOptions, Programs } from "../src/domain/programs.ts";
 import definition from "../src/index.ts";
+import { type ConnectionWay, connectionsService } from "../src/repositories/service.ts";
+import type { Connection } from "../src/stored/repositories.ts";
 import { nodePrograms } from "./domain/node-programs.ts";
 import { type Recorded, replay } from "./domain/testing.ts";
 
@@ -176,6 +178,23 @@ export const connected = <A extends { readonly signingIn: string } | { readonly 
   if ("signingIn" in answer) throw new Error("The connect left the GitHub CLI signing in");
   return answer as Exclude<A, { readonly signingIn: string }>;
 };
+
+type Code = Effect.Success<ReturnType<typeof startCode>>["quark"];
+
+/** Connects a host from the window, straight away. */
+export const connect = (quark: Code, way: ConnectionWay) =>
+  Effect.map(quark.call(connectionsService.connect, { way }), connected);
+
+/** Waits until the connection's account is known and its check has ended, in
+ * the order a check writes them, and answers the connection. */
+export const checked = (quark: Code, id: string) =>
+  Effect.gen(function* () {
+    const all = yield* quark.until(connectionsService.connections, (rows) =>
+      rows.some((row) => row.id === id && row.account._tag !== "unverified"),
+    );
+    yield* quark.until(connectionsService.checking, (ids) => !ids.some((each) => each === id));
+    return all.find((row) => row.id === id) as Connection;
+  });
 
 /** What gh's sign-in stand-in was started with, once it has started. */
 export const ghStarted = (ghFolder: string) =>
