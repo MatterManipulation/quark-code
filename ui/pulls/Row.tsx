@@ -26,17 +26,9 @@ import { prPage } from "../../src/domain/prs/model.ts";
 import { prService } from "../../src/prs/service.ts";
 import { useFloat } from "../floating.ts";
 import { Glyph } from "../pr/glyphs.tsx";
-import { CHECKS_STATE_LABEL, checksSummary, orderedChecks } from "../pr/logic.ts";
+import { CHECK_LABEL, CHECKS_STATE_LABEL, checksSummary, orderedChecks } from "../pr/logic.ts";
 import { labelColor } from "../pr/Pickers.tsx";
-import {
-  Avatar,
-  CheckGlyph,
-  ChecksGlyph,
-  checkLabel,
-  DiffStat,
-  StateGlyph,
-  useOpen,
-} from "../pr/parts.tsx";
+import { Avatar, CheckGlyph, ChecksGlyph, DiffStat, StateGlyph, useOpen } from "../pr/parts.tsx";
 import { checksShown, pressingOf } from "./logic.ts";
 
 /** T3's review decision glyphs. */
@@ -157,7 +149,7 @@ function ChecksCard({
               <li key={check.name} className="code-pulls-check">
                 <CheckGlyph state={check.state} />
                 <span className="code-pulls-check-name code-truncate">{check.name}</span>
-                <span className="code-pr-muted">{checkLabel(check.state)}</span>
+                <span className="code-pr-muted">{CHECK_LABEL[check.state]}</span>
                 {check.url !== null && (
                   <button
                     type="button"

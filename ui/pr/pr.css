@@ -208,7 +208,7 @@
   color: var(--matter-ok);
   background: color-mix(in srgb, var(--matter-ok) 14%, transparent);
 }
-.code-pr-badge[data-outcome="changes-requested"] {
+.code-pr-badge[data-outcome="changes_requested"] {
   color: var(--matter-danger);
   background: color-mix(in srgb, var(--matter-danger) 14%, transparent);
 }
@@ -222,7 +222,7 @@
 .code-pr-outcome[data-outcome="approved"] {
   color: var(--matter-ok);
 }
-.code-pr-outcome[data-outcome="changes-requested"] {
+.code-pr-outcome[data-outcome="changes_requested"] {
   color: var(--matter-danger);
 }
 .code-pr-outcome[data-outcome="dismissed"] {
@@ -730,7 +730,7 @@
     0 0 0 2px var(--matter-raised),
     0 0 0 3.5px var(--matter-ok);
 }
-.code-pr-reviewer[data-outcome="changes-requested"] {
+.code-pr-reviewer[data-outcome="changes_requested"] {
   box-shadow:
     0 0 0 2px var(--matter-raised),
     0 0 0 3.5px var(--matter-danger);
@@ -1528,7 +1528,7 @@
 .code-pr-verdict[data-outcome="approved"] {
   color: var(--matter-ok);
 }
-.code-pr-verdict[data-outcome="changes-requested"] {
+.code-pr-verdict[data-outcome="changes_requested"] {
   color: var(--matter-danger);
 }
 .code-pr-verdict[data-outcome="dismissed"],

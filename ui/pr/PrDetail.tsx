@@ -68,7 +68,6 @@ import {
   EditButton,
   InTabContext,
   MetaLine,
-  stateTone,
   useOpen,
   When,
 } from "./parts.tsx";
@@ -125,7 +124,7 @@ function Crumbs({
       <button
         type="button"
         className="code-pr-number"
-        data-tone={state === null ? undefined : stateTone(state)}
+        data-tone={state ?? undefined}
         aria-label={`Open pull request #${kept.ref.number} on ${hostName(kept.ref.repo.host)}`}
         onClick={() => open(page)}
         onAuxClick={(event) => {

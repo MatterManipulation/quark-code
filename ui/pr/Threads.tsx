@@ -14,17 +14,11 @@ import { prService } from "../../src/prs/service.ts";
 import { FixButton } from "./Acts.tsx";
 import { CompletingField } from "./Completing.tsx";
 import { Glyph } from "./glyphs.tsx";
-import type { ConversationComment } from "./logic.ts";
+import { fromThread } from "./logic.ts";
 import { Actor, Avatar, When } from "./parts.tsx";
 import type { PendingComment } from "./review-store.ts";
 import { EditableBody, Reactions } from "./Summary.tsx";
 import { usePrScope } from "./scope.ts";
-
-const asConversation = (comment: PrThreadComment): ConversationComment => ({
-  ...comment,
-  kind: "review-comment",
-  verdict: null,
-});
 
 /** ⌘ or Ctrl with Enter sends; Escape cancels. */
 const submitKeys =
@@ -135,7 +129,7 @@ export function ThreadCard({
         <>
           <div className="code-pr-conv-comments">
             {comments.map((comment) => {
-              const said = asConversation(comment);
+              const said = fromThread(comment);
               return (
                 <div key={comment.id} className="code-pr-conv-comment">
                   <div className="code-pr-conv-meta">

@@ -209,12 +209,6 @@ function CommitEvent({ event }: { event: TimelineEvent }) {
 }
 
 function LifecycleEvent({ event }: { event: TimelineEvent }) {
-  const label =
-    event.kind === "opened"
-      ? "Pull request opened"
-      : event.kind === "merged"
-        ? "Pull request merged"
-        : "Pull request closed";
   return (
     <div className="code-pr-event" data-kind={event.kind}>
       <IconMarker
@@ -225,7 +219,7 @@ function LifecycleEvent({ event }: { event: TimelineEvent }) {
       <div className="code-pr-lifecycle">
         <span>
           {event.actor !== null && <strong>{event.actor.name}</strong>}
-          <strong>{label}</strong>
+          <strong>{event.title}</strong>
         </span>
         <span className="code-pr-small code-pr-muted">
           <When at={event.at} />

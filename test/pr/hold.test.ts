@@ -34,11 +34,11 @@ test("each thing that holds it up; only what is wrong has a colour", () => {
   ]);
   expect(said({ ...open, state: "draft" }, null, [])).toEqual(["Draft:quiet"]);
   expect(said(open, "pending", [])).toEqual(["Checks running:quiet"]);
-  expect(said(open, null, [{ outcome: "changes-requested", stale: false }])).toEqual([
+  expect(said(open, null, [{ outcome: "changes_requested", stale: false }])).toEqual([
     "Changes requested:warn",
   ]);
   // A verdict from before the latest commits holds nothing up.
-  expect(holdOf(open, null, [{ outcome: "changes-requested", stale: true }])).toBeNull();
+  expect(holdOf(open, null, [{ outcome: "changes_requested", stale: true }])).toBeNull();
 });
 
 test("with auto-merge on it says so first, quietly, then what it waits for", () => {

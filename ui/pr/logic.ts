@@ -19,21 +19,15 @@ import type { KeptPr } from "../../src/stored/prs.ts";
 import type { Membership } from "../../src/stored/threads.ts";
 import { prOnBranchNow } from "../git/button.ts";
 
-export type Outcome = "approved" | "changes-requested" | "dismissed";
+export type Outcome = Exclude<NonNullable<PrComment["verdict"]>, "commented">;
 
-/** A verdict as T3 names it; a comment-only review is none. */
+/** A verdict's outcome; a comment-only review has none. */
 export const outcomeOf = (verdict: PrComment["verdict"]): Outcome | null =>
-  verdict === "approved"
-    ? "approved"
-    : verdict === "changes_requested"
-      ? "changes-requested"
-      : verdict === "dismissed"
-        ? "dismissed"
-        : null;
+  verdict === "commented" ? null : verdict;
 
 export const OUTCOME_LABEL: Readonly<Record<Outcome, string>> = {
   approved: "Approved",
-  "changes-requested": "Changes requested",
+  changes_requested: "Changes requested",
   dismissed: "Review dismissed",
 };
 export const staleLabel = (outcome: Outcome) => `${OUTCOME_LABEL[outcome]} earlier changes`;
@@ -152,19 +146,11 @@ export const visibleBody = (body: string): string | null =>
   body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
 
 /** A comment as the conversation shows it, a thread's own as much as a loose one. */
-export interface ConversationComment {
-  readonly id: string;
-  readonly kind: "issue-comment" | "review" | "review-comment";
-  readonly author: Account | null;
-  readonly body: string;
-  readonly at: string;
-  readonly url: string | null;
-  readonly verdict: PrComment["verdict"];
-  readonly reactions: readonly PrReaction[];
-  readonly canEdit: boolean;
-}
+export type ConversationComment = Omit<PrComment, "kind" | "commit"> & {
+  readonly kind: PrComment["kind"] | "review-comment";
+};
 
-const fromThread = (comment: PrThreadComment): ConversationComment => ({
+export const fromThread = (comment: PrThreadComment): ConversationComment => ({
   ...comment,
   kind: "review-comment",
   verdict: null,
@@ -235,7 +221,7 @@ export const isFinished = (comment: ConversationComment, thread?: PrReviewThread
 
 const isVerdict = (verdict: PrComment["verdict"]) => {
   const outcome = outcomeOf(verdict);
-  return outcome === "approved" || outcome === "changes-requested";
+  return outcome === "approved" || outcome === "changes_requested";
 };
 
 export interface CommentFilter {
@@ -274,12 +260,7 @@ export interface TimelineEvent {
   readonly url: string | null;
   readonly actor: Account | null;
   readonly comment?: ConversationComment;
-  readonly thread?: {
-    readonly id: string;
-    readonly path: string;
-    readonly line: number | null;
-    readonly resolved: boolean;
-    readonly outdated: boolean;
+  readonly thread?: Pick<PrReviewThread, "id" | "path" | "line" | "resolved" | "outdated"> & {
     readonly replies: readonly TimelineEvent[];
     readonly moreReplies: number;
     readonly url: string | null;
@@ -309,7 +290,7 @@ export const buildTimeline = (
       id: "created",
       at: detail.createdAt,
       kind: "opened" as const,
-      title: "opened this pull request",
+      title: "Pull request opened",
       body: null,
       url: null,
       actor: detail.author,
@@ -331,11 +312,7 @@ export const buildTimeline = (
       return {
         ...commentEvent(item.root),
         thread: {
-          id: item.thread.id,
-          path: item.thread.path,
-          line: item.thread.line,
-          resolved: item.thread.resolved,
-          outdated: item.thread.outdated,
+          ...item.thread,
           replies: item.replies.map(commentEvent),
           moreReplies: item.moreReplies,
           url: item.url,
@@ -793,7 +770,7 @@ export const holdOf = (
   if (detail.state === "draft") parts.push({ words: "Draft", tone: "quiet" });
   if (detail.mergeability === "conflicting") parts.push({ words: "Conflicts", tone: "danger" });
   if (checks === "failing") parts.push({ words: "Checks failed", tone: "danger" });
-  if (reviewers.some((each) => each.outcome === "changes-requested" && !each.stale))
+  if (reviewers.some((each) => each.outcome === "changes_requested" && !each.stale))
     parts.push({ words: "Changes requested", tone: "warn" });
   if (detail.behindBy !== null && detail.behindBy > 0 && detail.mergeability !== "conflicting")
     parts.push({ words: `Behind ${detail.base}`, tone: "warn" });
