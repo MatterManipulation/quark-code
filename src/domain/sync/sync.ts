@@ -587,6 +587,7 @@ export class RepoSync extends Context.Service<
                         return yield* new CloneNotReplaced({
                           dir: repo.clone,
                           kept: null,
+                          problem: included.problem,
                           cause: new Error(included.problem),
                         });
                     }),

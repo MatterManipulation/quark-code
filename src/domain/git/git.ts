@@ -140,7 +140,8 @@ export const SUBCOMMANDS = {
   "write-tree": "writes",
   clone: "remote",
   fetch: "remote",
-  /** A folder given to add: whether Git finds a repository there to clone. */
+  /** A folder given to add: whether Git finds a repository there to clone.
+   * A clone's own remote: which tags it has. */
   "ls-remote": "remote",
   remote: "remote",
   /** A trusted code.json's `submodules`: it clones them in a new worktree. */
@@ -176,11 +177,9 @@ const purposeOf = (command: string | undefined): Use | undefined =>
     : undefined;
 
 /** Why Git didn't start, as Matter says it. Only no such program is Git
- * not installed: Matter's failure says so in the system's own word for it
- * (Node's `spawn git ENOENT`), the one sign it gives, read here alone and
- * tested; any other reason is said as it is, with Try again. */
+ * not installed; any other reason is said as it is, with Try again. */
 const notStarted = (command: string, cause: NotStarted) =>
-  /\bENOENT\b/.test(cause.message)
+  cause.reason === "COMMAND_NOT_FOUND"
     ? new GitUnavailable({ command, cause })
     : new GitNotStarted({ command, reason: cause.message });
 

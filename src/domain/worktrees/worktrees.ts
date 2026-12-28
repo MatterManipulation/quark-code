@@ -653,6 +653,11 @@ export class Worktrees extends Context.Service<
         );
       });
 
+      /** A path as two are compared: on Windows Git lists them with `/` where
+       * Node has `\\`, and their case tells no two folders apart. */
+      const comparable = (path: string) =>
+        process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+
       /** Git's record of the worktree at `path`, or none: read from the
        * clone, never from inside a folder that may be someone's. */
       const recordAt = (repository: string, clone: string, path: string) =>
@@ -663,12 +668,12 @@ export class Worktrees extends Context.Service<
             kind: "read",
           }),
           (listed) => {
-            const same = new Set([path]);
-            if (existsSync(path)) same.add(realpathSync(path));
+            const same = new Set([comparable(path)]);
+            if (existsSync(path)) same.add(comparable(realpathSync(path)));
             for (const record of listed.split("\0\0")) {
               const lines = record.split("\0");
               const at = lines.find((line) => line.startsWith("worktree "))?.slice(9);
-              if (at === undefined || !same.has(at)) continue;
+              if (at === undefined || !same.has(comparable(at))) continue;
               return { branch: lines.find((line) => line.startsWith("branch "))?.slice(7) ?? null };
             }
             return null;

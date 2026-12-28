@@ -17,13 +17,13 @@ import type { OwnSetting } from "./settings.ts";
 
 /** Past this many files a hooks folder is listed as too large to read. */
 const MOST_FILES = 1000;
-/** What of a hook the trust card shows. */
-const SHOWN_BYTES = 8 * 1024;
 
 /** What the person is shown and trusts of one hook file. */
 export interface OwnHook extends OwnSetting {
-  /** Its text, cut at `SHOWN_BYTES`, for the card's details. */
+  /** Its text, whole: what of it a card can't show, the card says. */
   readonly text: string;
+  /** Where the file is, for the person to read it there. */
+  readonly path: string;
 }
 
 const KEY = "hooks/";
@@ -193,7 +193,8 @@ const digested = Effect.fn(function* (files: readonly Found[]) {
         key,
         shown: link === null ? key : `${key} → ${link.toString("utf8")}`,
         digest,
-        text: bytes.subarray(0, SHOWN_BYTES).toString("utf8"),
+        text: bytes.toString("utf8"),
+        path: shownFolder(path),
       };
     }),
     { concurrency: MOST_FILES },

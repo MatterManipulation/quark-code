@@ -5,6 +5,7 @@
 import { Call, type Confirmation } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import type { Guard } from "../allowed.ts";
+import { CARD_ITEMS, CARD_ROWS, codePoints, packed } from "../card-text.ts";
 import { FileChanged, NothingToRestore } from "../domain/checkpoints/failures.ts";
 import { type RestoreReview, Restores } from "../domain/checkpoints/restore.ts";
 import type { RestoreTarget } from "../domain/checkpoints/targets.ts";
@@ -20,6 +21,10 @@ import { AgentWorking } from "./service.ts";
 /** Files a card's row names before it says how many more. */
 const NAMED = 4;
 
+/** What Matter takes of a card's title, and of one side of its diff. */
+const TITLE_AT_MOST = 300;
+const SIDE_AT_MOST = 65_536;
+
 const CHANGES = { changes: "changes", "comes back": "comes back", goes: "goes" } as const;
 
 /** A point as a card names it: the turn it ended ("Turn 2"), with that
@@ -34,6 +39,31 @@ export const pointWords = Effect.fn("pointWords")(function* (thread: Thread, poi
   const name = `Turn ${index + 1}`;
   return { name, rows: turn.prompt ? [{ label: name, value: turn.prompt }] : [] };
 });
+
+/** Every file, repository by repository, as the card's details hold them. Past
+ * what a card takes, the heading and the last item say how many it leaves out. */
+const filesListed = (repositories: RestoreReview["repositories"]) => {
+  const bodies = repositories.flatMap(({ repository, files }) =>
+    packed(files.map(({ path, change }) => `${path}: ${CHANGES[change]}`)).map(
+      ({ text, lines }) => ({ files: lines, item: { title: repository, body: text, code: true } }),
+    ),
+  );
+  if (bodies.length <= CARD_ITEMS)
+    return { label: "Every file", items: bodies.map(({ item }) => item) };
+  const shown = bodies.slice(0, CARD_ITEMS - 1);
+  const total = bodies.reduce((sum, each) => sum + each.files, 0);
+  const named = shown.reduce((sum, each) => sum + each.files, 0);
+  return {
+    label: `The first ${named} of ${total} files`,
+    items: [
+      ...shown.map(({ item }) => item),
+      {
+        title: "Not listed",
+        body: `${total - named} more files change too. This card has no room to name them.`,
+      },
+    ],
+  };
+};
 
 const titleOf = (target: RestoreTarget, point: string) => {
   switch (target.kind) {
@@ -59,7 +89,10 @@ export function restoreCard(
   /** A hunk's lines as they are now and as the Undo leaves them. */
   taken?: { readonly path: string; readonly before: string; readonly after: string },
 ): Confirmation {
-  const rows = review.repositories.map(({ repository, files }) => {
+  // Beside them the card may have a turn's prompt, what it goes back over and
+  // what it leaves as it is.
+  const crowded = review.repositories.length > CARD_ROWS - 3;
+  const each = review.repositories.map(({ repository, files }) => {
     const named = files.slice(0, NAMED).map(({ path, change }) => `${path} ${CHANGES[change]}`);
     const more = files.length - named.length;
     return {
@@ -67,28 +100,37 @@ export function restoreCard(
       value: more > 0 ? `${named.join(", ")}, and ${more} more` : named.join(", "),
     };
   });
+  const files = review.repositories.reduce((sum, { files }) => sum + files.length, 0);
+  const rows = crowded
+    ? [{ label: "Files", value: `${files} in ${review.repositories.length} repositories` }]
+    : each;
+  const title = titleOf(target, point);
+  const tooLong =
+    taken !== undefined &&
+    (codePoints(taken.before) > SIDE_AT_MOST || codePoints(taken.after) > SIDE_AT_MOST);
   return {
-    title: titleOf(target, point),
+    // The row names the file whole.
+    title: codePoints(title) > TITLE_AT_MOST ? "Undo the changes to this file?" : title,
     summary: "Code keeps a checkpoint of the files as they are now first, so this can be undone.",
     rows: [
       ...rows,
+      ...(tooLong
+        ? [
+            {
+              label: "Not shown",
+              value: `The change is too long for this card: ${codePoints(taken.before)} characters now, ${codePoints(taken.after)} after. Read it in the thread’s changes first.`,
+              warn: true,
+            },
+          ]
+        : []),
       ...(review.untouched.length > 0
         ? [{ label: "Left as they are", value: review.untouched.join(", ") }]
         : []),
     ],
-    ...(review.repositories.some(({ files }) => files.length > NAMED)
-      ? {
-          details: {
-            label: "Every file",
-            items: review.repositories.map(({ repository, files }) => ({
-              title: repository,
-              body: files.map(({ path, change }) => `${path}: ${CHANGES[change]}`).join("\n"),
-              code: true,
-            })),
-          },
-        }
+    ...(crowded || review.repositories.some(({ files }) => files.length > NAMED)
+      ? { details: filesListed(review.repositories) }
       : {}),
-    ...(taken === undefined ? {} : { diffs: [taken] }),
+    ...(taken === undefined || tooLong ? {} : { diffs: [taken] }),
     // The answer in the words the title asks.
     confirmLabel: target.kind === "file" || target.kind === "hunk" ? "Undo" : "Restore",
     danger: true,

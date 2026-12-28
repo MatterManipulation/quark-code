@@ -10,7 +10,9 @@ import type { PersonOptions } from "@matter/testing";
 import Database from "better-sqlite3";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
+import { confirmationInputSchema } from "../node_modules/@matter/sdk/.kit/confirmations-schema.ts";
 import { SETTLE_UNDO_MS, threadListService } from "../src/list/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../src/stored/ids.ts";
@@ -19,6 +21,10 @@ import type { Membership } from "../src/stored/threads.ts";
 import { type Started, threadsService } from "../src/threads/service.ts";
 import { tempDir, write } from "./domain/testing.ts";
 import { type Outside, startCode } from "./harness.ts";
+
+/** Whether Matter would show `card`: it refuses one past its limits, and the
+ * person sees nothing. The harness asks them without that check. */
+export const shownByMatter = Schema.is(confirmationInputSchema);
 
 export const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
