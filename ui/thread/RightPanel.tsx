@@ -94,6 +94,8 @@ export function RightPanel({
   if (showing === "files" && !filesShown) setFilesShown(true);
   // On a compact page, where Changes puts its options: the tabs' row's end.
   const [optionsSlot, setOptionsSlot] = useState<HTMLElement | null>(null);
+  // And where Files puts its hidden files' button.
+  const [filesSlot, setFilesSlot] = useState<HTMLElement | null>(null);
   return (
     <div className="code-right" data-compact={compact || undefined}>
       <Strip
@@ -103,6 +105,7 @@ export function RightPanel({
         pick={pick}
         prs={numbers}
         optionsSlot={compact && has ? setOptionsSlot : undefined}
+        filesSlot={compact ? setFilesSlot : undefined}
       />
       <ChangesLine />
       {has && (
@@ -128,6 +131,7 @@ export function RightPanel({
             thread={thread}
             shown={showing === "files" ? shown : null}
             front={showing === "files"}
+            endSlot={filesSlot}
           />
         </div>
       )}
@@ -233,6 +237,7 @@ function Strip({
   pick,
   prs,
   optionsSlot,
+  filesSlot,
 }: {
   thread: Thread;
   held: Held;
@@ -244,6 +249,8 @@ function Strip({
   /** On a compact page: Changes is its own choice of what it shows, and its
    * options are at the row's end. */
   optionsSlot?: ((slot: HTMLElement | null) => void) | undefined;
+  /** On a compact page: where Files puts its hidden files' button, while it is in front. */
+  filesSlot?: ((slot: HTMLElement | null) => void) | undefined;
 }) {
   const changes = useHoldChanges();
   // The tab the keyboard reaches the strip at: the first when none is in front.
@@ -327,6 +334,9 @@ function Strip({
       </div>
       {optionsSlot !== undefined && (
         <span ref={optionsSlot} className="code-panel-end" hidden={showing !== "changes"} />
+      )}
+      {filesSlot !== undefined && (
+        <span ref={filesSlot} className="code-panel-end" hidden={showing !== "files"} />
       )}
     </div>
   );

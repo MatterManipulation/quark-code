@@ -5,8 +5,18 @@
 // of the thread's agent ends; nothing polls.
 import { problemOf } from "@matter/sdk";
 import { useCall, useHere, useLive, useRead } from "@matter/sdk/window";
-import { Button, Icon, ListState, ProblemNotice, Switch, Tooltip, useSidebar } from "@matter/ui";
-import { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Button,
+  Icon,
+  ListState,
+  ProblemNotice,
+  Switch,
+  Tooltip,
+  useCompact,
+  useSidebar,
+} from "@matter/ui";
+import { memo, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { openInService } from "../../src/around/service.ts";
 import { filesService } from "../../src/files/service.ts";
 import { threadListService } from "../../src/list/service.ts";
@@ -37,11 +47,15 @@ export function FilesPanel({
   thread,
   shown,
   front = true,
+  endSlot = null,
 }: {
   thread: Thread;
   shown?: ShownFile | null;
   front?: boolean;
+  /** On a compact page, the tabs' row's end: hidden files' button goes there. */
+  endSlot?: HTMLElement | null;
 }) {
+  const compact = useCompact();
   const { change } = useThreadLocation();
   const { endPanelCollapsed } = useSidebar();
   const active = front && !endPanelCollapsed;
@@ -57,30 +71,48 @@ export function FilesPanel({
     const turn = all[thread.agentKey];
     return String(turn?._tag === "done" ? turn.at : 0);
   });
+  const back = (
+    <Tooltip label="Back to files">
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<ChromeIcon name="back" />}
+        aria-label="Back to files"
+        onClick={() => {
+          setOpen(null);
+          change?.({ file: undefined, line: undefined });
+        }}
+      />
+    </Tooltip>
+  );
+  // On a phone: no bar. Hidden files is an eye at the tabs' end while the
+  // folder shows, saying what a press does; Back is in the file's own row.
+  const eye = (
+    <Tooltip label={hidden ? "Hide hidden files" : "Show hidden files"}>
+      <Button
+        variant="ghost"
+        className="code-files-eye"
+        icon={<Icon name={hidden ? "show" : "hide"} />}
+        aria-label={hidden ? "Hide hidden files" : "Show hidden files"}
+        onClick={() => setHidden(!hidden)}
+      />
+    </Tooltip>
+  );
   return (
     <section className="code-review code-files" aria-label="Files">
-      <div className="code-review-bar">
-        {open !== null && (
-          <Tooltip label="Back to files">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<ChromeIcon name="back" />}
-              aria-label="Back to files"
-              onClick={() => {
-                setOpen(null);
-                change?.({ file: undefined, line: undefined });
-              }}
-            />
-          </Tooltip>
-        )}
-        {open === null && (
-          <span className="code-review-toggle">
-            <span aria-hidden="true">Hidden files</span>
-            <Switch label="Hidden files" checked={hidden} onChange={setHidden} />
-          </span>
-        )}
-      </div>
+      {compact ? (
+        front && open === null && endSlot !== null && createPortal(eye, endSlot)
+      ) : (
+        <div className="code-review-bar">
+          {open !== null && back}
+          {open === null && (
+            <span className="code-review-toggle">
+              <span aria-hidden="true">Hidden files</span>
+              <Switch label="Hidden files" checked={hidden} onChange={setHidden} />
+            </span>
+          )}
+        </div>
+      )}
       <div className="code-review-body">
         {open === null ? (
           <div className="code-files-tree" role="tree" aria-label="The thread's folder">
@@ -104,6 +136,7 @@ export function FilesPanel({
             ended={ended}
             active={active}
             at={shown?.path === open ? shown : undefined}
+            back={compact ? back : undefined}
           />
         )}
       </div>
@@ -312,6 +345,7 @@ function FileShown({
   ended,
   active,
   at,
+  back,
 }: {
   thread: Thread;
   path: string;
@@ -319,6 +353,9 @@ function FileShown({
   active: boolean;
   /** The ask that showed it, whose line is marked and scrolled to. */
   at: ShownFile | undefined;
+  /** On a phone, Back to files: first in the file's row, with its name, its
+   * folder quietly, and Open in editor. */
+  back?: ReactNode;
 }) {
   const shown = useRead(filesService.file, { threadId: thread.id, path });
   useReadAgainAt(ended, shown, active);
@@ -336,10 +373,23 @@ function FileShown({
   const markedAt = at?.line;
   return (
     <article className="code-files-file" aria-label={path}>
-      <header className="code-files-head">
-        <h3 className="code-files-path">{path}</h3>
-        <OpenFile thread={thread} path={path} />
-      </header>
+      {back === undefined ? (
+        <header className="code-files-head">
+          <h3 className="code-files-path">{path}</h3>
+          <OpenFile thread={thread} path={path} />
+        </header>
+      ) : (
+        <header className="code-files-head" data-phone>
+          {back}
+          <h3 className="code-files-path" title={path}>
+            <span className="code-files-file-name">{path.slice(path.lastIndexOf("/") + 1)}</span>
+            {path.includes("/") && (
+              <span className="code-files-folder">{path.slice(0, path.lastIndexOf("/"))}</span>
+            )}
+          </h3>
+          <OpenFile thread={thread} path={path} />
+        </header>
+      )}
       {shown.kind === "loading" && <ListState tone="loading">Reading the file…</ListState>}
       {shown.kind === "failed" && (
         <div className="code-review-state">

@@ -125,3 +125,44 @@
   color: var(--matter-text-secondary);
   user-select: none;
 }
+
+/* A phone's open file: Back, its name, its folder quietly and Open in editor
+   on one row, the folder giving way first. */
+.code-files-head[data-phone] {
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-inline-start: -6px;
+}
+.code-files-head[data-phone] > button,
+.code-files-head[data-phone] > * > button {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.code-files-head[data-phone] .code-files-path {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.code-files-file-name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--matter-text-strong);
+}
+.code-files-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--matter-text-secondary);
+  font-weight: 400;
+}
+/* Hidden files' eye at the tabs' end: a thumb's size. */
+.code-panel-end .code-files-eye {
+  width: 44px;
+  height: 44px;
+}

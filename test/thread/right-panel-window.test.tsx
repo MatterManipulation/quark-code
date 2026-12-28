@@ -3,7 +3,8 @@
 // then keeps them drawn behind the other tabs, and Beside on an item in the
 // conversation opens it there. Changes and the reads under it are stand-ins
 // here; each has tests of its own. On a phone, Changes' tab names what it
-// shows and, pressed while in front, opens the choice of it.
+// shows and, pressed while in front, opens the choice of it; Files has no bar
+// of its own, its hidden files an eye at the tabs' end.
 import { gluonKey } from "@matter/sdk";
 import { useLive } from "@matter/sdk/window";
 import { testFrame } from "@matter/testing";
@@ -209,4 +210,70 @@ test("on a phone, Changes' tab says what it shows and, pressed in front, opens t
   ]);
   await act(async () => choices().at(-1)?.click());
   expect(tab()?.textContent).toBe("History");
+});
+
+// Fails if a phone's Files keeps its bar, shows its eye over an open file or
+// behind another tab, or loses Back.
+test("on a phone, Files' hidden files are an eye at the tabs' end, and an open file's row starts with Back", async () => {
+  const code = backend((member) =>
+    member === "folder"
+      ? { ok: true, value: { entries: [{ name: "notes.md", kind: "file", size: 10 }], more: 0 } }
+      : member === "file"
+        ? { ok: true, value: { _tag: "text", text: "Tide tables", size: 11, cut: false } }
+        : new Promise(() => {}),
+  );
+  for (const [member, value] of Object.entries(PAGE_STATES)) setLive(code.port, member, value);
+  const frame = testFrame({ compact: true });
+  let pick: (tab: PanelTab) => void = () => {};
+  const Panel = () => {
+    const [tab, setTab] = useState<PanelTab | null>("files");
+    const [params, setParams] = useState<Partial<ThreadParams>>({});
+    pick = setTab;
+    return frame.wrap(
+      <ThreadLocation.Provider
+        value={{ params, change: (next) => setParams((was) => ({ ...was, ...next })) }}
+      >
+        <HoldChangesContext.Provider value={changes}>
+          <RightPanel
+            thread={thread}
+            held={NOTHING_HELD}
+            tab={tab}
+            pick={setTab}
+            forward={setTab}
+            shown={null}
+          />
+        </HoldChangesContext.Provider>
+      </ThreadLocation.Provider>,
+    );
+  };
+  const page = await drawn(code.port, Panel);
+  gone = page.gone;
+  const eye = () =>
+    page.element.querySelector<HTMLButtonElement>(
+      ".code-panel-end:not([hidden]) .code-files-eye",
+    ) ?? undefined;
+  const files = () => page.element.querySelector('section[aria-label="Files"]') as HTMLElement;
+  expect(files().querySelector(".code-review-bar")).toBeNull();
+  expect(eye()?.getAttribute("aria-label")).toBe("Show hidden files");
+  await act(async () => eye()?.click());
+  expect(eye()?.getAttribute("aria-label")).toBe("Hide hidden files");
+  expect(code.calls).toContainEqual(["folder", { threadId: thread.id, path: "", hidden: true }]);
+  // Behind Changes, no eye.
+  await act(async () => pick("changes"));
+  expect(eye()).toBeUndefined();
+  await act(async () => pick("files"));
+  // An open file: Back, its name and Open in editor in one row; no eye.
+  await act(async () => files().querySelector<HTMLButtonElement>('[role="treeitem"]')?.click());
+  const head = files().querySelector<HTMLElement>(".code-files-head");
+  const back = head?.querySelector<HTMLButtonElement>('[aria-label="Back to files"]');
+  const name = head?.querySelector(".code-files-file-name");
+  expect(name?.textContent).toBe("notes.md");
+  // Back comes first in the row, before the name.
+  expect(
+    back && name && back.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(eye()).toBeUndefined();
+  await act(async () => back?.click());
+  expect(files().querySelector('[role="treeitem"]')).not.toBeNull();
+  expect(eye()).toBeDefined();
 });
