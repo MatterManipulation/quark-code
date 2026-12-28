@@ -420,7 +420,6 @@
 }
 /* Woke stays when the row is reached for; the controls show beside it. */
 .code-trow-slot[data-woke] {
-  display: flex;
   gap: 2px;
 }
 .code-trow-woke {
@@ -458,10 +457,6 @@
   height: 20px;
   opacity: 0;
   pointer-events: none;
-}
-.code-trow-quick[data-open] {
-  opacity: 1;
-  pointer-events: auto;
 }
 /* Beside Woke the controls take room, shown only as the row is reached for. */
 .code-trow-slot[data-woke] > .code-trow-quick {
@@ -730,12 +725,8 @@ button.code-quick[aria-disabled="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.code-shelf-rule {
-  flex: 1;
-  min-width: 8px;
-  visibility: hidden;
-}
 .code-shelf-count {
+  margin-inline-start: auto;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--matter-text-faint);
@@ -848,7 +839,6 @@ button.code-quick[aria-disabled="true"] {
   width: 12px;
   justify-content: center;
 }
-.code-hover-icon > .code-glyph,
 .code-hover-icon svg,
 .code-hover-icon > img {
   width: 12px;
@@ -875,8 +865,7 @@ button.code-quick[aria-disabled="true"] {
 .code-hover-prefix {
   color: var(--matter-text-faint);
 }
-.code-hover-line[data-tone="danger"],
-.code-hover-line[data-tone="danger"] .code-hover-text {
+.code-hover-line[data-tone="danger"] {
   color: var(--matter-danger);
 }
 .code-hover-prs {

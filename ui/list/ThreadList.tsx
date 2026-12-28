@@ -333,9 +333,6 @@ function ShelfHeader({
         onClick={toggle}
       >
         <span className="code-shelf-label">{label}</span>
-        {/* T3's CollapsibleSectionHeader: a rule, unseen beside a count, puts
-            the count at the right, by the chevron. */}
-        <span className="code-shelf-rule" aria-hidden="true" />
         <span className="code-shelf-count">{count}</span>
         <Icon name="chevronDown" className="code-shelf-chevron" />
       </button>

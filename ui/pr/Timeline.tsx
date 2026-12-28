@@ -56,7 +56,7 @@ function Marker({ event, muted = false }: { event: TimelineEvent; muted?: boolea
 
 function IconMarker({ glyph }: { glyph: Parameters<typeof Glyph>[0]["name"] }) {
   return (
-    <span className="code-pr-marker" data-icon="">
+    <span className="code-pr-marker">
       <Glyph name={glyph} />
     </span>
   );

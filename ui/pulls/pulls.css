@@ -123,10 +123,6 @@
   position: relative;
   border-radius: var(--matter-radius-small);
 }
-/* A row whose checks are open shows them over the rows after it. */
-.code-pulls-row:has(.code-pulls-checks-card) {
-  z-index: 4;
-}
 .code-pulls-row[data-selected] {
   background: var(--matter-selection);
 }
@@ -139,9 +135,6 @@
 }
 .code-pulls-row-button .code-pr-row-number {
   font-size: 12px;
-}
-.code-pulls-row-button .code-pr-row-title {
-  font-size: 13px;
 }
 .code-pulls-row-glyph {
   margin-top: 2px;
@@ -172,10 +165,7 @@
   flex: 0 1 auto;
 }
 .code-pulls-time {
-  flex: none;
-  margin-left: auto;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 .code-pulls-labels {
   display: inline-flex;
@@ -209,9 +199,6 @@
 .code-pulls-label-wrap[data-slot="2"] {
   display: none;
 }
-.code-pulls-label-more[data-slot="0"] {
-  display: inline;
-}
 @container code-pulls-meta (min-width: 576px) {
   .code-pulls-label[data-slot="1"],
   .code-pulls-label-wrap[data-slot="1"] {
@@ -241,7 +228,6 @@
   }
 }
 .code-pulls-checks-button {
-  display: inline-flex;
   cursor: pointer;
 }
 .code-pulls-checks-card {

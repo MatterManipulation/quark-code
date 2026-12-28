@@ -232,11 +232,7 @@ function GuideRail({
             >
               <span className="code-guide-bullet" data-seen={seen.has(index) || undefined}>
                 {seen.has(index) ? (
-                  <Glyph
-                    name="check"
-                    className="code-guide-check"
-                    label={`Stop ${index + 1}, read`}
-                  />
+                  <Glyph name="check" label={`Stop ${index + 1}, read`} />
                 ) : (
                   index + 1
                 )}

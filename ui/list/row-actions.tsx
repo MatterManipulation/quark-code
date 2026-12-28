@@ -121,7 +121,7 @@ export function QuickActions({
   }, [open, onMenu]);
   const { title } = thread;
   return (
-    <span className="code-trow-quick" data-open={snooze.open || undefined}>
+    <span className="code-trow-quick">
       {quickParts(variant, thread, snoozable).map((part) => {
         const { act } = part;
         const why = act === "settle" ? offsOf({ working, snoozable }).settle : undefined;

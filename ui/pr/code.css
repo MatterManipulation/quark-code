@@ -100,10 +100,6 @@
   color: var(--matter-text-secondary);
   border-radius: var(--matter-radius-small);
 }
-.code-pr-hint-mark .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-}
 .code-pr-hint-mark[data-tone="warn"] {
   color: var(--matter-warn);
 }
@@ -187,11 +183,6 @@
   background: color-mix(in srgb, var(--matter-warn) 8%, transparent);
   color: var(--matter-warn);
   font-size: 12px;
-}
-.code-pr-withheld > .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-  flex: none;
 }
 .code-pr-viewed[data-stale] .code-viewed-word {
   color: var(--matter-warn);
@@ -318,11 +309,6 @@
   gap: 8px;
   color: var(--matter-text-secondary);
   font-size: 12px;
-}
-.code-pr-conv-state .code-pr-glyph,
-.code-pr-pending-head > .code-pr-glyph {
-  width: 14px;
-  height: 14px;
 }
 .code-pr-conv-state[data-resolved] {
   color: var(--matter-ok);
@@ -459,10 +445,6 @@
   display: inline-flex;
   flex: none;
 }
-.code-pr-completion-state .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-}
 .code-pr-completion-state[data-tone="open"] {
   color: var(--matter-ok);
 }
@@ -512,10 +494,8 @@
   background: color-mix(in srgb, var(--matter-accent) 12%, transparent);
 }
 
-/* The folded conversations' chevron, last: its selectors outrank the glyph sizes above. */
+/* The folded conversations' chevron. */
 .code-pr-elsewhere h3 .code-pr-glyph {
-  width: 14px;
-  height: 14px;
   transition: transform var(--matter-motion-quick) var(--matter-ease-move);
 }
 .code-pr-elsewhere[data-open] h3 .code-pr-glyph {

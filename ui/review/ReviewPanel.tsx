@@ -589,9 +589,5 @@ function TurnChanges({
 
 /** A turn whose end kept no checkpoint: what happened, said once and past. */
 function Missed({ reason }: { reason: Failure }) {
-  return (
-    <p className="code-hint code-review-missed">
-      No checkpoint was kept as this turn ended: {reason.reason}
-    </p>
-  );
+  return <p className="code-hint">No checkpoint was kept as this turn ended: {reason.reason}</p>;
 }

@@ -12,11 +12,6 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.code-pr-glyph {
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
 .code-pr-muted {
   color: var(--matter-text-secondary);
 }
@@ -769,9 +764,6 @@
   color: color-mix(in srgb, var(--label) 15%, var(--matter-text-strong));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--label) 40%, transparent);
 }
-.code-pr-section {
-  border-top: 0;
-}
 .code-pr-section-head {
   position: sticky;
   top: 0;
@@ -817,8 +809,6 @@
   outline-offset: -2px;
 }
 .code-pr-section-chevron {
-  width: 14px;
-  height: 14px;
   opacity: 0.6;
   transition: transform var(--matter-motion-quick) var(--matter-ease-move);
 }
@@ -983,6 +973,8 @@
 }
 .code-pr-check-row {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: flex-start;
   gap: 8px;
   padding: 8px;
@@ -1094,7 +1086,7 @@
 .code-pr-preview-line {
   display: block;
   width: calc(100% - 24px);
-  margin: 0 12px 10px;
+  margin: 6px 12px 10px;
   padding: 0;
   border: 0;
   background: none;
@@ -1127,8 +1119,6 @@
 .code-pr-clip[data-clipped] {
   max-height: 240px;
   overflow: hidden;
-}
-.code-pr-clip[data-clipped] {
   mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
 }
 .code-pr-body > button {
@@ -1220,8 +1210,6 @@
   background: var(--matter-raised);
   box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
-}
-.code-pr-picker-pop {
   width: 288px;
   max-width: calc(100vw - 32px);
   padding: 6px;
@@ -1469,8 +1457,6 @@
 }
 .code-pr-group-chevron {
   margin-left: auto;
-  width: 14px;
-  height: 14px;
 }
 .code-pr-thread-head {
   display: flex;
@@ -1624,7 +1610,8 @@
   flex-direction: column;
   gap: 8px;
   width: 360px;
-  max-width: calc(100vw - 32px);
+  /* Within the tab, whatever its width: full width when narrow. */
+  max-width: calc(100cqw - 32px);
   padding: 10px;
   border: 1px solid var(--matter-glass-edge);
   border-radius: var(--matter-radius-large);
@@ -1693,10 +1680,6 @@
   width: 12px;
   height: 12px;
   color: var(--matter-ok);
-}
-/* Within the tab, whatever its width: full width when narrow. */
-.code-pr-composer .code-pr-composer-pop {
-  max-width: calc(100cqw - 32px);
 }
 @container (max-width: 520px) {
   .code-pr-composer .code-pr-composer-pop {
@@ -1776,10 +1759,6 @@
 }
 .code-pr-row-signal {
   display: inline-flex;
-}
-.code-pr-row-signal .code-pr-glyph {
-  width: 14px;
-  height: 14px;
 }
 .code-pr-row-signal[data-review="approved"] {
   color: var(--matter-ok);
@@ -1868,9 +1847,6 @@
 .code-pr-middle-end {
   flex: none;
 }
-.code-pr-finished .code-pr-preview-line {
-  margin-top: 6px;
-}
 
 .code-pr-fresh-actions {
   display: flex;
@@ -1956,10 +1932,6 @@
   align-items: flex-start;
   gap: 4px;
 }
-.code-pr-check-line > .code-pr-check-row {
-  flex: 1 1 auto;
-  min-width: 0;
-}
 .code-pr-check-line > .code-pr-fix {
   flex: none;
   margin-top: 7px;
@@ -2009,10 +1981,6 @@
 .code-pr-breakdown-row[data-total] > span {
   padding-top: 4px;
   border-top: 1px solid var(--matter-border-subtle);
-}
-.code-pr-marker[data-icon] .code-pr-glyph {
-  width: 14px;
-  height: 14px;
 }
 .code-pr-copy[data-copied] > code {
   opacity: 0;
