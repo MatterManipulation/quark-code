@@ -63,10 +63,14 @@ export class Search extends Context.Service<
       const existingEntries = store.prepare<[string], { entry: string }>(
         "SELECT entry FROM lines WHERE agent_key = ?",
       );
+      // The 400 read in last, which the index gives without reading the rest;
+      // then as they were said, for a conversation read in late.
       const said = store.prepare<[string], { thread_id: ThreadId; text: string }>(
-        `SELECT l.thread_id, snippet(line_search, 0, '', '', '…', 16) AS text
-           FROM line_search JOIN lines l ON l.id = line_search.rowid
-           WHERE line_search MATCH ? ORDER BY l.at DESC LIMIT 400`,
+        `SELECT thread_id, text FROM (
+           SELECT l.thread_id, l.at, snippet(line_search, 0, '', '', '…', 16) AS text
+             FROM line_search JOIN lines l ON l.id = line_search.rowid
+             WHERE line_search MATCH ? ORDER BY line_search.rowid DESC LIMIT 400
+         ) ORDER BY at DESC`,
       );
       /** One reading into the index at a time. */
       const lane = yield* Semaphore.make(1);
