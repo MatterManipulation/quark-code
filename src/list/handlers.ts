@@ -13,7 +13,7 @@ import { Drawers } from "../around/drawers.ts";
 import { Servers } from "../around/servers.ts";
 import type { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
-import type { Comparison, DiffFile, Hunk } from "../domain/diffs/shapes.ts";
+import type { Comparison, Hunk } from "../domain/diffs/shapes.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
 import { type WorktreeFacts, Worktrees } from "../domain/worktrees/worktrees.ts";
@@ -465,15 +465,8 @@ export const threadListHandlers = Effect.gen(function* () {
   /** One file's changes in the whole thread, as unified lines, or why none. */
   const fileDiffOf = (worktree: Worktree, comparison: Comparison, path: string) =>
     Effect.gen(function* () {
-      // Wherever it is in the list: page by page until it is found or the list ends.
-      let after: string | undefined;
-      let file: DiffFile | undefined;
-      for (;;) {
-        const page = yield* diffs.files(worktree, comparison, "shown", after);
-        file = page.files.find((each) => each.path === path);
-        if (file !== undefined || page.next === null) break;
-        after = page.next;
-      }
+      const files = yield* diffs.all(worktree, comparison, "shown");
+      const file = files.find((each) => each.path === path);
       if (file === undefined) return { ...said("Nothing changed in it."), file: null };
       const drawn = yield* diffs.file(worktree, comparison, file, "shown");
       return {
@@ -483,19 +476,6 @@ export const threadListHandlers = Effect.gen(function* () {
         file,
       };
     }).pipe(Effect.catch((failure) => Effect.succeed({ ...said(failure.message), file: null })));
-
-  /** Every changed file of a comparison, in path order. */
-  const allFiles = (worktree: Worktree, comparison: Comparison) =>
-    Effect.gen(function* () {
-      const files: DiffFile[] = [];
-      let after: string | undefined;
-      for (;;) {
-        const page = yield* diffs.files(worktree, comparison, "shown", after);
-        files.push(...page.files);
-        if (page.next === null) return files;
-        after = page.next;
-      }
-    });
 
   /** Each repository's changed files, or with `only` that one's from just after `after`. */
   const filesOf = (
@@ -532,7 +512,7 @@ export const threadListHandlers = Effect.gen(function* () {
         const shown = sections.find((section) => section.membershipId === membership.id)?.shown;
         if (shown?._tag !== "compared") return none(whyNone(shown));
         const comparison = shown.comparison;
-        return yield* allFiles(there.worktree, comparison).pipe(
+        return yield* diffs.all(there.worktree, comparison, "shown").pipe(
           Effect.map((files) => {
             const after = only?.after;
             const found = after === undefined ? 0 : files.findIndex((row) => row.path > after);

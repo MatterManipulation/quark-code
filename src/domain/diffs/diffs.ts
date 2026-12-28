@@ -147,6 +147,12 @@ export class Diffs extends Context.Service<
       worktree: Worktree,
       commit: string,
     ) => Effect.Effect<Comparison, GitFailure | GitInputInvalid>;
+    /** Every file of the comparison, in path order. */
+    readonly all: (
+      worktree: DiffFolder,
+      comparison: Comparison,
+      whitespace: Whitespace,
+    ) => Effect.Effect<readonly DiffFile[], GitFailure | GitInputInvalid>;
     /** A page of the comparison's files in path order; `after` continues one. */
     readonly files: (
       worktree: DiffFolder,
@@ -439,7 +445,7 @@ export class Diffs extends Context.Service<
         );
       });
 
-      return Diffs.of({ thread, commits, commit, files, file, lines });
+      return Diffs.of({ thread, commits, commit, all, files, file, lines });
     }),
   );
 }

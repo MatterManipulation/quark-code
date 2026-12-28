@@ -58,7 +58,7 @@ import type { ViewedMarkStore } from "./viewed-marks.ts";
 import { viewedOf } from "./viewed-marks.ts";
 
 /** A commit's diff never changes: T3's `COMMIT_DIFF_CACHE_TTL`. */
-export const COMMIT_DIFF_GAP = MERGED_GAP;
+const COMMIT_DIFF_GAP = MERGED_GAP;
 /** Viewed marks: T3's `FILES_VIEWED_CACHE_TTL`. */
 export const VIEWED_GAP = Duration.seconds(15);
 /** Files a page of the window's diff holds at most. */
