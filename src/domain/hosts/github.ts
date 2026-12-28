@@ -2010,24 +2010,18 @@ export const referencesOf = (
   // GraphQL checks `$exact: Int!` even when `@include` skips the lookup.
   const exact = numbered > 0 && numbered <= 2_147_483_647;
   const titled = text === "" || /^\d+$/.test(text) ? [] : [`in:title ${searchPhrase(text)}`];
-  const read = (lookup: boolean) =>
-    query(
-      credential,
-      ref,
-      `query RepositoryReferences($owner:String!,$name:String!,$q:String!,$exact:Int!,$lookup:Boolean!){search(query:$q,type:ISSUE,first:20){nodes{${REFERENCE}}} repository(owner:$owner,name:$name) @include(if:$lookup){issueOrPullRequest(number:$exact){${REFERENCE}}}}`,
-      References,
-      {
-        q: [`repo:${ref.repo.owner}/${ref.repo.name}`, ...titled, "sort:updated-desc"].join(" "),
-        exact: lookup ? numbered : 0,
-        lookup,
-      },
-    );
-  return read(exact).pipe(
-    // A missing number fails the whole query, which would lose the search's answers.
-    Effect.catchIf(
-      () => exact,
-      () => read(false),
-    ),
+  return query(
+    credential,
+    ref,
+    `query RepositoryReferences($owner:String!,$name:String!,$q:String!,$exact:Int!,$lookup:Boolean!){search(query:$q,type:ISSUE,first:20){nodes{${REFERENCE}}} repository(owner:$owner,name:$name) @include(if:$lookup){issueOrPullRequest(number:$exact){${REFERENCE}}}}`,
+    References,
+    {
+      q: [`repo:${ref.repo.owner}/${ref.repo.name}`, ...titled, "sort:updated-desc"].join(" "),
+      exact: exact ? numbered : 0,
+      lookup: exact,
+    },
+  ).pipe(
+    // A missing number is null beside an error: the search's answers stand.
     Effect.map((data) => {
       const found = [data.repository?.issueOrPullRequest ?? null, ...data.search.nodes]
         .map(referenceOf)

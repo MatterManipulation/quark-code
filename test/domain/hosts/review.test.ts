@@ -322,6 +322,37 @@ describe("A review on GitHub", () => {
       }).pipe(Effect.provide(host.layer));
     },
   );
+
+  it.effect("a typed number GitHub doesn't have leaves what the search found", () => {
+    // GitHub's answer to such a number, as recorded 2026-12-29, with invented titles.
+    const host = replay({
+      [`POST ${GRAPHQL}#RepositoryReferences`]: {
+        body: JSON.stringify({
+          data: {
+            search: {
+              nodes: [{ __typename: "Issue", number: 120, title: "Old", issueState: "CLOSED" }],
+            },
+            repository: { issueOrPullRequest: null },
+          },
+          errors: [
+            {
+              type: "NOT_FOUND",
+              path: ["repository", "issueOrPullRequest"],
+              message: "Could not resolve to an issue or pull request with the number of 999.",
+            },
+          ],
+        }),
+      },
+    });
+    return Effect.gen(function* () {
+      const references = yield* GitHub.referencesOf(github, pr, "999");
+      assert.deepStrictEqual(
+        references.map((each) => each.number),
+        [120],
+      );
+      assert.strictEqual(host.sent.length, 1);
+    }).pipe(Effect.provide(host.layer));
+  });
 });
 
 const bbPr = {
