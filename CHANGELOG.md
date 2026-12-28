@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
+- Search finds every thread where the words were said, not only the busiest.
+- **Remove** and **Clone again** no longer warn of commits the host still has by a tag, and ask the host again after your yes when a tag was the reason. **Clone again** names a file it couldn't take along.
+- When a repository can't be trusted, the commit dialog and the Git button say why. On a computer without Git, Code says so. Open says when your computer has no app for a file.
+- Searching a pull request's authors, labels and reviewers keeps up with your typing, and a refused reviewer search says so.
+- A pull request's text keeps tags in inline code, links badges to their page and sets nested steps under their parent. Drafts show their sign in the thread list again.
+- A repository chosen in one window is followed by the others, and every turn in Changes can be picked.
+- An Undo card shows a very long file name whole, in its details.
+- On Windows, a subagent's second message starts its turn.
 - When a host refuses to resolve a conversation, the Timeline says why.
 - A dev server's address is copied with Matter's copy button.
 - On a phone, Settings → Connections draws each host as one row: its name with the way Code signs in at the end of the line, the account under it, and **Replace token** and **What it needs** as words at the line's end. Signing in with the code, checking, a failure, a missing scope and no connection keep what they showed. What connecting is for is said only while nothing is connected. In Storage, **Clean up now** sits inside the last run's card beside **Details**, and the line about what cleanup keeps comes after it.
