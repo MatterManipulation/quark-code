@@ -27,6 +27,8 @@ import {
   folderOf,
   membershipOf,
   originRepo,
+  running,
+  settledWorktrees,
   setupEnded,
   start,
   startedThread,
@@ -67,10 +69,7 @@ describe("Settling a thread by hand", () => {
       const { id } = yield* startedThread(quark, repository.id);
       const { agentKey } = yield* threadOf(quark, id);
       yield* turn(agentKey, true);
-      yield* quark.until(threadsService.agents, (agents) => {
-        const agent = agents[agentKey];
-        return agent?._tag === "open" && agent.running;
-      });
+      yield* running(quark, agentKey, true);
       const refused = yield* Effect.flip(quark.call(threadListService.settle, { threadId: id }));
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.deepStrictEqual((yield* threadOf(quark, id)).place, { _tag: "active" });
@@ -144,9 +143,7 @@ it.effect("a restored worktree with fresh edits cannot be deleted as kept after 
   Effect.gen(function* () {
     const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
     const { id, membership } = yield* startedThread(quark, repository.id);
-    yield* quark.call(threadListService.settle, { threadId: id });
-    yield* TestClock.adjust(UNDO);
-    yield* removed(quark, id);
+    yield* settledWorktrees(quark, id);
     yield* quark.call(threadsService.runSetup, { membershipId: membership.id });
     yield* setupEnded(quark, id, membership.id);
     const folder = folderOf(quark, id, membership);
@@ -187,9 +184,7 @@ it.effect(
           (runs) => runs[membershipId]?.output.includes("listening") === true,
         );
         if (by === "settle") {
-          yield* quark.call(threadListService.settle, { threadId: id });
-          yield* TestClock.adjust(UNDO);
-          yield* removed(quark, id);
+          yield* settledWorktrees(quark, id);
         } else {
           yield* quark.call(threadListService.delete, { threadIds: [id] });
         }
@@ -204,9 +199,7 @@ describe("Unsettling a thread", () => {
     Effect.gen(function* () {
       const { quark, repository } = yield* withRepository();
       const { id, membership } = yield* startedThread(quark, repository.id, "Come back");
-      yield* quark.call(threadListService.settle, { threadId: id });
-      yield* TestClock.adjust(UNDO);
-      yield* removed(quark, id);
+      yield* settledWorktrees(quark, id);
       yield* quark.call(threadListService.unsettle, { threadId: id });
       const again = yield* setupEnded(quark, id, membership.id);
       assert.deepStrictEqual((yield* threadOf(quark, id)).place, { _tag: "active" });

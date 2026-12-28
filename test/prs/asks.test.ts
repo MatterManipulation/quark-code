@@ -32,6 +32,7 @@ import {
   settledWorktrees,
   startedThread,
   threadOf,
+  twoTurns,
   withRepository,
 } from "../threads-testing.ts";
 import {
@@ -851,22 +852,6 @@ const elsewhere = () =>
     return { ...code, decision };
   });
 type Elsewhere = Effect.Success<ReturnType<typeof elsewhere>>;
-
-/** A thread whose agent wrote `a.txt` in two turns, each a point. */
-const twoTurns = (code: Elsewhere) =>
-  Effect.gen(function* () {
-    const { id, membership } = yield* startedThread(code.quark, code.repository.id);
-    const { agentKey } = yield* threadOf(code.quark, id);
-    const folder = folderOf(code.quark, id, membership);
-    for (let n = 1; n <= 2; n++) {
-      yield* code.turn(agentKey, true);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
-      writeFileSync(join(folder, "a.txt"), `turn ${n}\n`);
-      yield* code.turn(agentKey, false);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
-    }
-    return { id, folder, agentKey };
-  });
 
 /** One call of a tool outside pull requests, and what its act would change. */
 interface Ready {

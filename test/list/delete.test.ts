@@ -10,13 +10,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
 import { drawerService } from "../../src/around/drawer-service.ts";
-import {
-  SETTLE_UNDO_MS,
-  type ThreadsNotDeleted,
-  threadListService,
-} from "../../src/list/service.ts";
+import { type ThreadsNotDeleted, threadListService } from "../../src/list/service.ts";
 import { reviewService } from "../../src/review/service.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
@@ -25,12 +20,15 @@ import {
   type Code,
   cloned,
   commit,
+  confirmedAfter,
   folderOf,
   forksOf,
   git,
   inStore,
   membershipOf,
   originRepo,
+  running,
+  settledWorktrees,
   setupEnded,
   start,
   startedThread,
@@ -135,11 +133,7 @@ describe("Deleting a thread", () => {
         {},
         // A repository is added, and worked in, while the person reads the card.
         {
-          answer: () =>
-            Effect.as(
-              Effect.suspend(() => joining),
-              "confirmed",
-            ),
+          answer: confirmedAfter(() => joining),
         },
       );
       const { id } = yield* startedThread(quark, repository.id);
@@ -173,11 +167,7 @@ describe("Deleting a thread", () => {
         // The thread is shown while the person reads the card: its missing
         // worktree is made again, and the person writes in it.
         {
-          answer: () =>
-            Effect.as(
-              Effect.suspend(() => reopening),
-              "confirmed",
-            ),
+          answer: confirmedAfter(() => reopening),
         },
       );
       const { id, membership } = yield* startedThread(quark, repository.id);
@@ -260,11 +250,7 @@ describe("Deleting a thread", () => {
         {},
         // The worktree, held as the card opens, is made while the person reads it.
         {
-          answer: () =>
-            Effect.as(
-              Effect.suspend(() => finishing),
-              "confirmed",
-            ),
+          answer: confirmedAfter(() => finishing),
         },
         {
           gitWaits: (args) =>
@@ -417,13 +403,7 @@ describe("Deleting a thread", () => {
         );
         const { id, membership } = yield* startedThread(quark, repository.id, "Come back");
         const worktree = folderOf(quark, id, membership);
-        yield* quark.call(threadListService.settle, { threadId: id });
-        yield* TestClock.adjust(`${SETTLE_UNDO_MS} millis`);
-        yield* quark.until(
-          threadsService.threads,
-          (threads) =>
-            threads.find((each) => each.id === id)?.repositories[0]?.worktree._tag === "removed",
-        );
+        yield* settledWorktrees(quark, id);
         git(join(quark.dataDir, "c", repository.id), "worktree", "add", worktree, "code/come-back");
         yield* write(worktree, { "mine.txt": "mine\n" });
         mine = worktree;
@@ -440,13 +420,7 @@ describe("Deleting a thread", () => {
   it.effect("of a scratch thread takes its folder and everything in it", () =>
     Effect.gen(function* () {
       const { quark } = yield* withRepository({}, { answer: () => "confirmed" });
-      yield* quark.permit("start-threads", true);
-      const [started] = yield* quark.call(threadListService.startThread, {
-        repositoryId: null,
-        message: "Notes",
-      });
-      const id = started?._tag === "started" ? started.threadId : undefined;
-      if (id === undefined) throw new Error("the thread didn't start");
+      const id = yield* start(quark, null, "Notes");
       yield* write(join(quark.dataDir, "t", id), { "notes.md": "mine\n" });
       yield* quark.call(threadListService.delete, { threadIds: [id] });
       assert.deepStrictEqual(quark.asked[0]?.input.rows, [
@@ -465,10 +439,7 @@ describe("Deleting a thread", () => {
       yield* write(folder, { "notes.md": "mine\n" });
       const { agentKey } = yield* threadOf(quark, id);
       yield* turn(agentKey, true);
-      yield* quark.until(threadsService.agents, (agents) => {
-        const agent = agents[agentKey];
-        return agent?._tag === "open" && agent.running;
-      });
+      yield* running(quark, agentKey, true);
       const refused = yield* Effect.flip(quark.call(threadListService.delete, { threadIds: [id] }));
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.lengthOf(quark.asked, 0);
@@ -485,26 +456,14 @@ describe("Deleting a thread", () => {
       const { quark, turn } = yield* withRepository(
         {},
         {
-          answer: () =>
-            Effect.as(
-              Effect.suspend(() => begins),
-              "confirmed" as const,
-            ),
+          answer: confirmedAfter(() => begins),
         },
       );
       const id = yield* start(quark, null, "Notes");
       const folder = join(quark.dataDir, "t", id);
       yield* write(folder, { "notes.md": "mine\n" });
       const { agentKey } = yield* threadOf(quark, id);
-      begins = Effect.orDie(
-        Effect.andThen(
-          turn(agentKey, true),
-          quark.until(threadsService.agents, (agents) => {
-            const agent = agents[agentKey];
-            return agent?._tag === "open" && agent.running;
-          }),
-        ),
-      );
+      begins = Effect.orDie(Effect.andThen(turn(agentKey, true), running(quark, agentKey, true)));
       const refused = yield* Effect.flip(quark.call(threadListService.delete, { threadIds: [id] }));
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.lengthOf(quark.asked, 1);
@@ -567,11 +526,7 @@ describe("Deleting several threads", () => {
         const { quark, repository } = yield* withRepository(
           {},
           {
-            answer: () =>
-              Effect.as(
-                Effect.suspend(() => changing),
-                "confirmed",
-              ),
+            answer: confirmedAfter(() => changing),
           },
         );
         const kept = yield* startedThread(quark, repository.id, "Kept on");

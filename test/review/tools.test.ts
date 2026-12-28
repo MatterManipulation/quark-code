@@ -8,10 +8,10 @@ import { reviewAgentService, reviewService } from "../../src/review/service.ts";
 import { newLineThreadId } from "../../src/stored/ids.ts";
 import {
   commit,
-  folderOf,
   forksOf,
   startedThread,
   threadOf,
+  twoTurns,
   withRepository,
 } from "../threads-testing.ts";
 
@@ -23,17 +23,7 @@ const changed = (person: PersonOptions = {}) =>
   Effect.gen(function* () {
     const code = yield* withRepository({ "a.txt": "first\n" }, person);
     yield* code.quark.permit("change-threads", true);
-    const { id, membership } = yield* startedThread(code.quark, code.repository.id);
-    const { agentKey } = yield* threadOf(code.quark, id);
-    const folder = folderOf(code.quark, id, membership);
-    for (let n = 1; n <= 2; n++) {
-      yield* code.turn(agentKey, true);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
-      writeFileSync(join(folder, "a.txt"), `turn ${n}\n`);
-      yield* code.turn(agentKey, false);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
-    }
-    return { ...code, id, membership, folder, agentKey };
+    return { ...code, ...(yield* twoTurns(code)) };
   });
 
 describe("An agent reviewing a Code thread", () => {

@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { SETTLE_UNDO_MS, threadListService } from "../src/list/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
+import { reviewService } from "../src/review/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../src/stored/ids.ts";
 import { STORE_FILE } from "../src/stored/store.ts";
 import type { Membership } from "../src/stored/threads.ts";
@@ -102,6 +103,11 @@ export const named = (name: string) => () => Effect.succeed({ name });
 export const unnamed: NonNullable<PersonOptions["generate"]> = () =>
   Effect.fail(new GenerateUnavailable({ reason: "signed-out" }));
 
+/** The person's yes, given once `work` ran while they read the card. Asked for
+ * as the card opens, so a test can say what it is after Code started. */
+export const confirmedAfter = (work: () => Effect.Effect<unknown>) => () =>
+  Effect.as(Effect.suspend(work), "confirmed" as const);
+
 export type Code = Effect.Success<ReturnType<typeof startCode>>["quark"];
 
 /** Code with no repository yet. */
@@ -188,6 +194,32 @@ export const startedThread = (quark: Code, repositoryId: RepositoryId, message =
     const id = yield* start(quark, repositoryId, message);
     const membership = yield* setupEnded(quark, id, (yield* membershipOf(quark, id)).id);
     return { id, membership };
+  });
+
+/** Waits until Code lists the agent as open, and running a turn or at rest. */
+export const running = (quark: Code, key: string, now: boolean) =>
+  quark.until(threadsService.agents, (agents) => {
+    const agent = agents[key];
+    return agent?._tag === "open" && agent.running === now;
+  });
+
+/** A thread whose agent wrote `a.txt` in two turns, each checked at its start and end. */
+export const twoTurns = (
+  code: Effect.Success<ReturnType<typeof withRepository>>,
+  message?: string,
+) =>
+  Effect.gen(function* () {
+    const { id, membership } = yield* startedThread(code.quark, code.repository.id, message);
+    const { agentKey } = yield* threadOf(code.quark, id);
+    const folder = folderOf(code.quark, id, membership);
+    for (let n = 1; n <= 2; n++) {
+      yield* code.turn(agentKey, true);
+      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
+      writeFileSync(join(folder, "a.txt"), `turn ${n}\n`);
+      yield* code.turn(agentKey, false);
+      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
+    }
+    return { id, membership, folder, agentKey };
   });
 
 /** A membership's worktree folder, by the name it was given when it joined. */

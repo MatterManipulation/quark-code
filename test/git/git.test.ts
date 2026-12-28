@@ -13,7 +13,6 @@ import { commandLine, shellOf } from "../../src/domain/command-line.ts";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { reviewService } from "../../src/review/service.ts";
-import { threadsService } from "../../src/threads/service.ts";
 import type { Recorded } from "../domain/testing.ts";
 import { tempDir, write } from "../domain/testing.ts";
 import {
@@ -21,6 +20,7 @@ import {
   git,
   membershipOf,
   named,
+  running,
   start,
   threadOf,
   unnamed,
@@ -416,14 +416,7 @@ describe("Commit and Push as acts on the thread", () => {
   const working = (
     code: { quark: Code; turn: (key: string, on: boolean) => Effect.Effect<void> },
     key: string,
-  ) =>
-    Effect.andThen(
-      code.turn(key, true),
-      code.quark.until(threadsService.agents, (agents) => {
-        const agent = agents[key];
-        return agent?._tag === "open" && agent.running;
-      }),
-    );
+  ) => Effect.andThen(code.turn(key, true), running(code.quark, key, true));
 
   it.effect("are refused while the thread's agent works, and write nothing", () =>
     Effect.gen(function* () {
@@ -440,10 +433,7 @@ describe("Commit and Push as acts on the thread", () => {
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.strictEqual(git(worktree, "rev-parse", "HEAD"), shown.head);
       yield* turn(agentKey, false);
-      yield* quark.until(threadsService.agents, (agents) => {
-        const agent = agents[agentKey];
-        return agent?._tag === "open" && !agent.running;
-      });
+      yield* running(quark, agentKey, false);
       const { commit } = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
       yield* working(code, agentKey);
       const held = yield* Effect.flip(quark.call(gitService.push, { ...at, head: commit }));

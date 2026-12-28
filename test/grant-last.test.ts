@@ -2,7 +2,7 @@
 // its allowed action itself, as the last thing before it runs. Each test
 // turns the action off at the act's last await after the yes, and fails if
 // the act still ran.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { PermissionKey } from "@matter/sdk";
@@ -18,6 +18,7 @@ import {
   settledWorktrees,
   startedThread,
   threadOf,
+  twoTurns,
   withRepository,
 } from "./threads-testing.ts";
 
@@ -61,22 +62,6 @@ const offAt = (
       armed = true;
     };
     return { ...code, arm };
-  });
-
-/** A thread whose agent wrote `a.txt` in two turns. */
-const twoTurns = (code: Effect.Success<ReturnType<typeof offAt>>) =>
-  Effect.gen(function* () {
-    const { id, membership } = yield* startedThread(code.quark, code.repository.id);
-    const { agentKey } = yield* threadOf(code.quark, id);
-    const folder = folderOf(code.quark, id, membership);
-    for (let n = 1; n <= 2; n++) {
-      yield* code.turn(agentKey, true);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
-      writeFileSync(join(folder, "a.txt"), `turn ${n}\n`);
-      yield* code.turn(agentKey, false);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
-    }
-    return { id, membership, folder, agentKey };
   });
 
 /** The re-read of the worktrees after the restore's own checkpoint: its last
