@@ -1,14 +1,11 @@
 // @vitest-environment jsdom
 import type { Read } from "@matter/sdk/window";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
 import { diffRows, type Picked, picked, splitRows } from "../../ui/diff/diff-rows.ts";
 import { FileDiff, type Layout } from "../../ui/diff/FileDiff.tsx";
-
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
+import { mounted } from "../mounted.tsx";
 
 // IntersectionObserver isn't jsdom's: a file asked to read when near is near at once.
 globalThis.IntersectionObserver = class {
@@ -51,36 +48,20 @@ const replaced: FileLines = {
 
 const ready = (value: FileLines): Read<FileLines, never> => ({ kind: "ready", value });
 
-let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await cleanup?.();
-  cleanup = undefined;
-});
-
 async function draw(props: Partial<Parameters<typeof FileDiff>[0]> & { layout?: Layout } = {}) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const drawn = (next: Partial<Parameters<typeof FileDiff>[0]>) =>
-    act(async () =>
-      root.render(
-        <FileDiff
-          file={file()}
-          diff={ready(replaced)}
-          again={() => {}}
-          layout="stacked"
-          wrap={false}
-          {...props}
-          {...next}
-        />,
-      ),
-    );
-  await drawn({});
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    host.remove();
-  };
-  return { host, redraw: drawn };
+  const drawn = (next: Partial<Parameters<typeof FileDiff>[0]>) => (
+    <FileDiff
+      file={file()}
+      diff={ready(replaced)}
+      again={() => {}}
+      layout="stacked"
+      wrap={false}
+      {...props}
+      {...next}
+    />
+  );
+  const { element: host, redraw } = await mounted(drawn({}));
+  return { host, redraw: (next: Parameters<typeof drawn>[0]) => redraw(drawn(next)) };
 }
 
 /** The lines' code in reading order, their numbers left out. */
@@ -235,10 +216,7 @@ test("a line picked for a comment, and Shift to another, put the box under the l
     },
   };
   for (const layout of ["stacked", "split"] as const) {
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    await act(async () => root.render(<Commented layout={layout} />));
+    const { element: host } = await mounted(<Commented layout={layout} />);
     const button = (label: string) =>
       host.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`);
     await act(async () => button("Comment on line 5")?.click());
@@ -253,8 +231,6 @@ test("a line picked for a comment, and Shift to another, put the box under the l
     // An unchanged line takes one comment, on its new side, whatever the layout.
     expect(host.querySelectorAll("button[aria-label='Comment on line 7']")).toHaveLength(1);
     expect(host.querySelector("button[aria-label='Comment on removed line 8']")).toBeNull();
-    await act(async () => root.unmount());
-    host.remove();
   }
 });
 
@@ -345,14 +321,7 @@ test("on a compact page a hunk's Undo has no row of its own: it is in the hunk's
 test.each(["stacked", "split"] as const)(
   "on a compact page a line's number is what comments on it, by the same name (%s)",
   async (layout) => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    const root = createRoot(host);
-    cleanup = async () => {
-      await act(async () => root.unmount());
-      host.remove();
-    };
-    await act(async () => root.render(<Commented layout={layout} plain />));
+    const { element: host } = await mounted(<Commented layout={layout} plain />);
     expect(host.querySelector(".code-comment")).toBeNull();
     const button = (label: string) =>
       host.querySelector<HTMLButtonElement>(`button[aria-label='${label}']`);

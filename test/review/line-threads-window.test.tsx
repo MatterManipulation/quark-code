@@ -1,19 +1,16 @@
 // @vitest-environment jsdom
 // A conversation on lines as the review panel draws it: its messages as
 // plain text, Resolve and Open again, the reply box, and where each is put.
-import { testWindowPort } from "@matter/testing";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { act, type ReactNode } from "react";
+import { expect, test } from "vitest";
 import type { DiffFile, Hunk } from "../../src/domain/diffs/shapes.ts";
-import { type LineThreadShown, reviewService } from "../../src/review/service.ts";
+import type { LineThreadShown } from "../../src/review/service.ts";
 import type { LineThreadId, RepositoryId, ThreadId } from "../../src/stored/ids.ts";
 import { CommentBox } from "../../ui/review/CommentBox.tsx";
 import { LineThreadView } from "../../ui/review/LineThreads.tsx";
 import { endOf, fileThreads, threadPlaces } from "../../ui/review/line-places.ts";
-
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
+import { mounted, typeInto } from "../mounted.tsx";
+import { backend, button } from "../thread/window-testing.tsx";
 
 const threadId = "tthread00001" as ThreadId;
 
@@ -35,66 +32,44 @@ const conversation = (fields: Partial<LineThreadShown> = {}): LineThreadShown =>
   ...fields,
 });
 
-/** The calls the window made, by method, as their inputs went; each
- * answered once `held` (when a test sets it) resolves. */
-let calls: [string, unknown][] = [];
-let held: Promise<void> | undefined;
-const run = testWindowPort();
-run.on(reviewService.resolveLine, async (input) => {
-  calls.push(["resolveLine", input]);
-  await held;
-});
-run.on(reviewService.replyLine, async (input) => {
-  calls.push(["replyLine", input]);
-  await held;
-});
-run.on(reviewService.comment, async (input) => {
-  calls.push(["comment", input]);
-  await held;
-  return undefined as never;
-});
+/** Draws `view` in a window whose calls `answer` holds, each recorded. */
+async function inWindow(view: ReactNode, answer: () => Promise<void> = async () => {}) {
+  const { port, calls } = backend(async () => {
+    await answer();
+    return { ok: true, value: null };
+  });
+  const { element: host, redraw } = await mounted(port.window(view).element);
+  return { host, calls, redraw: (next: ReactNode) => redraw(port.window(next).element) };
+}
 
-let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await cleanup?.();
-  cleanup = undefined;
-  calls = [];
-  held = undefined;
-});
-
-/** Draws one conversation in a window bound to the port above. */
-async function draw(line: LineThreadShown) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  let shown = line;
-  const render = () =>
-    act(async () =>
-      root.render(run.window(<LineThreadView threadId={threadId} line={shown} />).element),
-    );
-  await render();
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    host.remove();
-  };
+/** Draws one conversation. */
+async function draw(line: LineThreadShown, answer?: () => Promise<void>) {
+  const view = (shown: LineThreadShown) => <LineThreadView threadId={threadId} line={shown} />;
+  const { redraw, ...window } = await inWindow(view(line), answer);
   return {
-    host,
-    redraw: (next: Partial<LineThreadShown>) => {
-      shown = { ...shown, ...next };
-      return render();
-    },
+    ...window,
+    redraw: (next: Partial<LineThreadShown>) => redraw(view({ ...line, ...next })),
   };
 }
 
-const button = (host: HTMLElement, words: string) =>
-  [...host.querySelectorAll("button")].find((each) => each.textContent === words);
-
-/** Types into a field as a person does, through React's own value setter. */
-const typed = (field: HTMLTextAreaElement, text: string) =>
-  act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+/** Draws the comment box on lines 2–3, `closed` counting its closes. */
+async function commentBox(answer?: () => Promise<void>) {
+  let closes = 0;
+  const window = await inWindow(
+    <CommentBox
+      threadId={threadId}
+      comparison={{} as never}
+      path="src/a.ts"
+      pair="a:1>b:2"
+      range={{ side: "new", from: 2, to: 3 }}
+      close={() => {
+        closes += 1;
+      }}
+    />,
+    answer,
+  );
+  return { ...window, closed: () => closes };
+}
 
 test("a conversation's messages are plain text, each with who wrote it", async () => {
   const { host } = await draw(conversation());
@@ -138,7 +113,7 @@ test("another agent's message names that agent as Matter stamped it, its own nam
 });
 
 test("Resolve folds a conversation and Open again opens it, each by the person's call", async () => {
-  const { host, redraw } = await draw(conversation());
+  const { host, calls, redraw } = await draw(conversation());
   expect(host.querySelector("details")).toBeNull();
   await act(async () => button(host, "Resolve")?.click());
   expect(calls).toEqual([
@@ -169,15 +144,15 @@ test("an outdated conversation folds, readable with the lines it was written on"
 });
 
 test("a reply goes to the agent with the conversation's id, and Escape lets a draft go", async () => {
-  const { host } = await draw(conversation());
+  const { host, calls } = await draw(conversation());
   const field = host.querySelector("textarea") as HTMLTextAreaElement;
   expect(button(host, "Send")).toBeUndefined();
-  await typed(field, "Make it lower case.");
+  await typeInto(field, "Make it lower case.");
   await act(async () =>
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
   );
   expect(field.value).toBe("");
-  await typed(field, "  Make it lower case. ");
+  await typeInto(field, "  Make it lower case. ");
   await act(async () => button(host, "Send")?.click());
   const [member, input] = calls[0] ?? [];
   expect(member).toBe("replyLine");
@@ -190,16 +165,16 @@ test("a reply goes to the agent with the conversation's id, and Escape lets a dr
 });
 
 test("a reply on its way never erases the next one being typed", async () => {
-  const { host } = await draw(conversation());
-  const field = host.querySelector("textarea") as HTMLTextAreaElement;
   let release = () => {};
-  held = new Promise<void>((resolve) => {
+  let held: Promise<void> | undefined = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await typed(field, "Make it lower case.");
+  const { host, calls } = await draw(conversation(), async () => held);
+  const field = host.querySelector("textarea") as HTMLTextAreaElement;
+  await typeInto(field, "Make it lower case.");
   await act(async () => button(host, "Send")?.click());
   // The person goes on writing while the first is sent.
-  await typed(field, "And rename it.");
+  await typeInto(field, "And rename it.");
   await act(async () => release());
   expect(field.value).toBe("And rename it.");
   held = undefined;
@@ -268,74 +243,28 @@ test("a file's conversations are its repository's, on its path for their side", 
 });
 
 test("Escape closes the comment box, its draft let go", async () => {
-  let closed = 0;
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  await act(async () =>
-    root.render(
-      run.window(
-        <CommentBox
-          threadId={threadId}
-          comparison={{} as never}
-          path="src/a.ts"
-          pair="a:1>b:2"
-          range={{ side: "new", from: 2, to: 3 }}
-          close={() => {
-            closed += 1;
-          }}
-        />,
-      ).element,
-    ),
-  );
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    host.remove();
-  };
+  const { host, calls, closed } = await commentBox();
   const field = host.querySelector("textarea") as HTMLTextAreaElement;
-  await typed(field, "Why?");
+  await typeInto(field, "Why?");
   await act(async () =>
     field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
   );
-  expect(closed).toBe(1);
+  expect(closed()).toBe(1);
   expect(calls).toEqual([]);
 });
 
 test("a comment on its way can't be written over, so closing on its answer loses nothing", async () => {
-  let closed = 0;
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  await act(async () =>
-    root.render(
-      run.window(
-        <CommentBox
-          threadId={threadId}
-          comparison={{} as never}
-          path="src/a.ts"
-          pair="a:1>b:2"
-          range={{ side: "new", from: 2, to: 3 }}
-          close={() => {
-            closed += 1;
-          }}
-        />,
-      ).element,
-    ),
-  );
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    host.remove();
-  };
   let release = () => {};
-  held = new Promise<void>((resolve) => {
+  const held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const { host, closed } = await commentBox(() => held);
   const field = host.querySelector("textarea") as HTMLTextAreaElement;
-  await typed(field, "Why?");
+  await typeInto(field, "Why?");
   await act(async () => button(host, "Send")?.click());
   expect(field.readOnly).toBe(true);
   await act(async () => release());
-  expect(closed).toBe(1);
+  expect(closed()).toBe(1);
 });
 
 test("an agent’s inline code is formatted while HTML stays text", async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { type PrStatus, prKey, ReadHead } from "../../src/domain/prs/model.ts";
 import { settings } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -38,12 +38,6 @@ const status = (over: Partial<PrStatus> = {}): PrStatus => ({
   ...over,
 });
 const live = (value: PrStatus) => ({ [prKey(ref)]: { status: value, readAt: 1, failure: null } });
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
-
 async function setup(
   standing: () => unknown | Promise<unknown> = () => ({
     _tag: "pr",
@@ -107,7 +101,6 @@ async function setup(
     setThread = set;
     return <GitButton thread={now} client={client as never} />;
   });
-  gone = window.gone;
   /** Code's copy of the thread changes, as a read of Git keeps a branch. */
   const move = (next: Thread) => act(async () => setThread(next));
   return { ...code, ...window, opened, move };

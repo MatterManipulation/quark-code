@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { testFrame } from "@matter/testing";
 import { SidebarLayout } from "@matter/ui";
 import { act, useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { bitbucketScopes, bitbucketTokenNeeds } from "../../src/domain/hosts/connection-needs.ts";
 import {
   capabilitiesOf,
@@ -23,11 +23,13 @@ import { reviewStore } from "../../ui/pr/review-store.ts";
 import { useThreadPrActs } from "../../ui/pr/thread-acts.ts";
 import { ThreadLocation } from "../../ui/thread/location.tsx";
 import type { ThreadParams } from "../../ui/thread/location-shape.ts";
+import { typeInto } from "../mounted.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
 const HEAD = ReadHead.make("a".repeat(40));
 const NEXT = ReadHead.make("b".repeat(40));
 const ref = { repo: { host: "github.com", owner: "acme", name: "app" }, number: 7 } as const;
+const bitbucket = { ...ref, repo: { ...ref.repo, host: "bitbucket.org" as const } };
 const other = { repo: { host: "github.com", owner: "acme", name: "api" }, number: 12 } as const;
 const membership = (id: string, repositoryId: string, branch: string) => ({
   id,
@@ -145,12 +147,18 @@ const shown = (over: Partial<PrDetail> = {}, read: PrActivity | null = activity(
   breakdown: { value: null, readAt: null, failure: null },
 });
 const live = (value: PrStatus) => ({ status: value, readAt: 1, failure: null });
-
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
+/** The thread with two repositories, each with its own pull request. */
+const two = {
+  ...thread,
+  repositories: [
+    membership("mweb00000001", "rweb00000001", "code/x"),
+    membership("mapi00000001", "rapi00000001", "code/y"),
+  ],
+} as unknown as Thread;
+const twoPrs = {
+  mweb00000001: { ref, branch: "code/x", mergedAt: null },
+  mapi00000001: { ref: other, branch: "code/y", mergedAt: null },
+};
 
 async function setup(
   states: Record<string, unknown> = {},
@@ -222,7 +230,6 @@ async function setup(
       },
     },
   );
-  gone = window.gone;
   return { ...code, ...window, opened, places, frame };
 }
 
@@ -303,12 +310,7 @@ test("Edit title saves on Enter and shows the new title at once", async () => {
     'input[aria-label="Pull request title"]',
   );
   expect(field?.value).toBe("Fix login");
-  await act(async () => {
-    if (field === null) return;
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    set?.call(field, "Fix the login form");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await typeInto(field, "Fix the login form");
   await act(async () =>
     field?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
   );
@@ -494,10 +496,6 @@ test("the primary control follows where the pull request stands", async () => {
 });
 
 test("Bitbucket's merge says the gap it leaves as its hint", async () => {
-  const bitbucket = {
-    repo: { host: "bitbucket.org", owner: "acme", name: "app" },
-    number: 7,
-  } as const;
   const code = await setup({
     pullRequests: { mweb00000001: { ref: bitbucket, branch: "code/x", mergedAt: null } },
     prStatuses: { [prKey(bitbucket)]: live(status({ ref: bitbucket })) },
@@ -558,7 +556,6 @@ test("a read refused for a scope the token lacks says which, and fixes the conne
   expect(code.opened).toEqual(["settings:connections", "https://github.com/acme/app/pull/7"]);
 });
 
-const bitbucket = { ...ref, repo: { ...ref.repo, host: "bitbucket.org" as const } };
 const bitbucketScopeFailure = {
   code: "HOST_REFUSED",
   reason: bitbucketTokenNeeds,
@@ -655,19 +652,9 @@ test("a pull request the host doesn't have says so, with Try again and Open on G
 });
 
 test("several pull requests are rows; one opens with Back to the thread's list", async () => {
-  const two = {
-    ...thread,
-    repositories: [
-      membership("mweb00000001", "rweb00000001", "code/x"),
-      membership("mapi00000001", "rapi00000001", "code/y"),
-    ],
-  } as unknown as Thread;
   const code = await setup(
     {
-      pullRequests: {
-        mweb00000001: { ref, branch: "code/x", mergedAt: null },
-        mapi00000001: { ref: other, branch: "code/y", mergedAt: null },
-      },
+      pullRequests: twoPrs,
       prStatuses: {
         [prKey(ref)]: live(status({ additions: 12, deletions: 3 })),
         [prKey(other)]: {
@@ -710,20 +697,10 @@ test("an open picker reads the labels once, however often the tab draws again", 
 });
 
 test("rows on screen hold their pull requests, and synced says the stalest read", async () => {
-  const two = {
-    ...thread,
-    repositories: [
-      membership("mweb00000001", "rweb00000001", "code/x"),
-      membership("mapi00000001", "rapi00000001", "code/y"),
-    ],
-  } as unknown as Thread;
   const now = Date.now();
   const code = await setup(
     {
-      pullRequests: {
-        mweb00000001: { ref, branch: "code/x", mergedAt: null },
-        mapi00000001: { ref: other, branch: "code/y", mergedAt: null },
-      },
+      pullRequests: twoPrs,
       prStatuses: {
         [prKey(ref)]: { ...live(status()), readAt: now - 10_000 },
         [prKey(other)]: { ...live(status()), readAt: now - 5 * 60_000 },
@@ -741,13 +718,6 @@ test("rows on screen hold their pull requests, and synced says the stalest read"
 });
 
 test("a merged pull request the lane no longer reads is merged, not waiting", async () => {
-  const two = {
-    ...thread,
-    repositories: [
-      membership("mweb00000001", "rweb00000001", "code/x"),
-      membership("mapi00000001", "rapi00000001", "code/y"),
-    ],
-  } as unknown as Thread;
   const code = await setup(
     {
       pullRequests: {
@@ -1049,19 +1019,12 @@ test("a link into the pull request's own lines opens them in Code, not on GitHub
   expect(row?.getAttribute("data-revealed")).toBe("true");
 });
 
-const typeIn = (field: HTMLTextAreaElement | null | undefined, text: string) =>
-  act(async () => {
-    if (field == null) return;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-
 test("a line comment still being written when a push lands waits to be placed again", async () => {
   const key = prKey(ref);
   const code = await setup(codeStates, thread, () => null, { prTab: "code" });
   const file = code.element.querySelector<HTMLElement>('section[aria-label="src/login.ts"]');
   await act(async () => button(file as HTMLElement, "Comment on line 2")?.click());
-  await typeIn(
+  await typeInto(
     file?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment on src/login.ts:2"]'),
     "Half a thought",
   );
@@ -1080,7 +1043,7 @@ test("a review begun before a push waits for the person before it goes", async (
   await act(async () =>
     code.element.querySelector<HTMLInputElement>('input[value="review"]')?.click(),
   );
-  await typeIn(
+  await typeInto(
     dialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="Review summary"]'),
     "Reviewed at the first head",
   );

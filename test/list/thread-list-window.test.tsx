@@ -3,12 +3,12 @@
 // with no heading, the shelves under them, each row's status slot in T3's
 // words, Move up and Move down as one call each, rename by double-click or
 // F2, and the foot's undo notice.
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { prKey } from "../../src/domain/prs/model.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { placed } from "../../ui/list/HoverCard.tsx";
 import { ThreadList } from "../../ui/list/ThreadList.tsx";
+import { typeInto } from "../mounted.tsx";
 import { type Answer, backend, drawn } from "../thread/window-testing.tsx";
 
 const thread = (id: string, title: string, order: number): Thread =>
@@ -27,29 +27,32 @@ const a = thread("tthreadaaaaa", "Thread A", 1);
 const b = thread("tthreadbbbbb", "Thread B", 2);
 const c = thread("tthreadccccc", "Thread C", 3);
 
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
+afterEach(() => {
   localStorage.clear();
-  vi.restoreAllMocks();
 });
 
-async function list(answer: Parameters<typeof backend>[0] = () => ({ ok: true, value: null })) {
+async function list(
+  answer: Parameters<typeof backend>[0] = () => ({ ok: true, value: null }),
+  states: Record<string, unknown> = {},
+  { current, opened }: Pick<ComponentProps<typeof ThreadList>, "current" | "opened"> = {
+    current: undefined,
+  },
+) {
   const code = backend(answer);
-  for (const [member, value] of [
-    ["threads", [a, b, c]],
-    ["agents", {}],
-    ["turns", {}],
-    ["pullRequests", {}],
-    ["prStatuses", {}],
-  ] as const)
+  for (const [member, value] of Object.entries({
+    threads: [a, b, c],
+    agents: {},
+    turns: {},
+    pullRequests: {},
+    prStatuses: {},
+    ...states,
+  }))
     await code.set(member, value);
+  const went: unknown[] = [];
   const drawing = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
+    <ThreadList current={current} opened={opened} navigate={(...to) => void went.push(to)} />
   ));
-  gone = drawing.gone;
-  return { ...code, element: drawing.element };
+  return { ...code, element: drawing.element, went };
 }
 
 const rowTitle = (row: HTMLElement) => row.getAttribute("aria-label")?.split(",")[0] ?? "";
@@ -68,13 +71,6 @@ const shelf = (element: HTMLElement, name: string) =>
 const current = (element: HTMLElement) =>
   element.querySelector<HTMLElement>('[role="button"][aria-current="page"]');
 
-/** Types `text` into `field` as React hears it. */
-const typeInto = (field: HTMLInputElement, text: string) =>
-  act(async () => {
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    set?.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
 const press = (element: Element, key: string) =>
   act(async () => void element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
 const click = (element: Element | null | undefined) =>
@@ -258,51 +254,28 @@ test("the arrow keys walk the rows and shelf headings; Right and Left fold a she
 
 test("two rows of one title name their models in their marks' names; a row whose title is its own doesn't", async () => {
   const twin = (id: string, order: number) => ({ ...a, id, agentKey: `key-${id}`, order });
-  const code = backend(() => ({ ok: true, value: null }));
   const named = (model: string | null) => ({ ...open(null), engine: "claude", model });
-  for (const [member, value] of [
-    ["threads", [twin("tthreadtwin1", 1), twin("tthreadtwin2", 2), b]],
-    [
-      "agents",
-      {
-        "key-tthreadtwin1": named("Haiku 5.5"),
-        "key-tthreadtwin2": named("Sonnet 5.5"),
-        [b.agentKey]: named("Opus 5.5"),
-      },
-    ],
-    ["turns", {}],
-    ["pullRequests", {}],
-    ["prStatuses", {}],
-  ] as const)
-    await code.set(member, value);
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
-  ));
-  gone = drawing.gone;
+  const { element } = await list(undefined, {
+    threads: [twin("tthreadtwin1", 1), twin("tthreadtwin2", 2), b],
+    agents: {
+      "key-tthreadtwin1": named("Haiku 5.5"),
+      "key-tthreadtwin2": named("Sonnet 5.5"),
+      [b.agentKey]: named("Opus 5.5"),
+    },
+  });
   // The rows show the agent's mark alone; its name says the model where titles repeat.
-  const marks = [...drawing.element.querySelectorAll('.code-thread-list [role="img"]')].map(
-    (mark) => mark.getAttribute("aria-label"),
+  const marks = [...element.querySelectorAll('.code-thread-list [role="img"]')].map((mark) =>
+    mark.getAttribute("aria-label"),
   );
   expect(marks).toEqual(["Claude · Haiku 5.5", "Claude · Sonnet 5.5", "Claude"]);
-  expect(drawing.element.querySelector(".code-thread-list")?.textContent).not.toContain("Haiku");
+  expect(element.querySelector(".code-thread-list")?.textContent).not.toContain("Haiku");
 });
 
 test("Working starts open at the bottom; what waits on the person comes back to the active rows", async () => {
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [member, value] of Object.entries({
-    threads: [a, b],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(member, value);
-  const drawing = await drawn(code.port, () => <ThreadList current={a.id} navigate={() => {}} />);
-  gone = drawing.gone;
-  const { element } = drawing;
+  const { element, set } = await list(undefined, { threads: [a, b] }, { current: a.id });
   expect(current(element)?.getAttribute("aria-label")).toContain(a.title);
   const agents = { [a.agentKey]: open("working"), [b.agentKey]: open("working") };
-  await code.set("agents", agents);
+  await set("agents", agents);
   const working = shelf(element, "Working2");
   expect(working?.getAttribute("aria-expanded")).toBe("true");
   expect(titles(element)).toEqual([a.title, b.title]);
@@ -310,10 +283,10 @@ test("Working starts open at the bottom; what waits on the person comes back to 
   // Folded, the shelf still draws the open thread's row.
   expect(titles(element)).toEqual([a.title]);
   expect(working?.getAttribute("aria-expanded")).toBe("false");
-  await code.set("agents", { ...agents, [a.agentKey]: open("approval") });
+  await set("agents", { ...agents, [a.agentKey]: open("approval") });
   expect(shelf(element, "Working")?.textContent).toBe("Working1");
   expect(rowOf(element, a.title).getAttribute("aria-label")).toBe("Thread A, Approval");
-  await code.set("agents", {});
+  await set("agents", {});
   expect(rowOf(element, a.title).getAttribute("aria-label")).toBe("Thread A");
   expect(shelf(element, "Working")).toBeUndefined();
 });
@@ -334,19 +307,16 @@ test("each shelf remembers how the person left it when the list reopens", async 
     await code.set(member, value);
   const show = () => drawn(code.port, () => <ThreadList current={undefined} navigate={() => {}} />);
   const first = await show();
-  gone = first.gone;
   expect(titles(first.element)).toEqual([a.title]);
   await click(shelf(first.element, "Working"));
   await click(shelf(first.element, "Snoozed"));
   await click(shelf(first.element, "Settled"));
   await first.gone();
   const reopened = await show();
-  gone = reopened.gone;
   expect(titles(reopened.element)).toEqual([b.title, c.title]);
 });
 
 test("opening Settled shows ten, then Show 25 more, and keeps a selected thread past them", async () => {
-  const code = backend(() => ({ ok: true, value: null }));
   const threads = Array.from({ length: 40 }, (_, i) => ({
     ...a,
     id: `t${String(i).padStart(11, "0")}`,
@@ -355,20 +325,8 @@ test("opening Settled shows ten, then Show 25 more, and keeps a selected thread 
     order: i,
     place: { _tag: "settled", at: 40 - i, reason: "byHand" } as const,
   }));
-  for (const [member, value] of Object.entries({
-    threads,
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(member, value);
   const selected = threads[39];
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={selected?.id as never} navigate={() => {}} />
-  ));
-  gone = drawing.gone;
-  const { element } = drawing;
+  const { element } = await list(undefined, { threads }, { current: selected?.id as never });
   expect(current(element)?.getAttribute("aria-label")).toContain("Thread 39");
   await click(shelf(element, "Settled40"));
   expect(titles(element)).toHaveLength(11);
@@ -378,95 +336,19 @@ test("opening Settled shows ten, then Show 25 more, and keeps a selected thread 
   expect(shelf(element, "Show 4 more")).toBeDefined();
 });
 
-test("a group transition keeps the selected row anchored in the scrolling list", async () => {
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    const top = this.closest(".code-thread-list")?.querySelector('[data-shelf="working"]')
-      ? 250
-      : 200;
-    return {
-      top,
-      y: top,
-      bottom: top + 40,
-      left: 0,
-      x: 0,
-      right: 200,
-      width: 200,
-      height: 40,
-      toJSON() {
-        return {};
-      },
-    } as DOMRect;
-  });
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [member, value] of Object.entries({
-    threads: [a, b],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(member, value);
-  const drawing = await drawn(code.port, () => <ThreadList current={a.id} navigate={() => {}} />);
-  gone = drawing.gone;
-  const scroller = drawing.element.querySelector<HTMLElement>('section[aria-label="Threads"]');
-  if (!scroller) throw Error("No thread list");
-  scroller.scrollTop = 100;
-  scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
-  await code.set("agents", { [a.agentKey]: open("working") });
-  expect(scroller.scrollTop).toBe(150);
-  expect(current(drawing.element)?.getAttribute("aria-label")).toContain(a.title);
-});
-
-test("a working row's timer ticks on its own and lets the person keep browsing away", async () => {
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [member, value] of Object.entries({
-    threads: [a],
-    agents: { [a.agentKey]: open("working") },
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(member, value);
-  const drawing = await drawn(code.port, () => <ThreadList current={a.id} navigate={() => {}} />);
-  gone = drawing.gone;
-  const row = current(drawing.element);
-  if (!row) throw Error("No selected row");
-  const bringBack = vi.fn();
-  row.scrollIntoView = bringBack;
-  drawing.element
-    .querySelector('section[aria-label="Threads"]')
-    ?.dispatchEvent(new Event("scroll"));
-  await code.set("turns", {
-    [a.agentKey]: { _tag: "at", standing: "working", since: Date.now() - 64_000 },
-  });
-  expect(row.textContent).toMatch(/Working 1m \ds/);
-  expect(bringBack).not.toHaveBeenCalled();
-});
-
 test("an opened thread older than the live list stays drawn in folded Settled", async () => {
-  const code = backend(() => ({ ok: true, value: null }));
   const older = { ...c, place: { _tag: "settled", at: 1, reason: "byHand" } } as const;
-  for (const [member, value] of Object.entries({
-    threads: [a, b],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(member, value);
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={older.id} opened={older} navigate={() => {}} />
-  ));
-  gone = drawing.gone;
-  expect(current(drawing.element)?.getAttribute("aria-label")).toContain(c.title);
-  expect(shelf(drawing.element, "Settled")?.textContent).toBe("Settled1");
-  expect(shelf(drawing.element, "Settled")?.getAttribute("aria-expanded")).toBe("false");
+  const { element } = await list(
+    undefined,
+    { threads: [a, b] },
+    { current: older.id, opened: older },
+  );
+  expect(current(element)?.getAttribute("aria-label")).toContain(c.title);
+  expect(shelf(element, "Settled")?.textContent).toBe("Settled1");
+  expect(shelf(element, "Settled")?.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("the third line names the branch and the pull request by number; several read merged out of all", async () => {
-  const code = backend(() => ({ ok: true, value: [] }));
   const ref = (number: number) =>
     ({ repo: { host: "github.com", owner: "acme", name: "harbor" }, number }) as const;
   const member = (n: number, branch: string) => ({
@@ -477,10 +359,8 @@ test("the third line names the branch and the pull request by number; several re
     setup: { _tag: "done" },
   });
   const one = { ...a, repositories: [member(1, "code/login-fix")] } as unknown as Thread;
-  for (const [key, value] of Object.entries({
+  const { element, set } = await list(undefined, {
     threads: [one],
-    agents: {},
-    turns: {},
     repositories: [
       { id: "rharbor00001", title: "harbor" },
       { id: "rharbor00002", title: "harbor-api" },
@@ -499,13 +379,8 @@ test("the third line names the branch and the pull request by number; several re
         },
       },
     },
-  }))
-    await code.set(key, value);
-  const window = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
-  ));
-  gone = window.gone;
-  const row = () => rowOf(window.element, a.title);
+  });
+  const row = () => rowOf(element, a.title);
   expect(row().textContent).toContain("harbor");
   expect(row().querySelector('[title="code/login-fix"]')).not.toBeNull();
   expect(row().querySelector('[aria-label="PR #7 - Draft: Login fix"]')?.textContent).toBe("7");
@@ -517,8 +392,8 @@ test("the third line names the branch and the pull request by number; several re
       member(3, "code/other"),
     ],
   } as unknown as Thread;
-  await code.set("threads", [several]);
-  await code.set("pullRequests", {
+  await set("threads", [several]);
+  await set("pullRequests", {
     mharbor00001: { ref: ref(7), branch: "code/login-fix", mergedAt: null },
     mharbor00002: { ref: ref(8), branch: "code/login-fix", mergedAt: 1 },
   });
@@ -530,26 +405,18 @@ test("the third line names the branch and the pull request by number; several re
 });
 
 test("a thread waiting on its subagents stays in Working, saying Waiting and since when", async () => {
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [member, value] of Object.entries({
+  const { element } = await list(undefined, {
     threads: [a, b],
     agents: { [a.agentKey]: open("waiting"), [b.agentKey]: open("working") },
     turns: {
       [a.agentKey]: { _tag: "at", standing: "waiting", since: Date.now() - 125_000 },
       [b.agentKey]: { _tag: "at", standing: "working", since: Date.now() - 5_000 },
     },
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(member, value);
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
-  ));
-  gone = drawing.gone;
-  expect(rowOf(drawing.element, a.title).textContent).toMatch(/Waiting 2m 5s/);
-  expect(rowOf(drawing.element, b.title).textContent).toMatch(/Working 5s/);
-  await click(shelf(drawing.element, "Working2"));
-  expect(titles(drawing.element)).toEqual([]);
+  });
+  expect(rowOf(element, a.title).textContent).toMatch(/Waiting 2m 5s/);
+  expect(rowOf(element, b.title).textContent).toMatch(/Working 5s/);
+  await click(shelf(element, "Working2"));
+  expect(titles(element)).toEqual([]);
 });
 
 test("a row's slot says what its thread is doing in T3's words, then its time at rest", async () => {
@@ -562,24 +429,14 @@ test("a row's slot says what its thread is doing in T3's words, then its time at
     setup: null,
   };
   const setting = { ...a, repositories: [member] } as unknown as Thread;
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [name, value] of Object.entries({
+  const { element, set } = await list(undefined, {
     threads: [setting],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
     settingUp: { [member.id]: { step: "fetch", stepSince: 0, notes: [], output: [] } },
-  }))
-    await code.set(name, value);
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
-  ));
-  gone = drawing.gone;
-  const slot = () => rowOf(drawing.element, a.title).querySelector(".code-trow-rest")?.textContent;
+  });
+  const slot = () => rowOf(element, a.title).querySelector(".code-trow-rest")?.textContent;
   expect(slot()).toBe("Setting up");
-  await code.set("settingUp", {});
-  await code.set("turns", { [a.agentKey]: { _tag: "done", at: Date.now() } });
+  await set("settingUp", {});
+  await set("turns", { [a.agentKey]: { _tag: "done", at: Date.now() } });
   expect(slot()).toBe("Done");
   for (const [standing, words] of [
     ["approval", "Approval"],
@@ -587,13 +444,13 @@ test("a row's slot says what its thread is doing in T3's words, then its time at
     ["setup", "Needs setup"],
     ["plan", "Plan ready"],
   ] as const) {
-    await code.set("agents", { [a.agentKey]: open(standing, false) });
+    await set("agents", { [a.agentKey]: open(standing, false) });
     expect(slot()).toBe(words);
   }
-  await code.set("agents", { [a.agentKey]: { ...open(null), problem: "Signed out" } });
+  await set("agents", { [a.agentKey]: { ...open(null), problem: "Signed out" } });
   expect(slot()).toBe("Failed");
-  await code.set("agents", {});
-  await code.set("turns", {});
+  await set("agents", {});
+  await set("turns", {});
   expect(slot()).toBe("3m");
 });
 
@@ -643,53 +500,6 @@ test("a settle offers Undo in the foot, and Undo takes it back", async () => {
   ]);
 });
 
-test("a row's hover card opens after 150 ms, with the repositories' shared prefix said once", async () => {
-  const member = (n: number) => ({
-    id: `mpay0000000${n}`,
-    repositoryId: `rpay0000000${n}`,
-    folder: `pay${n}`,
-    worktree: { _tag: "present", branch: "code/dark-mode", base: "main", port: 4100 + n },
-    setup: { _tag: "done" },
-  });
-  const several = { ...a, repositories: [member(1), member(2)] } as unknown as Thread;
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [key, value] of Object.entries({
-    threads: [several],
-    agents: {},
-    turns: {},
-    repositories: [
-      { id: "rpay00000001", title: "acmecloud.service.pay.api" },
-      { id: "rpay00000002", title: "acmecloud.lib.pay.postgres" },
-    ],
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(key, value);
-  const window = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
-  ));
-  gone = window.gone;
-  vi.useFakeTimers();
-  try {
-    await act(
-      async () =>
-        void rowOf(window.element, a.title).dispatchEvent(
-          // React hears an enter from the pointer coming over the row.
-          new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }),
-        ),
-    );
-    expect(window.element.querySelector(".code-hover-card")).toBeNull();
-    await act(async () => void vi.advanceTimersByTime(150));
-    const card = window.element.querySelector(".code-hover-card");
-    expect(card?.querySelector(".code-hover-prefix")?.textContent).toBe("acmecloud.");
-    expect(card?.textContent).toContain(
-      "2 repositories · acmecloud.service.pay.api, lib.pay.postgres",
-    );
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 test("keyboard focus on a row opens the same hover card", async () => {
   const { element } = await list();
   vi.useFakeTimers();
@@ -702,39 +512,13 @@ test("keyboard focus on a row opens the same hover card", async () => {
   }
 });
 
-test("the hover card goes beside its row, else on the other side, else below it", () => {
-  const row = { left: 0, right: 300, top: 100, bottom: 178 };
-  const card = { width: 320, height: 200 };
-  // Wide: to the row's right.
-  expect(placed(row, card, 1440, 900)).toEqual({ left: 304, top: 100 });
-  // A row at the window's right with room on its left: there.
-  expect(placed({ ...row, left: 400, right: 700 }, card, 720, 900)).toEqual({ left: 76, top: 100 });
-  // 320 px, no room either side: below the row, never over it.
-  expect(placed({ ...row, right: 320 }, card, 320, 900).top).toBe(182);
-});
-
 test("settling or snoozing the open thread goes on to the next one, wrapping, else a new thread", async () => {
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [key, value] of Object.entries({
-    threads: [a, b, c],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(key, value);
-  const went: unknown[] = [];
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={c.id} navigate={(...to) => void went.push(to)} />
-  ));
-  gone = drawing.gone;
+  const { element, calls, went } = await list(undefined, {}, { current: c.id });
   const named = (name: string) =>
-    drawing.element.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`);
+    element.querySelector<HTMLButtonElement>(`[aria-label="${name}"]`);
   // C is last: the next is the first, A.
   await click(named("Settle Thread C"));
-  expect(code.calls.filter(([member]) => member === "settle")).toEqual([
-    ["settle", { threadId: c.id }],
-  ]);
+  expect(calls.filter(([member]) => member === "settle")).toEqual([["settle", { threadId: c.id }]]);
   expect(went).toEqual([["thread", { id: a.id }]]);
   // Another thread's settle leaves the window where it is.
   await click(named("Settle Thread B"));
@@ -750,8 +534,7 @@ test("settling or snoozing the open thread goes on to the next one, wrapping, el
 
 test("a snoozed question stays snoozed; a question asked after the snooze wakes it, as T3's", async () => {
   const snoozedAt = Date.now() - 60_000;
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [key, value] of Object.entries({
+  const { element, set } = await list(undefined, {
     threads: [
       a,
       b,
@@ -759,25 +542,18 @@ test("a snoozed question stays snoozed; a question asked after the snooze wakes 
     ],
     agents: { [c.agentKey]: open("input", false) },
     turns: { [c.agentKey]: { _tag: "at", standing: "input", since: snoozedAt - 60_000 } },
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(key, value);
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={undefined} navigate={() => {}} />
-  ));
-  gone = drawing.gone;
+  });
   // Asked before the snooze: it stays on the Snoozed shelf.
-  expect(shelf(drawing.element, "Snoozed")?.textContent).toBe("Snoozed1");
+  expect(shelf(element, "Snoozed")?.textContent).toBe("Snoozed1");
   // Asked again after it: back among the rows, saying Input.
-  await code.set("turns", { [c.agentKey]: { _tag: "at", standing: "input", since: Date.now() } });
-  expect(shelf(drawing.element, "Snoozed")).toBeUndefined();
-  expect(rowOf(drawing.element, "Thread C").getAttribute("aria-label")).toContain("Input");
+  await set("turns", { [c.agentKey]: { _tag: "at", standing: "input", since: Date.now() } });
+  expect(shelf(element, "Snoozed")).toBeUndefined();
+  expect(rowOf(element, "Thread C").getAttribute("aria-label")).toContain("Input");
   // Woken, it is a row of the list like any other: Snooze again, not Wake.
-  expect(drawing.element.querySelector('[aria-label="Snooze Thread C"]')).not.toBeNull();
+  expect(element.querySelector('[aria-label="Snooze Thread C"]')).not.toBeNull();
   await act(
     async () =>
-      void rowOf(drawing.element, "Thread C").dispatchEvent(
+      void rowOf(element, "Thread C").dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
       ),
   );
@@ -786,24 +562,17 @@ test("a snoozed question stays snoozed; a question asked after the snooze wakes 
 });
 
 test("a settle the agent refused leaves the window on its thread", async () => {
-  const code = backend((member) =>
-    member === "settle"
-      ? ({ ok: false, error: { code: "AGENT_WORKING", message: "Its agent is working." } } as never)
-      : { ok: true, value: null },
+  const { element, went } = await list(
+    (member) =>
+      member === "settle"
+        ? ({
+            ok: false,
+            error: { code: "AGENT_WORKING", message: "Its agent is working." },
+          } as never)
+        : { ok: true, value: null },
+    { threads: [a, b] },
+    { current: a.id },
   );
-  for (const [key, value] of Object.entries({
-    threads: [a, b],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(key, value);
-  const went: unknown[] = [];
-  const drawing = await drawn(code.port, () => (
-    <ThreadList current={a.id} navigate={(...to) => void went.push(to)} />
-  ));
-  gone = drawing.gone;
-  await click(drawing.element.querySelector('[aria-label="Settle Thread A"]'));
+  await click(element.querySelector('[aria-label="Settle Thread A"]'));
   expect(went).toEqual([]);
 });

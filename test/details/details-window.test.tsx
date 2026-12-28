@@ -43,10 +43,7 @@ beforeEach(() => {
     return this.classList.contains("code-chat") ? room.height : 0;
   });
 });
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
+afterEach(() => {
   vi.restoreAllMocks();
 });
 
@@ -138,7 +135,6 @@ async function page({
     </main>
   );
   const window = await drawn(code.port, () => (frame === undefined ? view : frame.wrap(view)));
-  gone = window.gone;
   for (let i = 0; i < 3; i++) await act(async () => {});
   const card = () => window.element.querySelector<HTMLElement>(".code-details") as HTMLElement;
   return {

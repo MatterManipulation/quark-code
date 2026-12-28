@@ -2,7 +2,7 @@
 // The commit review names its destination and lists files compactly. It uses
 // the real window hooks over the backend port, as a quark's window does.
 import { act } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { CommitDialog } from "../../ui/git/CommitDialog.tsx";
 import { DialogFile } from "../../ui/git/DialogFile.tsx";
@@ -38,12 +38,6 @@ const LOOK = {
   shell: "posix",
 };
 const at = { threadId: "t1" as never, membershipId: "m1" as never };
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
-
 async function state(code: ReturnType<typeof backend>) {
   await code.set("stillWaiting", []);
   await code.set("diffLayout", "stacked");
@@ -70,10 +64,9 @@ test("shows the reviewed branch and lets each compact file open for inspection",
           : null,
   }));
   await state(code);
-  const window = await drawn(code.port, () => (
+  await drawn(code.port, () => (
     <CommitDialog at={at} repository={{ id: "r1" as never, title: "app" }} onClose={() => {}} />
   ));
-  gone = window.gone;
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   expect(dialog?.textContent).toContain("code/fix");
   expect(dialog?.textContent).toContain("README.md");
@@ -101,7 +94,6 @@ test("a file can't be deselected while its commit runs", async () => {
       onPick={() => {}}
     />
   ));
-  gone = window.gone;
   expect(
     window.element.querySelector<HTMLInputElement>('[aria-label="Commit README.md"]')?.disabled,
   ).toBe(true);
@@ -118,10 +110,9 @@ test("a capture on the default branch starts on its generated feature branch", a
           : null,
   }));
   await state(code);
-  const window = await drawn(code.port, () => (
+  await drawn(code.port, () => (
     <CommitDialog at={at} repository={{ id: "r1" as never, title: "app" }} onClose={() => {}} />
   ));
-  gone = window.gone;
   const branch = [...document.querySelectorAll<HTMLInputElement>("input")].find(
     (i) => i.value === "code/fix-login",
   );
@@ -167,7 +158,7 @@ test("commit and push keeps the successful commit and retries only its exact hea
     };
   });
   await state(code);
-  const window = await drawn(code.port, () => (
+  await drawn(code.port, () => (
     <CommitDialog
       at={at}
       repository={{ id: "r1" as never, title: "app" }}
@@ -176,7 +167,6 @@ test("commit and push keeps the successful commit and retries only its exact hea
       }}
     />
   ));
-  gone = window.gone;
   await act(async () => button(document.body, "Commit and push")?.click());
   expect(closed).toBeUndefined();
   expect(document.body.textContent).toContain("The hook refused this push.");

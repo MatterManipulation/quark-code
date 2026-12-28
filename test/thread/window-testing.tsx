@@ -14,7 +14,6 @@ import {
   testWindowPort,
 } from "@matter/testing";
 import { act, type ReactNode, Suspense } from "react";
-import { createRoot } from "react-dom/client";
 import { beforeEach } from "vitest";
 import { drawerService } from "../../src/around/drawer-service.ts";
 import { holdsService } from "../../src/around/holds-service.ts";
@@ -34,14 +33,12 @@ import { settings } from "../../src/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { ClientContext } from "../../ui/client.ts";
 import { listReads, prReads, threadReads } from "../../ui/kept-reads.ts";
+import { mounted } from "../mounted.tsx";
 
 // Each test starts with a new renderer and an empty query cache.
 beforeEach(() => {
   for (const cache of [prReads, threadReads, listReads]) cache.clear();
 });
-
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
 
 // jsdom has no layout; the header's sizing rule is tested separately.
 globalThis.ResizeObserver ??= class {
@@ -264,9 +261,6 @@ export async function drawn(
   } = {},
 ) {
   const computer = testPeers([{ name: "here", port, here }]);
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   const View = view;
   const window = computer.window(
     gluons.wrap(
@@ -279,17 +273,14 @@ export async function drawn(
     at === undefined ? undefined : { at },
   );
   made?.(window.navigationRequests);
-  await act(async () => root.render(window.element));
+  const { element, gone } = await mounted(window.element);
   return {
     element,
     /** Where the window was asked to go, in order. */
     navigationRequests: window.navigationRequests,
     /** Holds the window's computer away until the returned release. */
     away: () => computer.away("here"),
-    gone: async () => {
-      await act(async () => root.unmount());
-      element.remove();
-    },
+    gone,
   };
 }
 
