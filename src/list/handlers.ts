@@ -850,7 +850,7 @@ export const threadListHandlers = Effect.gen(function* () {
               const textBudget = Math.floor((16 * 1024) / Math.max(1, thread.repositories.length));
               const output = boundedText(
                 current !== undefined
-                  ? current.output.join("\n")
+                  ? current.output.join("")
                   : setup?._tag === "failed"
                     ? setup.output
                     : "",
