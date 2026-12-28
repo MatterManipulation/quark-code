@@ -248,8 +248,10 @@ test("from a filtered list, open by keyboard, return, and close the last pull re
     opened: [url],
     active: url,
   });
-  const detailBox = view.element.querySelector<HTMLElement>(".code-pulls-stage-detail");
-  expect(detailBox?.contains(document.activeElement), "focus in the detail").toBe(true);
+  // Looked up each time: changing the layout draws a new box around the detail.
+  const focusInDetail = () =>
+    view.element.querySelector(".code-pulls-stage-detail")?.contains(document.activeElement);
+  expect(focusInDetail(), "focus in the detail").toBe(true);
 
   // Switching to beside the list and back keeps an open title editor mounted
   // and moves keyboard focus to the layout toggle in the new strip.
@@ -283,7 +285,7 @@ test("from a filtered list, open by keyboard, return, and close the last pull re
   expect(view.location()?.params).toMatchObject({ opened: [url, otherUrl], active: otherUrl });
   await press(view.element, "Close #12");
   expect(view.location()?.params).toMatchObject({ opened: [url], active: url });
-  expect(detailBox?.contains(document.activeElement), "focus in the detail").toBe(true);
+  expect(focusInDetail(), "focus in the detail").toBe(true);
 
   // Closing the last opened pull request clears opened/active and drops the strip.
   await press(view.element, "Close #7");
