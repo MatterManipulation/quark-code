@@ -12,7 +12,7 @@ import { tried } from "../domain/coded.ts";
 import { Git } from "../domain/git/git.ts";
 import { localFolderOf } from "../domain/local-source.ts";
 import { PrLane } from "../domain/prs/lane.ts";
-import { RepoSync, RepositoryInUse } from "../domain/sync/sync.ts";
+import { RepoSync, RepositoryInUse, removed } from "../domain/sync/sync.ts";
 import { NoRemote } from "../domain/thread.ts";
 import { Trust } from "../domain/trust.ts";
 import { COMMANDS_PATH, readCommands, trustRows } from "../domain/worktrees/commands.ts";
@@ -129,10 +129,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
   );
   yield* Effect.forEach(
     remnants.filter((each) => each.startsWith(REMOVED)),
-    (name) =>
-      tried(() => rm(join(paths.clones, name), { recursive: true, force: true })).pipe(
-        Effect.catch(() => Effect.void),
-      ),
+    (name) => removed(join(paths.clones, name)),
     { concurrency: 4, discard: true },
   );
 
@@ -594,7 +591,3 @@ export const repositoriesHandlers = Effect.gen(function* () {
 
 /** What a clone's folder is renamed to as its removal begins. */
 const REMOVED = ".removed-";
-
-/** Takes away a folder Code just made and made nothing of. */
-const removed = (folder: string) =>
-  tried(() => rm(folder, { recursive: true, force: true })).pipe(Effect.catch(() => Effect.void));

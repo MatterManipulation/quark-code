@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import { Caught, tried } from "../coded.ts";
 import { fileDiffArgs } from "../diffs/diffs.ts";
 import { blobId, hunkRanges, hunksOf, parseRaw, revertHunk } from "../diffs/parse.ts";
-import { Git } from "../git/git.ts";
+import { Git, text } from "../git/git.ts";
 import { pathBatches } from "../git/paths.ts";
 import { GitInputInvalid, type Worktree } from "../thread.ts";
 import { throughFolders } from "../worktrees/include.ts";
@@ -66,7 +66,6 @@ export type RestoreFailure =
   | RestoreLandedElsewhere;
 
 const FILE_MODES = new Set(["100644", "100755"]);
-const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 const refused = (reason: string) => new RestoreRefused({ reason });
@@ -297,12 +296,12 @@ export class Restores extends Context.Service<
           [
             thenEntry === null
               ? Effect.succeed("")
-              : Effect.map(blob(cwd, repository, thenEntry.blob), (bytes) => decoder.decode(bytes)),
+              : Effect.map(blob(cwd, repository, thenEntry.blob), (bytes) => text(bytes)),
             blob(cwd, repository, current.blob),
           ],
           { concurrency: 2 },
         );
-        const nowText = decoder.decode(nowBytes);
+        const nowText = text(nowBytes);
         // Part of a file is taken back only where its text reads back byte for byte.
         if (!Buffer.from(nowText, "utf8").equals(Buffer.from(nowBytes)))
           return yield* refused(`${path} isn't text Code can change part of`);
@@ -354,7 +353,7 @@ export class Restores extends Context.Service<
           repository,
           ok: [1],
         });
-        if (decoder.decode(autocrlf.stdout).trim() === "true")
+        if (text(autocrlf.stdout).trim() === "true")
           return yield* refused("Git converts line endings in this repository");
         for (const each of plan) {
           const blocked = yield* Effect.gen(function* () {

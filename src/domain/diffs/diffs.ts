@@ -9,7 +9,7 @@ import { capture } from "../checkpoints/capture.ts";
 import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures.ts";
 import { CodedError } from "../coded.ts";
 import type { GitFailure } from "../git/failures.ts";
-import { Git } from "../git/git.ts";
+import { Git, text } from "../git/git.ts";
 import { GitInputInvalid, objectId, type Worktree } from "../thread.ts";
 import { startRef } from "../worktrees/start.ts";
 import { authoredPaths, brought } from "./authored.ts";
@@ -32,8 +32,6 @@ import {
   SHOWN_BYTES,
   type Whitespace,
 } from "./shapes.ts";
-
-const decoder = new TextDecoder();
 
 /** Immutable tree comparisons need an object database, even after a worktree goes. */
 type DiffFolder = Pick<Worktree, "repositoryId" | "path">;
@@ -289,7 +287,7 @@ export class Diffs extends Context.Service<
       const sizeOf = (cwd: string, repository: string, side: string, path: string) =>
         git
           .run(["cat-file", "-s", `${side}:${path}`], { cwd, repository, ok: [128] })
-          .pipe(Effect.map((ran) => (ran.code === 0 ? Number(decoder.decode(ran.stdout)) : 0)));
+          .pipe(Effect.map((ran) => (ran.code === 0 ? Number(text(ran.stdout)) : 0)));
 
       const file = Effect.fn("Diffs.file")(function* (
         worktree: Worktree,
@@ -364,7 +362,7 @@ export class Diffs extends Context.Service<
               ok: [1],
             });
             if (ran.code === 1) return yield* new NoMergeBase({ branch: worktree.branch });
-            return decoder.decode(ran.stdout).trim();
+            return text(ran.stdout).trim();
           }),
         );
       }, Effect.provide(context));
@@ -433,7 +431,7 @@ export class Diffs extends Context.Service<
               repository: worktree.repositoryId,
               from:
                 parent.code === 0
-                  ? decoder.decode(parent.stdout).trim()
+                  ? text(parent.stdout).trim()
                   : EMPTY_TREE[sha.length === 64 ? "sha256" : "sha1"],
               to: verified.trim(),
             } satisfies Comparison;

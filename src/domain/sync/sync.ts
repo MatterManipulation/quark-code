@@ -129,6 +129,10 @@ export class OldCloneStranded extends Error {
   }
 }
 
+/** Deletes a folder whole; what can't go is left. */
+export const removed = (folder: string) =>
+  tried(() => rm(folder, { recursive: true, force: true })).pipe(Effect.catch(() => Effect.void));
+
 /** Puts the clone at `fresh` in `dir`'s place, moving the old one to `old`
  * (inside the same scratch folder) and back if the move fails; when that
  * fails too it fails with `Caught` carrying `OldCloneStranded`. `move` wraps
@@ -442,10 +446,7 @@ export class RepoSync extends Context.Service<
                 }),
               ),
             ),
-          (scratch) =>
-            tried(() => rm(scratch, { recursive: true, force: true })).pipe(
-              Effect.catch(() => Effect.void),
-            ),
+          (scratch) => removed(scratch),
         );
 
       /** The commit the clone's default branch was at when Code last saw it
@@ -616,11 +617,7 @@ export class RepoSync extends Context.Service<
                 Cause.findErrorOption(exit.cause),
                 (error) => error instanceof CloneNotReplaced && error.kept !== null,
               );
-            return stranded
-              ? Effect.void
-              : tried(() => rm(scratch, { recursive: true, force: true })).pipe(
-                  Effect.catch(() => Effect.void),
-                );
+            return stranded ? Effect.void : removed(scratch);
           },
         );
 

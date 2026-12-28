@@ -6,7 +6,7 @@ import { cpSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { GitFailed } from "../git/failures.ts";
-import { Git } from "../git/git.ts";
+import { Git, text } from "../git/git.ts";
 import { pathBatches } from "../git/paths.ts";
 import { OperationUnfinished, WorktreeMoved } from "./failures.ts";
 
@@ -47,7 +47,6 @@ const PRIVATE_INDEX = [
 /** The mode of an index entry that is another repository's commit. */
 const GITLINK = "160000";
 
-const decoder = new TextDecoder();
 const branchOf = (ref: string) => (ref.startsWith("refs/heads/") ? ref.slice(11) : null);
 
 /** HEAD's commit and branch as two reads: the one way that also answers a
@@ -66,8 +65,8 @@ const headApart = Effect.fn("Capture.headApart")(function* (path: string, reposi
     { concurrency: 2 },
   );
   return {
-    head: head.code === 0 ? decoder.decode(head.stdout).trim() : null,
-    branch: branch.code === 0 ? branchOf(decoder.decode(branch.stdout).trim()) : null,
+    head: head.code === 0 ? text(head.stdout).trim() : null,
+    branch: branch.code === 0 ? branchOf(text(branch.stdout).trim()) : null,
   };
 });
 
@@ -77,7 +76,7 @@ const HEAD_AND_BRANCH = ["HEAD^{commit}", "--symbolic-full-name", "HEAD"] as con
 
 /** `printed`'s lines when they are `count` and nothing after; none else. */
 const linesOf = (printed: Uint8Array, count: number) => {
-  const lines = decoder.decode(printed).split("\n");
+  const lines = text(printed).split("\n");
   return lines.length === count + 1 && lines[count] === "" ? lines.slice(0, count) : undefined;
 };
 

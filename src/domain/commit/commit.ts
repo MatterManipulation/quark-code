@@ -212,7 +212,7 @@ export class Commits extends Context.Service<
           }).pipe(Effect.mapError(() => new GitInputInvalid()));
           const cwd = worktree.path;
           const repository = worktree.repositoryId;
-          const wanted = yield* git.inLook(
+          const { wanted, branch } = yield* git.inLook(
             Effect.gen(function* () {
               const checked = yield* unchanged(
                 worktree,
@@ -230,24 +230,23 @@ export class Commits extends Context.Service<
                 if (valid.code !== 0 || request.newBranch.startsWith("-"))
                   return yield* new BranchInvalid({ branch: request.newBranch });
               }
-              if (request.newBranch === undefined && shown.branch === null)
-                return yield* new CommitDetached();
               // Where the commit lands, the branch it's on or a new one: never
               // origin's default branch (a repository made here its clone's own),
               // nor the branch the worktree started from, which a new branch of
               // that name would otherwise make locally.
               const onto = request.newBranch ?? shown.branch;
+              if (onto === null) return yield* new CommitDetached();
               const [main, ...started] = yield* keptBranches(worktree);
-              if (onto !== null && (onto === main || started.includes(onto)))
+              if (onto === main || started.includes(onto))
                 return yield* new CommitOnDefault({ branch: onto, started: onto !== main });
-              return checked;
+              return { wanted: checked, branch: onto };
             }),
           );
           // Refused before the branch or the person's index changes, so an untrusted
           // repository's worktree stays on its branch;
           // read again just before Git commits.
           yield* trusted(worktree, shown.branch);
-          const { env, tree, branch, before } = yield* git.inLook(
+          const { env, tree, before } = yield* git.inLook(
             Effect.gen(function* () {
               const gitDir = (yield* git.read(["rev-parse", "--absolute-git-dir"], {
                 cwd,
@@ -286,11 +285,10 @@ export class Commits extends Context.Service<
                   kind: "write",
                 });
               yield* stage(cwd, repository, wanted, shown.files);
-              const branch = request.newBranch ?? shown.branch;
               const before = yield* headOf(cwd, repository);
               if (before.head !== shown.head || before.branch !== branch)
                 return yield* new CommitStale({ moved: null, branch: before.branch });
-              return { env, tree, branch, before };
+              return { env, tree, before };
             }),
           );
           yield* trusted(worktree, before.branch);
@@ -379,11 +377,7 @@ export class Commits extends Context.Service<
               ))
                 .split("\n")
                 .filter(Boolean);
-              if (
-                branch === null ||
-                !tips.includes(branch) ||
-                (yield* full(`${made}^1`)) !== shown.head
-              )
+              if (!tips.includes(branch) || (yield* full(`${made}^1`)) !== shown.head)
                 return yield* new CommitLandedElsewhere({
                   commit: made,
                   branch: tips[0] ?? null,
@@ -410,12 +404,6 @@ export class Commits extends Context.Service<
               return made;
             }),
           );
-          if (branch === null)
-            return yield* new CommitLandedElsewhere({
-              commit: made,
-              branch: null,
-              expected: branch,
-            });
           yield* offer({
             kind: "committed",
             commit: made,
