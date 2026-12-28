@@ -262,7 +262,8 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
   const wantedKey = wanted.map(versionOf).join(" ");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows wanted are named by `wantedKey`.
   useEffect(() => {
-    if (wanted.length === 0) return;
+    // While a batch goes, the rows that come near wait for the next.
+    if (wanted.length === 0 || stats.busy) return;
     const requested = wanted.map((entry) => [prKey(entry.ref), versionOf(entry)] as const);
     for (const [key, version] of requested) inFlight.current.set(key, version);
     void stats.run({ refs: wanted.map((entry) => entry.ref) }).then((ran) => {
@@ -306,7 +307,7 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
         return next;
       });
     });
-  }, [wantedKey, retry, stats.run]);
+  }, [wantedKey, retry, stats.run, stats.busy]);
   return useMemo<Sizes>(() => {
     const out = new Map<string, { readonly additions: number; readonly deletions: number }>();
     for (const [key, entry] of entries) {
