@@ -261,11 +261,6 @@ export class Threads extends Context.Service<
       at: number,
       returnToTop?: boolean,
     ) => Effect.Effect<void, StoreFailed>;
-    /** The thread of agent `agentKey` came back to the person (a turn of it
-     * ended, or it waits on them): it goes ahead of every other in their
-     * list at `at`, as a new thread does. A pinned or settled one keeps its
-     * place. */
-    readonly returned: (agentKey: string, at: number) => Effect.Effect<void, StoreFailed>;
     /** Puts a thread that isn't settled in Pinned or among the active (a
      * snoozed one wakes) where `where` says: an agent's `move_thread` names
      * a thread, the window a position. `settled` when it is, and nothing
@@ -665,8 +660,6 @@ export class Threads extends Context.Service<
             if (returnToTop && "agent" in who) count += db.run(lift, -at, who.agent);
             return { changed: count > 0, answer: undefined };
           }),
-        returned: (agentKey, at) =>
-          changeIf((db) => ({ changed: db.run(lift, -at, agentKey) > 0, answer: undefined })),
         placeAt: (id, to, where) =>
           changeIf((db) => {
             if (db.get(threadRow, id) === undefined)

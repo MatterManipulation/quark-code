@@ -66,7 +66,7 @@ describe("What the PR tab reads of GitHub beside the detail", () => {
       [`${GRAPHQL}#ReviewThreads`]: { body: JSON.stringify(threads) },
     });
     return Effect.gen(function* () {
-      const activity = yield* GitHub.activityOf(github, cli, ME);
+      const activity = yield* GitHub.activityWith(github, cli, Effect.succeed(ME));
       const approval = activity.comments.at(-1);
       assert.strictEqual(approval?.verdict, "approved");
       // Its id is the node a reaction names; only reactions someone gave show.

@@ -26,8 +26,9 @@ import {
   systemdRelease,
   type Target,
 } from "./editors.ts";
+import { AppUnavailable, OpenFailed, OpenUnavailable } from "./errors.ts";
 import { localNameOf, tailnetNameOf } from "./remote-links.ts";
-import { AppUnavailable, OpenFailed, OpenUnavailable, type Reached } from "./service.ts";
+import type { Reached } from "./service.ts";
 
 /** How long a look or a launch may take; past it, it is ended. */
 const LOOK = "10 seconds";

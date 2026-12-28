@@ -653,7 +653,8 @@ export const threadsOf = (
   });
 };
 
-/** What has been said and done on a pull request, read from Bitbucket now, resolving `viewer` concurrently. */
+/** What has been said and done on a pull request, read from Bitbucket now, resolving `viewer` concurrently.
+ * A verdict is a participant's vote, with no words of its own. */
 export const activityWith = (
   credential: Credential,
   ref: PrRef,
@@ -735,15 +736,6 @@ export const activityWith = (
       threadsTruncated: false,
     };
   }).pipe(Effect.withSpan("Bitbucket.activityOf"));
-
-/** What has been said and done on a pull request, read from Bitbucket now.
- * A verdict is a participant's vote, with no words of its own. */
-export const activityOf = (
-  credential: Credential,
-  ref: PrRef,
-  me: Account,
-): Effect.Effect<PrActivity, HostFailure, Http> =>
-  activityWith(credential, ref, Effect.succeed(me));
 
 // The acts on a pull request's words and people, as T3's
 // `BitbucketPullRequestApi` sends them.

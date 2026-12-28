@@ -133,10 +133,6 @@ export const pageOf = (
   };
 };
 
-/** Whether `line` on `side` is a line of a file's hunks: where a comment can go. */
-export const onDiff = (file: PrDiffFile, line: number, side: "left" | "right"): boolean =>
-  hunkOf(file.lines, line, side) !== null;
-
 /** The lane's key for a read of the host's diff: the head the tab shows, so
  * a push reads a new one. */
 const diffKey = (ref: PrRef, head: string, commit: string | null, page: number | null) =>
@@ -387,17 +383,6 @@ export const codeActs = (deps: CodeDeps) => {
     return lines.slice(input.from - 1, Math.max(input.from - 1, input.to));
   });
 
-  /** Refused unless the host takes `verdict` and the viewer may give it, as
-   * the host says now: before a card asks the person for a yes to it. */
-  const mayGive = Effect.fn("PullRequests.mayGive")(function* (ref: PrRef, verdict: PrVerdict) {
-    const { detail } = yield* deps.checked(ref, "review", () => true);
-    if (
-      !detail.capabilities.review.verdicts.includes(verdict) ||
-      !detail.viewer.permissions.verdicts.includes(verdict)
-    )
-      return yield* new PrVerdictNotAllowed({ verdict });
-  });
-
   /** A review on the head the person read: a verdict they may give, words or
    * a line comment unless it approves, and line comments only where the host
    * takes them (a range only on GitHub). */
@@ -593,7 +578,6 @@ export const codeActs = (deps: CodeDeps) => {
     review,
     postedComments,
     onLines,
-    mayGive,
     reply,
     threadOf,
     threadComments,

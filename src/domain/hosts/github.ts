@@ -34,8 +34,8 @@ import {
   type PrDiffFile,
   type PrFilesViewed,
   type PrFileViewedState,
-  type PrListedComment,
   type PrMention,
+  type PrPostedComment,
   type PrReference,
   type PrReviewPosition,
   type PrReviewPosted,
@@ -1289,14 +1289,6 @@ export const activityWith = (
     };
   }).pipe(Effect.withSpan("GitHub.activityOf"));
 
-/** What has been said and done on a pull request, read from GitHub now. */
-export const activityOf = (
-  credential: Credential,
-  ref: PrRef,
-  me: Account,
-): Effect.Effect<PrActivity, HostFailure, Http> =>
-  activityWith(credential, ref, Effect.succeed(me));
-
 // A pull request's diff stat by kind of file: T3's `PullRequestFileStats`,
 // five pages of a hundred files at most, and none past them.
 
@@ -1924,7 +1916,7 @@ export const reviewCommentsOf = (
   credential: Credential,
   ref: PrRef,
   review: number,
-): Effect.Effect<readonly PrListedComment[], HostFailure, Http> =>
+): Effect.Effect<readonly PrPostedComment[], HostFailure, Http> =>
   send(
     credential,
     "GET",

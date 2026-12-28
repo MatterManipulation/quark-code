@@ -9,6 +9,7 @@ import { Git } from "../domain/git/git.ts";
 import { hostName, hostRepoOf } from "../domain/hosts/repo.ts";
 import type { Trust } from "../domain/trust.ts";
 import { previewUrl, readCommands } from "../domain/worktrees/commands.ts";
+import { FileGone, FileOutside } from "../files/service.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { reviewThread } from "../review/caller.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
@@ -23,7 +24,7 @@ import { EDITORS } from "./editors.ts";
 import { EditorNotChosen } from "./errors.ts";
 import { openedInEditor } from "./open-file.ts";
 import { OpenIn } from "./open-in.ts";
-import { FileGone, FileOutside, FolderGone, type OpenTargets, openInService } from "./service.ts";
+import { FolderGone, type OpenTargets, openInService } from "./service.ts";
 
 const segments = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 

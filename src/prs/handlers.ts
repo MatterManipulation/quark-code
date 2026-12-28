@@ -37,18 +37,11 @@ import {
   READ_GAP,
   samePart,
 } from "../domain/prs/lane.ts";
-import {
-  isGitHub,
-  type MergeMethod,
-  type PrRef,
-  prKey,
-  prPage,
-  type ReadHead,
-} from "../domain/prs/model.ts";
+import { isGitHub, type PrRef, prKey, prPage, type ReadHead } from "../domain/prs/model.ts";
 import { failureAt } from "../failure.ts";
 import type { At, GitActs } from "../git/acts.ts";
 import { limitWaits } from "../git/limits.ts";
-import { PrMethodNotAllowed } from "../git/service.ts";
+import { PrMethodNotAllowed, PrNoWorkflowsWaiting } from "../git/service.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
 import { type KeptPr, onBranch } from "../stored/prs.ts";
@@ -84,7 +77,7 @@ import {
 } from "./fix.ts";
 import { HandOffs } from "./hand-offs.ts";
 import { type PrNamed, prOfUrl, refusedForAgents } from "./name.ts";
-import { ofCode, prNamer } from "./named.ts";
+import { prNamer, repositoryOf } from "./named.ts";
 import { PullRequests } from "./prs.ts";
 import { namedReviewers } from "./reviewers.ts";
 import {
@@ -95,7 +88,6 @@ import {
   PrFromFork,
   PrLabelsUnknown,
   PrMaintainerEditsNotAllowed,
-  PrNoWorkflowsWaiting,
   PrReviewEmpty,
   type PrShown,
   PrVerdictNotAllowed,
@@ -498,7 +490,7 @@ export const prHandlers = (acts: GitActs) =>
     const asAgent = whenAllowed(quark, "pull-requests", true);
     const named = yield* prNamer(acts);
     /** The page's pull request: one of Code's repositories' alone. */
-    const ours = (ref: PrRef) => Effect.map(ofCode(repositories, ref), (each) => ({ ref: each }));
+    const ours = (ref: PrRef) => Effect.as(repositoryOf(repositories, ref), { ref });
     const on = Effect.fn(function* (input: PrAt) {
       const at = yield* locate(input);
       if (at._tag === "page") {
@@ -923,13 +915,8 @@ export const prHandlers = (acts: GitActs) =>
           name === undefined ? undefined : say(name, input),
         );
 
-    const _shortHead = (head: string) => head.slice(0, 12);
     const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
     const firstLine = (text: string) => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 200);
-    /** The first method the repository allows, in T3's order, when an agent names none. */
-    const _firstMethod = (detail: PrDetail): MergeMethod =>
-      detail.capabilities.mergeMethods.find((method) => detail.viewer.mergeMethods[method]) ??
-      "merge";
     /** Auto-merge on at `head`: as the thread's merge where a thread holds it,
      * else by its reference alone. Answers whether it merged at once. */
     const autoMerge = (

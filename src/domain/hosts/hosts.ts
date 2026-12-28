@@ -31,8 +31,8 @@ import type {
 import type {
   PrDiffFile,
   PrFilesViewed,
-  PrListedComment,
   PrMention,
+  PrPostedComment,
   PrReference,
   PrReviewPosted,
   PrReviewSent,
@@ -287,7 +287,7 @@ export class Hosts extends Context.Service<
     readonly reviewComments: (
       ref: GitHubPrRef,
       review: number,
-    ) => Effect.Effect<readonly PrListedComment[], HostFailure>;
+    ) => Effect.Effect<readonly PrPostedComment[], HostFailure>;
     /** Answers the reply's id. */
     readonly replyToThread: (
       ref: PrRef,

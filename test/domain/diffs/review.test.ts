@@ -1,11 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { Point } from "../../../src/domain/checkpoints/checkpoints.ts";
-import {
-  isViewed,
-  pointComparisons,
-  sinceReview,
-  viewedKey,
-} from "../../../src/domain/diffs/review.ts";
+import { pointComparisons, sinceReview, viewedKey } from "../../../src/domain/diffs/review.ts";
 import type { DiffFile } from "../../../src/domain/diffs/shapes.ts";
 import { PORTS, Worktree } from "../../../src/domain/thread.ts";
 
@@ -93,8 +88,8 @@ describe("Viewed marks", () => {
   });
   it("hold for exactly the pair of sides marked", () => {
     const marks = new Set([viewedKey("app", file("a.ts", "x>y"))]);
-    assert.isTrue(isViewed(marks, "app", file("a.ts", "x>y")));
-    assert.isFalse(isViewed(marks, "app", file("a.ts", "x>z")));
-    assert.isFalse(isViewed(marks, "api", file("a.ts", "x>y")));
+    assert.isTrue(marks.has(viewedKey("app", file("a.ts", "x>y"))));
+    assert.isFalse(marks.has(viewedKey("app", file("a.ts", "x>z"))));
+    assert.isFalse(marks.has(viewedKey("api", file("a.ts", "x>y"))));
   });
 });

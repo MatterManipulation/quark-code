@@ -85,10 +85,6 @@ export const PrCapabilities = Schema.Struct({
   /** The host searches the repository's users, so `@login` completes. */
   mentions: Schema.optionalKey(Schema.Boolean),
   referenceSigils: Schema.optionalKey(Schema.Array(Schema.Literals(["#", "!"]))),
-  /** Every head gets at least one check: none for a while means none reported. */
-  checksAlwaysReport: Schema.optionalKey(Schema.Boolean),
-  /** One file the paged diff withheld as too large can be read alone. */
-  withheldFileDiff: Schema.optionalKey(Schema.Boolean),
 });
 export type PrCapabilities = typeof PrCapabilities.Type;
 
@@ -141,10 +137,6 @@ const GITHUB: PrCapabilities = {
   reviewers: { request: true, listCandidates: true, searchCandidates: true },
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
   labels: true,
-  // Statuses and check runs land on the head commit itself and are read whole, so an empty list
-  // after a push is CI that never started rather than a read that saw nothing.
-  checksAlwaysReport: true,
-  withheldFileDiff: true,
 };
 
 /** No endpoint reopens a declined pull request, and nothing documented moves

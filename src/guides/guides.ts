@@ -66,7 +66,6 @@ import { type Located, locator } from "./target.ts";
 export const WRITERS = 4;
 /** How long a writer has: T3's `INVESTIGATION_TIMEOUT_MS`. */
 export const WRITER_TIME = Duration.minutes(15);
-const WRITER_MINUTES = 15;
 /** What the writer is told of where it works, before T3's prompt. */
 const WRITER_INSTRUCTIONS =
   "You write review guides for Code, read-only: change nothing. Code takes a guide only through submit_pull_request_guide, which runs in read-only and plan mode without asking anyone: call it yourself once the guide is ready, rather than proposing a plan or asking for approval.";
@@ -317,7 +316,7 @@ export class Guides extends Context.Service<
             orElse: () =>
               Effect.fail(
                 new GuideFailed({
-                  reason: `The review guide wasn't written within ${WRITER_MINUTES} minutes.`,
+                  reason: `The review guide wasn't written within ${Duration.toMinutes(WRITER_TIME)} minutes.`,
                 }),
               ),
           }),

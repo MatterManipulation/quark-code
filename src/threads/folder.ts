@@ -168,15 +168,6 @@ const readEntryContent = Effect.fn(function* (
     : { _tag: "file", bytes: read.bytes };
 });
 
-/** What the digest takes of one file: a regular file's content, a link's
- * target, anything else its kind. */
-export const contentOf = Effect.fn(function* (full: string, stat: Stats) {
-  const entry = yield* readEntryContent(full, stat);
-  return entry._tag === "raw"
-    ? Buffer.from(entry.text)
-    : Buffer.concat([Buffer.from("file\0"), entry.bytes]);
-});
-
 /** Every file under each of `starts` (paths from `root`, "" for `root`
  * itself; a folder is read whole), links not followed, each by its path and
  * size, and all of them by one digest of names, sizes and content. A folder

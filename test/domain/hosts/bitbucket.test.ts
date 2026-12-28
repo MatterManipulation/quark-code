@@ -322,10 +322,10 @@ describe("A Bitbucket pull request's detail and activity", () => {
         [`${MERGED}/commits?pagelen=50`]: { body: '{"values":[]}' },
       });
       return Effect.gen(function* () {
-        const activity = yield* Bitbucket.activityOf(
+        const activity = yield* Bitbucket.activityWith(
           credential,
           { repo: extensions, number: 1115 },
-          ME,
+          Effect.succeed(ME),
         );
         assert.deepStrictEqual(
           activity.threads.map((each) => [each.id, each.path, each.line, each.comments.length]),
@@ -352,7 +352,11 @@ describe("A Bitbucket pull request's detail and activity", () => {
       [`${PULL}/commits?pagelen=50`]: "bitbucket/commits-5512.json",
     });
     return Effect.gen(function* () {
-      const activity = yield* Bitbucket.activityOf(credential, { repo: aui, number: 5512 }, ME);
+      const activity = yield* Bitbucket.activityWith(
+        credential,
+        { repo: aui, number: 5512 },
+        Effect.succeed(ME),
+      );
       assert.deepStrictEqual(
         activity.commits.map((each) => each.oid.slice(0, 7)),
         ["504c83f", "6d48696", "0d2876c"],

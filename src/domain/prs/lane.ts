@@ -108,7 +108,6 @@ export interface PrRead {
   /** Failed reads in a row, and when the lane may read it again after them. */
   readonly failures: number;
   readonly retryAt: number;
-  readonly revision?: number;
   readonly expectedHead?: string;
   readonly supersededHead?: string;
 }
@@ -177,16 +176,13 @@ interface LaneState {
   readonly hosts: ReadonlyMap<Host, Hold>;
 }
 
-/** The wait after `failures` failures in a row: T3's, 30 s doubling to 15 min. */
-export const backoff = (failures: number): number => fallbackCooldownMs(failures);
-
 /** How long a failed read waits before the lane asks again: a refusal for a
  * scope the token lacks waits the longest at once, as asking again can't
  * help until the connection is fixed. */
 const waitAfter = (failure: HostFailure, failures: number): number =>
   failure instanceof HostRefused && failure.required !== undefined
     ? fallbackCooldownMs(Number.POSITIVE_INFINITY)
-    : backoff(failures);
+    : fallbackCooldownMs(failures);
 
 /** Whether a failure is the host's as a whole rather than this pull request's. */
 export const hostWide = (failure: HostFailure): boolean =>
@@ -254,7 +250,7 @@ const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
 /** The host's hold after a host-wide failure at `now`. */
 const heldAfter = (state: LaneState, host: Host, failure: HostFailure, now: number): Hold => {
   const failures = (state.hosts.get(host)?.failures ?? 0) + 1;
-  const waited = now + backoff(failures);
+  const waited = now + fallbackCooldownMs(failures);
   return {
     failures,
     // The policy has already said when a host that limited Code takes requests again.
@@ -1218,7 +1214,6 @@ export class PrLane extends Context.Service<
                   ...kept,
                   status: Option.none(),
                   readAt: null,
-                  revision: (read.revision ?? 0) + 1,
                   ...(expectedHead === undefined ? {} : { expectedHead }),
                   ...(expectedHead !== undefined && supersededHead !== undefined
                     ? { supersededHead }

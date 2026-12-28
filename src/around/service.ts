@@ -3,15 +3,11 @@
 // client); the window imports this file: no Node here.
 import { CodedError, defineService } from "@matter/sdk";
 import * as Schema from "effect/Schema";
+import { FileGone, FileOutside } from "../files/service.ts";
 import { StoreFailed } from "../stored/failures.ts";
 import { MembershipId, ThreadId } from "../stored/ids.ts";
 import { MembershipNotFound, ThreadNotFound } from "../threads/service.ts";
 import { ThreadRequired, toolThreadInput } from "../threads/tool-input.ts";
-
-// Shared with Code's contract, `@matter/code`.
-export { AppUnavailable, OpenFailed, OpenUnavailable } from "./errors.ts";
-
-import { FileGone, FileOutside } from "../files/service.ts";
 import { AppUnavailable, EditorNotChosen, OpenFailed, OpenUnavailable } from "./errors.ts";
 
 export class FolderGone extends CodedError<FolderGone>()("FOLDER_GONE", {
@@ -56,9 +52,6 @@ const thread = { threadId: ThreadId, membershipId: Schema.NullOr(MembershipId) }
 
 /** A line or column of a file, from 1. */
 const Place = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 }));
-
-/** The file a thread's diff or chat names is outside the folder it is read in, or gone from it. */
-export { FileGone, FileOutside };
 
 export const openInService = defineService("open-in", {
   /** Looks for what can open the thread's place now. */

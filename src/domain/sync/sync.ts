@@ -193,9 +193,6 @@ export const dueRepo = (
   return stalest === undefined ? Option.none() : Option.some(stalest.repo);
 };
 
-/** What a fetch or clone can end in that the repository's record keeps. */
-export type SyncFailed = GitFailure | RepositoryInUse | CloneNotReplaced;
-
 /** A repository's record after a fetch or clone ended at `now`. */
 export const afterSync = (
   record: SyncRecord | undefined,

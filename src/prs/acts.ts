@@ -9,15 +9,13 @@
 import * as Effect from "effect/Effect";
 import type { Guard } from "../allowed.ts";
 import type { Hosts } from "../domain/hosts/hosts.ts";
-import { ACTION_STATES, type PrDetail, type StandingRead } from "../domain/prs/detail.ts";
+import type { PrAction, PrDetail, StandingRead } from "../domain/prs/detail.ts";
 import { headNamed } from "../domain/prs/diff.ts";
 import { checkedHead, githubOnly, PrBaseMoved, PrHeadMoved } from "../domain/prs/failures.ts";
 import type { PrLane } from "../domain/prs/lane.ts";
 import type { MergeMethod, PrRef, PrStatus, ReadHead } from "../domain/prs/model.ts";
 import type { GitActs } from "../git/acts.ts";
 import { PrNotOpen } from "../git/service.ts";
-
-const TAKES = ACTION_STATES;
 
 export const prActs = <E>(deps: {
   readonly acts: GitActs;
@@ -30,7 +28,7 @@ export const prActs = <E>(deps: {
 
   /** Its state as the host says it now, refused where `action` doesn't fit
    * it (`takes`); approving workflows reads how many wait. */
-  const fits = Effect.fn("PrActs.fits")(function* (ref: PrRef, action: keyof typeof TAKES) {
+  const fits = Effect.fn("PrActs.fits")(function* (ref: PrRef, action: PrAction) {
     if (action === "approve-workflows") return yield* acts.untaken(action, yield* detailNow(ref));
     yield* acts.untaken(action, yield* prLane.refresh(ref, "paced"));
   });
@@ -161,23 +159,5 @@ export const prActs = <E>(deps: {
     return done;
   });
 
-  /** Whether `action` would be taken now, without taking it: what an agent's
-   * card is checked against before it asks the person. */
-  const check = Effect.fn("PrActs.check")(function* (
-    ref: PrRef,
-    action: keyof typeof TAKES | "enable-auto-merge",
-    method?: MergeMethod,
-  ) {
-    const read = yield* acts.permitRead(
-      ref,
-      action,
-      method === undefined ? undefined : { merge: method },
-    );
-    yield* fits(ref, action);
-    return read;
-  });
-
-  return { simple, updateBranch, deleteBranch, approveWorkflows, revert, merge, check };
+  return { simple, updateBranch, deleteBranch, approveWorkflows, revert, merge };
 };
-
-export type PrActs = ReturnType<typeof prActs>;

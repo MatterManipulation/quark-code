@@ -37,8 +37,9 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused } from "../domain/hosts/failures.ts";
 import { STATS_PER_REQUEST } from "../domain/hosts/github-list.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
+import { fallbackCooldownMs } from "../domain/hosts/policy.ts";
 import { type Host, type HostRepo, repoSlug } from "../domain/hosts/repo.ts";
-import { backoff, hostWide, PrLane } from "../domain/prs/lane.ts";
+import { hostWide, PrLane } from "../domain/prs/lane.ts";
 import {
   askOf,
   authorFilter,
@@ -144,7 +145,7 @@ const partKey = (part: HostPart, epoch: number, connection: string) =>
 /** When a failure may be asked again: the host's word, else T3's backoff. */
 const waitUntil = (failure: HostFailure, at: number, failures: number) =>
   Math.max(
-    at + backoff(failures),
+    at + fallbackCooldownMs(failures),
     failure instanceof HostRefused && failure.retryAt !== undefined ? failure.retryAt : 0,
   );
 

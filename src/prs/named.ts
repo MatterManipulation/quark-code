@@ -11,11 +11,6 @@ import { toolThread } from "../threads/tool-thread.ts";
 import { type PrNamed, PrNotInCode, PrNotNamed, prOfUrl } from "./name.ts";
 import { PullRequests } from "./prs.ts";
 
-/** `ref`, if it is a pull request of a repository Code has: one by its
- * page's address, an agent's, or the Pull requests page's. */
-export const ofCode = (repositories: (typeof Repositories)["Service"], ref: PrRef) =>
-  Effect.as(repositoryOf(repositories, ref), ref);
-
 /** The one of Code's repositories `ref` is in. */
 export const repositoryOf = (repositories: (typeof Repositories)["Service"], ref: PrRef) =>
   Effect.gen(function* () {
