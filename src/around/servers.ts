@@ -42,10 +42,10 @@ type Shown = QuarkState<typeof serversService.servers>;
 export class Servers extends Context.Service<
   Servers,
   {
-    /** Shows the thread for the scope: its servers are looked for, into
-     * `state`, from now until the scope ends. */
     /** The snapshot already shared by the windows, or looked: false when none is shown. */
     readonly read: (thread: ThreadId) => Effect.Effect<ThreadServers>;
+    /** Shows the thread for the scope: its servers are looked for, into
+     * `state`, from now until the scope ends. */
     readonly shown: (thread: ThreadId, state: Shown) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@matter/code/Servers") {
