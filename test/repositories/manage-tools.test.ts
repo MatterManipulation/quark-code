@@ -64,7 +64,12 @@ describe("Repository management tools", () => {
             quark.asked[0]?.input.summary ?? "",
             "so Code can read what only its clone holds",
           );
-          yield* Effect.flip(quark.call(repositoriesService.trust, { id: repository.id }));
+          // Declined, it goes no further: its commands are neither read nor shown.
+          assert.strictEqual(
+            (yield* Effect.flip(quark.call(repositoriesService.trust, { id: repository.id })))._tag,
+            "DECLINED",
+          );
+          assert.lengthOf(quark.asked, 2);
           assert.deepStrictEqual(quark.asked[0]?.input.rows, quark.asked[1]?.input.rows);
           assert.deepStrictEqual(
             (yield* quark.read(repositoriesService.repositories))[0]?.trustedSettings,
