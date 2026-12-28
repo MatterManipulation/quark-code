@@ -18,9 +18,11 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
 import { Caught } from "../../src/domain/coded.ts";
 import { Git } from "../../src/domain/git/git.ts";
+import type { Credential } from "../../src/domain/hosts/api.ts";
 import { Http } from "../../src/domain/hosts/http.ts";
 import { type ProgramOptions, Programs } from "../../src/domain/programs.ts";
 import { PORTS, Worktree } from "../../src/domain/thread.ts";
@@ -67,6 +69,18 @@ export const gitOver = (trust: Layer.Layer<Trust>) =>
 
 export const gitLayer = gitOver(untrusted);
 export const trustedGitLayer = gitOver(trusted);
+/** Git over a Trust that trusts the repository and exactly `digests` of its own. */
+export const gitTrusting = (digests: ReadonlySet<string>) =>
+  gitOver(
+    Layer.succeed(
+      Trust,
+      Trust.of({
+        trusts: () => Effect.succeed(true),
+        madeFrom: () => Effect.succeed(true),
+        settings: () => Effect.succeed(digests),
+      }),
+    ),
+  );
 
 /** A folder of its own, removed when the scope ends. */
 export const tempDir = Effect.acquireRelease(
@@ -230,6 +244,31 @@ export const signalledPrograms = Effect.gen(function* () {
   return { started, layer: Git.layer.pipe(Layer.provide(untrusted), Layer.provideMerge(layer)) };
 });
 
+/** Git whose first command matching `holds` waits, once started, to be let go. */
+export const holding = (holds: (args: readonly string[]) => boolean) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const go = yield* Deferred.make<void>();
+    let held = false;
+    const programs = Layer.effect(
+      Programs,
+      Effect.map(Effect.service(Programs), (real) =>
+        Programs.of({
+          command: (file, args, options) => {
+            if (held || !holds(args)) return real.command(file, args, options);
+            held = true;
+            return Effect.andThen(
+              Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(go)),
+              real.command(file, args, options),
+            );
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(nodePrograms));
+    const git = Layer.fresh(Git.layer).pipe(Layer.provide([untrusted, programs]));
+    return { started, go, git };
+  });
+
 /** A thread's worktree of `origin`, made with Git as Code would make it. */
 export const worktreeOf = (origin: string, folder: string, name = "app") =>
   Effect.gen(function* () {
@@ -280,6 +319,19 @@ export interface Sent {
 
 export const fixture = (file: string): string =>
   readFileSync(join(import.meta.dirname, "fixtures", file), "utf8");
+
+/** Made-up sign-ins: no recorded answer needs a real one. */
+export const GITHUB_TOKEN = "gho_test_token";
+export const githubCredential: Credential = {
+  host: "github.com",
+  authorization: Redacted.make(`Bearer ${GITHUB_TOKEN}`),
+  secrets: [Redacted.make(GITHUB_TOKEN)],
+};
+export const bitbucketCredential: Credential = {
+  host: "bitbucket.org",
+  authorization: Redacted.make("Basic dGVzdA=="),
+  secrets: [Redacted.make("dGVzdA==")],
+};
 
 /** A client answering `answers[method + " " + url]` (or `answers[url]` for a
  * GET; `POST <url>#<name>` for a named GraphQL operation; `<url> <accept>`

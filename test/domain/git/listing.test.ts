@@ -11,17 +11,15 @@ import { capture } from "../../../src/domain/checkpoints/capture.ts";
 import { Checkpoints } from "../../../src/domain/checkpoints/checkpoints.ts";
 import { Diffs } from "../../../src/domain/diffs/diffs.ts";
 import { Git } from "../../../src/domain/git/git.ts";
-import { Programs } from "../../../src/domain/programs.ts";
-import { nodePrograms } from "../node-programs.ts";
 import {
   clone,
   gitLayer,
+  holding,
   programsNoting,
   repo,
   sh,
   tempDir,
   trusted,
-  untrusted,
   worktreeOf,
   write,
 } from "../testing.ts";
@@ -72,50 +70,27 @@ describe("A clone's own settings", () => {
 
   it.live(
     "are listed again after a wait, so a point's later commands see a setting written meanwhile",
-    () => {
-      const go = {
-        started: undefined as Deferred.Deferred<void> | undefined,
-        release: undefined as Deferred.Deferred<void> | undefined,
-      };
-      const programs = Layer.effect(
-        Programs,
-        Effect.map(Effect.service(Programs), (real) =>
-          Programs.of({
-            command: (file, args, options) => {
-              const { started, release } = go;
-              return args.includes("ls-files") && started && release
-                ? Effect.andThen(
-                    Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)),
-                    real.command(file, args, options),
-                  )
-                : real.command(file, args, options);
-            },
-          }),
-        ),
-      ).pipe(Layer.provide(nodePrograms));
-      const git = Layer.fresh(Git.layer).pipe(Layer.provide([untrusted, programs]));
-      return Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        go.started = started;
-        go.release = release;
-        const at = yield* worktreeOf(yield* repo({ "a.txt": "one\n" }), yield* tempDir);
-        yield* write(at.path, { "a.txt": "two\n" });
-        const checkpoints = yield* Checkpoints;
-        const taking = yield* Effect.forkChild(
-          Effect.flip(checkpoints.take("t1", [at], { kind: "edits" })),
-        );
-        // The capture runs; meanwhile the clone gains a setting of its own.
-        yield* Deferred.await(started);
-        yield* sh(at.clone, "config", "core.pager", "touch ran");
-        yield* Deferred.succeed(release, undefined);
-        assert.deepInclude(yield* Fiber.join(taking), {
-          _tag: "GIT_SETTINGS_UNTRUSTED",
-          keys: ["core.pager"],
-        });
-        assert.strictEqual(yield* sh(at.clone, "for-each-ref", "refs/code/"), "");
-      }).pipe(Effect.provide(Checkpoints.layer.pipe(Layer.provideMerge(git))));
-    },
+    () =>
+      Effect.gen(function* () {
+        const hold = yield* holding((args) => args.includes("ls-files"));
+        yield* Effect.gen(function* () {
+          const at = yield* worktreeOf(yield* repo({ "a.txt": "one\n" }), yield* tempDir);
+          yield* write(at.path, { "a.txt": "two\n" });
+          const checkpoints = yield* Checkpoints;
+          const taking = yield* Effect.forkChild(
+            Effect.flip(checkpoints.take("t1", [at], { kind: "edits" })),
+          );
+          // The capture runs; meanwhile the clone gains a setting of its own.
+          yield* Deferred.await(hold.started);
+          yield* sh(at.clone, "config", "core.pager", "touch ran");
+          yield* Deferred.succeed(hold.go, undefined);
+          assert.deepInclude(yield* Fiber.join(taking), {
+            _tag: "GIT_SETTINGS_UNTRUSTED",
+            keys: ["core.pager"],
+          });
+          assert.strictEqual(yield* sh(at.clone, "for-each-ref", "refs/code/"), "");
+        }).pipe(Effect.provide(Checkpoints.layer.pipe(Layer.provideMerge(hold.git))));
+      }),
   );
 
   it.effect("are the ones Git reads, whatever GIT_CONFIG Code was started with", () =>

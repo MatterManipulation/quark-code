@@ -5,23 +5,18 @@
 // nothing); reads replay recorded answers where there are some.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-import type { Credential } from "../../../src/domain/hosts/api.ts";
 import * as Bitbucket from "../../../src/domain/hosts/bitbucket.ts";
 import * as GitHub from "../../../src/domain/hosts/github.ts";
 import { breakdownOf, fileKindOf } from "../../../src/domain/prs/file-kind.ts";
-import { failureOf, fixture, replay } from "../testing.ts";
+import {
+  bitbucketCredential as bitbucket,
+  failureOf,
+  fixture,
+  GITHUB_TOKEN,
+  githubCredential as github,
+  replay,
+} from "../testing.ts";
 
-const github: Credential = {
-  host: "github.com",
-  authorization: Redacted.make("Bearer gho_test"),
-  secrets: [Redacted.make("gho_test")],
-};
-const bitbucket: Credential = {
-  host: "bitbucket.org",
-  authorization: Redacted.make("Basic dGVzdA=="),
-  secrets: [Redacted.make("dGVzdA==")],
-};
 const cli = { repo: { host: "github.com", owner: "cli", name: "cli" }, number: 15001 } as const;
 const aui = {
   repo: { host: "bitbucket.org", owner: "atlassian", name: "aui" },
@@ -179,13 +174,14 @@ describe("GitHub's acts on a pull request's words and people", () => {
   });
 
   it.effect("says GraphQL's refusal as a REST one: without the credential, cut short", () => {
-    const words = `Could not resolve gho_test ${"x".repeat(400)}`;
+    const words = `Could not resolve ${GITHUB_TOKEN} ${"x".repeat(400)}`;
     const host = replay({ [GRAPHQL]: { body: JSON.stringify({ errors: [{ message: words }] }) } });
     return Effect.gen(function* () {
       const refused = yield* Effect.exit(GitHub.resolveThread(github, "PRRT_1", true));
       const failure = failureOf(refused) as { _tag: string; said: string };
       assert.strictEqual(failure._tag, "HOST_REFUSED");
-      assert.notInclude(failure.said, "gho_test");
+      assert.include(failure.said, "Could not resolve");
+      assert.notInclude(failure.said, GITHUB_TOKEN);
       assert.isAtMost(failure.said.length, 200);
     }).pipe(Effect.provide(host.layer));
   });
@@ -212,19 +208,6 @@ describe("GitHub's acts on a pull request's words and people", () => {
       assert.deepStrictEqual(sent[0]?.variables, { id: "IC_1", content: "THUMBS_UP" });
       assert.match(sent[1]?.query ?? "", /removeReaction/);
       assert.strictEqual(sent[1]?.variables.content, "HOORAY");
-    }).pipe(Effect.provide(host.layer));
-  });
-
-  it.effect("says GitHub's refusal of a mutation in its words", () => {
-    const host = replay({
-      [GRAPHQL]: { body: '{"errors":[{"message":"Resource not accessible by integration"}]}' },
-    });
-    return Effect.gen(function* () {
-      const failure = failureOf(yield* Effect.exit(GitHub.resolveThread(github, "PRRT_1", true)));
-      assert.deepInclude(failure, {
-        _tag: "HOST_REFUSED",
-        said: "Resource not accessible by integration",
-      });
     }).pipe(Effect.provide(host.layer));
   });
 
