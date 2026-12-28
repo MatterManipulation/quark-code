@@ -98,7 +98,6 @@ export const latestOutcomes = (
 export interface ReviewerEntry {
   readonly key: string;
   readonly actor: Account | null;
-  readonly team: boolean;
   readonly outcome: Outcome | null;
   readonly stale: boolean;
 }
@@ -133,7 +132,6 @@ export const reviewerEntries = (
       return {
         key: `${each.kind}:${each.account.id}`,
         actor: each.account,
-        team: each.kind === "team",
         outcome: entry?.outcome ?? null,
         stale: entry?.stale ?? false,
       };
@@ -143,7 +141,6 @@ export const reviewerEntries = (
       .map((entry) => ({
         key: `outcome:${entry.key}`,
         actor: entry.actor,
-        team: false,
         outcome: entry.outcome,
         stale: entry.stale,
       })),
@@ -276,7 +273,6 @@ export interface TimelineEvent {
   readonly body: string | null;
   readonly url: string | null;
   readonly actor: Account | null;
-  readonly path: string | null;
   readonly comment?: ConversationComment;
   readonly thread?: {
     readonly id: string;
@@ -292,7 +288,7 @@ export interface TimelineEvent {
   readonly commitAuthor?: string | null;
 }
 
-const commentEvent = (comment: ConversationComment, path: string | null): TimelineEvent => ({
+const commentEvent = (comment: ConversationComment): TimelineEvent => ({
   comment,
   id: comment.id,
   at: comment.at,
@@ -301,7 +297,6 @@ const commentEvent = (comment: ConversationComment, path: string | null): Timeli
   body: visibleBody(comment.body),
   url: comment.url,
   actor: comment.author,
-  path,
 });
 
 /** Everything that happened, newest first. Merged wins over closed. */
@@ -318,7 +313,6 @@ export const buildTimeline = (
       body: null,
       url: null,
       actor: detail.author,
-      path: null,
     },
     ...activity.commits.map(
       (commit): TimelineEvent => ({
@@ -329,21 +323,20 @@ export const buildTimeline = (
         body: commit.headline || null,
         url: null,
         actor: null,
-        path: null,
         commitAuthor: commit.author,
       }),
     ),
     ...conversationItems(activity).map((item): TimelineEvent => {
-      if (item.kind === "comment") return commentEvent(item.comment, null);
+      if (item.kind === "comment") return commentEvent(item.comment);
       return {
-        ...commentEvent(item.root, item.thread.path),
+        ...commentEvent(item.root),
         thread: {
           id: item.thread.id,
           path: item.thread.path,
           line: item.thread.line,
           resolved: item.thread.resolved,
           outdated: item.thread.outdated,
-          replies: item.replies.map((reply) => commentEvent(reply, item.thread.path)),
+          replies: item.replies.map(commentEvent),
           moreReplies: item.moreReplies,
           url: item.url,
         },
@@ -359,7 +352,6 @@ export const buildTimeline = (
             body: null,
             url: null,
             actor: null,
-            path: null,
           },
         ]
       : detail.closedAt !== null
@@ -372,7 +364,6 @@ export const buildTimeline = (
               body: null,
               url: null,
               actor: null,
-              path: null,
             },
           ]
         : []),
@@ -793,7 +784,7 @@ const AUTO_MERGE_ON = "Auto-merge enabled";
 export const holdOf = (
   detail: Pick<PrDetail, "state" | "mergeability" | "behindBy" | "base" | "autoMerge">,
   checks: ChecksState | null,
-  reviewers: readonly Pick<ReviewerEntry, "outcome" | "stale" | "team">[],
+  reviewers: readonly Pick<ReviewerEntry, "outcome" | "stale">[],
 ): readonly HoldPart[] | null => {
   if (detail.state === "merged") return [{ words: "Merged", tone: "quiet" }];
   if (detail.state === "closed") return [{ words: "Closed", tone: "quiet" }];

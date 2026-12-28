@@ -274,13 +274,11 @@ const useAtOf = () => {
 function BaseBranch({
   base,
   freshness,
-  mergeable,
   update,
 }: {
   base: string;
+  /** How far it is behind, said only while its changes merge cleanly. */
   freshness: string | null;
-  /** The host says its changes merge cleanly. */
-  mergeable: boolean;
   update: ReactNode;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
@@ -316,7 +314,7 @@ function BaseBranch({
           aria-label={`Base branch ${base}`}
         >
           <span>{freshness}</span>
-          {mergeable && <span className="code-pr-muted">Changes can be cleanly merged.</span>}
+          <span className="code-pr-muted">Changes can be cleanly merged.</span>
           {update}
         </span>
       )}
@@ -748,7 +746,6 @@ function PrHeader({
               <BaseBranch
                 base={detail.base}
                 freshness={freshness}
-                mergeable={detail.mergeability === "mergeable"}
                 update={<UpdateButtons detail={detail} acts={acts} />}
               />
               <span aria-label="receives changes from" role="img" className="code-pr-arrow">
@@ -868,7 +865,6 @@ export function PrDetail({
       ? status
       : undefined,
     undefined,
-    true,
     prService.live.member,
   );
   const live = shownPr.kind === "failed" ? null : (lastLive ?? null);
@@ -933,7 +929,7 @@ export function PrDetail({
     const link = diffLinkOf(url, kept.ref);
     if (link === null) return false;
     toCodeEvent(link.commit ?? undefined);
-    setReveal({ link, asked: Date.now() });
+    setReveal({ link });
     return true;
   });
   const inTab = useCallback((url: string) => inTabEvent(url), []);
@@ -947,7 +943,6 @@ export function PrDetail({
           digest,
           range: line === null ? null : { start: line, end: line, side: "right" },
         },
-        asked: Date.now(),
       });
     });
   });

@@ -6,7 +6,6 @@
 // (`chosen.ts`), and on that one alone. What it did
 // stays as a plain line until its next action; what refused it stays in its
 // place with the failure's words and its one next step.
-import type { QuarkClient } from "@matter/sdk/window";
 import { useCall, useCommand, useComputer, useLive, useRead } from "@matter/sdk/window";
 import {
   Button,
@@ -575,14 +574,7 @@ function OnRepository({
   );
 }
 
-export function GitButton({
-  thread,
-  shown = true,
-}: {
-  thread: Thread;
-  client: QuarkClient;
-  shown?: boolean;
-}) {
+export function GitButton({ thread, shown = true }: { thread: Thread; shown?: boolean }) {
   const { membership: chosen, present } = useChosen(thread);
   const compact = useCompact();
   const inView = useActLink("inView");

@@ -63,7 +63,7 @@ export function ThreadGluon({ id, place, framed, open, client }: GluonProps<type
     <div className="code-thread-gluon">
       <div className="code-thread-gluon-head">
         <strong title={thread.title}>{thread.title}</strong>
-        <StatusMark status={status} turn={turn} settled={thread.place._tag === "settled"} />
+        <StatusMark status={status} settled={thread.place._tag === "settled"} />
       </div>
       <p className="code-thread-row-where">{[where, runsOn(agent)].filter(Boolean).join(" · ")}</p>
       <Button size="sm" onClick={() => open("thread", { id: thread.id })}>

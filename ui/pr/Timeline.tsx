@@ -63,13 +63,7 @@ function IconMarker({ glyph }: { glyph: Parameters<typeof Glyph>[0]["name"] }) {
 }
 
 /** One comment, as T3's ConversationCard: who, what, when, its tools, its words. */
-function ConversationCard({
-  event,
-  showPath = true,
-}: {
-  event: TimelineEvent;
-  showPath?: boolean;
-}) {
+function ConversationCard({ event }: { event: TimelineEvent }) {
   return (
     <article className="code-pr-event-card">
       <div className="code-pr-event-head">
@@ -80,12 +74,6 @@ function ConversationCard({
           </span>
           <MetaLine className="code-pr-small">
             <When at={event.at} />
-            {showPath && event.path !== null && (
-              <span className="code-pr-path-small">
-                <Glyph name="fileCode" />
-                {event.path}
-              </span>
-            )}
           </MetaLine>
         </div>
         {event.comment !== undefined && <Reactions comment={event.comment} />}
@@ -175,11 +163,11 @@ function ThreadEvent({ event }: { event: TimelineEvent }) {
       </div>
       {expanded && (
         <>
-          <ConversationCard event={event} showPath={false} />
+          <ConversationCard event={event} />
           {thread.replies.length > 0 && (
             <div className="code-pr-event-replies">
               {thread.replies.map((reply) => (
-                <ConversationCard key={reply.id} event={reply} showPath={false} />
+                <ConversationCard key={reply.id} event={reply} />
               ))}
             </div>
           )}
@@ -304,13 +292,6 @@ function Row({ row, newest }: { row: TimelineRow; newest: string | null }) {
   const outcome = outcomeOf(event.comment?.verdict ?? null);
   if (outcome !== null)
     return <VerdictEvent event={event} outcome={outcome} stale={isStale(event.at, newest)} />;
-  if (event.kind === "comment" || event.kind === "review")
-    return (
-      <div className="code-pr-event" data-kind="comment">
-        <Marker event={event} />
-        <ConversationCard event={event} />
-      </div>
-    );
   return <LifecycleEvent event={event} />;
 }
 

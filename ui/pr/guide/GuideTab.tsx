@@ -78,7 +78,6 @@ export function GuideTab({
     readKey(guidesService.guide.member, revision),
     answerOf(read) ?? undefined,
     undefined,
-    true,
     guidesService.guide.member,
   );
   const data = read.kind === "failed" ? undefined : kept;

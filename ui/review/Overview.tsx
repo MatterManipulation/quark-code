@@ -20,8 +20,7 @@ export interface Changed {
   readonly own: string;
   readonly title: string;
   readonly branch: string | null;
-  /** None while its changes are still being read. */
-  readonly comparison: Comparison | undefined;
+  readonly comparison: Comparison;
 }
 
 /** Where a repository's section starts, for the overview and the arrows to
@@ -111,7 +110,7 @@ function OverviewRow({
   isViewed(repository: string, file: DiffFile): boolean;
 }) {
   const { stat } = useStat(threadId, changed.comparison, view, (file) =>
-    isViewed(changed.comparison?.repository ?? "", file),
+    isViewed(changed.comparison.repository, file),
   );
   const share = stat === undefined || stat.files === 0 ? 0 : stat.viewed / stat.files;
   const { moved } = useContext(FileChooser);
@@ -166,7 +165,7 @@ export function SectionHead({
   next: Changed | undefined;
 }) {
   const { stat } = useStat(threadId, changed.comparison, view, (file) =>
-    isViewed(changed.comparison?.repository ?? "", file),
+    isViewed(changed.comparison.repository, file),
   );
   const { moved } = useContext(FileChooser);
   return (

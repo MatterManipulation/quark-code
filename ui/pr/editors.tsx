@@ -3,7 +3,7 @@
 // Writing on a pull request: the Markdown editor with Write and Preview, a
 // comment's body that folds past 240 px, and the reaction bar.
 import { Button, Segmented, TextAreaField, Tooltip } from "@matter/ui";
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { PrReaction, PrReactionContent } from "../../src/domain/prs/detail.ts";
 import { useFloat } from "../floating.ts";
 import { Glyph } from "./glyphs.tsx";
@@ -113,15 +113,7 @@ export function MarkdownEditor({
 }
 
 /** A comment's words, folded at 240 px with "Show full comment". */
-export function CommentBody({
-  text,
-  breaks,
-  children,
-}: {
-  text: string;
-  breaks: boolean;
-  children?: ReactNode;
-}) {
+export function CommentBody({ text, breaks }: { text: string; breaks: boolean }) {
   const open = useOpen();
   const id = useId();
   const [expanded, setExpanded] = useState(false);
@@ -148,7 +140,6 @@ export function CommentBody({
       >
         <div ref={inner}>
           <Markdown text={text} open={open} breaks={breaks} />
-          {children}
         </div>
       </div>
       {overflowing && (

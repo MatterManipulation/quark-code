@@ -1143,7 +1143,6 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     readKey(listService.list.member, revision),
     live,
     undefined,
-    true,
     listService.list.member,
   );
   const connected = new Set(connections.map((each) => hostOf(each)));

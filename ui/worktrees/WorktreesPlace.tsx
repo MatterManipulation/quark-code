@@ -16,10 +16,9 @@ import {
   useCompact,
   WindowDock,
 } from "@matter/ui";
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { threadsService, type WorktreeRow } from "../../src/threads/service.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
-import { ClientContext } from "../client.ts";
 import { Frame } from "../Frame.tsx";
 import type { views } from "../views.ts";
 import "./phone.css";
@@ -224,13 +223,10 @@ export function Row({
 /** How many worktrees the list holds before it offers a search. */
 const SEARCHED_FROM = 6;
 
-/** Matter hands a place its client; a test's window gives it by context. */
-export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktrees">> = {}) {
+export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">) {
   const navigate = useNavigate<typeof views>();
   const compact = useCompact();
   const more = useActionMenu();
-  const fromContext = useContext(ClientContext);
-  const client = props.client ?? fromContext;
   const list = useRead(threadsService.worktrees);
   const [query, setQuery] = useState("");
   const rows = list.kind === "ready" ? list.value : "last" in list ? list.last : undefined;
@@ -295,7 +291,7 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
                 onChange={(event) => setQuery(event.target.value)}
               />
             )}
-            <Button size="sm" variant="ghost" onClick={() => void client?.openSettings("storage")}>
+            <Button size="sm" variant="ghost" onClick={() => void client.openSettings("storage")}>
               Cleanup settings
             </Button>
             <Tooltip label="Refresh">
@@ -343,7 +339,7 @@ export function WorktreesPlace(props: Partial<PlaceProps<typeof views, "worktree
                       },
                       {
                         label: "Cleanup settings",
-                        onSelect: () => void client?.openSettings("storage"),
+                        onSelect: () => void client.openSettings("storage"),
                       },
                     ],
                   ]

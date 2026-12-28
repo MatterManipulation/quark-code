@@ -124,8 +124,8 @@ export type Outcome = {
 type Run<I> = (input: I) => Promise<Outcome>;
 
 /** The calls the list makes itself on one computer's run: placing, moves
- * and their Undo, the acts on several picked threads, seeing a thread, and
- * opening one there (the kit's navigate for that computer). */
+ * and their Undo, the acts on several picked threads, and opening one there
+ * (the kit's navigate for that computer). */
 export interface Calls {
   readonly place: Run<{
     threadId: ThreadId;
@@ -137,7 +137,6 @@ export interface Calls {
   readonly unsettle: Run<{ threadId: ThreadId }>;
   readonly remove: Run<{ threadIds: readonly ThreadId[] }>;
   readonly markUnread: Run<{ threadIds: readonly ThreadId[] }>;
-  readonly seen: Run<{ threadId: ThreadId }>;
   readonly open: Navigate<typeof views>;
 }
 
@@ -151,7 +150,6 @@ function CallsOfRun({ on, calls }: { on: OnKey; calls: CallsBy }) {
   const unsettle = useCall(threadListService.unsettle);
   const remove = useCall(threadListService.delete);
   const markUnread = useCall(threadListService.markUnread);
-  const seen = useCall(threadListService.seen);
   const open = useNavigate<typeof views>();
   useLayoutEffect(() => {
     calls.set(on, {
@@ -161,7 +159,6 @@ function CallsOfRun({ on, calls }: { on: OnKey; calls: CallsBy }) {
       unsettle: unsettle.run,
       remove: remove.run,
       markUnread: markUnread.run,
-      seen: seen.run,
       open,
     } as Calls);
     return () => {
@@ -215,7 +212,6 @@ export const notReachedCalls = (name: string): Calls => {
     unsettle: refused,
     remove: refused,
     markUnread: refused,
-    seen: refused,
     // Nothing opens on a computer not reached.
     open: () => {},
   };

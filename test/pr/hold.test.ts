@@ -11,13 +11,13 @@ const open = {
   base: "main",
   autoMerge: { _tag: "off" as const },
 };
-const asked = { outcome: null, stale: false, team: false };
+const asked = { outcome: null, stale: false };
 const said = (...args: Parameters<typeof holdOf>) =>
   holdOf(...args)?.map((part) => `${part.words}:${part.tone}`) ?? null;
 
 test("nothing holds it up: no line, so the page says Details", () => {
   expect(holdOf(open, "passing", [])).toBeNull();
-  expect(holdOf(open, null, [{ outcome: "approved", stale: false, team: false }])).toBeNull();
+  expect(holdOf(open, null, [{ outcome: "approved", stale: false }])).toBeNull();
 });
 
 test("each thing that holds it up; only what is wrong has a colour", () => {
@@ -34,13 +34,11 @@ test("each thing that holds it up; only what is wrong has a colour", () => {
   ]);
   expect(said({ ...open, state: "draft" }, null, [])).toEqual(["Draft:quiet"]);
   expect(said(open, "pending", [])).toEqual(["Checks running:quiet"]);
-  expect(said(open, null, [{ outcome: "changes-requested", stale: false, team: false }])).toEqual([
+  expect(said(open, null, [{ outcome: "changes-requested", stale: false }])).toEqual([
     "Changes requested:warn",
   ]);
   // A verdict from before the latest commits holds nothing up.
-  expect(
-    holdOf(open, null, [{ outcome: "changes-requested", stale: true, team: false }]),
-  ).toBeNull();
+  expect(holdOf(open, null, [{ outcome: "changes-requested", stale: true }])).toBeNull();
 });
 
 test("with auto-merge on it says so first, quietly, then what it waits for", () => {

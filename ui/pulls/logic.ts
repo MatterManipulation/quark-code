@@ -18,9 +18,6 @@ import { prKey } from "../../src/domain/prs/model.ts";
 import type { ListHost, ListScope, PrList } from "../../src/prs/list-service.ts";
 import type { PullsParams } from "./place.ts";
 
-/** T3's `PAGE_SIZE`: a page of a host's list. */
-export const PAGE = 99;
-
 /** The list the place asks for: its menus, and what was typed. */
 export const scopeOf = (params: PullsParams): ListScope => {
   const filters: ListFilters = {

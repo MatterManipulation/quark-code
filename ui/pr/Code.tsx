@@ -791,10 +791,9 @@ const isFolded = (
   viewed: boolean,
 ) => choices.get(path) ?? (override === null ? viewed : override === "folded");
 
-/** A link into the pull request's changes to show, and when it was followed. */
+/** A link into the pull request's changes to show. */
 export interface Reveal {
   readonly link: DiffLink;
-  readonly asked: number;
 }
 
 export function CodeTab({
@@ -909,7 +908,6 @@ function CodeScope({
     readKey(prService.viewed.member, revision),
     viewedNow && answered(viewedNow) ? viewedNow : undefined,
     undefined,
-    true,
     prService.viewed.member,
   );
   const viewedValue = viewedRead.kind === "failed" ? undefined : heldViewed;

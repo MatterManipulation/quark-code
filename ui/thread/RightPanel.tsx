@@ -299,10 +299,7 @@ function Strip({
           {fixedTabs(thread, prs.length).map((each) =>
             each === "pr" ? (
               <Tab key={each} tab={each} showing={showing} reach={reach} pick={pick}>
-                <Glyph
-                  name={prs.length === 1 ? "pullRequest" : "pullRequest"}
-                  className="code-panel-tab-glyph"
-                />
+                <Glyph name="pullRequest" className="code-panel-tab-glyph" />
                 {prTabLabel(prs)}
                 {prs.length > 1 && <span className="code-panel-tab-count">{prs.length}</span>}
               </Tab>
