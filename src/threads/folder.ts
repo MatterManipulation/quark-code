@@ -53,75 +53,62 @@ const readBounded = Effect.fn(function* (handle: FileHandle, limit: number, posi
   return { bytes: total === limit ? bytes : bytes.subarray(0, total), eof };
 });
 
-/** A regular file's bytes, at most `limit` of them, or its kind when it
+/** Runs `use` on a regular file held open, or answers its kind when it
  * isn't one (any more). */
-export const regularBytes = Effect.fn(function* (
+const withRegular = Effect.fn(function* <A>(
   full: string,
-  limit = Number.POSITIVE_INFINITY,
-): Effect.fn.Return<
-  { readonly bytes: Buffer; readonly size: number } | { readonly kind: string },
-  Caught
-> {
+  use: (handle: FileHandle, size: number) => Effect.Effect<A, Caught>,
+): Effect.fn.Return<A | { readonly kind: string }, Caught> {
   // Keeping the read's Exit makes a close failure take precedence, as finally did.
   const read = yield* Effect.acquireUseRelease(
     tried(() =>
       open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)),
     ),
     (handle) =>
-      Effect.gen(function* () {
-        const now = yield* tried(() => handle.stat());
-        if (!now.isFile()) return { kind: kindOf(now) };
-        if (!Number.isFinite(limit))
-          return {
-            bytes: yield* tried(() => handle.readFile()),
-            size: now.size,
-          };
-        const capped = Math.min(now.size, limit);
-        const { bytes } = yield* readBounded(handle, capped, 0);
-        return { bytes, size: now.size };
-      }).pipe(Effect.exit),
+      tried(() => handle.stat()).pipe(
+        Effect.flatMap(
+          (now): Effect.Effect<A | { readonly kind: string }, Caught> =>
+            now.isFile() ? use(handle, now.size) : Effect.succeed({ kind: kindOf(now) }),
+        ),
+        Effect.exit,
+      ),
     (handle) => tried(() => handle.close()),
   );
   return yield* read;
 });
 
+/** A regular file's bytes, at most `limit` of them, or its kind when it
+ * isn't one (any more). */
+export const regularBytes = (full: string, limit = Number.POSITIVE_INFINITY) =>
+  withRegular(full, (handle, size) =>
+    Effect.map(
+      Number.isFinite(limit)
+        ? Effect.map(readBounded(handle, Math.min(size, limit), 0), ({ bytes }) => bytes)
+        : tried(() => handle.readFile()),
+      (bytes) => ({ bytes, size }),
+    ),
+  );
+
 /** Reads the first `sniff` bytes of a regular file and only reads up to
  * `limit` bytes when `isBinary` accepts the sniffed prefix. */
-export const sniffedRegularBytes = Effect.fn(function* (
+export const sniffedRegularBytes = (
   full: string,
   sniff: number,
   limit: number,
   isBinary: (head: Buffer, size: number, eof: boolean) => boolean,
-): Effect.fn.Return<
-  | { readonly kind: string }
-  | { readonly binary: true; readonly size: number }
-  | { readonly binary: false; readonly bytes: Buffer; readonly size: number },
-  Caught
-> {
-  const read = yield* Effect.acquireUseRelease(
-    tried(() =>
-      open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)),
-    ),
-    (handle) =>
-      Effect.gen(function* () {
-        const now = yield* tried(() => handle.stat());
-        if (!now.isFile()) return { kind: kindOf(now) };
-        const totalLimit = Math.min(now.size, limit);
-        const sniffLen = Math.min(totalLimit, sniff);
-        const head = yield* readBounded(handle, sniffLen, 0);
-        if (isBinary(head.bytes, now.size, head.eof))
-          return { binary: true as const, size: now.size };
-        if (head.eof || head.bytes.length >= totalLimit)
-          return { binary: false as const, bytes: head.bytes, size: now.size };
-        const rest = yield* readBounded(handle, totalLimit - head.bytes.length, head.bytes.length);
-        const bytes =
-          rest.bytes.length === 0 ? head.bytes : Buffer.concat([head.bytes, rest.bytes]);
-        return { binary: false as const, bytes, size: now.size };
-      }).pipe(Effect.exit),
-    (handle) => tried(() => handle.close()),
+) =>
+  withRegular(full, (handle, size) =>
+    Effect.gen(function* () {
+      const totalLimit = Math.min(size, limit);
+      const head = yield* readBounded(handle, Math.min(totalLimit, sniff), 0);
+      if (isBinary(head.bytes, size, head.eof)) return { binary: true as const, size };
+      if (head.eof || head.bytes.length >= totalLimit)
+        return { binary: false as const, bytes: head.bytes, size };
+      const rest = yield* readBounded(handle, totalLimit - head.bytes.length, head.bytes.length);
+      const bytes = rest.bytes.length === 0 ? head.bytes : Buffer.concat([head.bytes, rest.bytes]);
+      return { binary: false as const, bytes, size };
+    }),
   );
-  return yield* read;
-});
 
 /** Past `FILES_READ` or `BYTES_READ`. */
 export class TooMuchToRead extends Error {}
