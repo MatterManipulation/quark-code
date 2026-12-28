@@ -31,7 +31,7 @@ import { Watches } from "../prs/watches.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { settingsTrust } from "../repositories/trusting.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
-import type { KeptPr } from "../stored/prs.ts";
+import { type KeptPr, prTitled } from "../stored/prs.ts";
 import { MembershipNotFound } from "../threads/service.ts";
 import { Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription, toolThread } from "../threads/tool-thread.ts";
@@ -519,8 +519,7 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
               if ((yield* describedAt(input, ownAgent)) === undefined) return undefined;
               const pr = yield* pulls.of(input.membershipId);
               if (pr === null) return undefined;
-              const name = `#${pr.ref.number}${pr.summary === undefined ? "" : ` ${pr.summary.title}`}`;
-              return callLine`Mark ${name} ready for review`;
+              return callLine`Mark ${prTitled(pr)} ready for review`;
             }),
           watchPullRequests: ({ threadId, on }, { ownAgent }) =>
             Effect.gen(function* () {
@@ -531,20 +530,9 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
                 const pr = kept[id];
                 return pr === undefined || pr.mergedAt !== null ? [] : [pr];
               });
-              const seen = new Set<string>();
-              const names = describedList(
-                prs
-                  .filter((pr) => {
-                    const key = prKey(pr.ref);
-                    if (seen.has(key)) return false;
-                    seen.add(key);
-                    return true;
-                  })
-                  .map(
-                    (pr) =>
-                      `#${pr.ref.number}${pr.summary === undefined ? "" : ` ${pr.summary.title}`}`,
-                  ),
-              );
+              const names = describedList([
+                ...new Map(prs.map((pr) => [prKey(pr.ref), prTitled(pr)])).values(),
+              ]);
               const act = on ? "Watch" : "Stop watching";
               return names ? callLine`${act} ${names} for ${found.title}` : undefined;
             }),

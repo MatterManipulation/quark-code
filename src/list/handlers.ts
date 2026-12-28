@@ -48,7 +48,7 @@ import { Starts } from "../threads/starts.ts";
 import { boundedText } from "../threads/text.ts";
 import { type PlaceWhere, Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription, toolThread } from "../threads/tool-thread.ts";
-import { looseWords } from "../threads/worktree-words.ts";
+import { looseWords, count as plural } from "../threads/worktree-words.ts";
 import { cursorOf, digestOf, fitting, linesFitting, startOf } from "./pages.ts";
 import { publishThreads } from "./palette.ts";
 import { checkedChoices, runOn, runsOnLine } from "./runs-on.ts";
@@ -99,8 +99,6 @@ const restRows = ({ worktrees, rest }: Reviewed) => {
   });
   return [{ label: "Its folder", value: pathsNamed(named, NAMED), warn: true as const }];
 };
-
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /** Subagents' worktrees a card names, those with something to lose first,
  * before it says how many more: a card takes fifty rows. */

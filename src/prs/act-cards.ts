@@ -13,13 +13,13 @@ import {
   type StandingRead,
 } from "../domain/prs/detail.ts";
 import { MERGE_METHOD_LABELS, type MergeMethod, type PrRef } from "../domain/prs/model.ts";
+import { count as plural } from "../threads/worktree-words.ts";
 
 const shortHead = (head: string) => head.slice(0, 12);
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const firstLine = (text: string) => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 200);
+export const firstLine = (text: string) => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 200);
 /** Of a card's list, the items its row names before it counts the rest. */
 const NAMED = 4;
-const named = (items: readonly string[]) =>
+export const named = (items: readonly string[]) =>
   items.length > NAMED
     ? `${items.slice(0, NAMED).join(", ")}, and ${items.length - NAMED} more`
     : items.join(", ");

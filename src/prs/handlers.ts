@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { asIs, type Guard, whenAllowed } from "../allowed.ts";
+import { codePoints } from "../card-text.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
 import { repoSlug } from "../domain/hosts/repo.ts";
 import type { PrAct } from "../domain/prs/detail.ts";
@@ -29,7 +30,7 @@ import {
   PrHostCannot,
   PrNotAllowed,
 } from "../domain/prs/failures.ts";
-import { type DetailRead, type Part, PrLane, READ_GAP, samePart } from "../domain/prs/lane.ts";
+import { type DetailRead, PrLane, READ_GAP, samePart } from "../domain/prs/lane.ts";
 import {
   type Check,
   isGitHub,
@@ -38,27 +39,29 @@ import {
   prPage,
   type ReadHead,
 } from "../domain/prs/model.ts";
-import { failureAt } from "../failure.ts";
 import type { At, GitActs } from "../git/acts.ts";
 import { limitWaits } from "../git/limits.ts";
 import { PrMethodNotAllowed, PrNoWorkflowsWaiting } from "../git/service.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
-import { type KeptPr, onBranch } from "../stored/prs.ts";
+import { type KeptPr, onBranch, prTitled } from "../stored/prs.ts";
 import { MembershipNotFound } from "../threads/service.ts";
 import { Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription } from "../threads/tool-thread.ts";
+import { count as plural } from "../threads/worktree-words.ts";
 import {
   type AutoMergeFacts,
   autoMergeCard,
   autoMergeFacts,
   branchCard,
   branchFacts,
+  firstLine,
   type GivenReview,
   maintainerCard,
   maintainerFacts,
   marksCard,
   marksFacts,
+  named as namedFiles,
   type PullRead,
   reviewCard,
   reviewFacts,
@@ -67,7 +70,7 @@ import {
 } from "./act-cards.ts";
 import { prActs } from "./acts.ts";
 import { stillAsShown } from "./card-facts.ts";
-import { agentPage, COMMIT_DIFF_GAP, codeActs, cursorOf, VIEWED_GAP } from "./code.ts";
+import { agentPage, codeActs, cursorOf, shownPart, VIEWED_GAP } from "./code.ts";
 import { type Finding, failingChecks, gatherFindings } from "./findings.ts";
 import {
   explainHandOff,
@@ -124,19 +127,12 @@ interface On {
   readonly ref: PrRef;
 }
 
-/** A part as the window has it. */
-const partOf = <A>(part: Part<A>) => ({
-  value: part.held?.value ?? null,
-  readAt: part.held?.readAt ?? null,
-  failure: part.failure === null ? null : failureAt(part.failure.failure, part.failure.at),
-});
-
 const shownOf = (read: DetailRead): PrShown => ({
   ref: read.ref,
   page: prPage(read.ref),
-  detail: partOf(read.detail),
-  activity: partOf(read.activity),
-  breakdown: partOf(read.breakdown),
+  detail: shownPart(read.detail, (value) => value),
+  activity: shownPart(read.activity, (value) => value),
+  breakdown: shownPart(read.breakdown, (value) => value),
 });
 
 /** A read not yet answered. */
@@ -152,8 +148,6 @@ const commentIn = (activity: PrActivity, id: string) => {
   }
   return undefined;
 };
-
-const codePoints = (text: string) => [...text].length;
 
 /** Whether a review's card shows all of it: every line comment and every
  * word, none cut. */
@@ -395,11 +389,7 @@ export const prHandlers = (acts: GitActs) =>
         "resolve",
         (detail) => detail.viewer.permissions.resolve,
       );
-      const activity = yield* activityOf(pr.ref, "paced");
-      const known =
-        activity.threads.some((each) => each.id === input.conversationId) ||
-        (yield* activityOf(pr.ref, "now")).threads.some((each) => each.id === input.conversationId);
-      if (!known) return yield* new PrCommentNotFound();
+      yield* code.threadOf(pr.ref, input.conversationId);
       yield* guard(hosts.resolve(pr.ref, input.conversationId, input.resolved));
       yield* acts.reread(pr.ref, ["activity"]);
     });
@@ -871,7 +861,7 @@ export const prHandlers = (acts: GitActs) =>
         );
         const [pr] = kept;
         if (pr === undefined || kept.length > 1) return undefined;
-        return `#${pr.ref.number}${pr.summary === undefined ? "" : ` ${pr.summary.title}`}`;
+        return prTitled(pr);
       }).pipe(Effect.orElseSucceed(() => undefined));
     const line =
       <
@@ -891,8 +881,6 @@ export const prHandlers = (acts: GitActs) =>
           name === undefined ? undefined : say(name, input),
         );
 
-    const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-    const firstLine = (text: string) => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 200);
     /** Auto-merge on at `head`: as the thread's merge where a thread holds it,
      * else by its reference alone. Answers whether it merged at once. */
     const autoMerge = (
@@ -953,14 +941,7 @@ export const prHandlers = (acts: GitActs) =>
           const { page, offset } = cursorOf(given.after ?? null);
           const detail = yield* detailOf(pr.ref);
           const head = detail.head;
-          const read = yield* prLane.kept(
-            "diff",
-            `${prKey(pr.ref)}|${head}|${commit ?? ""}|${page ?? ""}`,
-            pr.ref.repo.host,
-            hosts.diff(pr.ref, { commit, page }),
-            "paced",
-            () => (commit === null ? READ_GAP : COMMIT_DIFF_GAP),
-          );
+          const read = yield* code.diffRead(pr.ref, head, commit, page);
           const viewed = yield* prLane
             .kept(
               "viewed",
@@ -1055,15 +1036,10 @@ export const prHandlers = (acts: GitActs) =>
         }, refusedForAgents),
         markPullRequestFilesViewed: Effect.fn(function* (given) {
           const paths = [...new Set(given.files)];
-          const NAMED = 4;
           const every = paths.join("\n");
-          const listed =
-            paths.length > NAMED
-              ? `${paths.slice(0, NAMED).join(", ")}, and ${paths.length - NAMED} more`
-              : paths.join(", ");
           // The card shows every path it marks, or nothing is marked; what the
           // input alone refuses costs no request.
-          if (codePoints(every) > CARD_TEXT || codePoints(listed) > CARD_TEXT)
+          if (codePoints(every) > CARD_TEXT || codePoints(namedFiles(paths)) > CARD_TEXT)
             return yield* new PrMarksTooLarge();
           const { at, pr } = yield* named(given);
           yield* acts.support(pr.ref, "viewed");

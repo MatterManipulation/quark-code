@@ -43,6 +43,10 @@ export const KeptPr = Schema.Struct({
 });
 export type KeptPr = typeof KeptPr.Type;
 
+/** The pull request as a line names it: its number, then its title where Code keeps one. */
+export const prTitled = (pr: KeptPr) =>
+  `#${pr.ref.number}${pr.summary === undefined ? "" : ` ${pr.summary.title}`}`;
+
 /** The membership's pull request while its worktree is on its branch: one
  * kept for another branch (an agent checked another out) shows and acts on
  * nothing, and the branch's own is looked for instead. */

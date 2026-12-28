@@ -78,6 +78,10 @@ export const cursorOf = (cursor: string | null): { page: number | null; offset: 
   return { page: page === 0 ? null : page, offset: Number(match[2]) };
 };
 
+/** The cursor `cursorOf` reads, for what follows file `at` of the host's page. */
+const nextOf = (diff: HostDiff, hostPage: number | null, at: number): string | null =>
+  at < diff.files.length ? `${hostPage ?? 0}:${at}` : diff.next === null ? null : `${diff.next}:0`;
+
 const charactersOf = (file: PrDiffFile) =>
   file.lines.kind === "text"
     ? file.lines.hunks.reduce(
@@ -122,12 +126,7 @@ export const pageOf = (
   }
   return {
     files,
-    next:
-      at < diff.files.length
-        ? `${hostPage ?? 0}:${at}`
-        : diff.next === null
-          ? null
-          : `${diff.next}:0`,
+    next: nextOf(diff, hostPage, at),
     withheldPart: files.some((file) => file.withheld || file.kind === "binary"),
     withheldReadable: diff.withheldReadable,
   };
@@ -139,7 +138,7 @@ const diffKey = (ref: PrRef, head: string, commit: string | null, page: number |
   `${prKey(ref)}|${head}|${commit ?? ""}|${page ?? ""}`;
 
 /** A part as the window has it. */
-const shownPart = <A, B>(part: Part<A> | undefined, map: (value: A) => B) => ({
+export const shownPart = <A, B>(part: Part<A> | undefined, map: (value: A) => B) => ({
   value: part?.held == null ? null : map(part.held.value),
   readAt: part?.held?.readAt ?? null,
   failure: part?.failure == null ? null : failureAt(part.failure.failure, part.failure.at),
@@ -172,23 +171,23 @@ export const codeActs = (deps: CodeDeps) => {
   const { hosts, prLane, marks, runScope } = deps;
 
   /** One read of the host's diff, kept for its pace. */
-  const hostDiff = (
+  const diffRead = (
     ref: PrRef,
     head: string,
     commit: string | null,
     page: number | null,
     asked: "paced" | "now" = "paced",
   ) =>
-    prLane
-      .kept(
-        "diff",
-        diffKey(ref, head, commit, page),
-        ref.repo.host,
-        hosts.diff(ref, { commit, page }),
-        asked,
-        () => (commit === null ? READ_GAP : COMMIT_DIFF_GAP),
-      )
-      .pipe(Effect.map(({ value }) => value));
+    prLane.kept(
+      "diff",
+      diffKey(ref, head, commit, page),
+      ref.repo.host,
+      hosts.diff(ref, { commit, page }),
+      asked,
+      () => (commit === null ? READ_GAP : COMMIT_DIFF_GAP),
+    );
+  const hostDiff = (...asked: Parameters<typeof diffRead>) =>
+    Effect.map(diffRead(...asked), ({ value }) => value);
 
   /** A changed file by its path, page after page of the host's diff until found. */
   const fileInDiff = Effect.fn("PullRequests.fileInDiff")(function* (
@@ -567,7 +566,7 @@ export const codeActs = (deps: CodeDeps) => {
     });
 
   return {
-    hostDiff,
+    diffRead,
     allFiles,
     diffShown,
     viewedShown,
@@ -659,11 +658,6 @@ export const agentPage = (
   }
   return {
     files,
-    next:
-      at < diff.files.length
-        ? `${hostPage ?? 0}:${at}`
-        : diff.next === null
-          ? null
-          : `${diff.next}:0`,
+    next: nextOf(diff, hostPage, at),
   };
 };
