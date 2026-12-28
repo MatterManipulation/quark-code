@@ -197,15 +197,22 @@ export type Code = Effect.Success<ReturnType<typeof withPr>>;
 export type Own = ReturnType<Code["quark"]["ownAgent"]>;
 
 /** Code with the pull request read in `state`, `permission` on, and the
- * person answering as `decision` says. */
+ * person answering as `decision` says. `meanwhile` changes the host's answers
+ * while a card waits. */
 export const started = (
   answers: Record<string, unknown> | undefined,
   state = "open",
   permission: "pull-requests" | "git" = "pull-requests",
+  meanwhile?: (all: Record<string, unknown>) => void,
 ) =>
   Effect.gen(function* () {
     const decision = { now: "confirmed" as "confirmed" | "cancelled" };
-    const code = yield* withPr({ ...answersOf(), ...answers }, {}, { answer: () => decision.now });
+    const all = { ...answersOf(), ...answers };
+    const answer = () => {
+      meanwhile?.(all);
+      return decision.now;
+    };
+    const code = yield* withPr(all, {}, { answer });
     yield* readUntil(code.quark, (now) => now === state);
     yield* code.quark.permit(permission, true);
     const own = code.quark.ownAgent((yield* threadOf(code.quark, code.at.threadId)).agentKey);

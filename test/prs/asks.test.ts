@@ -47,7 +47,6 @@ import {
   SHORT,
   said,
   started,
-  startedChanging,
   TITLE,
   waitingOnChecks,
   writes,
@@ -1134,7 +1133,7 @@ describe("A fact a pull request's card shows, changed while the card waits", () 
   for (const { fact, call, answers = {}, state, git: byGit, change, refused } of FACTS)
     it.effect(`its ${fact}: refused after the yes, nothing written`, () =>
       Effect.gen(function* () {
-        const code = yield* startedChanging(answers, change, state, byGit ? "git" : undefined);
+        const code = yield* started(answers, state, byGit ? "git" : undefined, change);
         const written = writes(code.sent).length;
         const asked = code.quark.asked.length;
         const after = yield* Effect.exit<unknown, unknown, never>(call(code.own, code.at));

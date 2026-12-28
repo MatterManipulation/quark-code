@@ -12,6 +12,7 @@ import { heldPoint } from "../domain/testing.ts";
 import { startCode } from "../harness.ts";
 import {
   cloned,
+  commit,
   git,
   holding,
   originRepo,
