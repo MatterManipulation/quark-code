@@ -59,7 +59,9 @@ const scrollTo = (view: HTMLElement, top: number) => {
   view.dispatchEvent(new Event("scroll"));
 };
 
-async function draw() {
+/** Draws the chooser over the files, each of `repositories` drawing its own
+ * tree into it from outside the menu, as the page's repositories do. */
+async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
   function Page() {
     const scroller = useRef<HTMLDivElement>(null);
     const [slot, setSlot] = useState<ChooserSlot | null>(null);
@@ -77,23 +79,26 @@ async function draw() {
             <section key={path} data-anchor={path} aria-label={path} tabIndex={-1} />
           ))}
         </div>
-        {/* As a repository's files draw their tree into the open chooser. */}
+        {/* As each repository's files draw their tree into the open chooser. */}
         {slot !== null &&
-          createPortal(
-            <FileTree
-              paths={PATHS}
-              viewed={new Set()}
-              here={slot.path}
-              pick={(path) => {
-                const target = scroller.current?.querySelector<HTMLElement>(
-                  `[data-anchor="${path}"]`,
-                );
-                if (scroller.current === null || target == null) return;
-                scrollTo(scroller.current, PATHS.indexOf(path) * HEIGHT);
-                picked.current(target);
-              }}
-            />,
-            slot.element,
+          repositories.map((paths, at) =>
+            createPortal(
+              <FileTree
+                paths={paths}
+                viewed={new Set()}
+                here={slot.path}
+                pick={(path) => {
+                  const target = scroller.current?.querySelector<HTMLElement>(
+                    `[data-anchor="${path}"]`,
+                  );
+                  if (scroller.current === null || target == null) return;
+                  scrollTo(scroller.current, PATHS.indexOf(path) * HEIGHT);
+                  picked.current(target);
+                }}
+              />,
+              slot.element,
+              String(at),
+            ),
           )}
       </FileChooser.Provider>
     );
@@ -147,8 +152,14 @@ test("the arrows step one file by its place, naming a last file that can't reach
   expect(arrow(host, "Next file")?.disabled).toBe(false);
   await press(arrow(host, "Next file"), "Next file");
   expect(named()).toBe("c.ts");
-  // The person's own scroll: the file at the top is named again.
+  // The view moves without the person, as files above grow once read: the name stays.
   await act(async () => scrollTo(view, 120));
+  await frame();
+  expect(named()).toBe("c.ts");
+  // The person's own wheel: the file at the top is named again.
+  await act(async () => {
+    view.dispatchEvent(new WheelEvent("wheel", { deltaY: -30 }));
+  });
   await frame();
   expect(named()).toBe("b.ts");
 });
@@ -172,4 +183,38 @@ test("the chooser opens on the file you are at; Escape closes only it; a pick is
   expect(host.querySelector('[role="tree"]') === null, "the tree closed").toBe(true);
   expect(chooser(host)?.textContent).toBe("c.ts");
   expect(arrow(host, "Next file")?.disabled).toBe(true);
+});
+
+const key = (name: string) =>
+  act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
+    );
+  });
+
+test("Tab closes the chooser and gives the focus back to its button", async () => {
+  const { host } = await draw();
+  await press(chooser(host), "chooser");
+  expect(focusedPath()).toBe("src/a.ts");
+  await key("Tab");
+  expect(host.querySelector('[role="tree"]') === null, "the tree closed").toBe(true);
+  expect(document.activeElement === chooser(host), "the focus is on the chooser").toBe(true);
+});
+
+test("with several repositories the arrow keys go on from one tree to the next and back", async () => {
+  const { host } = await draw([["src/a.ts", "src/b.ts"], ["src/c.ts"]]);
+  await press(chooser(host), "chooser");
+  expect(host.querySelectorAll('[role="tree"]')).toHaveLength(2);
+  // It opens on a.ts; b.ts is the first tree's last row.
+  expect(focusedPath()).toBe("src/a.ts");
+  await key("ArrowDown");
+  expect(focusedPath()).toBe("src/b.ts");
+  await key("ArrowDown");
+  expect(focusedPath()).toBe("src/");
+  expect(
+    document.activeElement?.closest('[role="tree"]') === host.querySelectorAll('[role="tree"]')[1],
+    "the focus is in the second tree",
+  ).toBe(true);
+  await key("ArrowUp");
+  expect(focusedPath()).toBe("src/b.ts");
 });

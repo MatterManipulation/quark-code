@@ -514,6 +514,10 @@
     display: inline;
   }
 }
+/* A file taken to comes to the top under its repository's header. */
+.code-review-section .code-file {
+  scroll-margin-top: var(--code-sticky-top, 0);
+}
 /* The chooser's tree: each repository's files, under its name where there are several. */
 .code-review-bar .code-file-chooser > .code-file-menu {
   /* Under its button, from its start, so it stays over the panel. */

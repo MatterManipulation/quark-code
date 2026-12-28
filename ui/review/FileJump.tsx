@@ -112,13 +112,17 @@ const same = (one: AtTop | null, other: AtTop | null) =>
     one.before === other.before &&
     one.after === other.after);
 
+/** Keys that scroll the view. */
+const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
+
 /** The file you are at in `body`, as it scrolls and its files change, and
  * the way to another. A file picked or stepped to stays the one you are at
- * until the view moves from where that left it, so a short last file that
- * can't reach the top is still named; your own scroll moves it. */
+ * until you scroll yourself (wheel, touch, a scrolling key, or a press on
+ * the scrollbar), so a short last file that can't reach the top is still
+ * named, and files growing as they are read don't take its name away. */
 function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
   const [at, setAt] = useState<AtTop | null>(null);
-  const held = useRef<{ readonly file: HTMLElement; readonly scrollTop: number } | null>(null);
+  const held = useRef<HTMLElement | null>(null);
   const again = useRef(() => {});
   useEffect(() => {
     const scroller = body.current;
@@ -126,10 +130,8 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
     let frame = 0;
     const look = () => {
       frame = 0;
-      if (held.current !== null && Math.abs(scroller.scrollTop - held.current.scrollTop) > NEAR)
-        held.current = null;
       const files = filesIn(scroller);
-      const index = currentOf(files, held.current?.file);
+      const index = currentOf(files, held.current ?? undefined);
       const here = files[index];
       const now =
         here === undefined
@@ -149,11 +151,32 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
     again.current = schedule;
     look();
     scroller.addEventListener("scroll", schedule, { passive: true });
+    // The person's own scroll: the file at the top is the one you are at again.
+    const own = () => {
+      if (held.current === null) return;
+      held.current = null;
+      schedule();
+    };
+    const keyed = (event: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(event.key)) own();
+    };
+    // A press on the scroller itself, not on what it holds, is on its scrollbar.
+    const pressed = (event: PointerEvent) => {
+      if (event.target === scroller) own();
+    };
+    scroller.addEventListener("wheel", own, { passive: true });
+    scroller.addEventListener("touchmove", own, { passive: true });
+    scroller.addEventListener("keydown", keyed);
+    scroller.addEventListener("pointerdown", pressed);
     // Files come, go and grow as they are read: looked at again, once a frame.
     const changed = new MutationObserver(schedule);
     changed.observe(scroller, { childList: true, subtree: true });
     return () => {
       scroller.removeEventListener("scroll", schedule);
+      scroller.removeEventListener("wheel", own);
+      scroller.removeEventListener("touchmove", own);
+      scroller.removeEventListener("keydown", keyed);
+      scroller.removeEventListener("pointerdown", pressed);
       changed.disconnect();
       cancelAnimationFrame(frame);
       again.current = () => {};
@@ -161,22 +184,17 @@ function useCurrentFile(body: RefObject<HTMLElement | null>, on: boolean) {
       setAt(null);
     };
   }, [body, on]);
-  /** `file` is the one you are at, the view where it is now. */
-  const hold = useCallback(
-    (file: HTMLElement) => {
-      const scroller = body.current;
-      if (scroller === null) return;
-      held.current = { file, scrollTop: scroller.scrollTop };
-      again.current();
-    },
-    [body],
-  );
+  /** `file` is the one you are at, until you scroll. */
+  const hold = useCallback((file: HTMLElement) => {
+    held.current = file;
+    again.current();
+  }, []);
   /** To the file before or after the one you are at, by its place in the list. */
   const go = (by: 1 | -1) => {
     const scroller = body.current;
     if (scroller === null) return;
     const files = filesIn(scroller);
-    const index = currentOf(files, held.current?.file);
+    const index = currentOf(files, held.current ?? undefined);
     const here = files[index];
     const partway = by === -1 && held.current === null && here !== undefined && here.top < -NEAR;
     const to = files[partway ? index : index + by];
@@ -241,6 +259,39 @@ export function FileJump({
     });
     return () => cancelAnimationFrame(frame);
   }, [slot]);
+  // Its keys, heard on the menu itself: the trees are drawn into it from
+  // their repositories, so React's key events pass through those instead.
+  // Tab leaves it, as it leaves Matter's menus; Down on a tree's last row
+  // goes to the next tree's first, Up on its first to the last before.
+  const tabbed = useEffectEvent(() => close());
+  useEffect(() => {
+    const element = slot?.element;
+    if (element === undefined) return;
+    const keys = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        event.preventDefault();
+        tabbed();
+        return;
+      }
+      const down = event.key === "ArrowDown";
+      if (!down && event.key !== "ArrowUp") return;
+      const rowsOf = (tree: Element | undefined) => [
+        ...(tree?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []),
+      ];
+      const trees = [...element.querySelectorAll('[role="tree"]')];
+      const tree = (event.target as Element).closest('[role="tree"]');
+      const at = tree === null ? -1 : trees.indexOf(tree);
+      const rows = rowsOf(trees[at]);
+      if (at < 0 || event.target !== (down ? rows.at(-1) : rows[0])) return;
+      const beside = rowsOf(trees[at + (down ? 1 : -1)]);
+      const to = down ? beside[0] : beside.at(-1);
+      if (to === undefined) return;
+      event.preventDefault();
+      to.focus();
+    };
+    element.addEventListener("keydown", keys);
+    return () => element.removeEventListener("keydown", keys);
+  }, [slot]);
   if (at === null) return null;
   const name = at.path.slice(at.path.lastIndexOf("/") + 1);
   const arrow = (label: string, icon: "up" | "down", by: 1 | -1, can: boolean) => (
@@ -278,12 +329,6 @@ export function FileJump({
             role="dialog"
             aria-label="Changed files"
             className="matter-menu code-file-menu"
-            // Tab leaves it, as it leaves Matter's menus.
-            onKeyDown={(event) => {
-              if (event.key !== "Tab") return;
-              event.preventDefault();
-              close();
-            }}
           />
         )}
       </span>
