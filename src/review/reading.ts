@@ -1,7 +1,6 @@
 // What the review panel reads, served alike to the window's methods and to
 // the agents' read tools: turns, the whole thread, one turn, a commit, since
 // the review, history and the Viewed marks.
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { capture } from "../domain/checkpoints/capture.ts";
@@ -11,18 +10,15 @@ import { parseNumstat } from "../domain/diffs/parse.ts";
 import { pointComparisons } from "../domain/diffs/review.ts";
 import { Comparison } from "../domain/diffs/shapes.ts";
 import { Git } from "../domain/git/git.ts";
-import { failureAt } from "../failure.ts";
 import type { RepositoryId } from "../stored/ids.ts";
 import type { Paths } from "../stored/paths.ts";
-import { Failure } from "../stored/repositories.ts";
-import type { Edge } from "../stored/review.ts";
-import { rowJson, Store } from "../stored/store.ts";
+import type { Store } from "../stored/store.ts";
 import type { Membership, Thread } from "../stored/threads.ts";
 import type { ThreadAgents } from "../threads/agents.ts";
 import { Threads } from "../threads/threads.ts";
-import { branchCommit, branchCommits } from "./commits.ts";
-import { clonesOf, Points, type Present } from "./points.ts";
-import type { reviewService, Section, Turn } from "./service.ts";
+import { branchCommit, branchCommits, failed } from "./commits.ts";
+import { clonesOf, Points, type Present, turnsOf } from "./points.ts";
+import type { reviewService, Section } from "./service.ts";
 import { sinceReviewed } from "./since.ts";
 import { messagesOf } from "./turn-messages.ts";
 import { viewedMarks } from "./viewed.ts";
@@ -40,15 +36,6 @@ interface DiffCounts {
 }
 
 const ZERO_COUNTS: DiffCounts = { files: 0, additions: 0, deletions: 0 };
-const failureJson = rowJson(Failure);
-
-/** What a repository whose worktree isn't there shows, whatever the view. */
-const notThere = (membership: Membership): Section["shown"] | undefined =>
-  membership.worktree._tag === "planned"
-    ? { _tag: "planned" }
-    : membership.worktree._tag === "removed"
-      ? { _tag: "removed" }
-      : undefined;
 
 export const reviewReads = Effect.gen(function* () {
   const threads = yield* Threads;
@@ -56,10 +43,6 @@ export const reviewReads = Effect.gen(function* () {
   const diffs = yield* Diffs;
   const checkpoints = yield* Checkpoints;
   const git = yield* Git;
-  const store = yield* Store;
-  const selectMissed = store.prepare<[string], { edge: Edge; failure: string }>(
-    "SELECT edge, failure FROM missed_points WHERE thread_id = ? ORDER BY at",
-  );
   // Immutable tree/commit SHA pairs: bounded LRU memoization per quark run.
   const countsCache = new Map<string, DiffCounts>();
   const getCached = (key: string): DiffCounts | undefined => {
@@ -98,7 +81,12 @@ export const reviewReads = Effect.gen(function* () {
         const there = present.find((each) => each.membership.id === membership.id);
         return Effect.map(
           there === undefined
-            ? Effect.succeed(notThere(membership) ?? { _tag: "planned" as const })
+            ? Effect.succeed({
+                _tag:
+                  membership.worktree._tag === "removed"
+                    ? ("removed" as const)
+                    : ("planned" as const),
+              })
             : shown(there),
           (section): Section => ({ membershipId: membership.id, shown: section }),
         );
@@ -247,39 +235,15 @@ export const reviewReads = Effect.gen(function* () {
   /** Reads turns + history for a thread sharing one `checkpoints.timeline` and `messagesOf` pass. */
   const threadHistory = Effect.fn(function* (thread: Thread) {
     const clones = yield* clonesOf(thread).pipe(Effect.provide(own));
-    const [timeline, messages, missedRows] = yield* Effect.all(
+    const [timeline, messages, missed] = yield* Effect.all(
       [
         checkpoints.timeline(thread.id, clones),
         messagesOf(thread).pipe(Effect.provide(own)),
-        store.read((db) => db.all(selectMissed, thread.id)),
+        points.missed(thread.id),
       ],
       { concurrency: 3 },
     );
-    const taken = timeline.flatMap((point): Turn[] =>
-      point.kind.kind === "turn" &&
-      (messages.size === 0 || point.kind.turn === undefined || messages.has(point.kind.turn))
-        ? [
-            {
-              _tag: "taken",
-              point: point.n,
-              at: point.at,
-              ...(point.kind.turn !== undefined && messages.has(point.kind.turn)
-                ? { prompt: messages.get(point.kind.turn) }
-                : {}),
-            },
-          ]
-        : [],
-    );
-    const missedTurns = missedRows.map(
-      (row): Turn => ({
-        _tag: "missed",
-        edge: row.edge,
-        failure: failureJson.decode(row.failure),
-      }),
-    );
-    const atOf = (turn: Turn) =>
-      turn._tag === "taken" ? turn.at : Math.floor(turn.failure.at / 1000) * 1000;
-    const turns = [...missedTurns, ...taken].sort((a, b) => atOf(a) - atOf(b));
+    const turns = turnsOf(timeline, messages, missed);
     const history = yield* historyFrom(thread, clones, timeline, messages);
     return { turns, history };
   });
@@ -307,11 +271,7 @@ export const reviewReads = Effect.gen(function* () {
           Effect.matchEffect({
             onSuccess: (comparison) =>
               Effect.succeed({ _tag: "compared" as const, comparison: new Comparison(comparison) }),
-            onFailure: (failure) =>
-              Effect.map(Clock.currentTimeMillis, (at) => ({
-                _tag: "failed" as const,
-                failure: failureAt(failure, at),
-              })),
+            onFailure: failed,
           }),
         ),
       );
@@ -353,13 +313,7 @@ export const reviewReads = Effect.gen(function* () {
       });
     }),
     history: Effect.fn(function* ({ threadId }: typeof reviewService.history.input.Type) {
-      const thread = yield* threads.find(threadId);
-      const clones = yield* clonesOf(thread).pipe(Effect.provide(own));
-      const [timeline, messages] = yield* Effect.all(
-        [checkpoints.timeline(thread.id, clones), messagesOf(thread).pipe(Effect.provide(own))],
-        { concurrency: 2 },
-      );
-      return yield* historyFrom(thread, clones, timeline, messages);
+      return (yield* threadHistory(yield* threads.find(threadId))).history;
     }),
   };
 });

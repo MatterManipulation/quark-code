@@ -228,6 +228,18 @@ export class Store extends Context.Service<
   );
 }
 
+/** An owner's statements, prepared once for each store. */
+export const preparedOnce = <Statements>(
+  prepare: (store: (typeof Store)["Service"]) => Statements,
+) => {
+  const made = new WeakMap<(typeof Store)["Service"], Statements>();
+  return (store: (typeof Store)["Service"]): Statements => {
+    const cached = made.get(store) ?? prepare(store);
+    made.set(store, cached);
+    return cached;
+  };
+};
+
 // biome-ignore lint/suspicious/noExplicitAny: a state of any value, as the SDK's own `State.memory` takes one
 type AnyStateRef = StateRef<any>;
 type ValueOf<Ref> = Ref extends StateRef<infer A> ? A : never;

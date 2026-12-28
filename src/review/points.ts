@@ -16,7 +16,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { type CheckpointFailure, Checkpoints } from "../domain/checkpoints/checkpoints.ts";
+import {
+  type CheckpointFailure,
+  Checkpoints,
+  type Point,
+} from "../domain/checkpoints/checkpoints.ts";
 import type { GitFailure } from "../domain/git/failures.ts";
 import type { GitInputInvalid, Worktree } from "../domain/thread.ts";
 import { failureAt } from "../failure.ts";
@@ -83,6 +87,33 @@ export const forgetPoints = Effect.fn("forgetPoints")(function* (thread: Thread)
   yield* (yield* Checkpoints).forget(thread.id, yield* clonesOf(thread));
 });
 
+/** A thread's turns, oldest first, from one read of its points and journal. */
+export const turnsOf = (
+  timeline: readonly Point[],
+  messages: ReadonlyMap<string, string>,
+  missed: readonly Turn[],
+) => {
+  const taken = timeline.flatMap((point): Turn[] =>
+    point.kind.kind === "turn" &&
+    (messages.size === 0 || point.kind.turn === undefined || messages.has(point.kind.turn))
+      ? [
+          {
+            _tag: "taken",
+            point: point.n,
+            at: point.at,
+            ...(point.kind.turn !== undefined && messages.has(point.kind.turn)
+              ? { prompt: messages.get(point.kind.turn) }
+              : {}),
+          },
+        ]
+      : [],
+  );
+  // A point's time is Git's, to the second: one missed within that second came first.
+  const at = (turn: Turn) =>
+    turn._tag === "taken" ? turn.at : Math.floor(turn.failure.at / 1000) * 1000;
+  return [...missed, ...taken].sort((a, b) => at(a) - at(b));
+};
+
 export class Points extends Context.Service<
   Points,
   {
@@ -97,6 +128,8 @@ export class Points extends Context.Service<
     readonly turns: (
       thread: Thread,
     ) => Effect.Effect<readonly Turn[], GitFailure | GitInputInvalid | StoreFailed>;
+    /** The turns whose point could not be taken, oldest first. */
+    readonly missed: (thread: ThreadId) => Effect.Effect<readonly Turn[], StoreFailed>;
   }
 >()("@matter/code/Points") {
   static readonly layer = Layer.effect(
@@ -133,6 +166,17 @@ export class Points extends Context.Service<
                 ]
               : [];
           }),
+        );
+
+      const missedOf = (thread: ThreadId) =>
+        store.read((db) =>
+          db.all(selectMissed, thread).map(
+            (row): Turn => ({
+              _tag: "missed",
+              edge: row.edge,
+              failure: failureJson.decode(row.failure),
+            }),
+          ),
         );
 
       const checks = (thread: ThreadId) =>
@@ -212,43 +256,19 @@ export class Points extends Context.Service<
         const clones = yield* clonesOf(thread).pipe(Effect.provideService(Paths, paths));
         const [timeline, rows] = yield* Effect.all([
           checkpoints.timeline(thread.id, clones),
-          store.read((db) => db.all(selectMissed, thread.id)),
+          missedOf(thread.id),
         ]);
         const messages = yield* messagesOf(thread).pipe(
           Effect.provideService(ThreadAgents, threadAgents),
         );
-        const taken = timeline.flatMap((point): Turn[] =>
-          point.kind.kind === "turn" &&
-          (messages.size === 0 || point.kind.turn === undefined || messages.has(point.kind.turn))
-            ? [
-                {
-                  _tag: "taken",
-                  point: point.n,
-                  at: point.at,
-                  ...(point.kind.turn !== undefined && messages.has(point.kind.turn)
-                    ? { prompt: messages.get(point.kind.turn) }
-                    : {}),
-                },
-              ]
-            : [],
-        );
-        const missedTurns = rows.map(
-          (row): Turn => ({
-            _tag: "missed",
-            edge: row.edge,
-            failure: failureJson.decode(row.failure),
-          }),
-        );
-        // A point's time is Git's, to the second: one missed within that second came first.
-        const at = (turn: Turn) =>
-          turn._tag === "taken" ? turn.at : Math.floor(turn.failure.at / 1000) * 1000;
-        return [...missedTurns, ...taken].sort((a, b) => at(a) - at(b));
+        return turnsOf(timeline, messages, rows);
       });
 
       return Points.of({
         checked,
         readAgain: checks,
         present,
+        missed: missedOf,
         turns,
       });
     }),
