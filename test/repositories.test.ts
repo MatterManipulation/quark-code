@@ -422,21 +422,27 @@ describe("Removing a repository", () => {
         const fetching = yield* heldPoint;
         const answered = yield* Deferred.make<void>();
         let background = false;
+        let checking = false;
         const { quark, repository } = yield* withClone(
           {},
           { answer: () => Effect.as(Deferred.succeed(answered, undefined), "confirmed" as const) },
           {
-            gitWaits: (args) => (background && args[0] === "fetch" ? fetching.wait : undefined),
+            gitWaits: (args) => {
+              checking = background;
+              return background && args[0] === "fetch" ? fetching.wait : undefined;
+            },
           },
         );
         const folder = join(quark.dataDir, "c", repository.id);
         // Old enough for the background to fetch it, which nobody asked for.
         background = true;
-        // Again until it does: a clock moved while its pace is busy wakes nothing.
-        while (!(yield* Deferred.isDone(fetching.reached))) {
+        // Again until it starts: a clock moved while its pace is busy wakes nothing.
+        // Not once Git runs, whose own time limit is on this clock too.
+        while (!checking) {
           yield* TestClock.adjust(SYNC_MS);
           yield* Effect.promise(() => new Promise((done) => setTimeout(done, 50)));
         }
+        yield* Deferred.await(fetching.reached);
         const removing = yield* Effect.forkChild(
           quark.call(repositoriesService.remove, { id: repository.id }),
         );
