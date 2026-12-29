@@ -596,13 +596,13 @@ export class Worktrees extends Context.Service<
         );
       });
 
-      /** A path as two are compared: on Windows Git lists them with `/` where
-       * Node has `\\`, and their case tells no two folders apart. One that
-       * can't be read, as one going meanwhile, stands as it is written. */
-      const comparable = (path: string) => {
-        const full = orElse(() => realpathSync.native(path), resolve(path));
-        return process.platform === "win32" ? full.toLowerCase() : full;
-      };
+      /** A path as two are compared. On Windows one folder has many spellings:
+       * `/` where Node has `\\`, another case, a short name. Elsewhere it stands
+       * as written: a link followed would pass one folder off as another. */
+      const comparable = (path: string) =>
+        process.platform === "win32"
+          ? orElse(() => realpathSync.native(path), resolve(path)).toLowerCase()
+          : resolve(path);
 
       /** Git's record of the worktree at `path`, or none: read from the
        * clone, never from inside a folder that may be someone's. */
@@ -614,14 +614,14 @@ export class Worktrees extends Context.Service<
             kind: "read",
           }),
           (listed) => {
-            const same = comparable(path);
+            const same = new Set([
+              comparable(path),
+              comparable(orElse(() => realpathSync(path), path)),
+            ]);
             for (const record of listed.split("\0\0")) {
               const lines = record.split("\0");
               const at = lines.find((line) => line.startsWith("worktree "))?.slice(9);
-              // A link in its place is no worktree Git made: followed, it
-              // would lend its record to the folder it leads to.
-              if (at === undefined || orElse(() => lstatSync(at).isSymbolicLink(), false)) continue;
-              if (comparable(at) !== same) continue;
+              if (at === undefined || !same.has(comparable(at))) continue;
               return { branch: lines.find((line) => line.startsWith("branch "))?.slice(7) ?? null };
             }
             return null;
@@ -645,8 +645,9 @@ export class Worktrees extends Context.Service<
           const admin = realpathSync(resolve(path, named));
           const back = readFileSync(join(admin, "gitdir"), "utf8").trim();
           return (
-            comparable(dirname(admin)) === comparable(admins) &&
-            comparable(resolve(admin, back)) === comparable(join(path, ".git"))
+            comparable(dirname(admin)) === comparable(realpathSync(admins)) &&
+            comparable(realpathSync(resolve(admin, back))) ===
+              comparable(realpathSync(join(path, ".git")))
           );
         } catch {
           return false;
