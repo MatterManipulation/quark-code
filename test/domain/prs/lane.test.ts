@@ -483,6 +483,32 @@ describe("The pull request lane", () => {
     }).pipe(Effect.scoped, Effect.provide(host.layer));
   });
 
+  it.effect("waits the host's wait alone: a slow read's own failure adds none", () => {
+    const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));
+    let online = false;
+    const read = (seconds: number) =>
+      Effect.suspend(() =>
+        online
+          ? Effect.succeed("read")
+          : Effect.andThen(
+              Effect.sleep(Duration.seconds(seconds)),
+              Effect.fail(new HostUnreachable({ host: "github.com", cause: "offline" })),
+            ),
+      );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const ask = (key: string, seconds: number) =>
+        lane.kept("list", key, "github.com", read(seconds), "paced", () => Duration.minutes(1));
+      const slow = yield* Effect.forkChild(Effect.exit(ask("slow", 29)));
+      yield* Effect.exit(ask("quick", 0));
+      yield* TestClock.adjust("29 seconds");
+      yield* Fiber.join(slow);
+      online = true;
+      yield* TestClock.adjust("2 seconds");
+      assert.strictEqual((yield* ask("slow", 0)).value, "read");
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
   it.effect("keeps another read for its pace, read now when the person asks", () => {
     let reads = 0;
     const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));

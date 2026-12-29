@@ -174,14 +174,13 @@ export class HostPolicy extends Context.Service<
             const now = yield* Clock.currentTimeMillis;
             const pause = yield* Ref.modify(pauses, (current) => {
               const previous = current.get(scope);
-              const named = said !== undefined && said > now ? said : undefined;
-              // Requests in flight together are refused together: inside a
-              // pause, only a later time the host names moves it.
-              const paused = previous !== undefined && previous.retryAt > now;
-              const attempt = (previous?.attempt ?? 0) + (paused ? 0 : 1);
-              const retryAt = paused
-                ? Math.max(previous.retryAt, named ?? 0)
-                : (named ?? now + fallbackCooldownMs(attempt));
+              const attempt = (previous?.attempt ?? 0) + 1;
+              const proposed =
+                said !== undefined && said > now ? said : now + fallbackCooldownMs(attempt);
+              const retryAt =
+                previous !== undefined && previous.retryAt > now
+                  ? Math.max(previous.retryAt, proposed)
+                  : proposed;
               const next = { attempt, retryAt };
               return [next, new Map(current).set(scope, next)] as const;
             });

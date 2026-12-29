@@ -895,6 +895,9 @@ export class PrLane extends Context.Service<
                 yield* updatePart(name, (slot) => {
                   if (version !== versionOf(name) || (slot.shown === undefined && kind !== "list"))
                     return slot;
+                  const failed = { failure: failure.value, at: ended };
+                  // The host's hold is the wait for them all, and goes with it.
+                  if (hostWide(failure.value)) return { ...slot, failure: failed };
                   const { failures, until } = failedAgain(
                     { failures: slot.failures ?? 0, until: slot.retryAt ?? 0 },
                     failure.value,
@@ -908,7 +911,7 @@ export class PrLane extends Context.Service<
                       ended + leastWait(failure.value),
                       failure.value instanceof HostRefused ? (failure.value.retryAt ?? 0) : 0,
                     ),
-                    failure: { failure: failure.value, at: ended },
+                    failure: failed,
                   };
                 });
                 if (hostWide(failure.value))

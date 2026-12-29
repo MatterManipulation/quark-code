@@ -45,40 +45,11 @@ describe("Every host request", () => {
           const paused = yield* Effect.flip(read());
           assert.deepInclude(paused, { _tag: "RATE_LIMITED", retryAt: 30_000 });
           assert.lengthOf(host.sent, 1);
-          // The person's own goes out; refused inside the wait, it is the same incident.
+          // The person's own goes out, and its refusal doubles the wait.
           const second = yield* Effect.flip(asked(read()));
-          assert.deepInclude(second, { _tag: "RATE_LIMITED", retryAt: 30_000 });
+          assert.deepInclude(second, { _tag: "RATE_LIMITED", retryAt: 60_000 });
           assert.lengthOf(host.sent, 2);
-          // Refused again once the wait has passed, it doubles.
-          yield* TestClock.adjust("30 seconds");
-          assert.deepInclude(yield* Effect.flip(read()), { retryAt: 90_000 });
-          assert.lengthOf(host.sent, 3);
           assert.strictEqual(fallbackCooldownMs(12), 15 * 60_000);
-        }),
-        host.layer,
-      );
-    },
-  );
-
-  it.effect(
-    "counts requests refused together once, and keeps the latest time the host names",
-    () => {
-      const at = (path: string) => `https://api.github.com${path}`;
-      const host = replay({
-        [PULL]: { status: 429, body: "{}" },
-        [at("/two")]: { status: 429, body: "{}" },
-        [at("/three")]: { status: 429, headers: { "retry-after": "120" }, body: "{}" },
-      });
-      return withPolicy(
-        Effect.gen(function* () {
-          const together = (paths: readonly string[]) =>
-            Effect.forEach(paths, (path) => Effect.flip(asked(read(github, path))), {
-              concurrency: paths.length,
-            });
-          yield* together(["/repos/cli/cli/pulls/1", "/two", "/two", "/two"]);
-          assert.deepInclude(yield* Effect.flip(read()), { retryAt: 30_000 });
-          yield* together(["/three", "/two"]);
-          assert.deepInclude(yield* Effect.flip(read()), { retryAt: 120_000 });
         }),
         host.layer,
       );
