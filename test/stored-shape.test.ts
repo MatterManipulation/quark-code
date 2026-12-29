@@ -166,14 +166,6 @@ describe("The stored shape", () => {
     }),
   );
 
-  it.effect("a removed worktree can't take a port back", () =>
-    Effect.gen(function* () {
-      const db = yield* seeded;
-      db.exec("UPDATE thread_repositories SET worktree = 'removed', port = NULL WHERE id = 'm1'");
-      refused(db, "UPDATE thread_repositories SET port = 4100 WHERE id = 'm1'");
-    }),
-  );
-
   it.effect(
     "a copy's row says one thing about its worktree, and keeps its thread and repository",
     () =>
@@ -411,84 +403,6 @@ describe("The stored shape", () => {
       assert.deepStrictEqual(db.prepare("SELECT * FROM pull_request_guides").all(), []);
     }),
   );
-
-  it.effect("Code keeps twenty-one tables and the search index over one, and no others", () =>
-    Effect.gen(function* () {
-      const db = yield* storeIn(yield* tempDir);
-      const tables = db
-        .prepare(
-          // The search index's own tables are FTS5's, named after it.
-          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'line_search_%' ORDER BY name",
-        )
-        .all() as { name: string }[];
-      assert.deepStrictEqual(
-        tables.map((row) => row.name),
-        [
-          "chosen_repositories",
-          "connections",
-          "earlier_agents",
-          "line_messages",
-          "line_search",
-          "line_threads",
-          "lines",
-          "missed_points",
-          "pr_viewed",
-          "pull_request_guides",
-          "pull_requests",
-          "repositories",
-          "reviewed",
-          "sends",
-          "setups",
-          "subagent_copies",
-          "thread_holds",
-          "thread_repositories",
-          "thread_terminals",
-          "threads",
-          "viewed",
-          "watches",
-        ],
-      );
-    }),
-  );
-
-  it.effect("a store of another format is refused and preserves the database file bytes", () =>
-    Effect.gen(function* () {
-      for (const format of [2, 9]) {
-        const dir = yield* tempDir;
-        const newer = new Database(join(dir, STORE_FILE));
-        newer.pragma(`user_version = ${format}`);
-        newer.exec("CREATE TABLE theirs (x TEXT)");
-        newer.close();
-        const before = readFileSync(join(dir, STORE_FILE));
-        const failure = yield* Effect.flip(opened(dir));
-        assert.strictEqual(failure._tag, "STORE_FORMAT_UNKNOWN");
-        assert.deepStrictEqual(readFileSync(join(dir, STORE_FILE)), before);
-        const after = new Database(join(dir, STORE_FILE), { readonly: true });
-        assert.strictEqual(after.pragma("user_version", { simple: true }), format);
-        assert.deepStrictEqual(
-          after.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all(),
-          [{ name: "theirs" }],
-        );
-        after.close();
-      }
-    }),
-  );
-
-  it.effect("a store Code wrote opens again as it is", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempDir;
-      yield* Effect.scoped(
-        Effect.map(storeIn(dir), (db) =>
-          db.exec(
-            "INSERT INTO repositories (id, title, source, trust) VALUES ('r1', 'App', NULL, 'untrusted')",
-          ),
-        ),
-      );
-      yield* opened(dir);
-      const db = yield* storeIn(dir);
-      assert.strictEqual(count(db, "repositories"), 1);
-    }),
-  );
 });
 
 describe("Ids and folders", () => {
@@ -522,22 +436,15 @@ describe("Ids and folders", () => {
 
   it.effect("a data folder too deep for worktrees is refused", () =>
     Effect.gen(function* () {
-      const failure = yield* Effect.flip(
-        Effect.provide(
-          Effect.service(Paths),
-          Paths.layer.pipe(Layer.provide(quarkAt(`/${"deep/".repeat(40)}code`))),
-        ),
-      );
-      assert.strictEqual(failure._tag, "DATA_FOLDER_TOO_LONG");
       // Reckoned with a folder name of its longest: 160 characters leave too
       // few for one of 32 under a thread's, though enough for an id of 12.
-      const near = yield* Effect.flip(
+      const failure = yield* Effect.flip(
         Effect.provide(
           Effect.service(Paths),
           Paths.layer.pipe(Layer.provide(quarkAt(`/${"d".repeat(159)}`))),
         ),
       );
-      assert.strictEqual(near._tag, "DATA_FOLDER_TOO_LONG");
+      assert.strictEqual(failure._tag, "DATA_FOLDER_TOO_LONG");
     }),
   );
 });

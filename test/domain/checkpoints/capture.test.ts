@@ -1,5 +1,5 @@
 // A capture asks Git few times, and still says HEAD as it is: detached, on a
-// branch with no commit yet, moved to another branch meanwhile, and with a
+// branch with no commit yet, moved by a switch or a commit meanwhile, and with a
 // repository nested in the worktree left at its commit.
 import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -104,11 +104,14 @@ describe("capture", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("refuses a worktree switched to another branch while it read", () => {
+  it.effect.each([
+    ["switched to another branch", ["switch", "--quiet", "-c", "elsewhere"]],
+    ["committed to", ["commit", "--quiet", "--allow-empty", "-m", "meanwhile"]],
+  ] as const)("refuses a worktree %s while it read", ([, moving]) => {
     const at = { path: "" };
     const { layer } = counting((args) => {
       if (subcommandOf(args) === "write-tree")
-        execFileSync("git", ["switch", "--quiet", "-c", "elsewhere"], {
+        execFileSync("git", moving, {
           cwd: at.path,
           env: { ...process.env, ...IDENTITY },
         });

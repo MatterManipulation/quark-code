@@ -10,7 +10,7 @@ import { useLive } from "@matter/sdk/window";
 import { testFrame } from "@matter/testing";
 import type { Beside } from "@matter/ui";
 import { act, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -44,24 +44,6 @@ const thread = {
   held: null,
 } as unknown as Thread;
 
-const changes: HoldChanges = {
-  openPage: () => {},
-  openServer: () => {},
-  hold: () => {},
-  letGo: () => {},
-  arrange: () => {},
-  waiting: () => false,
-  asked: [],
-  dismiss: () => {},
-  outside: undefined,
-};
-
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
-
 // Fails if Files reads its folder while Changes is in front, or is drawn
 // anew, its folders closed, each time it is shown again.
 test("Files reads the folder once first shown, then stays drawn behind Changes", async () => {
@@ -71,6 +53,7 @@ test("Files reads the folder once first shown, then stays drawn behind Changes",
   const Panel = () => {
     const [tab, setTab] = useState<PanelTab | null>(null);
     pick = setTab;
+    const changes = useHoldChangesOf(thread.id, null);
     return (
       <HoldChangesContext.Provider value={changes}>
         <RightPanel
@@ -85,7 +68,6 @@ test("Files reads the folder once first shown, then stays drawn behind Changes",
     );
   };
   const page = await drawn(code.port, Panel);
-  gone = page.gone;
   const folderReads = () => code.calls.filter(([member]) => member === "folder");
   const files = () => page.element.querySelector('section[aria-label="Files"]');
   expect(page.element.textContent).toContain("Changes here");
@@ -135,7 +117,6 @@ test("Beside on an item in the conversation holds it and brings its tab to the f
     );
   };
   const drawnPage = await drawn(code.port, Page);
-  gone = drawnPage.gone;
   const holds = () => code.calls.filter(([member]) => member === "hold");
   const front = () =>
     drawnPage.element.querySelector("section.code-held")?.getAttribute("aria-label");
@@ -169,6 +150,7 @@ test("on a phone, Changes' tab says what it shows and, pressed in front, opens t
   const Panel = () => {
     const [tab, setTab] = useState<PanelTab | null>("files");
     const [params, setParams] = useState<Partial<ThreadParams>>({});
+    const changes = useHoldChangesOf(thread.id, null);
     return frame.wrap(
       <ThreadLocation.Provider
         value={{ params, change: (next) => setParams((was) => ({ ...was, ...next })) }}
@@ -187,7 +169,6 @@ test("on a phone, Changes' tab says what it shows and, pressed in front, opens t
     );
   };
   const page = await drawn(code.port, Panel);
-  gone = page.gone;
   const tab = () =>
     [...page.element.querySelectorAll<HTMLElement>('[role="tab"]')].find((each) =>
       ["Changes", "History"].includes(each.textContent ?? ""),
@@ -228,6 +209,7 @@ test("on a phone, Files' hidden files are an eye at the tabs' end, and an open f
   const Panel = () => {
     const [tab, setTab] = useState<PanelTab | null>("files");
     const [params, setParams] = useState<Partial<ThreadParams>>({});
+    const changes = useHoldChangesOf(thread.id, null);
     pick = setTab;
     return frame.wrap(
       <ThreadLocation.Provider
@@ -247,7 +229,6 @@ test("on a phone, Files' hidden files are an eye at the tabs' end, and an open f
     );
   };
   const page = await drawn(code.port, Panel);
-  gone = page.gone;
   const eye = () =>
     page.element.querySelector<HTMLButtonElement>(
       ".code-panel-end:not([hidden]) .code-files-eye",

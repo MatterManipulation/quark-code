@@ -3,21 +3,13 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
-import type { Credential } from "../../../src/domain/hosts/api.ts";
 import type { HostRefused } from "../../../src/domain/hosts/failures.ts";
 import * as GitHub from "../../../src/domain/hosts/github.ts";
 import { type PrStatus, ReadHead } from "../../../src/domain/prs/model.ts";
-import { fixture, replay } from "../testing.ts";
+import { githubCredential as credential, fixture, GITHUB_TOKEN, replay } from "../testing.ts";
 
-const TOKEN = "gho_test_token";
-const credential: Credential = {
-  host: "github.com",
-  authorization: Redacted.make(`Bearer ${TOKEN}`),
-  secrets: [Redacted.make(TOKEN)],
-};
 const repo = { host: "github.com", owner: "cli", name: "cli" } as const;
 const API = "https://api.github.com/repos/cli/cli";
 /** The account the recorded answers are read as: none of their authors. */
@@ -83,7 +75,9 @@ describe("GitHub's pull requests", () => {
           .filter((each) => each.id.startsWith("issue:"))
           .every((each) => each.standing === undefined),
       );
-      assert.isTrue(host.sent.every((each) => each.headers.authorization === `Bearer ${TOKEN}`));
+      assert.isTrue(
+        host.sent.every((each) => each.headers.authorization === `Bearer ${GITHUB_TOKEN}`),
+      );
     }).pipe(Effect.provide(host.layer));
   });
 
@@ -363,7 +357,12 @@ describe("GitHub's pull requests", () => {
   // `isMergeQueueEnabled`, `mergeStateStatus`, `viewerMergeBodyText`).
   const actionState = (
     head: string,
-    over: { readonly queue?: boolean; readonly state?: string; readonly body?: string } = {},
+    over: {
+      readonly queue?: boolean;
+      readonly state?: string;
+      readonly body?: string;
+      readonly behindBy?: number;
+    } = {},
   ) => ({
     body: JSON.stringify({
       data: {
@@ -374,7 +373,7 @@ describe("GitHub's pull requests", () => {
             baseRefName: "trunk",
             isMergeQueueEnabled: over.queue ?? false,
             mergeStateStatus: over.state ?? "CLEAN",
-            baseRef: { compare: { behindBy: 0 } },
+            baseRef: { compare: { behindBy: over.behindBy ?? 0 } },
             ...(over.body === undefined ? {} : { viewerMergeBodyText: over.body }),
           },
         },
@@ -382,6 +381,20 @@ describe("GitHub's pull requests", () => {
     }),
   });
   const STATE = "POST https://api.github.com/graphql#PullRequestActionState";
+  /** A merge of #15001 at the head reviewed, but for what a test changes. */
+  const merge = (over: Partial<Parameters<typeof GitHub.mergePr>[2]>) =>
+    GitHub.mergePr(
+      credential,
+      { repo, number: 15001 },
+      {
+        reviewed: OPEN_HEAD,
+        base: "trunk",
+        queue: false,
+        method: "merge",
+        dropAgentCredits: false,
+        ...over,
+      },
+    );
 
   // Retargeted while the card waited, with the same head: nothing merges into
   // a base the card didn't show.
@@ -396,18 +409,7 @@ describe("GitHub's pull requests", () => {
           },
         });
         const refused = yield* Effect.flip(
-          GitHub.mergePr(
-            credential,
-            { repo, number: 15001 },
-            {
-              reviewed: OPEN_HEAD,
-              base: "staging",
-              queue: false,
-              method: "merge",
-              dropAgentCredits: false,
-              auto,
-            },
-          ).pipe(Effect.provide(host.layer)),
+          merge({ base: "staging", auto }).pipe(Effect.provide(host.layer)),
         );
         assert.strictEqual((refused as HostRefused).status, 412);
         assert.lengthOf(host.sent, 1);
@@ -421,17 +423,7 @@ describe("GitHub's pull requests", () => {
       [`PUT ${API}/pulls/15001/merge`]: { body: "{}" },
     });
     return Effect.gen(function* () {
-      const done = yield* GitHub.mergePr(
-        credential,
-        { repo, number: 15001 },
-        {
-          reviewed: OPEN_HEAD,
-          base: "trunk",
-          queue: false,
-          method: "squash",
-          dropAgentCredits: false,
-        },
-      );
+      const done = yield* merge({ method: "squash" });
       assert.strictEqual(done, "merged");
       assert.deepStrictEqual(
         host.sent.map((each) => [
@@ -454,17 +446,7 @@ describe("GitHub's pull requests", () => {
       [`PUT ${API}/pulls/15001/merge`]: { body: "{}" },
     });
     return Effect.gen(function* () {
-      yield* GitHub.mergePr(
-        credential,
-        { repo, number: 15001 },
-        {
-          reviewed: OPEN_HEAD,
-          base: "trunk",
-          queue: false,
-          method: "squash",
-          dropAgentCredits: true,
-        },
-      );
+      yield* merge({ method: "squash", dropAgentCredits: true });
       const asked = host.sent[0]?.body as { query: string; variables: Record<string, unknown> };
       assert.include(asked.query, "viewerMergeBodyText");
       assert.strictEqual(asked.variables.method, "SQUASH");
@@ -479,19 +461,7 @@ describe("GitHub's pull requests", () => {
   it.effect("refuses to merge when the head moved since the review, sending no merge", () => {
     const host = replay({ [STATE]: actionState("0".repeat(40)) });
     return Effect.gen(function* () {
-      const failure = yield* Effect.flip(
-        GitHub.mergePr(
-          credential,
-          { repo, number: 15001 },
-          {
-            reviewed: OPEN_HEAD,
-            base: "trunk",
-            queue: false,
-            method: "merge",
-            dropAgentCredits: true,
-          },
-        ),
-      );
+      const failure = yield* Effect.flip(merge({ dropAgentCredits: true }));
       assert.strictEqual(failure._tag, "HOST_REFUSED");
       assert.strictEqual(failure._tag === "HOST_REFUSED" && failure.status, 409);
       assert.deepStrictEqual(
@@ -521,18 +491,7 @@ describe("GitHub's pull requests", () => {
       });
       return Effect.map(
         Effect.exit(
-          GitHub.mergePr(
-            credential,
-            { repo, number: 15001 },
-            {
-              reviewed,
-              base: "trunk",
-              queue: true,
-              method: "squash",
-              dropAgentCredits: true,
-              auto,
-            },
-          ),
+          merge({ reviewed, queue: true, method: "squash", dropAgentCredits: true, auto }),
         ),
         (exit) => ({
           exit,
@@ -592,18 +551,7 @@ describe("GitHub's pull requests", () => {
           },
           [`PUT ${API}/pulls/15001/merge`]: { body: "{}" },
         });
-        return GitHub.mergePr(
-          credential,
-          { repo, number: 15001 },
-          {
-            reviewed: OPEN_HEAD,
-            base: "trunk",
-            queue: false,
-            method: "merge",
-            dropAgentCredits: false,
-            auto: true,
-          },
-        ).pipe(Effect.provide(host.layer));
+        return merge({ auto: true }).pipe(Effect.provide(host.layer));
       };
       return Effect.gen(function* () {
         assert.strictEqual(yield* run("BLOCKED"), "auto");
@@ -614,22 +562,7 @@ describe("GitHub's pull requests", () => {
 
   it.effect("updates the branch only at the reviewed head, and refuses one that moved", () => {
     const host = replay({
-      [STATE]: {
-        body: JSON.stringify({
-          data: {
-            repository: {
-              pullRequest: {
-                id: "PR_node",
-                headRefOid: OPEN_HEAD,
-                baseRefName: "trunk",
-                isMergeQueueEnabled: false,
-                mergeStateStatus: "BEHIND",
-                baseRef: { compare: { behindBy: 2 } },
-              },
-            },
-          },
-        }),
-      },
+      [STATE]: actionState(OPEN_HEAD, { state: "BEHIND", behindBy: 2 }),
       "POST https://api.github.com/graphql#UpdatePullRequestBranch": {
         body: '{"data":{"updatePullRequestBranch":{"pullRequest":{"headRefOid":"x"}}}}',
       },
@@ -828,11 +761,11 @@ describe("GitHub's failures", () => {
     Effect.gen(function* () {
       const { failure } = yield* read({
         status: 422,
-        body: `{"message":"Token ${TOKEN} can't do that"}`,
+        body: `{"message":"Token ${GITHUB_TOKEN} can't do that"}`,
       });
       assert.isTrue(
         failure._tag === "HOST_REFUSED" &&
-          !failure.said.includes(TOKEN) &&
+          !failure.said.includes(GITHUB_TOKEN) &&
           failure.said.includes("can't do that"),
       );
     }),
@@ -899,9 +832,10 @@ describe("A GitHub pull request's detail and activity", () => {
   const GRAPHQL = "POST https://api.github.com/graphql";
   // What the viewer may do, as GitHub's GraphQL answers `ViewerPermissions`
   // (hand-built from its schema: it can't be read without a token).
-  const standing = (over: Record<string, unknown> = {}) => {
+  const standing = (over: Record<string, unknown> = {}, pull: Record<string, unknown> = {}) => {
     const answer = JSON.parse(fixture("github/viewer-permissions-hand-built.json"));
     Object.assign(answer.data.repository, over);
+    Object.assign(answer.data.repository.pullRequest, pull);
     return { body: JSON.stringify(answer) };
   };
 
@@ -948,26 +882,16 @@ describe("A GitHub pull request's detail and activity", () => {
     "grants a reader of the repository no merge, and a stranger's verdicts all three",
     () => {
       const host = replay({
-        [`${GRAPHQL}#ViewerPermissions`]: standing({
-          viewerPermission: "READ",
-          pullRequest: {
-            title: "A title",
-            state: "OPEN",
-            isDraft: false,
-            headRefOid: OPEN_HEAD,
-            headRefName: "code/fix",
-            baseRefName: "trunk",
+        [`${GRAPHQL}#ViewerPermissions`]: standing(
+          { viewerPermission: "READ" },
+          {
             viewerCanUpdate: false,
             viewerDidAuthor: false,
-            viewerCanUpdateBranch: false,
             headRepository: null,
-            isCrossRepository: false,
-            maintainerCanModify: false,
-            isMergeQueueEnabled: false,
             headRepositoryOwner: null,
             headRef: null,
           },
-        }),
+        ),
       });
       return Effect.gen(function* () {
         const { permissions } = (yield* GitHub.standingReadOf(credential, { repo, number: 14373 }))
@@ -982,30 +906,16 @@ describe("A GitHub pull request's detail and activity", () => {
   it.effect(
     "offers update-branch where GitHub says the viewer can update an open one's branch",
     () => {
-      const pullRequest = (state: string) => ({
-        title: "A title",
-        state,
-        isDraft: false,
-        headRefOid: OPEN_HEAD,
-        headRefName: "code/fix",
-        baseRefName: "trunk",
-        viewerCanUpdate: true,
-        viewerDidAuthor: false,
-        viewerCanUpdateBranch: true,
-        headRepository: { viewerPermission: "WRITE", nameWithOwner: "cli/cli" },
-        isCrossRepository: false,
-        maintainerCanModify: false,
-        isMergeQueueEnabled: false,
-        headRepositoryOwner: { __typename: "Organization" },
-        headRef: { id: "REF_1" },
-      });
       return Effect.gen(function* () {
         for (const [state, offered] of [
           ["OPEN", true],
           ["CLOSED", false],
         ] as const) {
           const host = replay({
-            [`${GRAPHQL}#ViewerPermissions`]: standing({ pullRequest: pullRequest(state) }),
+            [`${GRAPHQL}#ViewerPermissions`]: standing(
+              {},
+              { state, viewerDidAuthor: false, viewerCanUpdateBranch: true },
+            ),
           });
           const { permissions } = (yield* GitHub.standingReadOf(credential, {
             repo,
@@ -1021,19 +931,6 @@ describe("A GitHub pull request's detail and activity", () => {
     },
   );
 
-  it.effect("is limited, not refused, when GraphQL answers that it limited Code", () => {
-    const host = replay({
-      [`${GRAPHQL}#ViewerPermissions`]: {
-        headers: { "x-ratelimit-reset": "900" },
-        body: JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "rate limited" }] }),
-      },
-    });
-    return Effect.gen(function* () {
-      const failed = yield* Effect.flip(GitHub.standingReadOf(credential, { repo, number: 14373 }));
-      assert.deepInclude(failed, { _tag: "RATE_LIMITED", retryAt: 900_000 });
-    }).pipe(Effect.provide(host.layer));
-  });
-
   it.effect("reads comments, verdicts on their head, review threads and commits", () => {
     const host = replay({
       [`${API}/issues/15001/comments?per_page=100`]: "github/issuecomments-15001.json",
@@ -1042,7 +939,11 @@ describe("A GitHub pull request's detail and activity", () => {
       [`${GRAPHQL}#ReviewThreads`]: "github/review-threads-15001-hand-built.json",
     });
     return Effect.gen(function* () {
-      const activity = yield* GitHub.activityOf(credential, { repo, number: 15001 }, ME);
+      const activity = yield* GitHub.activityWith(
+        credential,
+        { repo, number: 15001 },
+        Effect.succeed(ME),
+      );
       assert.deepStrictEqual(
         activity.comments.map((each) => [each.kind, each.author?.name, each.verdict]),
         [

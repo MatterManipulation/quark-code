@@ -84,6 +84,12 @@ export const fileKindOf = (path: string): FileKind => {
   return "code";
 };
 
+/** What Hide tests leaves out: tests and their support. */
+export const isTestPath = (path: string): boolean => {
+  const kind = fileKindOf(path);
+  return kind === "tests" || kind === "mocks";
+};
+
 /** Each kind's lines, from the files' own counts. */
 export const breakdownOf = (
   files: readonly {

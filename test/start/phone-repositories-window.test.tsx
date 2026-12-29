@@ -5,10 +5,10 @@
 // picked alone, as the desktop's menu has it (`toggled`).
 import { testClient, testFrame } from "@matter/testing";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { type RepositoryChoice, RepositoryRows } from "../../ui/start/Repositories.tsx";
 import { StartPlace } from "../../ui/start/StartPlace.tsx";
+import { mounted, typeInto } from "../mounted.tsx";
 import { backend, button, drawn, PAGE_STATES } from "../thread/window-testing.tsx";
 
 // Matter's box needs a quark's window around it; what is picked doesn't.
@@ -23,26 +23,10 @@ const choices: readonly RepositoryChoice<string>[] = [
   { id: "docs", title: "handbook", cloning: "cloning 41%" },
 ];
 
-let gone: (() => void | Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
-
-/** Types `words` into `field` as a person does. */
-const typeInto = (field: HTMLInputElement, words: string) =>
-  act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-
 async function rows(
   start: readonly string[],
   offered: readonly RepositoryChoice<string>[] = choices,
 ) {
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   let picked: readonly string[] = start;
   function Rows() {
     const [now, setNow] = useState<readonly string[]>(start);
@@ -60,11 +44,7 @@ async function rows(
       />
     );
   }
-  await act(async () => root.render(<Rows />));
-  gone = () => {
-    act(() => root.unmount());
-    element.remove();
-  };
+  const { element } = await mounted(<Rows />);
   const press = (label: string) =>
     act(async () =>
       [...element.querySelectorAll("button")]
@@ -175,7 +155,6 @@ test("a repository cloned from the phone's New thread is picked alone, the other
   const window = await drawn(code.port, () =>
     frame.wrap(<StartPlace params={{}} client={testClient()} />),
   );
-  gone = window.gone;
   const { element } = window;
   const ticked = () =>
     [...element.querySelectorAll('[aria-pressed="true"] > .code-start-row-name')].map(

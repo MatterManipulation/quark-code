@@ -223,6 +223,23 @@ describe("Diffs.files", () => {
       assert.isNull(second.next);
     }).pipe(Effect.provide(layer)),
   );
+
+  // Attributes change apart from the two sides, so no answer is kept for them.
+  it.effect("reads which are text anew each time, as the folder's attributes change", () =>
+    Effect.gen(function* () {
+      const worktree = yield* worktreeOf(yield* repo({ "a.txt": "one\n" }), yield* tempDir);
+      yield* write(worktree.path, { "b.txt": "new\n" });
+      const diffs = yield* Diffs;
+      const comparison = yield* diffs.thread(worktree);
+      const kind = Effect.map(
+        diffs.files(worktree, comparison, "shown"),
+        ({ files }) => files.find((file) => file.path === "b.txt")?.kind,
+      );
+      assert.strictEqual(yield* kind, "text");
+      yield* write(worktree.path, { ".gitattributes": "b.txt binary\n" });
+      assert.strictEqual(yield* kind, "binary");
+    }).pipe(Effect.provide(layer)),
+  );
 });
 
 describe("A turn's files", () => {

@@ -8,38 +8,18 @@
 // reactions and Edit comment. Add to chat waits for Matter (`docs/not-done.md`).
 import { useCall } from "@matter/sdk/window";
 import { Button, Tooltip } from "@matter/ui";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { PrReviewThread, PrThreadComment } from "../../src/domain/prs/detail.ts";
 import { prService } from "../../src/prs/service.ts";
 import { FixButton } from "./Acts.tsx";
 import { CompletingField } from "./Completing.tsx";
+import { submitKeys } from "./editors.tsx";
 import { Glyph } from "./glyphs.tsx";
-import type { ConversationComment } from "./logic.ts";
+import { fromThread } from "./logic.ts";
 import { Actor, Avatar, When } from "./parts.tsx";
 import type { PendingComment } from "./review-store.ts";
-import { EditableBody, Reactions } from "./Summary.tsx";
+import { EditableBody, Reactions, ResolveButton } from "./Summary.tsx";
 import { usePrScope } from "./scope.ts";
-
-const asConversation = (comment: PrThreadComment): ConversationComment => ({
-  ...comment,
-  kind: "review-comment",
-  verdict: null,
-});
-
-/** ⌘ or Ctrl with Enter sends; Escape cancels. */
-const submitKeys =
-  (send: () => void, cancel: () => void) => (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) send();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      cancel();
-    }
-  };
 
 /** Merges a page of more comments in, each once, in the order they were written. */
 const merged = (shown: readonly PrThreadComment[], more: readonly PrThreadComment[]) => {
@@ -64,23 +44,17 @@ export function ThreadCard({
     readonly next: string | null;
   } | null>(null);
   const post = useCall(prService.reply);
-  const resolve = useCall(prService.resolve);
   const more = useCall(prService.threadComments);
-  const sending = useRef(false);
   const comments = merged(thread.comments, loaded?.comments ?? []);
   const next = loaded === null ? thread.moreComments : loaded.next;
   const count = Math.max(thread.commentCount, comments.length);
   const canReply = detail.capabilities.review.reply && detail.viewer.permissions.comment;
-  const canResolve = detail.capabilities.review.resolve && detail.viewer.permissions.resolve;
-  const pending = post.busy || resolve.busy;
   // Hidden draws nothing but stays mounted, so an unsent reply survives.
   if (hidden) return null;
   const send = () => {
     const text = reply.trim();
-    if (text.length === 0 || pending || sending.current) return;
-    sending.current = true;
+    if (text.length === 0 || post.busy) return;
     void post.run({ ...at, conversationId: thread.id, body: text }).then((ran) => {
-      sending.current = false;
       if (!ran.ok) return;
       setReply("");
       setReplying(false);
@@ -111,31 +85,14 @@ export function ThreadCard({
               detail={detail}
             />
           )}
-          {canResolve && (
-            <Button
-              size="xs"
-              variant="ghost"
-              busy={resolve.busy}
-              disabled={pending}
-              onClick={() =>
-                void resolve.run({ ...at, conversationId: thread.id, resolved: !thread.resolved })
-              }
-            >
-              {thread.resolved ? "Unresolve" : "Resolve"}
-            </Button>
-          )}
+          <ResolveButton id={thread.id} resolved={thread.resolved} />
         </span>
       </div>
-      {resolve.problem && (
-        <p className="code-pr-said" role="status">
-          The conversation could not be updated. {resolve.problem.message}
-        </p>
-      )}
       {expanded && (
         <>
           <div className="code-pr-conv-comments">
             {comments.map((comment) => {
-              const said = asConversation(comment);
+              const said = fromThread(comment);
               return (
                 <div key={comment.id} className="code-pr-conv-comment">
                   <div className="code-pr-conv-meta">
@@ -327,7 +284,7 @@ export function DraftBox({
     if (text.trim().length > 0) add(text.trim());
   };
   return (
-    <div className="code-pr-draft">
+    <div className="code-pr-draft-card">
       <span className="code-pr-draft-place code-truncate">{label}</span>
       <CompletingField
         autoFocus

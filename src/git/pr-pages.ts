@@ -259,17 +259,18 @@ export const pullRequestPage = (input: {
     const described = {
       nextDescription: describing && to < body.length ? cursorOf(to, describedOf) : null,
     };
-    if (status === null || alone)
-      return {
-        ...answer,
-        untrusted: { ...said, checks: [], comments: [] },
-        ...described,
-        next: null,
-        more: 0,
-        nextChecks: null,
-        moreChecks: 0,
-        ...step,
-      };
+    // The answer's own room, its next step included, before the lists.
+    const empty = {
+      ...answer,
+      untrusted: { ...said, checks: [], comments: [] },
+      ...described,
+      next: null,
+      more: 0,
+      nextChecks: null,
+      moreChecks: 0,
+      ...step,
+    };
+    if (status === null || alone) return empty;
     const of = digestOf([prKey(pr.ref), statusText(status)]);
     const comments = [...status.comments].sort((one, other) => timeOf(other.at) - timeOf(one.at));
     // A cursor for one list continues that list alone; none, or both, both.
@@ -279,13 +280,6 @@ export const pullRequestPage = (input: {
       ? yield* startOf(input.afterChecks, of, status.checks.length)
       : status.checks.length;
     const start = wantComments ? yield* startOf(input.after, of, comments.length) : comments.length;
-    // The answer's own room, its next step included, before the lists.
-    const empty = {
-      ...answer,
-      untrusted: { ...said, checks: [], comments: [] },
-      ...described,
-      ...step,
-    };
     const room = REPLY_BYTES - bytes(empty) - CURSORS_BYTES;
     const checks = pageOf(status.checks, checkStart, room, true, (check, fit) =>
       cutToFit(check.name, fit, (name) => ({ ...check, name })),
@@ -298,14 +292,12 @@ export const pullRequestPage = (input: {
       (each, fit) => cutToFit(each.body, fit, (body) => ({ ...each, body })),
     );
     return {
-      ...answer,
+      ...empty,
       untrusted: { ...said, checks: checks.taken, comments: page.taken },
-      ...described,
       next: wantComments && page.end < comments.length ? cursorOf(page.end, of) : null,
       more: wantComments ? comments.length - page.end : 0,
       nextChecks: wantChecks && checks.end < status.checks.length ? cursorOf(checks.end, of) : null,
       moreChecks: wantChecks ? status.checks.length - checks.end : 0,
-      ...step,
     };
   });
 

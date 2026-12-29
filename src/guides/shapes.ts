@@ -104,4 +104,3 @@ export const GuideSettings = Schema.Struct({
   instructions: text(20_000),
 });
 export type GuideSettings = typeof GuideSettings.Type;
-export const NO_GUIDE_SETTINGS: GuideSettings = { writer: null, instructions: "" };

@@ -75,7 +75,7 @@ export const trustAsked = (standing: Standing): "commands" | "settings" | undefi
       ? "settings"
       : undefined;
 
-/** The few words a repository's chip in the header carries. */
+/** The few words the details card and the setup say of a repository. */
 export const standingWords = (standing: Standing): string =>
   standing.kind === "running"
     ? `${STEP_TITLES[standing.step]}…`

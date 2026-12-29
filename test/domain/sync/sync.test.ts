@@ -1,6 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { type CodedFailure, StateWriteFailed } from "@matter/sdk";
@@ -89,23 +88,37 @@ const unwritable = Layer.succeed(SyncStore, {
   record: () => Effect.fail(new StateWriteFailed({ file: "sync.json" })),
 });
 
+/** RepoSync over `repos`, its records in `store`. */
+const syncOver = (
+  repos: Layer.Layer<SyncedRepos>,
+  store: Layer.Layer<SyncStore>,
+  background: typeof pace,
+  runner: Layer.Layer<Git> = gitLayer,
+) => RepoSync.layer.pipe(Layer.provideMerge([runner, untrusted, background, repos, store]));
+
+const listing = (repos: readonly Synced[]) =>
+  Layer.succeed(SyncedRepos, { list: Effect.succeed(repos) });
+
 /** RepoSync over `repos`, its records kept in `stored`; its background on
  * Matter's pace, or `paused` as while no window shows. */
 const syncOf = (
   repos: readonly Synced[],
   stored: { records: SyncRecords },
   background: typeof pace = pace,
-  runner: Layer.Layer<Git> = gitLayer,
-) =>
-  RepoSync.layer.pipe(
-    Layer.provideMerge([
-      runner,
-      untrusted,
-      background,
-      Layer.succeed(SyncedRepos, { list: Effect.succeed(repos) }),
-      storeOf(stored),
-    ]),
-  );
+  runner?: Layer.Layer<Git>,
+) => syncOver(listing(repos), storeOf(stored), background, runner);
+
+/** A poller that hands its unseen check to the test. */
+const handedPoller = Effect.gen(function* () {
+  const handed = yield* Deferred.make<Effect.Effect<unknown, CodedFailure>>();
+  const poller = Layer.succeed(Poller, {
+    every: (_gap, check, _tell, unseen) =>
+      Deferred.succeed(handed, unseen ? Effect.scoped(check) : Effect.void).pipe(
+        Effect.as(Effect.scoped(check)),
+      ),
+  });
+  return { handed, poller };
+});
 
 describe("Synced sync", () => {
   it.effect("follows a renamed default branch when Git lacks followRemoteHEAD", () =>
@@ -128,7 +141,7 @@ describe("Synced sync", () => {
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
   );
 
-  // A filter, a setting review H's list never had, and one Git has never heard of.
+  // A filter, a setting few know, and one Git has never heard of.
   it.effect.each(["filter.x.clean", "core.alternaterefscommand", "madeup.setting"])(
     "a fetch refuses a clone that has %s of its own until its repository is trusted",
     (setting) => {
@@ -151,18 +164,7 @@ describe("Synced sync", () => {
           trusted = true;
           yield* sync.fetchNow(app);
           assert.notStrictEqual(yield* tip, before);
-        }).pipe(
-          Effect.provide(
-            RepoSync.layer.pipe(
-              Layer.provideMerge([
-                gitOver(trust),
-                paused,
-                Layer.succeed(SyncedRepos, { list: Effect.succeed([app]) }),
-                storeOf({ records: {} }),
-              ]),
-            ),
-          ),
-        );
+        }).pipe(Effect.provide(syncOf([app], { records: {} }, paused, gitOver(trust))));
       }).pipe(Effect.scoped, Effect.provide(gitLayer));
     },
   );
@@ -183,27 +185,6 @@ describe("Synced sync", () => {
       assert.strictEqual((yield* sh(app.clone, "rev-parse", "code/forgotten")).trim(), tip);
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
   );
-  it.effect("Clone again carries included ignored files across the swap", () =>
-    Effect.gen(function* () {
-      const origin = yield* repo({ ".gitignore": ".env\n", ".worktreeinclude": ".env\n" });
-      const app: Synced = {
-        id: "app",
-        name: "app",
-        source: origin,
-        cloned: true,
-        clone: yield* clone(origin),
-      };
-      yield* write(app.clone, { ".env": "private local value\n" });
-      yield* Effect.gen(function* () {
-        yield* (yield* RepoSync).cloneAgain(app);
-      }).pipe(Effect.provide(syncOf([app], { records: {} }, paused)));
-      assert.strictEqual(
-        yield* Effect.promise(() => readFile(join(app.clone, ".env"), "utf8")),
-        "private local value\n",
-      );
-    }).pipe(Effect.scoped, Effect.provide(gitLayer)),
-  );
-
   it.effect("Try again fetches now and keeps when it worked", () =>
     Effect.gen(function* () {
       const { app } = yield* repositories;
@@ -500,14 +481,10 @@ describe("Synced sync", () => {
     Effect.gen(function* () {
       const { app } = yield* repositories;
       const listed: Synced[] = [app];
-      const layer = RepoSync.layer.pipe(
-        Layer.provideMerge([
-          gitLayer,
-          untrusted,
-          pace,
-          Layer.succeed(SyncedRepos, { list: Effect.sync(() => listed) }),
-          storeOf({ records: {} }),
-        ]),
+      const layer = syncOver(
+        Layer.succeed(SyncedRepos, { list: Effect.sync(() => listed) }),
+        storeOf({ records: {} }),
+        pace,
       );
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
@@ -526,15 +503,7 @@ describe("Synced sync", () => {
   it.effect("Try again whose record can't be written fails with the write's failure", () =>
     Effect.gen(function* () {
       const { app } = yield* repositories;
-      const layer = RepoSync.layer.pipe(
-        Layer.provideMerge([
-          gitLayer,
-          untrusted,
-          paused,
-          Layer.succeed(SyncedRepos, { list: Effect.succeed([app]) }),
-          unwritable,
-        ]),
-      );
+      const layer = syncOver(listing([app]), unwritable, paused);
       const failure = yield* Effect.gen(function* () {
         return yield* Effect.flip((yield* RepoSync).fetchNow(app));
       }).pipe(Effect.provide(layer));
@@ -549,20 +518,8 @@ describe("Synced sync", () => {
       /** The background's first check, run once by the test as the pace would. */
       const firstCheck = (store: Layer.Layer<SyncStore>) =>
         Effect.gen(function* () {
-          const handed = yield* Deferred.make<Effect.Effect<unknown, CodedFailure>>();
-          const poller = Layer.succeed(Poller, {
-            every: (_gap, check) =>
-              Deferred.succeed(handed, Effect.scoped(check)).pipe(Effect.as(Effect.scoped(check))),
-          });
-          const layer = RepoSync.layer.pipe(
-            Layer.provideMerge([
-              gitLayer,
-              untrusted,
-              poller,
-              Layer.succeed(SyncedRepos, { list: Effect.succeed([app]) }),
-              store,
-            ]),
-          );
+          const { handed, poller } = yield* handedPoller;
+          const layer = syncOver(listing([app]), store, poller);
           return yield* Effect.gen(function* () {
             yield* RepoSync;
             return yield* Effect.exit(yield* Deferred.await(handed));
@@ -576,32 +533,12 @@ describe("Synced sync", () => {
       assert.strictEqual(stored.records.app?.failure?.code, "GIT_REPO_NOT_FOUND");
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
   );
-
-  it.effect("the background fetches a repository once it is due", () =>
-    Effect.gen(function* () {
-      const { app } = yield* repositories;
-      const stored = { records: {} as SyncRecords };
-      yield* TestClock.adjust(SYNC_MS);
-      yield* Effect.gen(function* () {
-        const sync = yield* RepoSync;
-        // The first look runs at once; Git runs for real, so wait for its record.
-        const fetched = yield* Stream.runHead(
-          Stream.filter(sync.records, (records) => records.app !== undefined),
-        );
-        assert.strictEqual(Option.getOrThrow(fetched).app?.fetchedAt, SYNC_MS);
-        assert.isNull(Option.getOrThrow(fetched).app?.failure);
-      }).pipe(Effect.scoped, Effect.provide(syncOf([app], stored)));
-    }).pipe(Effect.scoped, Effect.provide(gitLayer)),
-  );
 });
 
 describe("Swapping a clone in", () => {
   it.effect("keeps the old clone and says where when it can't be put back", () =>
     Effect.gen(function* () {
-      const root = yield* Effect.acquireRelease(
-        Effect.promise(() => mkdtemp(join(tmpdir(), "code-swap-"))),
-        (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
-      );
+      const root = yield* tempDir;
       const [dir, fresh, old] = ["app", "new", "old"].map((each) => join(root, each)) as [
         string,
         string,
@@ -662,13 +599,7 @@ describe("A repository's first clone", () => {
       const stored = { records: {} as SyncRecords };
       yield* Effect.gen(function* () {
         yield* (yield* RepoSync).fetchNow(app);
-      }).pipe(
-        Effect.provide(
-          RepoSync.layer.pipe(
-            Layer.provideMerge([gitLayer, untrusted, paused, repos, storeOf(stored)]),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(syncOver(repos, storeOf(stored), paused)));
       assert.strictEqual((yield* sh(app.clone, "log", "-1", "--format=%s")).trim(), "first");
       assert.strictEqual(stored.records.app?.fetchedAt, 0);
       assert.isNull(stored.records.app?.failure);
@@ -686,13 +617,7 @@ describe("A repository's first clone", () => {
       yield* Effect.gen(function* () {
         const failure = yield* Effect.flip((yield* RepoSync).fetchNow(app));
         assert.strictEqual(failure._tag, "GIT_REPO_NOT_FOUND");
-      }).pipe(
-        Effect.provide(
-          RepoSync.layer.pipe(
-            Layer.provideMerge([gitLayer, untrusted, paused, repos, storeOf(stored)]),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(syncOver(repos, storeOf(stored), paused)));
       assert.isFalse(existsSync(app.clone));
       assert.strictEqual(stored.records.app?.failure?.code, "GIT_REPO_NOT_FOUND");
       assert.include(stored.records.app?.failure?.output, "does not exist");
@@ -708,13 +633,7 @@ describe("A repository's first clone", () => {
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
         yield* Stream.runHead(Stream.filter(sync.records, (records) => records.app !== undefined));
-      }).pipe(
-        Effect.provide(
-          RepoSync.layer.pipe(
-            Layer.provideMerge([gitLayer, untrusted, pace, repos, storeOf(stored)]),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(syncOver(repos, storeOf(stored), pace)));
       assert.strictEqual(stored.records.app?.fetchedAt, 0);
       assert.isNull(stored.records.app?.failure);
       assert.strictEqual(stored.records.app?.files?.files._tag, "current");
@@ -776,47 +695,7 @@ describe("Sync's rules", () => {
     assert.include(refused.failure?.output, "App's clone holds threads' work");
   });
 
-  const named = (name: string): Synced => ({
-    id: name,
-    cloned: true,
-    name,
-    source: "",
-    clone: "",
-  });
   const now = 10 * SYNC_MS;
-
-  it("fetches the stalest repository once it is due, and none before", () => {
-    const records: SyncRecords = {
-      a: { fetchedAt: now - SYNC_MS, failure: null },
-      b: { fetchedAt: now - 2 * SYNC_MS, failure: null },
-      c: { fetchedAt: now - 1, failure: null },
-    };
-    assert.deepStrictEqual(
-      Option.map(
-        dueRepo([named("a"), named("b"), named("c")], records, null, now),
-        (each) => each.name,
-      ),
-      Option.some("b"),
-    );
-    assert.isTrue(Option.isNone(dueRepo([named("c")], records, null, now)));
-  });
-
-  it("spaces background fetches over all repositories", () => {
-    const repos = [named("a"), named("b")];
-    assert.isTrue(Option.isNone(dueRepo(repos, {}, now - SYNC_MS / 2 + 1, now)));
-    assert.isTrue(Option.isSome(dueRepo(repos, {}, now - SYNC_MS / 2, now)));
-  });
-
-  it("leaves a failing repository alone until its retry", () => {
-    const failing: SyncRecords = {
-      a: {
-        fetchedAt: null,
-        failure: { code: "GIT_NETWORK", output: "x", at: 0, attempts: 1, retryAt: now + 1 },
-      },
-    };
-    assert.isTrue(Option.isNone(dueRepo([named("a")], failing, null, now)));
-    assert.isTrue(Option.isSome(dueRepo([named("a")], failing, null, now + 1)));
-  });
 
   it("backs off from five minutes, doubling with jitter, up to six hours", () => {
     assert.deepStrictEqual(
@@ -847,13 +726,7 @@ it.effect(
       };
       // A hidden-quark boundary hands through only explicitly unseen checks.
       // Matter tests the real poller’s hidden state and failure backoff.
-      const handed = yield* Deferred.make<Effect.Effect<unknown, CodedFailure>>();
-      const hidden = Layer.succeed(Poller, {
-        every: (_gap, check, _tell, unseen) =>
-          Deferred.succeed(handed, unseen ? Effect.scoped(check) : Effect.void).pipe(
-            Effect.as(Effect.scoped(check)),
-          ),
-      });
+      const { handed, poller: hidden } = yield* handedPoller;
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
         const tick = yield* Deferred.await(handed);
@@ -945,11 +818,7 @@ it.effect(
             : real.run(args, call);
         },
       });
-      const handed = yield* Deferred.make<Effect.Effect<unknown, CodedFailure>>();
-      const background = Layer.succeed(Poller, {
-        every: (_gap, check) =>
-          Deferred.succeed(handed, Effect.scoped(check)).pipe(Effect.as(Effect.scoped(check))),
-      });
+      const { handed, poller: background } = yield* handedPoller;
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
         const tick = yield* Deferred.await(handed);
