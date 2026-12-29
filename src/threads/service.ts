@@ -286,10 +286,10 @@ const membership = { membershipId: MembershipId };
 /** The branch on origin a worktree starts from, as a call names it. */
 export const StartBranch = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(255));
 
-/** What an agent's start of threads takes (`thread-list.startThread`). */
 /** Repositories one start takes beside its first. */
 export const MORE_REPOSITORIES = 50;
 
+/** What an agent's start of threads takes (`thread-list.startThread`). */
 export const startInput = {
   /** The repository it starts in; none for a scratch thread. */
   repositoryId: Schema.NullOr(RepositoryId).annotate({

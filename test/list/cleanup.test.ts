@@ -14,10 +14,11 @@ import { threadsService } from "../../src/threads/service.ts";
 import { copyFolder, copyIn, opened, rowOf } from "../copies-testing.ts";
 import { offScreen, write } from "../domain/testing.ts";
 import {
-  type Code,
   commit,
+  confirmedAfter,
   folderOf,
   git,
+  running,
   settledWorktrees,
   startedThread,
   threadOf,
@@ -25,12 +26,6 @@ import {
 } from "../threads-testing.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
-
-const atRest = (quark: Code, key: string) =>
-  quark.until(threadsService.agents, (agents) => {
-    const agent = agents[key];
-    return agent?._tag === "open" && !agent.running;
-  });
 
 /** The entry of the run for this branch. */
 const entryOf = (report: CleanupReport, branch: string) => {
@@ -56,7 +51,7 @@ describe("The merged subagents rule", () => {
       yield* commit(copyFolder(quark, unmerged.copy), { "later.txt": "later\n" });
       const dirty = yield* copyIn(quark, id, "Dirty");
       yield* write(copyFolder(quark, dirty.copy), { "new.txt": "new\n" });
-      yield* atRest(quark, (yield* threadOf(quark, id)).agentKey);
+      yield* running(quark, (yield* threadOf(quark, id)).agentKey, false);
       const folders = [untouched, merged, unmerged, dirty].map(({ copy }) =>
         copyFolder(quark, copy),
       );
@@ -103,10 +98,7 @@ describe("The merged subagents rule", () => {
       const { agentKey } = yield* threadOf(quark, id);
       // Matter lists a working subagent as its thread's agent running.
       yield* turn(agentKey, true);
-      yield* quark.until(threadsService.agents, (agents) => {
-        const agent = agents[agentKey];
-        return agent?._tag === "open" && agent.running;
-      });
+      yield* running(quark, agentKey, true);
       yield* TestClock.adjust(COPY_QUIET_MS);
       const working = yield* quark.call(threadsService.cleanUpNow);
       assert.strictEqual(
@@ -114,7 +106,7 @@ describe("The merged subagents rule", () => {
         "Kept: its thread is working.",
       );
       yield* turn(agentKey, false);
-      yield* atRest(quark, agentKey);
+      yield* running(quark, agentKey, false);
       yield* quark.call(threadsService.setStorageRules, {
         rules: { mergedCopies: false, keptAfterDays: null, keepWhen: "uncommitted" },
       });
@@ -134,7 +126,7 @@ describe("The merged subagents rule", () => {
       const { quark, repository } = yield* withRepository();
       const { id } = yield* startedThread(quark, repository.id);
       const { copy } = yield* copyIn(quark, id, "Helper");
-      yield* atRest(quark, (yield* threadOf(quark, id)).agentKey);
+      yield* running(quark, (yield* threadOf(quark, id)).agentKey, false);
       const rows = yield* quark.call(threadsService.worktrees);
       assert.include(
         rows.find((each) => each.membershipId === rowOf(quark, copy).id)?.cleanup ?? "",
@@ -221,11 +213,7 @@ describe("A cleanup's own run", () => {
         {},
         {
           permissions: { "change-threads": true },
-          answer: () =>
-            Effect.as(
-              Effect.suspend(() => during),
-              "confirmed",
-            ),
+          answer: confirmedAfter(() => during),
         },
         { poller: offScreen },
       );
@@ -260,7 +248,7 @@ describe("A cleanup's own run", () => {
       git(folder, "switch", "--quiet", "-c", "its-own");
       yield* commit(folder, { "done.txt": "done\n" });
       git(folderOf(quark, id, membership), "merge", "--quiet", "--no-edit", "its-own");
-      yield* atRest(quark, (yield* threadOf(quark, id)).agentKey);
+      yield* running(quark, (yield* threadOf(quark, id)).agentKey, false);
       yield* TestClock.adjust(COPY_QUIET_MS);
       const report = yield* quark.call(threadsService.cleanUpNow);
       assert.strictEqual(report.counts.removed, 1);
@@ -284,7 +272,7 @@ describe("A cleanup's own run", () => {
       yield* quark.call(repositoriesService.trust, { id: repository.id });
       const { id } = yield* startedThread(quark, repository.id);
       const { copy } = yield* copyIn(quark, id, "Helper");
-      yield* atRest(quark, (yield* threadOf(quark, id)).agentKey);
+      yield* running(quark, (yield* threadOf(quark, id)).agentKey, false);
       yield* TestClock.adjust(COPY_QUIET_MS);
       const report = yield* quark.call(threadsService.cleanUpNow);
       assert.deepStrictEqual(report.counts, { removed: 0, kept: 0, failed: 1 });

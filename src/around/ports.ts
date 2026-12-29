@@ -13,10 +13,7 @@ const CONNECT_MS = 1_000;
 const answers = (host: string, port: number) =>
   Effect.callback<boolean>((resume) => {
     const socket = connect({ host, port });
-    let settled = false;
     const done = (up: boolean) => {
-      if (settled) return;
-      settled = true;
       socket.destroy();
       resume(Effect.succeed(up));
     };
@@ -24,7 +21,6 @@ const answers = (host: string, port: number) =>
     socket.once("connect", () => done(true));
     socket.once("error", () => done(false));
     return Effect.sync(() => {
-      settled = true;
       socket.destroy();
     });
   });

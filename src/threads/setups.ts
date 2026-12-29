@@ -136,7 +136,7 @@ export const endedOf = ({ command, exited, notes, output }: Progress, at: number
       };
 
 /** The branch a worktree asks for, once its clone is fetched. */
-export type Wish = Effect.Effect<BranchWish, CodedFailure>;
+type Wish = Effect.Effect<BranchWish, CodedFailure>;
 
 export class Setups extends Context.Service<
   Setups,

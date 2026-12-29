@@ -6,14 +6,13 @@ import type { QuarkState } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import type { PrRef } from "../domain/prs/model.ts";
 import { gitService } from "../git/service.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import type { MembershipId } from "../stored/ids.ts";
 import { type KeptPr, type KeptPrs, keptOf, type PrRow } from "../stored/prs.ts";
 import { published, type Reading, Store } from "../stored/store.ts";
-import { Threads } from "../threads/threads.ts";
+import { syncedOnDelete, Threads } from "../threads/threads.ts";
 
 export class PullRequests extends Context.Service<
   PullRequests,
@@ -72,12 +71,7 @@ export class PullRequests extends Context.Service<
       const rows = (db: Reading): KeptPrs =>
         Object.fromEntries(db.all(all).map((row) => [row.thread_repository_id, keptOf(row)]));
       const { state, change, sync } = yield* published(gitService.pullRequests, rows);
-      // A thread deleted takes its rows with it (the cascade): resync from DB only on deletes.
-      yield* threads.deleted.changes.pipe(
-        Stream.drop(1),
-        Stream.runForEach(() => sync.pipe(Effect.ignore)),
-        Effect.forkScoped,
-      );
+      yield* syncedOnDelete(threads, sync);
       return PullRequests.of({
         state,
         of: (membership) => Effect.map(state.get, (kept) => kept[membership] ?? null),

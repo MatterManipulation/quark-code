@@ -6,6 +6,7 @@
 // 50 rows, then at most 50 detail blocks holding three 2,000-character sources.
 import type { Confirmation } from "@matter/sdk/backend";
 import type { RepositoryId } from "../stored/ids.ts";
+import { cutTo } from "../threads/text.ts";
 import type { AddResult } from "./service.ts";
 import { titleFrom } from "./title.ts";
 
@@ -33,14 +34,10 @@ export const refusedOf = (failure: {
   readonly code: string;
   readonly message: string;
 }): Planned & { readonly _tag: "refused" } => {
-  const words = [...(FOLDER_REASONS[failure.code] ?? failure.message)];
   return {
     _tag: "refused",
     code: failure.code,
-    reason:
-      words.length <= REASON_LENGTH
-        ? words.join("")
-        : `${words.slice(0, REASON_LENGTH - 1).join("")}…`,
+    reason: cutTo(FOLDER_REASONS[failure.code] ?? failure.message, REASON_LENGTH),
   };
 };
 

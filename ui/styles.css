@@ -95,17 +95,10 @@
 
 .code-form {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px;
-  margin-bottom: 8px;
-}
-.code-form > button {
-  align-self: end;
-}
-.code-form-two {
-  grid-template-columns: minmax(0, 1fr) auto;
-  margin-top: 18px;
+  margin: 18px 0 8px;
 }
 
 .code-list {
@@ -153,9 +146,6 @@
 }
 .code-row-source {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.8rem;
   color: var(--matter-text-secondary);
 }
@@ -171,15 +161,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-/* Read by a screen reader, drawn by nothing: the code is drawn in cells. */
-.code-read-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 .code-gh-sign-in {
   display: flex;
@@ -402,9 +383,6 @@
 
 /* By the window's own width, which is not the screen's: Matter tiles windows. */
 @container code-main (max-width: 520px) {
-  .code-form {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
   /* A row's acts take the line under it; a "…" alone stays at its end. */
   .code-row-main > .code-actions:not([data-acts="alone"]) {
     flex: 0 0 100%;
@@ -532,10 +510,6 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Matter's box, its own height. */
-.code-start-box {
-  min-width: 0;
-}
 /* "Run on another model": Matter's menu by its button, inside the window; the
    button reads as the picker beside it. */
 /* Inside the box, "100%" is the box's height: the menu's own room is the window's. */
@@ -570,8 +544,8 @@
   color: var(--matter-text-faint);
 }
 
-/* A thread's stage: its header, its worktrees' setup, then the chat, which
-   takes what is left. */
+/* A thread's stage: its worktrees' setup, then the chat, which takes what is
+   left. */
 .code-stage {
   box-sizing: border-box;
   height: 100%;
@@ -660,12 +634,9 @@
 .code-setup-words {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   color: var(--matter-text-secondary);
   font-weight: 400;
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .code-setup-chevron {
   flex: none;
@@ -695,9 +666,6 @@
 .code-setup-steps li::before {
   content: counter(code-step) " ";
   font-variant-numeric: tabular-nums;
-}
-.code-setup-steps li[data-step="done"] {
-  color: var(--matter-text-secondary);
 }
 .code-setup-steps li[data-step="done"]::before {
   content: "✓ ";
@@ -982,9 +950,6 @@
   flex: 1 1 auto;
   min-height: 0;
 }
-.code-right-body[hidden] {
-  display: none;
-}
 .code-right-scrolls {
   overflow-y: auto;
 }
@@ -1001,9 +966,6 @@
   margin: 0;
   font-size: 0.8rem;
   color: var(--matter-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .code-changes-failed {
   display: grid;
@@ -1102,9 +1064,6 @@
 }
 .code-servers-address {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--matter-font-mono);
   font-size: 0.8rem;
   color: var(--matter-text-strong);
@@ -1112,9 +1071,6 @@
 .code-servers-where {
   grid-column: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 0.75rem;
   color: var(--matter-text-secondary);
 }
@@ -1122,6 +1078,7 @@
   grid-column: 2;
   grid-row: 1 / span 2;
   display: flex;
+  align-items: center;
   gap: 4px;
 }
 .code-servers-row:not(:has(.code-servers-where)) .code-servers-actions {
@@ -1145,9 +1102,6 @@
   padding-block: 12px;
 }
 .code-worktree-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: 500;
 }
 h3.code-worktree-title > button.code-worktree-open {
@@ -1191,15 +1145,13 @@ p.code-worktree-facts {
 }
 .code-worktree-branch {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: var(--matter-font-mono);
   font-size: 0.78rem;
 }
 
 /* T3's fixed search/compose head and one quiet utility row at the foot. */
-.code-sidebar-head {
+.code-sidebar-head,
+.code-sidebar-foot {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1209,12 +1161,6 @@ p.code-worktree-facts {
 .code-sidebar-search {
   flex: 1 1 0;
   min-width: 0;
-}
-.code-sidebar-foot {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px;
 }
 .code-sidebar-icon {
   flex: none;
@@ -1264,11 +1210,7 @@ p.code-worktree-facts {
 /* The repositories a new thread starts in: one or several, a count when
    several; their shared start said once above them. */
 .code-repos {
-  min-width: 0;
   max-width: min(22rem, 100%);
-}
-.code-repos-button {
-  max-width: 100%;
 }
 .code-repos > .code-repos-menu {
   flex-direction: column;
@@ -1278,7 +1220,8 @@ p.code-worktree-facts {
   min-width: 16rem;
   max-width: min(28rem, 90vw);
 }
-.code-repos-list {
+.code-repos-list,
+.code-from-list {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1291,13 +1234,15 @@ p.code-worktree-facts {
   font-size: 12px;
   color: var(--matter-text-faint);
 }
-.code-repos-name {
+.code-repos-name,
+.code-from-name {
   display: flex;
   align-items: baseline;
   gap: 12px;
   min-width: 0;
 }
-.code-repos-cloning {
+.code-repos-cloning,
+.code-from-default {
   flex: none;
   margin-left: auto;
   font-size: 12px;
@@ -1307,21 +1252,11 @@ p.code-worktree-facts {
 /* From: the branch a new thread starts from, beside its repository. Its
    word is quieter than the branch it names; a long name keeps the row. */
 .code-from {
-  min-width: 0;
   max-width: min(22rem, 100%);
-}
-.code-from-button {
-  max-width: 100%;
 }
 .code-from-word {
   flex: none;
   color: var(--matter-text-secondary);
-}
-.code-from-value {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* The search stays put; only the branches scroll under it. */
 .code-from > .code-from-menu {
@@ -1337,29 +1272,8 @@ p.code-worktree-facts {
   flex: none;
   margin: 0 0 4px;
 }
-.code-from-list {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  overflow-y: auto;
-}
-.code-from-name {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-}
 .code-from-branch {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-from-default {
-  flex: none;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--matter-text-faint);
 }
 .code-from-none {
   margin: 4px 10px 6px;

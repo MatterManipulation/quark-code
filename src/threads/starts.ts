@@ -14,7 +14,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { type Guard, whenAllowed } from "../allowed.ts";
-import { Caught } from "../domain/coded.ts";
+import { tried } from "../domain/coded.ts";
 import type { GitFailure } from "../domain/git/failures.ts";
 import { Git } from "../domain/git/git.ts";
 import { branchName } from "../domain/worktrees/branch.ts";
@@ -44,7 +44,7 @@ import {
   ThreadNotMade,
   threadsService,
 } from "./service.ts";
-import { Setups, type Wish } from "./setups.ts";
+import { Setups } from "./setups.ts";
 import { Threads } from "./threads.ts";
 import { worktreeFolder } from "./worktree-folder.ts";
 
@@ -206,10 +206,7 @@ export class Starts extends Context.Service<
               try: () => mkdir(folder, { recursive: true }),
               catch: (cause) => new ThreadNotMade({ cause }),
             }),
-            Effect.tryPromise({
-              try: () => rmdir(folder),
-              catch: (cause) => new Caught({ cause }),
-            }).pipe(Effect.catch(() => Effect.void)),
+            tried(() => rmdir(folder)).pipe(Effect.catch(() => Effect.void)),
           );
           yield* undoing(
             agents.make(thread, target),
@@ -270,25 +267,20 @@ export class Starts extends Context.Service<
             ),
           );
           const [membership, ...others] = thread.repositories;
-          if (membership === undefined) return yield* messages.deliver(thread.id);
+          if (membership === undefined) return void (yield* messages.deliver(thread.id));
           // One branch name for every repository it starts in; a pull
           // request's head is the first repository's alone.
-          const branch: Wish = yield* Effect.cached(
+          const name = yield* Effect.cached(
             Effect.map(prefix, (under) => {
-              const named = naming.pollUnsafe();
-              const name = named?._tag === "Success" ? named.value : null;
-              return branchName(under, (name ?? fallbackName(words)).branch);
+              const answer = naming.pollUnsafe();
+              const named = answer?._tag === "Success" ? answer.value : null;
+              return branchName(under, (named ?? fallbackName(words)).branch);
             }),
           );
-          yield* setups.start(
-            thread.id,
-            membership,
-            on === undefined ? branch : Effect.succeed(on),
-          );
-          yield* Effect.forEach(others, (each) => setups.start(thread.id, each, branch), {
+          yield* setups.start(thread.id, membership, on === undefined ? name : Effect.succeed(on));
+          yield* Effect.forEach(others, (each) => setups.start(thread.id, each, name), {
             discard: true,
           });
-          return true;
         });
 
       /** The model's name once it answers; none if it was let go. */

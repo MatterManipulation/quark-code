@@ -48,9 +48,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       for (const attribute of Array.from(element.attributes)) {
         if (
           (attribute.name === "id" && element.namespaceURI !== "http://www.w3.org/2000/svg") ||
-          attribute.name === "data-thread-item" ||
-          attribute.name === "data-thread-selection-safe" ||
-          attribute.name === "data-testid"
+          attribute.name === "data-thread-item"
         ) {
           element.removeAttribute(attribute.name);
         }
@@ -226,8 +224,8 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
             continue;
           }
           const delta = movedDelta.get(node);
-          // Computed progress includes easing; carry forward only our translation, never dnd-kit's
-          // transforms.
+          // Computed progress includes easing; carry forward only our translation,
+          // never the list's own transforms.
           if (delta !== undefined) move(node, delta);
         }
       }

@@ -87,6 +87,16 @@ export const refusedIn = (credential: Credential, words: string): HostRefused =>
     said: saidOf(words, credential.secrets.map(Redacted.value)),
   });
 
+/** A GraphQL answer without what was asked: its errors' words, as a refusal. */
+export const graphqlRefused = (
+  credential: Credential,
+  errors: readonly { readonly message: string }[] | undefined,
+): HostRefused =>
+  refusedIn(
+    credential,
+    errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
+  );
+
 /** When a host that limited Code takes requests again, if it said:
  * `Retry-After`, else GitHub's quota reset. */
 export const retryAtOf = (
@@ -304,9 +314,6 @@ const exchanged = (
       : policy.slot(host)(exchange);
     // A cut answer isn't the host's whole one: it is never revalidated.
     const cut = !unchanged && response.cut === true;
-    let decodedCache: WeakMap<object, unknown> | undefined = unchanged
-      ? validator?.decoded
-      : undefined;
     if (policy !== undefined) {
       yield* policy.answered(scope);
       const etag = response.headers.etag;
@@ -318,12 +325,11 @@ const exchanged = (
         host === "github.com" &&
         revalidates(json)
       ) {
-        decodedCache = raw === undefined ? new WeakMap<object, unknown>() : undefined;
         yield* policy.keep(scope, kept, {
           etag,
           text,
           link: response.headers.link,
-          ...(raw === undefined ? { json, decoded: decodedCache } : {}),
+          ...(raw === undefined ? { json } : {}),
         });
       }
     }
@@ -331,7 +337,6 @@ const exchanged = (
       json,
       text,
       cut,
-      decodedCache,
       headers:
         unchanged && validator !== undefined
           ? { ...response.headers, link: validator.link }
@@ -356,7 +361,7 @@ export const send = <A, I>(
   revalidates?: (json: unknown) => boolean,
 ): Effect.Effect<Answer<A>, HostFailure, Http> =>
   Effect.gen(function* () {
-    const { json, headers, decodedCache } = yield* exchanged(
+    const { json, headers } = yield* exchanged(
       credential,
       method,
       path,
@@ -364,13 +369,9 @@ export const send = <A, I>(
       undefined,
       revalidates,
     );
-    const cacheKey = typeof schema === "object" && schema !== null ? schema : undefined;
-    if (cacheKey !== undefined && decodedCache?.has(cacheKey))
-      return { body: decodedCache.get(cacheKey) as A, headers };
     const decoded = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
       Effect.mapError((cause) => new HostAnswerUnreadable({ host: credential.host, cause })),
     );
-    if (cacheKey !== undefined && decodedCache !== undefined) decodedCache.set(cacheKey, decoded);
     return { body: decoded, headers };
   }).pipe(Effect.withSpan("HostApi.send"));
 
