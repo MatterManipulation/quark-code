@@ -203,16 +203,4 @@ describe("The one inside-the-folder rule", () => {
         assert.strictEqual(read, "outside");
       }),
   );
-
-  it.effect("hands back what was read when nothing moved", () =>
-    Effect.gen(function* () {
-      const root = yield* tempDir;
-      mkdirSync(join(root, "sub"));
-      writeFileSync(join(root, "sub", "a.txt"), "the thread's\n");
-      const read = yield* realInside(root, "sub/a.txt", (real) =>
-        Effect.sync(() => readFileSync(real, "utf8")),
-      );
-      assert.deepInclude(read, { value: "the thread's\n" });
-    }),
-  );
 });

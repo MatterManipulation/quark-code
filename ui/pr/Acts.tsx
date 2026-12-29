@@ -56,7 +56,7 @@ import {
   primaryControlOf,
   UPDATE_BRANCH_REBASE_FAILURE_HINT,
 } from "./logic.ts";
-import { StateGlyph, stateLabel, stateTone, useOpen } from "./parts.tsx";
+import { StateGlyph, stateLabel, useOpen } from "./parts.tsx";
 
 export const AUTO_MERGE_WORDS =
   "GitHub merges once checks and reviews pass, including later pushes.";
@@ -466,7 +466,7 @@ export function HeaderActs({
     control = armedBadge;
   } else if (primary === "merged" || primary === "closed") {
     control = (
-      <span className="code-pr-state-badge" data-tone={stateTone(detail.state)}>
+      <span className="code-pr-state-badge" data-tone={detail.state}>
         <StateGlyph state={detail.state} />
         {stateLabel(detail.state)}
       </span>

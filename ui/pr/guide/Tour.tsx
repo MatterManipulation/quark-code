@@ -30,7 +30,7 @@ import {
 } from "../../kept-reads.ts";
 import { Glyph } from "../glyphs.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { useOpen } from "../parts.tsx";
+import { DiffStat, useOpen } from "../parts.tsx";
 import { usePrDiff } from "../reading.ts";
 import { usePrScope } from "../scope.ts";
 import {
@@ -55,20 +55,11 @@ interface Progress {
   readonly position: number;
   readonly seen: ReadonlySet<number>;
 }
-const MAX_PROGRESS = 100;
 const NO_PROGRESS: Progress = { position: 0, seen: new Set() };
 let progress: Readonly<Record<string, Progress>> = {};
 const listeners = new Set<() => void>();
 const setProgress = (key: string, change: (current: Progress) => Progress) => {
-  const { [key]: current, ...rest } = progress;
-  const next: Record<string, Progress> = { ...rest, [key]: change(current ?? NO_PROGRESS) };
-  const keys = Object.keys(next);
-  if (keys.length > MAX_PROGRESS) {
-    for (let i = 0; i < keys.length - MAX_PROGRESS; i += 1) {
-      delete next[keys[i] as string];
-    }
-  }
-  progress = next;
+  progress = { ...progress, [key]: change(progress[key] ?? NO_PROGRESS) };
   for (const listener of listeners) listener();
 };
 const subscribe = (listener: () => void) => {
@@ -232,11 +223,7 @@ function GuideRail({
             >
               <span className="code-guide-bullet" data-seen={seen.has(index) || undefined}>
                 {seen.has(index) ? (
-                  <Glyph
-                    name="check"
-                    className="code-guide-check"
-                    label={`Stop ${index + 1}, read`}
-                  />
+                  <Glyph name="check" label={`Stop ${index + 1}, read`} />
                 ) : (
                   index + 1
                 )}
@@ -469,10 +456,7 @@ function Excerpt({
   excerpt: GuideExcerpt;
   file: PrDiffFile | null;
   loading: boolean;
-  notes: readonly {
-    readonly line: number;
-    readonly markers: readonly { marker: string; title: string }[];
-  }[];
+  notes: ReturnType<typeof letterStopNotes>["byExcerpt"][number];
   onOpenFile: (path: string, line: number | null) => void;
 }) {
   const [layout] = useSetting(settings.diffLayout);
@@ -568,8 +552,7 @@ function StopFile({
         )}
         {diff !== null && (
           <span className="code-guide-file-stat">
-            <span data-sign="added">+{diff.additions}</span>
-            <span data-sign="removed">−{diff.deletions}</span>
+            <DiffStat additions={diff.additions} deletions={diff.deletions} />
           </span>
         )}
       </button>

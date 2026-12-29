@@ -13,8 +13,8 @@ import { type HeldItem, heldKey, heldTitle, isVideo } from "../stored/holds.ts";
 import type { ThreadId } from "../stored/ids.ts";
 import { Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription, toolThread } from "../threads/tool-thread.ts";
-import { Holds, isNamed, isVideoPath, type Named, pageAddress, VIDEO } from "./holds.ts";
-import { AddressOrGluon, holdsService, NotAVideo, NotBeside } from "./holds-service.ts";
+import { Holds, isNamed, isVideoPath, pageAddress, VIDEO } from "./holds.ts";
+import { AddressOrGluon, holdsService, type Named, NotAVideo, NotBeside } from "./holds-service.ts";
 
 /** An item as an agent reads it: its quark's id, kind, id and title; a
  * video as Code's own kind, its path the id. */

@@ -5,6 +5,7 @@
 // `scripts`, run only as trusted with its other commands; Add action opens
 // that file in the worktree in the person's editor. A script runs in the
 // worktree the card has chosen, one at a time.
+import { problemOf } from "@matter/sdk";
 import { useCall, useComputer, useHere, useLive, useRead } from "@matter/sdk/window";
 import {
   ActionMenu,
@@ -75,6 +76,7 @@ function ScriptsOf({
   // for the person at it.
   const here = useHere();
   const [createFile, setCreateFile] = useState(false);
+  const [openProblem, setOpenProblem] = useState<ReturnType<typeof problemOf>>();
   const [shownOutput, setShownOutput] = useState<typeof run>();
   const showOutput = shownOutput !== undefined && shownOutput === run;
   const menu = useActionMenu({ disabled: unreached });
@@ -88,11 +90,15 @@ function ScriptsOf({
   const offered = listed.kind === "ready" && (first !== undefined || here);
   const addAction = () => {
     setCreateFile(false);
+    setOpenProblem(undefined);
     void open
       .run({ threadId: thread.id, membershipId, path: COMMANDS_PATH, openFolderIfMissing: true })
       .then((ran) => {
         if (!ran.ok) return;
-        if (!ran.value.opened) void client?.openPath(ran.value.path);
+        if (!ran.value.opened)
+          client
+            ?.openPath(ran.value.path)
+            .catch((error: unknown) => setOpenProblem(problemOf(error)));
         setCreateFile(ran.value.create === true);
       });
   };
@@ -165,7 +171,7 @@ function ScriptsOf({
           )}
         </>
       )}
-      <ProblemNotice problem={start.problem ?? stop.problem ?? open.problem} />
+      <ProblemNotice problem={start.problem ?? stop.problem ?? open.problem ?? openProblem} />
     </div>
   );
   const row = (

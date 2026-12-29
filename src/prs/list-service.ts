@@ -19,7 +19,6 @@ import { PrRef } from "../domain/prs/model.ts";
 import { readRevision } from "../domain/prs/read-cache.ts";
 import { PageStale } from "../list/page-error.ts";
 import { RepositoryNotFound } from "../repositories/service.ts";
-import { StoreFailed } from "../stored/failures.ts";
 import { RepositoryId } from "../stored/ids.ts";
 import { Failure } from "../stored/repositories.ts";
 
@@ -130,7 +129,7 @@ export const PrListAnswer = Schema.Struct({
 });
 export type PrListAnswer = typeof PrListAnswer.Type;
 
-const listFailures = [StoreFailed, RepositoryNotFound];
+const listFailures = [RepositoryNotFound];
 
 export const listService = defineService("pull-request-list", {
   /** The list while the page shows it, read every 30 s (T3's

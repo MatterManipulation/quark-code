@@ -4,24 +4,16 @@
 // call still running for it, while the sidebar stays. Opening A doesn't keep B from opening, and the history and
 // Since your review never show A's points under B. The page's other parts
 // are stand-ins here; each has tests of its own.
-import {
-  type TestWindowRequest,
-  testClient,
-  testFailure,
-  testPeers,
-  testWindowPort,
-} from "@matter/testing";
+import { type TestWindowRequest, testClient, testPeers, testWindowPort } from "@matter/testing";
 import { ConfirmModal } from "@matter/ui";
 import { act, type ReactNode, Suspense, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { threadListService } from "../../src/list/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { onAllMethods, PAGE_STATES, setLive } from "./window-testing.tsx";
-
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
+import type { ThreadParams } from "../../ui/thread/location-shape.ts";
+import { mounted } from "../mounted.tsx";
+import { type Answer, backend as codeBackend, PAGE_STATES, setLive } from "./window-testing.tsx";
 
 vi.mock("../../ui/Frame.tsx", async () => {
   const { ThreadList } = await import("../../ui/list/ThreadList.tsx");
@@ -137,45 +129,21 @@ const C = {
   ],
 } as unknown as Thread;
 
-type Answer =
-  | { ok: true; value?: unknown }
-  | { ok: false; error: { code: string; message: string } };
-
-/** Code as the page reaches it: the two threads, and each call answered by
+/** Code as the page reaches it: the three threads, and each call answered by
  * `answer` for its thread (a promise held until the test releases it). */
 function backend(answer: (member: string, threadId: string) => Answer | Promise<Answer>) {
-  const calls: [string, unknown][] = [];
-  const run = testWindowPort();
-  onAllMethods(run, async (member, input) => {
-    calls.push([member, input]);
-    const reply = await answer(member, (input as { threadId: string }).threadId);
-    if (!reply.ok) throw testFailure(reply.error);
-    return reply.value;
-  });
-  for (const [member, value] of Object.entries({
-    ...PAGE_STATES,
-    threads: [A, B, C],
-    checked: {},
-    chosen: {},
-    drawers: {},
-    repositories: [],
-    holds: {},
-    agents: {},
-    settingUp: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    setLive(run, member, value);
-  /** Code's live value changes, as every window hears it. */
-  const set = (member: string, value: unknown) => act(async () => setLive(run, member, value));
-  return { run, calls, set };
+  const { port, calls, set } = codeBackend((member, input) =>
+    answer(member, (input as { threadId: string }).threadId),
+  );
+  for (const [member, value] of Object.entries({ ...PAGE_STATES, threads: [A, B, C] }))
+    setLive(port, member, value);
+  return { run: port, calls, set };
 }
 
-let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await cleanup?.();
-  cleanup = undefined;
+/** No points or turns, and nothing to say to any other call. */
+const quiet = (member: string): Answer => ({
+  ok: true,
+  value: member === "history" || member === "turns" ? [] : null,
 });
 
 /** Code's window, drawn by its places as Matter draws it. */
@@ -191,24 +159,21 @@ const went = (page: { navigationRequests: readonly TestWindowRequest[] }) =>
     .filter((each) => each.how === "navigate")
     .map(({ view, params }) => [view, params]);
 
-/** Draws the window at A's page; `show` moves it to another thread, as Matter does. */
-async function drawn(run: ReturnType<typeof testWindowPort>, card?: () => ReactNode) {
+/** Draws the window at `params`, A's page if none; `show` moves it to another
+ * thread, as Matter does. */
+async function drawn(
+  run: ReturnType<typeof testWindowPort>,
+  { card, params = { id: A.id } }: { card?: () => ReactNode; params?: Partial<ThreadParams> } = {},
+) {
   const Places = await placesOfCode();
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   const win = run.window(
     <Suspense fallback={<p>Waiting</p>}>
       <Places client={testClient()} />
       {card?.()}
     </Suspense>,
-    { at: { view: "thread", params: { id: A.id } } },
+    { at: { view: "thread", params } },
   );
-  await act(async () => root.render(win.element));
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
+  const { element } = await mounted(win.element);
   return {
     element,
     navigationRequests: win.navigationRequests,
@@ -223,9 +188,7 @@ const opened = (calls: [string, unknown][]) =>
 
 test("opening one thread doesn't keep the next from opening", async () => {
   const code = backend((member, threadId) =>
-    member === "open" && threadId === A.id
-      ? new Promise<Answer>(() => {})
-      : { ok: true, value: member === "history" || member === "turns" ? [] : null },
+    member === "open" && threadId === A.id ? new Promise<Answer>(() => {}) : quiet(member),
   );
   const page = await drawn(code.run);
   expect(opened(code.calls)).toEqual([{ threadId: A.id }]);
@@ -237,9 +200,7 @@ test("opening one thread doesn't keep the next from opening", async () => {
 // Fails if a call one thread's page asked keeps the next thread's from going.
 test("a hold still running for one thread keeps none in the next from starting", async () => {
   const code = backend((member, threadId) =>
-    member === "hold" && threadId === A.id
-      ? new Promise<Answer>(() => {})
-      : { ok: true, value: member === "history" || member === "turns" ? [] : null },
+    member === "hold" && threadId === A.id ? new Promise<Answer>(() => {}) : quiet(member),
   );
   const page = await drawn(code.run);
   await press(page.element, "Hold Docs");
@@ -252,10 +213,7 @@ test("a hold still running for one thread keeps none in the next from starting",
 
 // Fails if the sidebar is drawn anew for each thread, or the panel isn't.
 test("another thread keeps the sidebar as drawn and draws its own panel", async () => {
-  const code = backend((member) => ({
-    ok: true,
-    value: member === "history" || member === "turns" ? [] : null,
-  }));
+  const code = backend(quiet);
   const page = await drawn(code.run);
   const row = page.element.querySelector('[role="button"][data-row]');
   const panel = page.element.querySelector('output[aria-label="Panel shown"]');
@@ -324,10 +282,10 @@ test("a thread that can't be read says why with Try again, not that it was delet
   const gone = threadOf("tthreadccccc", "C");
   const code = backend((member) =>
     member === "thread"
-      ? ({
+      ? {
           ok: false,
           error: { code: "STORE_FAILED", message: "Code couldn't read its records.", detail: {} },
-        } as never)
+        }
       : { ok: true, value: null },
   );
   const page = await drawn(code.run);
@@ -340,10 +298,7 @@ test("a thread that can't be read says why with Try again, not that it was delet
 });
 
 test("opening the same thread with new params redraws the panel without opening its agent again", async () => {
-  const code = backend((member) => ({
-    ok: true,
-    value: member === "history" || member === "turns" ? [] : null,
-  }));
+  const code = backend(quiet);
   const page = await drawn(code.run);
   await page.showParams({ id: A.id, panel: "files" });
   expect(page.element.querySelector('[aria-label="Panel shown"]')?.textContent).toBe("files");
@@ -355,35 +310,13 @@ test("opening the same thread with new params redraws the panel without opening 
 // Fails if a window writes a default into its params, or reconciles Code's one
 // kept choice from its own: two windows on one thread then rewrite each other.
 test("two windows on one thread at rest write nothing, whatever each shows", async () => {
-  const code = backend((member) => ({
-    ok: true,
-    value: member === "history" || member === "turns" ? [] : null,
-  }));
-  const Places = await placesOfCode();
+  const code = backend(quiet);
   const windows = [
-    { id: C.id, repository: "rone00000001", file: "a.txt" },
-    { id: C.id, repository: "rtwo00000001" },
-  ].map((params) => {
-    const element = document.createElement("div");
-    document.body.append(element);
-    const root = createRoot(element);
-    const win = code.run.window(
-      <Suspense fallback={<p>Waiting</p>}>
-        <Places client={testClient()} />
-      </Suspense>,
-      { at: { view: "thread", params } },
-    );
-    return { element, root, win };
-  });
-  for (const { root, win } of windows) await act(async () => root.render(win.element));
-  cleanup = async () => {
-    for (const { root, element } of windows) {
-      await act(async () => root.unmount());
-      element.remove();
-    }
-  };
+    await drawn(code.run, { params: { id: C.id, repository: "rone00000001", file: "a.txt" } }),
+    await drawn(code.run, { params: { id: C.id, repository: "rtwo00000001" } }),
+  ];
   // Each shows its own place; the thread's agent is opened, nothing else asked.
-  for (const { win } of windows) expect(win.navigationRequests).toEqual([]);
+  for (const { navigationRequests } of windows) expect(navigationRequests).toEqual([]);
   expect(code.calls.filter(([member]) => member === "choose")).toEqual([]);
   expect(new Set(code.calls.map(([member]) => member))).not.toContain("setDrawer");
   for (const { element } of windows)
@@ -393,43 +326,23 @@ test("two windows on one thread at rest write nothing, whatever each shows", asy
 // Fails if an item coming forward stays in front over an agent's open that
 // picks the tab it covered again: the window's place is the one truth.
 test("the tab in front is the window's place: an item shown, an agent's open of the same tab again and a pick each write it", async () => {
-  const code = backend((member) => ({
-    ok: true,
-    value: member === "history" || member === "turns" ? [] : null,
-  }));
-  const Places = await placesOfCode();
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
-  const win = code.run.window(
-    <Suspense fallback={<p>Waiting</p>}>
-      <Places client={{} as never} />
-    </Suspense>,
-    { at: { view: "thread", params: { id: A.id, panel: "changes" } } },
-  );
-  await act(async () => root.render(win.element));
-  const navigated = () => win.navigationRequests.map((each) => each.params);
-  // Matter moving the window, as an agent's matter_window_open does.
-  const opened = (params: Record<string, unknown>) => win.navigate({ view: "thread", params });
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
+  const code = backend(quiet);
+  const { element, navigationRequests, showParams } = await drawn(code.run, {
+    params: { id: A.id, panel: "changes" },
+  });
+  const navigated = () => navigationRequests.map((each) => each.params);
   const shownTab = () => element.querySelector('[aria-label="Panel shown"]')?.textContent;
-  const press = (words: string) =>
-    act(async () =>
-      [...element.querySelectorAll("button")].find((each) => each.textContent === words)?.click(),
-    );
-  await press("Comes forward");
+  await press(element, "Comes forward");
   expect(shownTab()).toBe("held:new");
   expect(navigated()).toEqual([{ id: A.id, panel: "held", held: "new" }]);
-  await act(async () => opened({ id: A.id, panel: "changes" }));
+  // Matter moving the window, as an agent's matter_window_open does.
+  await showParams({ id: A.id, panel: "changes" });
   expect(shownTab()).toBe("changes");
-  await press("Comes forward");
-  await press("Pick Changes");
+  await press(element, "Comes forward");
+  await press(element, "Pick Changes");
   expect(shownTab()).toBe("changes");
   expect(navigated().at(-1)).toEqual({ id: A.id, panel: "changes" });
-  await press("Pick held");
+  await press(element, "Pick held");
   expect(navigated().at(-1)).toEqual({ id: A.id, panel: "held", held: "kept" });
   expect(shownTab()).toBe("held:kept");
 });
@@ -442,7 +355,7 @@ const gone = () =>
           ok: false,
           error: { code: "THREAD_NOT_FOUND", message: "That thread isn't in Code any more." },
         }
-      : { ok: true, value: member === "history" || member === "turns" ? [] : null },
+      : quiet(member),
   );
 const press = (element: HTMLElement, words: string) =>
   act(async () =>
@@ -467,7 +380,7 @@ async function deleting(threads: readonly Thread[], older?: Thread) {
       return older?.id === id
         ? { ok: true, value: older }
         : { ok: false, error: { code: "THREAD_NOT_FOUND", message: "Gone" } };
-    return { ok: true, value: member === "history" || member === "turns" ? [] : null };
+    return quiet(member);
   });
   await code.set("threads", threads);
   const Card = () => {
@@ -489,7 +402,7 @@ async function deleting(threads: readonly Thread[], older?: Thread) {
       )
     );
   };
-  const page = await drawn(code.run, () => <Card />);
+  const page = await drawn(code.run, { card: () => <Card /> });
   return { ...code, ...page, answer: (value: Answer) => act(async () => answer(value)) };
 }
 
@@ -594,10 +507,7 @@ test("a thread deleted elsewhere: the page says so, with the next thread and New
 });
 
 test("deleting a thread takes its snapshot with it", async () => {
-  const code = backend((member) => ({
-    ok: true,
-    value: member === "history" || member === "turns" ? [] : null,
-  }));
+  const code = backend(quiet);
   const page = await drawn(code.run);
   await page.show(B.id);
   await code.set("threads", [B, C]);
@@ -616,7 +526,7 @@ test("THREAD_NOT_FOUND removes a previously shown thread", async () => {
       ? new Promise<Answer>((resolve) => {
           missing = resolve;
         })
-      : { ok: true, value: member === "history" || member === "turns" ? [] : null },
+      : quiet(member),
   );
   const page = await drawn(code.run);
   await code.set("threads", [B, C]);
@@ -653,25 +563,16 @@ test("a Delete over two computers with the open thread among them asks the open 
     mac.set(threadsService.deleted, [A.id]);
   });
   const tower = computerWith([B], () => tower.set(threadsService.threads, []));
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
-  await act(async () =>
-    root.render(
-      testPeers([
-        { name: "mac", port: mac },
-        { name: "tower", port: tower },
-      ]).window(
-        <Suspense>
-          <Places client={testClient()} />
-        </Suspense>,
-        { at: { view: "thread", params: { id: A.id } } },
-      ).element,
-    ),
+  const { element } = await mounted(
+    testPeers([
+      { name: "mac", port: mac },
+      { name: "tower", port: tower },
+    ]).window(
+      <Suspense>
+        <Places client={testClient()} />
+      </Suspense>,
+      { at: { view: "thread", params: { id: A.id } } },
+    ).element,
   );
   await act(async () => {});
   const rowOf = (title: string) =>

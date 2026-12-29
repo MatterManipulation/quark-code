@@ -1,72 +1,27 @@
 // Open in on a computer of the test's own: an editor on PATH and one only as
 // a desktop entry are offered, one not installed isn't, and the folder an
 // editor is handed comes from Code's paths for the thread.
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { openInService } from "../../src/around/service.ts";
-import { threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
-import { threadsService } from "../../src/threads/service.ts";
-import { tempDir } from "../domain/testing.ts";
 import type { Outside } from "../harness.ts";
 import {
-  cloned,
   folderOf,
-  originRepo,
-  setupEnded,
+  libAdded,
+  portOf,
+  start,
   startedThread,
   withRepository,
 } from "../threads-testing.ts";
-
-/** A Linux computer: Zed on PATH, Sublime Text only as a desktop entry, and
- * systemd `release`, whose launches end with `code`. */
-const linux = (release: number, code = 0) =>
-  Effect.gen(function* () {
-    const home = yield* tempDir;
-    const bin = join(home, "bin");
-    const apps = join(home, "share", "applications");
-    mkdirSync(bin, { recursive: true });
-    mkdirSync(apps, { recursive: true });
-    writeFileSync(join(bin, "zed"), "#!/bin/sh\n");
-    chmodSync(join(bin, "zed"), 0o755);
-    writeFileSync(
-      join(apps, "sublime_text.desktop"),
-      "[Desktop Entry]\nName=Sublime Text\nExec=/opt/sublime_text/sublime_text %F\n",
-    );
-    const launched: (readonly string[])[] = [];
-    const outside: Outside = {
-      desktop: {
-        platform: "linux",
-        env: {
-          PATH: bin,
-          XDG_DATA_HOME: join(home, "share"),
-          XDG_DATA_DIRS: join(home, "none"),
-          DISPLAY: ":1",
-        },
-        home,
-        user: "me",
-        hostname: "box.lan",
-      },
-      programs: (file, args) => {
-        if (file !== "systemd-run") return undefined;
-        if (args[0] === "--version")
-          return {
-            stdout: release === 0 ? "" : `systemd ${release} (test)\n`,
-            code: release === 0 ? 1 : 0,
-          };
-        launched.push(args.slice(args.indexOf("--") + 1));
-        return { stdout: "", code };
-      },
-    };
-    return { outside, launched };
-  });
+import { linux } from "./linux.ts";
 
 describe("Open in", () => {
   it.effect("offers the editors found, and opens a thread's worktree in one", () =>
     Effect.gen(function* () {
-      const { outside, launched } = yield* linux(255);
+      const { outside, launched } = yield* linux();
       const { quark, repository } = yield* withRepository({}, {}, outside);
       const { id, membership } = yield* startedThread(quark, repository.id);
       const at = { threadId: id, membershipId: membership.id };
@@ -90,7 +45,7 @@ describe("Open in", () => {
 
   it.effect("says where another computer's editor reaches it: its tailnet name, else .local", () =>
     Effect.gen(function* () {
-      const { outside } = yield* linux(255);
+      const { outside } = yield* linux();
       const { quark, repository } = yield* withRepository({}, {}, outside);
       const { id } = yield* startedThread(quark, repository.id);
       const at = { threadId: id, membershipId: null };
@@ -102,7 +57,7 @@ describe("Open in", () => {
 
   it.effect("names it by its tailnet name while Tailscale runs", () =>
     Effect.gen(function* () {
-      const { outside } = yield* linux(255);
+      const { outside } = yield* linux();
       const bin = outside.desktop?.env.PATH ?? "";
       writeFileSync(join(bin, "tailscale"), "#!/bin/sh\n");
       chmodSync(join(bin, "tailscale"), 0o755);
@@ -134,15 +89,9 @@ describe("Open in", () => {
 
   it.effect("opens a scratch thread's folder", () =>
     Effect.gen(function* () {
-      const { outside, launched } = yield* linux(255);
+      const { outside, launched } = yield* linux();
       const { quark } = yield* withRepository({}, {}, outside);
-      yield* quark.permit("start-threads", true);
-      const [started] = yield* quark.call(threadListService.startThread, {
-        repositoryId: null,
-        message: "Notes",
-      });
-      const id = started?._tag === "started" ? started.threadId : undefined;
-      if (id === undefined) throw new Error("the thread didn't start");
+      const id = yield* start(quark, null, "Notes");
       yield* quark.call(openInService.openInEditor, {
         threadId: id,
         membershipId: null,
@@ -189,15 +138,10 @@ describe("Open in", () => {
     "opens the worktree the header names, of the thread's several, and no other thread's",
     () =>
       Effect.gen(function* () {
-        const { outside, launched } = yield* linux(255);
+        const { outside, launched } = yield* linux();
         const { quark, repository } = yield* withRepository({}, {}, outside);
-        const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
         const { id, membership: first } = yield* startedThread(quark, repository.id);
-        const second = yield* quark.call(threadsService.addRepository, {
-          threadId: id,
-          repositoryId: lib.id,
-        });
-        yield* setupEnded(quark, id, second.id);
+        const { lib, membership: second } = yield* libAdded(quark, id);
         yield* quark.call(openInService.openInEditor, {
           threadId: id,
           membershipId: second.id,
@@ -237,13 +181,9 @@ describe("Open in", () => {
         // Untrusted, the file names nothing Code offers.
         assert.isNull((yield* quark.call(openInService.targets, at)).preview);
         yield* quark.call(repositoriesService.trust, { id: repository.id });
-        const port = (yield* quark.read(threadsService.threads))
-          .find((each) => each.id === id)
-          ?.repositories.find((each) => each.id === membership.id)?.worktree;
-        assert.strictEqual(port?._tag, "present");
         assert.strictEqual(
           (yield* quark.call(openInService.targets, at)).preview,
-          `http://localhost:${port?._tag === "present" ? port.port : 0}/docs`,
+          `http://localhost:${portOf(membership)}/docs`,
         );
       }),
   );

@@ -2,29 +2,16 @@
 // A pull request's Markdown as the tab draws it: its HTML never drawn as
 // HTML, only http and https links opening, task boxes counted as the body has them.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { setTaskChecked } from "../../ui/pr/logic.ts";
 import { Markdown } from "../../ui/pr/Markdown.tsx";
-
-let gone: (() => void) | undefined;
-afterEach(() => {
-  gone?.();
-  gone = undefined;
-});
+import { mounted } from "../mounted.tsx";
 
 const drawn = async (text: string, onTask?: (index: number, checked: boolean) => void) => {
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   const opened: string[] = [];
-  await act(async () =>
-    root.render(<Markdown text={text} open={(url) => opened.push(url)} breaks onTask={onTask} />),
+  const { element } = await mounted(
+    <Markdown text={text} open={(url) => opened.push(url)} breaks onTask={onTask} />,
   );
-  gone = () => {
-    act(() => root.unmount());
-    element.remove();
-  };
   return { element, opened };
 };
 
@@ -36,6 +23,13 @@ test("HTML in a body is its words, never markup, and its comments go", async () 
   expect(element.textContent).toContain("Log");
   expect(element.textContent).toContain("failed");
   expect(element.textContent).not.toContain("bot state");
+});
+
+test("inline code keeps the tags and comments it names", async () => {
+  const { element } = await drawn(
+    "Return `Map<string>` in ``a ` <div>``, not `<!-- x -->` <b>here</b>",
+  );
+  expect(element.textContent).toBe("Return Map<string> in a ` <div>, not <!-- x --> here");
 });
 
 test("only an http or https link opens, in the person's browser", async () => {

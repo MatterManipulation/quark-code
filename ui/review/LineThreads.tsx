@@ -10,6 +10,7 @@ import type { ThreadId } from "../../src/stored/ids.ts";
 import type { LineMessage } from "../../src/stored/review.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { callerWords } from "../../src/threads/caller.ts";
+import { ReadFailed } from "../ReadFailed.tsx";
 import { linesWords } from "./CommentBox.tsx";
 import { useReadAgainAt, useReviewValue, useThreadMoves } from "./reading.ts";
 
@@ -37,14 +38,7 @@ export function LineThreadsRead({
   const value = useMemo(() => ({ threadId: thread.id, all: held ?? [] }), [thread.id, held]);
   return (
     <LineThreadsContext.Provider value={value}>
-      {read.kind === "failed" && (
-        <div className="code-review-state">
-          <ProblemNotice problem={read.problem} />
-          <Button size="sm" onClick={read.again}>
-            Try again
-          </Button>
-        </div>
-      )}
+      {read.kind === "failed" && <ReadFailed problem={read.problem} again={read.again} />}
       {children}
     </LineThreadsContext.Provider>
   );

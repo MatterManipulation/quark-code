@@ -6,12 +6,17 @@
 // just made is drawn at once, before Code's copy comes back, and takes
 // Changes to that repository.
 import { useLive } from "@matter/sdk/window";
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { gitService } from "../../src/git/service.ts";
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 
-const chosen = new Map<ThreadId, MembershipId>();
+/** Each thread's pick, and the choice Code held as it was made: the pick is
+ * the thread's until Code's copy moves, by this pick or one made elsewhere. */
+const chosen = new Map<
+  ThreadId,
+  { readonly membership: MembershipId; readonly over: MembershipId | undefined }
+>();
 /** A pick in the details card: its repository, and an identity of its own, so
  * picking the same repository again is a pick again. */
 export interface Pick {
@@ -33,10 +38,15 @@ const setBounded = <K, V>(map: Map<K, V>, key: K, value: V) => {
   if (map.size > MAX_THREADS) map.delete(map.keys().next().value as K);
 };
 
-/** The person chose `membership` in the thread's details card: drawn at once,
- * while the caller keeps it with Code (`gitService.choose`). */
-export const choose = (thread: ThreadId, membership: MembershipId) => {
-  setBounded(chosen, thread, membership);
+/** The person chose `membership` in the thread's details card, `over` the
+ * choice Code holds: drawn at once, while the caller keeps it with Code
+ * (`gitService.choose`). */
+export const choose = (
+  thread: ThreadId,
+  membership: MembershipId,
+  over: MembershipId | undefined,
+) => {
+  setBounded(chosen, thread, { membership, over });
   setBounded(picks, thread, { membership });
   for (const hear of hearing) hear();
 };
@@ -55,7 +65,12 @@ export const chosenOf = <
 export const useChosen = (thread: Thread) => {
   const kept = useLive(gitService.chosen, (all) => all[thread.id]);
   const justNow = useSyncExternalStore(subscribe, () => chosen.get(thread.id));
-  return chosenOf(thread.repositories, justNow ?? kept);
+  const moved = justNow !== undefined && justNow.over !== kept;
+  // Let go for good: Code's copy may come back to what the pick was made over.
+  useEffect(() => {
+    if (moved && chosen.get(thread.id) === justNow) chosen.delete(thread.id);
+  }, [moved, justNow, thread.id]);
+  return chosenOf(thread.repositories, moved ? kept : (justNow?.membership ?? kept));
 };
 
 /** The person's latest pick for the thread in this window that Changes

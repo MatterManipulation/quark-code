@@ -2,8 +2,7 @@
 // a bundle identifier on macOS, a desktop entry or a command on Linux, the
 // program's file name on Windows (its App Paths entry, or a usual install
 // folder, each checked to be there). One table, each system's way side by
-// side, and how each takes a file at a line. Ported from old Code's
-// `src/open-in.ts`, with a column.
+// side, and how each takes a file at a line and column.
 
 /** How an editor is told the line and column to open a file at. */
 export type LineStyle =

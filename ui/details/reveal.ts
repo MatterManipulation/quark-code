@@ -6,3 +6,7 @@ import { createContext, useContext } from "react";
 export const DetailsReveal = createContext<() => void>(() => {});
 
 export const useDetailsReveal = () => useContext(DetailsReveal);
+
+/** Puts the card away while it is a sheet over the page, and so over Changes
+ * there; null while it isn't. */
+export const DetailsOver = createContext<(() => void) | null>(null);

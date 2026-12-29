@@ -40,6 +40,13 @@ const ada = (value: string): SignIn => ({
 
 const USER = "https://api.github.com/user";
 
+/** Hosts signed in by `programs` and `ways`, asking `host`. */
+const signedInBy = (
+  programs: Layer.Layer<Programs>,
+  ways: Partial<Record<Host, SignIn>>,
+  host: ReturnType<typeof replay>,
+) => Hosts.layer.pipe(Layer.provide([programs, chosen(ways), host.layer]));
+
 /** What Hosts sent `/user` as, signed in by `programs` and `ways`. */
 const authorizationFor = (programs: Layer.Layer<Programs>, ways: Partial<Record<Host, SignIn>>) => {
   const host = replay({ [USER]: "github/user-octocat.json" });
@@ -48,7 +55,7 @@ const authorizationFor = (programs: Layer.Layer<Programs>, ways: Partial<Record<
     const account = yield* hosts.viewer("github.com");
     assert.deepStrictEqual(account, { id: "583231", name: "octocat" });
     return host.sent[0]?.headers.authorization;
-  }).pipe(Effect.provide(Hosts.layer.pipe(Layer.provide([programs, chosen(ways), host.layer]))));
+  }).pipe(Effect.provide(signedInBy(programs, ways, host)));
 };
 
 /** The failure of asking GitHub who Code is, and how many requests went out. */
@@ -57,7 +64,7 @@ const refusedFor = (programs: Layer.Layer<Programs>, ways: Partial<Record<Host, 
   return Effect.gen(function* () {
     const failure = yield* Effect.flip((yield* Hosts).viewer("github.com"));
     return { code: failure._tag, sent: host.sent.length };
-  }).pipe(Effect.provide(Hosts.layer.pipe(Layer.provide([programs, chosen(ways), host.layer]))));
+  }).pipe(Effect.provide(signedInBy(programs, ways, host)));
 };
 
 describe("Signing in to the hosts", () => {
@@ -112,13 +119,7 @@ describe("Signing in to the hosts", () => {
         host.sent[0]?.headers.authorization,
         `Basic ${btoa("ada@example.com:ATATT")}`,
       );
-    }).pipe(
-      Effect.provide(
-        Hosts.layer.pipe(
-          Layer.provide([gh("missing"), chosen({ "bitbucket.org": ada("ATATT") }), host.layer]),
-        ),
-      ),
-    );
+    }).pipe(Effect.provide(signedInBy(gh("missing"), { "bitbucket.org": ada("ATATT") }, host)));
   });
 
   // A refusal as Bitbucket writes one (`error.message`), built here with the token in it.
@@ -135,13 +136,7 @@ describe("Signing in to the hosts", () => {
       assert.isTrue(failure._tag === "HOST_REFUSED" && failure.said.includes("lacks a scope"));
       assert.notInclude(failure.message, "ATATT-raw");
       assert.notInclude(failure.message, basic);
-    }).pipe(
-      Effect.provide(
-        Hosts.layer.pipe(
-          Layer.provide([gh("missing"), chosen({ "bitbucket.org": ada("ATATT-raw") }), host.layer]),
-        ),
-      ),
-    );
+    }).pipe(Effect.provide(signedInBy(gh("missing"), { "bitbucket.org": ada("ATATT-raw") }, host)));
   });
 
   it.effect(
@@ -169,13 +164,7 @@ describe("Signing in to the hosts", () => {
         assert.notInclude(`${cli.message} ${cli.guidance}`, "token");
       }).pipe(
         Effect.provide(
-          Hosts.layer.pipe(
-            Layer.provide([
-              gh({ code: 0, token: "gho_cli" }),
-              chosen({ "github.com": token("t") }),
-              host.layer,
-            ]),
-          ),
+          signedInBy(gh({ code: 0, token: "gho_cli" }), { "github.com": token("t") }, host),
         ),
       );
     },
@@ -188,12 +177,6 @@ describe("Signing in to the hosts", () => {
       yield* hosts.viewer("github.com");
       yield* hosts.viewer("github.com");
       assert.strictEqual(host.sent.length, 1);
-    }).pipe(
-      Effect.provide(
-        Hosts.layer.pipe(
-          Layer.provide([gh("missing"), chosen({ "github.com": token("t") }), host.layer]),
-        ),
-      ),
-    );
+    }).pipe(Effect.provide(signedInBy(gh("missing"), { "github.com": token("t") }, host)));
   });
 });

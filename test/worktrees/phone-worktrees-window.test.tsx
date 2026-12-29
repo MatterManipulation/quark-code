@@ -3,17 +3,11 @@
 // with why each is kept and Delete now, then In use; a group with nothing in
 // it isn't drawn. The search, Refresh and Cleanup settings are in the dock,
 // and a row opens its thread.
-import { testFrame } from "@matter/testing";
+import { testClient, testFrame } from "@matter/testing";
 import { act } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { WorktreesPlace } from "../../ui/worktrees/WorktreesPlace.tsx";
 import { backend, button, drawn, PAGE_STATES } from "../thread/window-testing.tsx";
-
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
 
 const row = (
   name: string,
@@ -56,12 +50,14 @@ async function phone(rows: readonly ReturnType<typeof row>[] | null) {
   for (const [member, value] of Object.entries(PAGE_STATES)) await code.set(member, value);
   const opened: string[] = [];
   const frame = testFrame({ compact: true });
-  const window = await drawn(code.port, () => frame.wrap(<WorktreesPlace />), {
+  const client = testClient({
     openSettings: async (section) => {
       opened.push(typeof section === "string" ? section : "");
     },
   });
-  gone = window.gone;
+  const window = await drawn(code.port, () =>
+    frame.wrap(<WorktreesPlace client={client} params={{}} />),
+  );
   const heads = () =>
     [...window.element.querySelectorAll(".code-wt-head")].map((each) => each.textContent);
   const titles = () =>

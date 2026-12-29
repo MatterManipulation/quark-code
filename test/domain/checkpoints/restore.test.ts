@@ -20,16 +20,14 @@ import {
   sh,
   tempDir,
   trustedGitLayer,
-  untrusted,
   windowsGitLayer,
   worktreeOf,
   write,
 } from "../testing.ts";
 
-const layer = Restores.layer.pipe(
-  Layer.provideMerge(Checkpoints.layer),
-  Layer.provideMerge([gitLayer, untrusted]),
-);
+const restoresOver = (git: Layer.Layer<Git>) =>
+  Restores.layer.pipe(Layer.provideMerge(Checkpoints.layer), Layer.provideMerge(git));
+const layer = restoresOver(gitLayer);
 
 const setup = Effect.gen(function* () {
   const origin = yield* repo({ "a.txt": "one\n", "b.txt": "b\n", ".gitignore": "*.log\n" });
@@ -70,14 +68,7 @@ describe("Restores", () => {
         point: point.n,
       });
       assert.strictEqual(review.repositories[0]?.files.length, files.length);
-    }).pipe(
-      Effect.provide(
-        Restores.layer.pipe(
-          Layer.provideMerge(Checkpoints.layer),
-          Layer.provideMerge([windowsGitLayer, untrusted]),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(restoresOver(windowsGitLayer))),
   );
   it.effect("plans each repository by its id, two with one title apart", () =>
     Effect.gen(function* () {
@@ -123,14 +114,7 @@ describe("Restores", () => {
       assert.strictEqual(failure._tag, "RESTORE_REFUSED");
       assert.strictEqual(read(worktree, "a.txt"), "agent\r\n");
       // The setting is the clone's own here, which only a trusted repository may have.
-    }).pipe(
-      Effect.provide(
-        Restores.layer.pipe(
-          Layer.provideMerge(Checkpoints.layer),
-          Layer.provideMerge(trustedGitLayer),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(restoresOver(trustedGitLayer))),
   );
 
   it.effect("writes each file before reading the next restore blob", () =>
@@ -156,14 +140,7 @@ describe("Restores", () => {
         yield* write(worktree.path, { "a.txt": "agent\n", "b.txt": "agent b\n" });
         yield* reviewAndRestore([worktree], { kind: "thread", point: point.n });
         assert.strictEqual(read(worktree, "b.txt"), "b\n");
-      }).pipe(
-        Effect.provide(
-          Restores.layer.pipe(
-            Layer.provideMerge(Checkpoints.layer),
-            Layer.provideMerge([runner, untrusted]),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(restoresOver(runner)));
     }).pipe(Effect.provide(gitLayer)),
   );
 
@@ -208,14 +185,7 @@ describe("Restores", () => {
         assert.strictEqual(yield* Fiber.join(observed), "one\n");
         const turn = yield* checkpoints.take("t", [worktree], { kind: "turn", agent: "done" });
         assert.strictEqual(yield* sh(worktree.path, "show", `${turn.parts[0]?.tree}:b.txt`), "b\n");
-      }).pipe(
-        Effect.provide(
-          Restores.layer.pipe(
-            Layer.provideMerge(Checkpoints.layer),
-            Layer.provideMerge([runner, untrusted]),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(restoresOver(runner)));
     }).pipe(Effect.provide(gitLayer)),
   );
 

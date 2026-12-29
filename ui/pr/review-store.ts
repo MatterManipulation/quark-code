@@ -66,8 +66,7 @@ export const nextPendingId = () => {
 
 const withDrafts = (key: string, drafts: readonly PendingComment[]): Reviews => {
   if (drafts.length > 0) return { ...reviews, drafts: { ...reviews.drafts, [key]: drafts } };
-  const { [key]: _gone, ...rest } = reviews.drafts;
-  return { ...reviews, drafts: rest };
+  return { ...reviews, drafts: without(reviews.drafts, key) };
 };
 
 export const reviewStore = {
@@ -80,34 +79,22 @@ export const reviewStore = {
         (reviews.drafts[key] ?? NONE).filter((each) => each.id !== id),
       ),
     ),
-  /** Takes away the comments a review sent: those added meanwhile stay. */
-  removeSent: (key: string, ids: readonly string[]) => {
-    const sent = new Set(ids);
-    publish(
-      withDrafts(
-        key,
-        (reviews.drafts[key] ?? NONE).filter((each) => !sent.has(each.id)),
-      ),
-    );
-  },
   clear: (key: string) => publish(withDrafts(key, NONE)),
   comments: (key: string) => reviews.drafts[key] ?? NONE,
-  summary: (key: string) => reviews.summaries[key] ?? "",
   setSummary: (key: string, body: string) =>
     publish({ ...reviews, summaries: { ...reviews.summaries, [key]: body } }),
-  /** Clears the summary a review sent, unless it was written on since. */
-  clearSent: (key: string, sent: string) => {
-    if (reviews.summaries[key] !== sent) return;
-    const { [key]: _gone, ...rest } = reviews.summaries;
-    publish({ ...reviews, summaries: rest });
-  },
   /** A review went: what it sent leaves the draft, what was written
    * meanwhile stays, and the review begins again from nothing. */
-  landed: (key: string, ids: readonly string[], summary: string) => {
-    reviewStore.removeSent(key, ids);
-    reviewStore.clearSent(key, summary);
-    publish({ ...reviews, started: without(reviews.started, key) });
-  },
+  landed: (key: string, ids: readonly string[], summary: string) =>
+    publish({
+      ...withDrafts(
+        key,
+        (reviews.drafts[key] ?? NONE).filter((each) => !ids.includes(each.id)),
+      ),
+      summaries:
+        reviews.summaries[key] === summary ? without(reviews.summaries, key) : reviews.summaries,
+      started: without(reviews.started, key),
+    }),
   /** The head a review is begun on, kept from its first word or verdict. */
   start: (key: string, head: string) => {
     if (reviews.started[key] === undefined)

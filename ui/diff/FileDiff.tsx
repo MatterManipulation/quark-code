@@ -2,7 +2,6 @@
 // lines added and removed) and its lines, stacked or side by side, from what
 // it is given. It reads nothing itself: whoever shows it (the review panel,
 // the commit dialog) reads the file and passes what came back.
-// Ported from old Code's `ui/FileDiff.tsx`.
 import type { Read } from "@matter/sdk/window";
 import { Button, Icon, ProblemNotice, Tooltip } from "@matter/ui";
 import {
@@ -133,9 +132,8 @@ export function FileDiff({
   // Away from the view its lines aren't drawn, in the room they took, unless
   // lines are picked or talked on there, whose boxes keep what is typed, or
   // whoever shows it keeps it (a file a link names, until its line is shown).
-  // When a real IntersectionObserver is available and lines are already loaded,
-  // start with an estimated placeholder height so offscreen files don't eagerly
-  // highlight and mount thousands of DOM nodes before the first observation fires.
+  // With its lines already loaded it starts away, at an estimated height, so files
+  // off the screen don't highlight and draw thousands of lines before the first look.
   // A folded one has it too, for when it unfolds: Expand all unfolds every file
   // at once.
   const room = () =>
@@ -143,8 +141,7 @@ export function FileDiff({
     !kept &&
     replaced === undefined &&
     diff.kind === "ready" &&
-    diff.value.kind === "text" &&
-    hasRealObserver()
+    diff.value.kind === "text"
       ? estimateHeight(diff.value)
       : null;
   const [away, setAway] = useState(room);
@@ -220,10 +217,6 @@ export function FileDiff({
   );
 }
 
-const hasRealObserver = () =>
-  typeof IntersectionObserver === "function" &&
-  typeof IntersectionObserver.prototype?.unobserve === "function";
-
 function estimateHeight(diff: Extract<FileLines, { kind: "text" }>): number {
   let lines = 0;
   for (const hunk of diff.hunks) lines += hunk.lines.length + (hunk.folded > 0 ? 1 : 0);
@@ -233,52 +226,23 @@ function estimateHeight(diff: Extract<FileLines, { kind: "text" }>): number {
 
 type NearListener = (near: boolean) => void;
 
-interface SharedNearPool {
-  readonly observer: IntersectionObserver;
-  readonly listeners: Map<Element, NearListener>;
-  observing: Element | null;
-}
+const nearListeners = new Map<Element, NearListener>();
+let nearObserver: IntersectionObserver | undefined;
 
-const nearPools = new WeakMap<typeof IntersectionObserver, SharedNearPool>();
-
+/** Hears of `target` coming near the view and leaving it, through one
+ * observer for every file, made as the first is drawn. */
 function observeNear(target: Element, listener: NearListener): () => void {
-  const Ctor = globalThis.IntersectionObserver;
-  if (typeof Ctor !== "function") return () => {};
-  let pool = nearPools.get(Ctor);
-  if (pool === undefined) {
-    const listeners = new Map<Element, NearListener>();
-    const created: SharedNearPool = {
-      listeners,
-      observing: null,
-      observer: new Ctor(
-        (entries) => {
-          for (const entry of entries) {
-            const node = entry.target ?? created.observing;
-            if (node !== null) {
-              listeners.get(node)?.(entry.isIntersecting);
-            } else {
-              for (const fn of listeners.values()) fn(entry.isIntersecting);
-            }
-          }
-        },
-        { rootMargin: "900px 0px" },
-      ),
-    };
-    pool = created;
-    nearPools.set(Ctor, pool);
-  }
-  pool.listeners.set(target, listener);
-  pool.observing = target;
-  pool.observer.observe(target);
-  pool.observing = null;
-  const activePool = pool;
+  nearObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) nearListeners.get(entry.target)?.(entry.isIntersecting);
+    },
+    { rootMargin: "900px 0px" },
+  );
+  nearListeners.set(target, listener);
+  nearObserver.observe(target);
   return () => {
-    activePool.listeners.delete(target);
-    if (typeof activePool.observer.unobserve === "function") activePool.observer.unobserve(target);
-    if (activePool.listeners.size === 0) {
-      activePool.observer.disconnect();
-      if (nearPools.get(Ctor) === activePool) nearPools.delete(Ctor);
-    }
+    nearListeners.delete(target);
+    nearObserver?.unobserve(target);
   };
 }
 

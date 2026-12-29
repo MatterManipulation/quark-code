@@ -44,9 +44,6 @@ import { HeadCommit, MergeMethodSchema, PrRef } from "../domain/prs/model.ts";
 import { PrReadCache, readRevision } from "../domain/prs/read-cache.ts";
 import { NoPr, PrLive, PrNotOpen, PrReplaced, prFailures, prStateChecks } from "../git/service.ts";
 
-// What a pull request doesn't take now: Git's acts refuse it too.
-export { PrNotNow, PrNoWorkflowsWaiting } from "../git/service.ts";
-
 import { gitFailures } from "../repositories/service.ts";
 import { StoreFailed } from "../stored/failures.ts";
 import { MembershipId, ThreadId } from "../stored/ids.ts";

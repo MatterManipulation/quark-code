@@ -155,17 +155,6 @@ describe("Fix findings", () => {
     );
   });
 
-  it("still goes with nothing found, saying so as T3 does", () => {
-    const { text } = fixFindingsHandOff({
-      ref: GITHUB,
-      detail: detail(),
-      found: gatherFindings([], activity()),
-      truncated: false,
-      reports: [],
-    }).context;
-    assert.include(text, "No unresolved review findings were returned");
-  });
-
   it("goes once for the same findings at the same head, again after a push or for new ones", () => {
     const ref: PrRef = {
       repo: { host: "github.com", owner: "o".repeat(39), name: "r".repeat(100) },

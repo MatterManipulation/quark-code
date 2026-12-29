@@ -52,6 +52,7 @@ import type { ThreadId } from "../../src/stored/ids.ts";
 import { SETTLED_SHOWN, type Thread } from "../../src/stored/threads.ts";
 import { isWorking, offsOf } from "../acts/place.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
+import { useKeptOpen } from "../kept-open.ts";
 import { shortcutHint } from "../shortcut-hint.ts";
 import { ThreadShortcuts } from "../ThreadShortcuts.tsx";
 import { DeletedHere } from "../thread/deleted-here.ts";
@@ -125,19 +126,6 @@ import "./phone.css";
 /** Whether Needs you is on, for this window: each page's list starts as
  * the last one was left. Nothing is stored. */
 let needsOnlyKept = false;
-
-function useShelfOpen(shelf: "working" | "snoozed" | "settled", defaultOpen: boolean) {
-  const key = `code:sidebar:${shelf}-expanded`;
-  const [open, setOpen] = useState(() => {
-    const kept = localStorage.getItem(key);
-    return kept === null ? defaultOpen : kept === "true";
-  });
-  const remember = (next: boolean) => {
-    localStorage.setItem(key, String(next));
-    setOpen(next);
-  };
-  return [open, remember] as const;
-}
 
 /** What a row says when it waits on the person (Needs you): an approval,
  * a question, its setup, a plan to read, a failure, or a snooze that woke. */
@@ -332,10 +320,7 @@ function ShelfHeader({
         aria-expanded={open}
         onClick={toggle}
       >
-        <span className="code-shelf-label">{label}</span>
-        {/* T3's CollapsibleSectionHeader: a rule, unseen beside a count, puts
-            the count at the right, by the chevron. */}
-        <span className="code-shelf-rule" aria-hidden="true" />
+        <span className="code-truncate">{label}</span>
         <span className="code-shelf-count">{count}</span>
         <Icon name="chevronDown" className="code-shelf-chevron" />
       </button>
@@ -416,9 +401,9 @@ export function ThreadList({
   const scroller = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const anchor = useRef<{ id: ThreadId; top: number } | null>(null);
-  const [workingOpen, setWorkingOpen] = useShelfOpen("working", true);
-  const [snoozedOpen, setSnoozedOpen] = useShelfOpen("snoozed", false);
-  const [settledOpen, setSettledOpen] = useShelfOpen("settled", false);
+  const [workingOpen, setWorkingOpen] = useKeptOpen("code:sidebar:working-expanded", true);
+  const [snoozedOpen, setSnoozedOpen] = useKeptOpen("code:sidebar:snoozed-expanded", false);
+  const [settledOpen, setSettledOpen] = useKeptOpen("code:sidebar:settled-expanded", false);
   const computers = useComputers(opened);
   /** The computers that may hold threads and aren't read now. */
   const unreached = useUnreached();
@@ -426,34 +411,23 @@ export function ThreadList({
   const others = computers.some((computer) => !computer.own);
   const own = computers.find((computer) => computer.own);
   /** Each thread the list holds, by its key: its computer, and the thread
-   * as that computer has it; plus cached per-computer repo titles and badges. */
-  const { held, known, repoTitles, computerBadges } = useMemo(() => {
+   * as that computer has it; plus cached per-computer repo titles. */
+  const { held, known, repoTitles } = useMemo(() => {
     const heldMap = new Map<ThreadId, { readonly computer: Computer; readonly thread: Thread }>();
     const knownList: Thread[] = [];
     const titleMaps = new Map<Computer, ReadonlyMap<string, string>>();
-    const badges = new Map<
-      Computer,
-      Pick<Computer, "name" | "icon" | "own" | "away"> & { readonly said: boolean }
-    >();
     for (const computer of computers) {
       const titlesByRepo = new Map<string, string>();
       for (const row of computer.repositories) titlesByRepo.set(row.id, row.title);
       titleMaps.set(computer, titlesByRepo);
-      badges.set(computer, {
-        name: computer.name,
-        icon: computer.icon,
-        own: computer.own,
-        away: computer.away,
-        said: others,
-      });
       for (const thread of computer.threads) {
         const key = rowKey(computer.on, thread.id);
         heldMap.set(key, { computer, thread });
         knownList.push({ ...thread, id: key });
       }
     }
-    return { held: heldMap, known: knownList, repoTitles: titleMaps, computerBadges: badges };
-  }, [computers, others]);
+    return { held: heldMap, known: knownList, repoTitles: titleMaps };
+  }, [computers]);
   /** The open thread: the window's own computer's, none while it has no entry. */
   const current =
     own !== undefined && currentId !== undefined ? rowKey(own.on, currentId) : undefined;
@@ -768,19 +742,6 @@ export function ThreadList({
     () => sectionsOf(threads, (thread) => statuses.get(thread.id) ?? null, now),
     [threads, statuses, now],
   );
-  const { pinnedIndex, activeIndex } = useMemo(() => {
-    const p = new Map<ThreadId, number>();
-    for (let i = 0; i < pinned.length; i++) {
-      const t = pinned[i];
-      if (t !== undefined) p.set(t.id, i);
-    }
-    const a = new Map<ThreadId, number>();
-    for (let i = 0; i < active.length; i++) {
-      const t = active[i];
-      if (t !== undefined) a.set(t.id, i);
-    }
-    return { pinnedIndex: p, activeIndex: a };
-  }, [pinned, active]);
   const settledUndo = undoLines(settled, together, now);
   // The latest Undo, the foot's notice: a move, or the threads settled
   // together as one.
@@ -1295,8 +1256,7 @@ export function ThreadList({
   const stepsFor = (thread: Thread, section: Section) => {
     if (section !== "pinned" && section !== "active") return { up: null, down: null };
     const group = section === "pinned" ? pinned : active;
-    const at = (section === "pinned" ? pinnedIndex : activeIndex).get(thread.id) ?? -1;
-    return stepsOf(group, at, section);
+    return stepsOf(group, group.indexOf(thread), section);
   };
   // What every row asks of the list, read as each is used: one object for
   // the list's life, so a row is drawn again only for its own facts.
@@ -1374,7 +1334,7 @@ export function ThreadList({
     const found = held.get(thread.id);
     if (found === undefined) return null;
     const { computer } = found;
-    const badge = computerBadges.get(computer) ?? {
+    const badge = {
       name: computer.name,
       icon: computer.icon,
       own: computer.own,

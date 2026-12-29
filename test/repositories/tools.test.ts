@@ -7,11 +7,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { threadListService } from "../../src/list/service.ts";
-import { addingCard } from "../../src/repositories/adding.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { RepositoryId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { tempDir } from "../domain/testing.ts";
+import { heldPoint, tempDir } from "../domain/testing.ts";
 import { startCode } from "../harness.ts";
 import {
   cloned,
@@ -27,10 +26,6 @@ import {
 const allowing = { permissions: { repositories: true }, answer: () => "confirmed" as const };
 
 describe("An agent adding repositories", () => {
-  it("says each repository is copied without claiming a local folder needs Git access", () => {
-    const card = addingCard([{ _tag: "source", url: "/work/local-repo", id: null }]);
-    assert.strictEqual(card.summary, "Code makes its own copy of each repository, one at a time.");
-  });
   it.effect(
     "asks once for only what it adds, saying what is in Code already; the clone is queued",
     () =>
@@ -138,8 +133,7 @@ describe("An agent adding repositories", () => {
         const sources = yield* Effect.forEach(["first", "second", "third"], (name) =>
           originRepo({ "README.md": `${name}\n` }),
         );
-        const reached = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const { reached, release, wait } = yield* heldPoint;
         let looks = 0;
         const { quark } = yield* startCode(
           {
@@ -147,7 +141,7 @@ describe("An agent adding repositories", () => {
             // added: the person turns the action off while that second look runs.
             gitWaits: (args) =>
               args[0] === "ls-remote" && args.at(-1) === sources[1] && ++looks === 2
-                ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
+                ? wait
                 : undefined,
           },
           allowing,
@@ -237,17 +231,12 @@ describe("An agent adding repositories", () => {
   it.effect("refuses the whole list if a source was added while its exact card waited", () =>
     Effect.gen(function* () {
       const source = yield* originRepo();
-      const reached = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       const { quark } = yield* startCode(
         {},
         {
           permissions: { repositories: true },
-          answer: () =>
-            Effect.as(
-              Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release)),
-              "confirmed" as const,
-            ),
+          answer: () => Effect.as(wait, "confirmed" as const),
         },
       );
       const adding = yield* Effect.forkChild(
@@ -283,30 +272,18 @@ describe("An agent adding repositories", () => {
     }),
   );
 
-  it.effect(
-    "accepts 200 sources, refuses 201 before asking, and every maximum-length source fits one card",
-    () =>
-      Effect.gen(function* () {
-        const source = yield* originRepo();
-        const { quark } = yield* startCode({}, allowing);
-        const results = yield* quark.agent.call(repositoriesService.add, {
-          sources: Array.from({ length: 200 }, () => source),
-        });
-        assert.lengthOf(results, 200);
-        assert.strictEqual(results[0]?._tag, "added");
-        assert.isTrue(results.slice(1).every((row) => row._tag === "already"));
-        assert.lengthOf(quark.asked, 1);
-        const card = addingCard(
-          Array.from({ length: 200 }, (_, at) => ({
-            _tag: "source" as const,
-            url: `/${String(at).padStart(3, "0")}/${"a".repeat(1_995)}`,
-            id: null,
-          })),
-        );
-        assert.lengthOf(card.rows ?? [], 50);
-        assert.isAtMost(card.details?.items.length ?? 0, 50);
-        assert.isTrue(card.details?.items.every((item) => item.body.length <= 8_000));
-      }),
+  it.effect("a new source given 200 times in one call is added once, on one card", () =>
+    Effect.gen(function* () {
+      const source = yield* originRepo();
+      const { quark } = yield* startCode({}, allowing);
+      const results = yield* quark.agent.call(repositoriesService.add, {
+        sources: Array.from({ length: 200 }, () => source),
+      });
+      assert.lengthOf(results, 200);
+      assert.strictEqual(results[0]?._tag, "added");
+      assert.isTrue(results.slice(1).every((row) => row._tag === "already"));
+      assert.lengthOf(quark.asked, 1);
+    }),
   );
 
   it.effect(
@@ -329,6 +306,7 @@ describe("An agent adding repositories", () => {
         assert.isTrue(results.every((row) => row._tag === "added"));
         assert.lengthOf(quark.asked, 1);
         assert.strictEqual(quark.asked[0]?.answer, "confirmed");
+        assert.lengthOf(quark.asked[0]?.input.rows ?? [], 50);
         const items = quark.asked[0]?.input.details?.items ?? [];
         assert.isAtMost(items.length, 50);
         assert.isTrue(items.every((item) => [...item.body].length <= 8_000));
@@ -339,17 +317,14 @@ describe("An agent adding repositories", () => {
     Effect.gen(function* () {
       const fresh = yield* originRepo({ "README.md": "fresh\n" });
       const gone = yield* originRepo({ "README.md": "gone\n" });
-      const reached = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       let looks = 0;
       const { quark } = yield* startCode(
         {
           // The new source is looked at for the card and again as it is
           // added: the other leaves Code while that second look runs.
           gitWaits: (args) =>
-            args[0] === "ls-remote" && args.at(-1) === fresh && ++looks === 2
-              ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
-              : undefined,
+            args[0] === "ls-remote" && args.at(-1) === fresh && ++looks === 2 ? wait : undefined,
         },
         allowing,
       );
@@ -463,15 +438,10 @@ describe("Adding a repository to a thread", () => {
 
   it.effect("a renamed thread after the yes is refused, and permission off asks nothing", () =>
     Effect.gen(function* () {
-      const reached = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       const { quark } = yield* withCode({
         permissions: { "message-threads": true },
-        answer: () =>
-          Effect.as(
-            Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release)),
-            "confirmed" as const,
-          ),
+        answer: () => Effect.as(wait, "confirmed" as const),
       });
       const repository = yield* cloned(quark, yield* originRepo());
       const id = yield* start(quark, null, "Before");

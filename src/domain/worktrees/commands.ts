@@ -1,11 +1,12 @@
 // A repository's own commands (`.matter/code.json`), read from its default
 // branch as last fetched, never from a worktree an agent can edit, and run
-// only once the person trusts that exact text. Ported from `code/src/commands.ts`.
+// only once the person trusts that exact text.
 import { createHash } from "node:crypto";
 import { userInfo } from "node:os";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { commitOf } from "../git/commit-of.ts";
 import { Git } from "../git/git.ts";
 import { Programs } from "../programs.ts";
 import { ORIGIN_HEAD } from "../thread.ts";
@@ -159,12 +160,7 @@ export const readCommands = Effect.fn("Commands.read")(function* (
     Effect.gen(function* () {
       const ref = yield* defaultRef(repositoryId, clone);
       // A repository with no commit yet has no commands.
-      const born = yield* git.run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
-        cwd: clone,
-        repository: repositoryId,
-        ok: [1],
-      });
-      if (born.code !== 0) return { kind: "none" } as const;
+      if ((yield* commitOf(repositoryId, clone, ref)) === null) return { kind: "none" } as const;
       const listed = yield* git.read(["ls-tree", "-z", ref, "--", COMMANDS_PATH], {
         cwd: clone,
         repository: repositoryId,
@@ -294,3 +290,17 @@ export const trustRows = (commands: CommandsFile): { label: string; value: strin
         },
       ]),
 ];
+
+/** The page a worktree on `port` opens at, from its repository's trusted
+ * commands: none when they name none, aren't trusted or can't be read. */
+export const previewAt = (repository: string, clone: string, port: number) =>
+  readCommands(repository, clone).pipe(
+    Effect.map((commands) =>
+      commands.kind === "trusted" && commands.commands.preview !== undefined
+        ? previewUrl(commands.commands.preview, port)
+        : null,
+    ),
+    Effect.catchCause((cause) =>
+      Effect.as(Effect.logWarning("Code couldn't read the repository's commands", cause), null),
+    ),
+  );

@@ -6,18 +6,11 @@
 // Escape closes it. These are the field's own keys, as a combobox's.
 import { useRead } from "@matter/sdk/window";
 import { TextAreaField } from "@matter/ui";
-import {
-  type ComponentProps,
-  type Ref,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentProps, type Ref, useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { PrMention, PrReference } from "../../src/domain/prs/diff.ts";
 import { prService } from "../../src/prs/service.ts";
+import { useRested } from "../rested.ts";
 import {
   detectTrigger,
   insertCompletion,
@@ -52,16 +45,6 @@ const EMPTY = {
 type Completion =
   | { readonly kind: "mention"; readonly token: string; readonly user: PrMention }
   | { readonly kind: "reference"; readonly token: string; readonly reference: PrReference };
-
-/** `value`, once it has rested `ms`. */
-const useRested = <T,>(value: T, ms: number): T => {
-  const [rested, setRested] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setRested(value), ms);
-    return () => clearTimeout(timer);
-  }, [value, ms]);
-  return rested;
-};
 
 /** The host's answers for the word being typed: older ones narrowed to it
  * while the search for it waits for typing to rest. */
