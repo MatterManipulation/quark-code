@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import { TestClock } from "effect/testing";
 import { threadListService } from "../src/list/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
+import type { RepositoryId } from "../src/stored/ids.ts";
 import { STORE_FILE } from "../src/stored/store.ts";
 import { threadsService } from "../src/threads/service.ts";
 import { tempDir } from "./domain/testing.ts";
@@ -181,6 +182,39 @@ describe("Starting a thread", () => {
         inStore(quark, (db) => db.prepare("SELECT * FROM sends").all()),
         [],
       );
+    }),
+  );
+
+  it.effect("joins the fetch asked for while its message was written, from origin as it is", () =>
+    Effect.gen(function* () {
+      const fetching = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let fetches = 0;
+      const { quark, repository, origin, sentTimes } = yield* withRepository(
+        {},
+        {},
+        {
+          gitWaits: (args) => {
+            if (args[0] !== "fetch") return undefined;
+            fetches += 1;
+            return Effect.andThen(Deferred.succeed(fetching, undefined), Deferred.await(release));
+          },
+        },
+      );
+      const made = yield* quark.call(repositoriesService.create, { title: "Notes" });
+      const ahead = (...ids: RepositoryId[]) => quark.call(repositoriesService.fetchAhead, { ids });
+      // Cloned just now, made here, or no longer in Code: nothing to fetch.
+      yield* ahead(repository.id, made.id, "rnothere0000" as RepositoryId);
+      yield* TestClock.adjust("2 minutes");
+      yield* commit(origin, { "later.txt": "later\n" });
+      yield* ahead(repository.id);
+      yield* Deferred.await(fetching);
+      const id = yield* start(quark, repository.id);
+      yield* Deferred.succeed(release, undefined);
+      yield* sentTimes(1);
+      const { folder } = yield* setupEnded(quark, id, (yield* membershipOf(quark, id)).id);
+      assert.isTrue(existsSync(join(quark.dataDir, "t", id, folder, "later.txt")));
+      assert.strictEqual(fetches, 1);
     }),
   );
 

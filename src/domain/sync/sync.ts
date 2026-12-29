@@ -247,6 +247,11 @@ export class RepoSync extends Context.Service<
     readonly recent: (
       repository: Synced,
     ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
+    /** For a thread that may start soon, so `recent` finds it fetched: a queued
+     * turn. One failing or not cloned yet is left to the start itself. */
+    readonly ahead: (
+      repository: Synced,
+    ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
     /** When it was last fetched or tried, if under a minute ago: an agent's
      * Refresh then fetches nothing, so a loop of them asks the host nothing. */
     readonly triedAt: (id: string) => Effect.Effect<number | null>;
@@ -641,15 +646,26 @@ export class RepoSync extends Context.Service<
           Effect.withSpan("RepoSync.fetchLater"),
         );
 
+      /** Whether a start would fetch it: its last fetch isn't fresh, or it
+       * failed, for which `failed` answers. */
+      const stale = (id: string, failed: boolean) =>
+        Effect.map(Effect.all([store.get, now]), ([all, at]) =>
+          all[id]?.failure == null ? at - (all[id]?.fetchedAt ?? -Infinity) >= FRESH_MS : failed,
+        );
+
+      // Both look in their turn: another start may have fetched it meanwhile.
       const recent = Effect.fn("RepoSync.recent")(function* (repository: Synced) {
         yield* used(repository.id);
-        const [record, at] = yield* Effect.all([
-          Effect.map(store.get, (all) => all[repository.id]),
-          now,
-        ]);
-        const fetchedAt = record?.fetchedAt;
-        if (fetchedAt != null && record?.failure == null && at - fetchedAt < FRESH_MS) return;
-        return yield* fetchNow(repository);
+        const wanted = stale(repository.id, true);
+        if (!(yield* wanted)) return;
+        const work = Effect.when(synced(repository, current), wanted);
+        yield* work.pipe(lane.turn("waited", repository.id));
+      });
+
+      const ahead = Effect.fn("RepoSync.ahead")(function* (repository: Synced) {
+        if (!repository.cloned || (yield* lane.waitingNow).includes(repository.id)) return;
+        const work = Effect.when(synced(repository, current), stale(repository.id, false));
+        yield* work.pipe(lane.turn("queued", repository.id));
       });
 
       const triedAt = (id: string) =>
@@ -667,6 +683,7 @@ export class RepoSync extends Context.Service<
         fetchLater,
         awaited: lane.awaited,
         recent,
+        ahead,
         triedAt,
         used,
         cloneAgain: <E extends CodedFailure = never>(

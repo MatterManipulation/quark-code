@@ -351,6 +351,8 @@ export const repositoriesService = defineService("repositories", {
       outside: true,
     },
   },
+  /** The start page, as the person writes: Send then finds them fetched. */
+  fetchAhead: { input: { ids: Schema.Array(RepositoryId) }, errors: [StoreFailed] },
   /** Clone again: a fresh clone in the old one's place. */
   cloneAgain: cloningAgain,
   cloneRepositoryAgain: {

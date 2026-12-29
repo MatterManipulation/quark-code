@@ -219,6 +219,128 @@ describe("Synced sync", () => {
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
   );
 
+  /** Three repositories on a Git whose fetches are written down and wait for `release`. */
+  const slow = Effect.gen(function* () {
+    const { app } = yield* repositories;
+    const web: Synced = { ...(yield* repositories).app, id: "web", name: "web" };
+    const docs: Synced = { ...(yield* repositories).app, id: "docs", name: "docs" };
+    const ran: (string | null)[] = [];
+    const fetching = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const real = yield* Git;
+    const runner = Layer.succeed(Git, {
+      ...real,
+      run: (args, call) => {
+        if (args[0] !== "fetch") return real.run(args, call);
+        ran.push(call.repository);
+        return Deferred.succeed(fetching, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+          Effect.andThen(real.run(args, call)),
+        );
+      },
+    });
+    const stored = { records: {} as SyncRecords };
+    const lined = (sync: (typeof RepoSync)["Service"], count: number) =>
+      sync.waiting.pipe(
+        Stream.filter((turns) => turns.length === count),
+        Stream.runHead,
+      );
+    const layer = syncOf([app, web, docs], stored, paused, runner);
+    return { app, web, docs, ran, fetching, release, stored, lined, layer };
+  });
+
+  it.effect("starts at once from one repository fetch it once", () =>
+    Effect.gen(function* () {
+      const { app, ran, fetching, release, lined, layer } = yield* slow;
+      yield* Effect.gen(function* () {
+        const sync = yield* RepoSync;
+        const first = yield* Effect.forkChild(sync.recent(app));
+        yield* Deferred.await(fetching);
+        const others = [
+          yield* Effect.forkChild(sync.recent(app)),
+          yield* Effect.forkChild(sync.recent(app)),
+        ];
+        yield* lined(sync, 2);
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach([first, ...others], Fiber.join);
+        assert.deepStrictEqual(ran, ["app"]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(gitLayer)),
+  );
+
+  it.effect("a start joins the fetch asked ahead of it, and goes before those of others", () =>
+    Effect.gen(function* () {
+      const { app, web, docs, ran, fetching, release, lined, layer } = yield* slow;
+      yield* Effect.gen(function* () {
+        const sync = yield* RepoSync;
+        const asked = [yield* Effect.forkChild(sync.ahead(app))];
+        yield* Deferred.await(fetching);
+        for (const [at, each] of [web, docs].entries()) {
+          asked.push(yield* Effect.forkChild(sync.ahead(each)));
+          yield* lined(sync, at + 1);
+        }
+        // Asked again while its turn waits: one turn a repository.
+        yield* sync.ahead(docs);
+        const joins = yield* Effect.forkChild(sync.recent(app));
+        yield* lined(sync, 3);
+        // Another thread's start, in line or begun: ahead of what nobody waits for.
+        const other = yield* Effect.forkChild(sync.recent(docs));
+        const begun = Effect.repeat(Effect.yieldNow, { until: () => ran.includes("docs") });
+        yield* Effect.raceFirst(lined(sync, 4), begun);
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach([joins, other, ...asked], Fiber.join);
+        assert.deepStrictEqual(ran, ["app", "docs", "web"]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(gitLayer)),
+  );
+
+  it.effect("asked ahead again and again, it fetches only what a start would", () =>
+    Effect.gen(function* () {
+      const { app, ran, release, stored, layer } = yield* slow;
+      yield* Deferred.succeed(release, undefined);
+      yield* Effect.gen(function* () {
+        const sync = yield* RepoSync;
+        yield* sync.ahead(app);
+        yield* TestClock.adjust(60_000 - 1);
+        // Origin can't be reached any more: what a start would take as it is stays so.
+        yield* Effect.promise(() => rm(app.source, { recursive: true }));
+        yield* sync.ahead(app);
+        assert.isNull(stored.records.app?.failure);
+        yield* sync.recent(app);
+        assert.deepStrictEqual(ran, ["app"]);
+        yield* TestClock.adjust(1);
+        assert.isTrue((yield* Effect.flip(sync.ahead(app))) instanceof GitRepoNotFound);
+        assert.deepStrictEqual(ran, ["app", "app"]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(gitLayer)),
+  );
+
+  it.effect("asked ahead, one failing or not cloned yet is left to the start", () =>
+    Effect.gen(function* () {
+      const { app, web, ran, fetching, release, stored, lined, layer } = yield* slow;
+      yield* Effect.promise(() => rm(app.source, { recursive: true }));
+      yield* Effect.gen(function* () {
+        const sync = yield* RepoSync;
+        const fails = yield* Effect.forkChild(Effect.flip(sync.ahead(app)));
+        yield* Deferred.await(fetching);
+        // Asked again while the one that will fail runs: not tried a second time.
+        const again = yield* Effect.forkChild(sync.ahead(app));
+        yield* lined(sync, 1);
+        yield* Deferred.succeed(release, undefined);
+        assert.isTrue((yield* Fiber.join(fails)) instanceof GitRepoNotFound);
+        yield* Fiber.join(again);
+        yield* TestClock.adjust("10 minutes");
+        yield* sync.ahead(app);
+        yield* sync.ahead({ ...web, cloned: false });
+        assert.deepStrictEqual(ran, ["app"]);
+        assert.strictEqual(stored.records.app?.failure?.attempts, 1);
+        // The start fetches it itself and says why it can't, as ever.
+        assert.isTrue((yield* Effect.flip(sync.recent(app))) instanceof GitRepoNotFound);
+        assert.deepStrictEqual(ran, ["app", "app"]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(gitLayer)),
+  );
+
   it.effect("a fetch follows the remote's default branch when it is renamed", () =>
     Effect.gen(function* () {
       const { app, origin } = yield* repositories;

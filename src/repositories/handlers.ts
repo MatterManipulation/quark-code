@@ -542,6 +542,13 @@ export const repositoriesHandlers = Effect.gen(function* () {
         yield* retry(input);
         return { _tag: "queued" } as const;
       }),
+      fetchAhead: Effect.fn(function* ({ ids }) {
+        const chosen = (yield* repositories.all).filter((each) => ids.includes(each.id));
+        yield* Effect.forEach(chosen.filter(hasRemote), (repository) => {
+          const work = Effect.flatMap(syncing.synced(repository), sync.ahead);
+          return quark.background(work.pipe(logged("A fetch ahead of a start failed")));
+        });
+      }),
       cloneAgain: (input) => cloneAgain(input),
       cloneRepositoryAgain: (input) => cloneAgain(input, true),
       remove: (input) => remove(input),
