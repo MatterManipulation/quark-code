@@ -9,15 +9,19 @@
 // `fixed` against Matter's window glass, which is its containing block: it
 // moves with the window, stays inside it, and Matter's menus and dialogs,
 // drawn over the window's pages, still come over it. On a compact page it is a
-// sheet from the bottom over the thread. Open or closed docked is the
-// person's choice, remembered for every thread as the shelves are; a popover
-// or sheet opens only when asked.
+// sheet from the bottom over the window's body, the panel beside the thread
+// too, as Matter's dialogs are: that panel covers the thread, and Matter makes
+// what it covers inert. Open or closed docked is the person's choice,
+// remembered for every thread as the shelves are; a popover or sheet opens
+// only when asked.
 //
 // One card element is drawn always, hidden while closed, and only moves
 // between its places, so the Git act's dialogs and pushes run on while it is
-// closed and nothing is drawn anew as the window resizes.
+// closed and nothing is drawn anew as the window resizes: React draws it into
+// one steady element (`host`), which the slot of its place takes in.
 import type { QuarkClient } from "@matter/sdk/window";
 import {
+  ModalBackdrop,
   ProblemNotice,
   useCompact,
   usePopover,
@@ -33,6 +37,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { commands } from "../../src/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { useThreadPrActs } from "../pr/thread-acts.ts";
@@ -40,7 +45,7 @@ import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
 import { titleButton } from "../thread/title-button.ts";
 import { DetailsCard } from "./DetailsCard.tsx";
 import { type Placement, placementOf, popoverPlace } from "./placement.ts";
-import { DetailsReveal } from "./reveal.ts";
+import { DetailsOver, DetailsReveal } from "./reveal.ts";
 import "./details.css";
 
 /** The title row's signs, T3's: a menu in a square for the card, a panel at
@@ -76,16 +81,6 @@ function useKeptOpen() {
 
 /** The title row's Thread details button, found from the card. */
 const buttonOf = (from: HTMLElement) => titleButton(from, "Thread details");
-
-/** What had the focus as the sheet opened, outside it: on a compact page the
- * title's trigger, which Matter gives the focus back to as its own sheet
- * closes on Thread details. */
-const openerOf = (sheet: HTMLElement): HTMLElement | null => {
-  const focused = document.activeElement;
-  return focused instanceof HTMLElement && focused !== document.body && !sheet.contains(focused)
-    ? focused
-    : buttonOf(sheet);
-};
 
 /** What Tab may land on in the card. */
 const TAB_STOPS =
@@ -146,17 +141,37 @@ const placePopover = (holder: HTMLElement, stage: HTMLElement, card: HTMLElement
   return button;
 };
 
+/** Matter's main area under the panel beside it. A dialog open in the window
+ * makes the page inert too, but covers no card. */
+const COVERED = ".matter-sidebar-main[inert]";
+
+/** Where the card's steady element is: in the conversation, or in the sheet. */
+function Slot({ host }: { host: HTMLElement }) {
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => slot.current?.append(host), [host]);
+  return <div ref={slot} className="code-details-slot" />;
+}
+
 export function ThreadDetails({ thread, client }: { thread: Thread; client: QuarkClient }) {
   const compact = useCompact();
   const [kept, keep] = useKeptOpen();
   const [floating, setFloating] = useState(false);
   // None until the main area is measured: nothing shows, or reads, before.
   const [placement, setPlacement] = useState<Placement | null>(null);
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "code-details-slot";
+    return element;
+  });
   const holder = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLElement | null>(null);
-  const mode = compact ? "sheet" : placement === "docked" ? "docked" : "popover";
+  // Opened while the panel beside the thread covers it, as in a narrow window.
+  const [covered, setCovered] = useState(false);
+  const mode =
+    compact || (floating && covered) ? "sheet" : placement === "docked" ? "docked" : "popover";
   const shown = placement === null && !compact ? false : mode === "docked" ? kept : floating;
+  const over = mode === "sheet" && floating;
   const terminal = useTerminalToggle(thread, () => holder.current);
 
   const onRoomResize = useEffectEvent((room: HTMLElement) => {
@@ -171,7 +186,7 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
   // folded, and keeps an open popover aligned under its button using a single
   // ResizeObserver instead of two.
   useLayoutEffect(() => {
-    const room = holder.current?.parentElement;
+    const room = holder.current?.closest<HTMLElement>(".code-chat");
     if (!room) return;
     setPlacement(placementOf({ width: room.clientWidth, height: room.clientHeight }));
     const observer = new ResizeObserver(() => onRoomResize(room));
@@ -183,24 +198,36 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
     if (mode === "docked") setFloating(false);
   }, [mode]);
 
+  // The page turned compact or wide: what was open there closes, rather than
+  // come up again over a dialog opened from it.
+  useLayoutEffect(() => {
+    void compact;
+    setFloating(false);
+  }, [compact]);
+
   const close = useCallback(() => {
     setFloating(false);
     button.current?.focus();
   }, []);
-  // A popover or sheet closes on Escape and on a press outside the card or
-  // its button; the focus goes back to the button.
-  usePopover([card, button], mode !== "docked" && floating, close, close);
+  // A popover closes on Escape and on a press outside the card or its button;
+  // the focus goes back to the button. A sheet's scrim does the same.
+  usePopover([card, button], mode === "popover" && floating, close, close);
 
   // Folded and open: under its button, kept there as the window resizes;
   // the focus goes to it.
   useLayoutEffect(() => {
     const box = holder.current;
     const inside = card.current;
-    const stage = box?.parentElement;
-    if (!box || !inside || !stage || mode === "docked" || !floating) return;
-    if (mode === "sheet") button.current = openerOf(box);
+    const stage = box?.closest<HTMLElement>(".code-chat");
+    if (over) {
+      // The scrim gives the focus back to what had it.
+      button.current = null;
+      inside?.focus({ preventScroll: true });
+      return;
+    }
+    if (!box || !inside || !stage || mode !== "popover" || !floating) return;
     const place = () => {
-      if (mode === "popover") button.current = placePopover(box, stage, inside);
+      button.current = placePopover(box, stage, inside);
     };
     place();
     inside.focus({ preventScroll: true });
@@ -211,25 +238,26 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
         place();
       });
     };
-    if (mode === "popover") globalThis.addEventListener("resize", onWindowResize);
+    globalThis.addEventListener("resize", onWindowResize);
     return () => {
-      if (mode === "popover") globalThis.removeEventListener("resize", onWindowResize);
+      globalThis.removeEventListener("resize", onWindowResize);
       cancelAnimationFrame(frame);
       for (const key of ["left", "top", "width"] as const) box.style[key] = "";
       inside.style.maxHeight = "";
     };
-  }, [mode, floating]);
+  }, [mode, floating, over]);
 
-  const toggle = () => {
-    if (mode === "docked") keep(!kept);
-    else {
-      button.current = holder.current === null ? null : buttonOf(holder.current);
-      setFloating(!floating);
-    }
-  };
   const reveal = () => {
-    if (mode === "docked") keep(true);
-    else setFloating(true);
+    if (mode === "docked") return keep(true);
+    // Open already, it stays where it is.
+    if (!floating) setCovered(holder.current?.closest(COVERED) != null);
+    setFloating(true);
+  };
+  const toggle = () => {
+    if (mode === "docked") return keep(!kept);
+    button.current = holder.current === null ? null : buttonOf(holder.current);
+    if (floating) setFloating(false);
+    else reveal();
   };
   const details = {
     label: "Thread details",
@@ -257,52 +285,63 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
       {/* On a phone, the pull request in the panel's front adds its acts after these. */}
       <WindowActions actions={actions} more={prActs} />
       <ProblemNotice problem={terminal.problem} />
-      <div
-        ref={holder}
-        className="code-details"
-        data-mode={mode}
-        hidden={!shown}
-        onPointerDown={(event) => {
-          // The sheet's shade, around the card: a press there closes it.
-          if (event.target === event.currentTarget) close();
-        }}
-      >
+      {over ? (
+        <ModalBackdrop onClose={close} label="Close thread details">
+          <Slot host={host} />
+        </ModalBackdrop>
+      ) : (
+        <Slot host={host} />
+      )}
+      {createPortal(
         <div
-          ref={card}
-          className="code-details-card"
-          // A dialog while it floats, a region of the page while docked: the
-          // same element, so nothing in it is drawn anew as it moves.
-          // Modal as a sheet, Tab goes round inside it.
-          {...(asDialog
-            ? {
-                role: "dialog",
-                "aria-label": "Thread details",
-                "aria-modal": mode === "sheet",
-                onKeyDown: mode === "sheet" ? keepTabIn : undefined,
-              }
-            : { role: "complementary", "aria-label": "Thread details" })}
-          tabIndex={-1}
+          ref={holder}
+          className="code-details"
+          data-mode={mode}
+          hidden={!shown}
+          onPointerDown={(event) => {
+            // The sheet's shade, around the card: a press there closes it.
+            if (event.target === event.currentTarget) close();
+          }}
         >
-          {/* A phone's sheet has no title row: the grab, then the repository.
-              Its name stays the dialog's; a press outside, Back and Escape close it. */}
-          {mode === "sheet" ? (
-            <div className="code-details-grab" aria-hidden="true" />
-          ) : (
-            <div className="code-details-head">
-              <h2 className="code-details-title">Thread details</h2>
-            </div>
-          )}
-          <DetailsCard
-            thread={thread}
-            client={client}
-            shown={shown}
-            repositoryFirst={mode === "sheet"}
-            done={() => {
-              if (asDialog) setFloating(false);
-            }}
-          />
-        </div>
-      </div>
+          <div
+            ref={card}
+            className="code-details-card"
+            // A dialog while it floats, a region of the page while docked: the
+            // same element, so nothing in it is drawn anew as it moves.
+            // Modal as a sheet, whose scrim keeps Tab in it.
+            {...(asDialog
+              ? {
+                  role: "dialog",
+                  "aria-label": "Thread details",
+                  "aria-modal": mode === "sheet",
+                }
+              : { role: "complementary", "aria-label": "Thread details" })}
+            tabIndex={-1}
+          >
+            {/* A phone's sheet has no title row: the grab, then the repository.
+                Its name stays the dialog's; a press outside, Back and Escape close it. */}
+            {mode === "sheet" ? (
+              <div className="code-details-grab" aria-hidden="true" />
+            ) : (
+              <div className="code-details-head">
+                <h2 className="code-details-title">Thread details</h2>
+              </div>
+            )}
+            <DetailsOver.Provider value={over ? close : null}>
+              <DetailsCard
+                thread={thread}
+                client={client}
+                shown={shown}
+                repositoryFirst={mode === "sheet"}
+                done={() => {
+                  if (asDialog) setFloating(false);
+                }}
+              />
+            </DetailsOver.Provider>
+          </div>
+        </div>,
+        host,
+      )}
     </DetailsReveal.Provider>
   );
 }
