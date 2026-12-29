@@ -31,6 +31,7 @@ import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
 import { threadListService } from "../../src/list/service.ts";
 import { statusOf } from "../../src/list/status.ts";
+import { prService } from "../../src/prs/service.ts";
 import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -45,7 +46,7 @@ import { prOnBranchNow } from "../git/button.ts";
 import { answerOf, threadReads, useForgetDeletedThreads, useKeptValue } from "../kept-reads.ts";
 import { sectionsOf, shownOf } from "../list/thread-list-state.ts";
 import type { views } from "../views.ts";
-import { Part, useShellArrived } from "./arrived.tsx";
+import { Part, THREAD_ASKS, useShellArrived } from "./arrived.tsx";
 import { Chat, type ShowFile } from "./Chat.tsx";
 import { DeletedHere } from "./deleted-here.ts";
 import { fileAcross } from "./file-across.ts";
@@ -59,7 +60,11 @@ import { TerminalDrawer } from "./TerminalDrawer.tsx";
 export function ThreadPlace(props: PlaceProps<typeof views, "thread">) {
   const navigate = useNavigate<typeof views>();
   return (
-    <Framed at={{ threadId: props.params.id }} navigate={navigate}>
+    <Framed
+      at={{ threadId: props.params.id }}
+      navigate={navigate}
+      asks={props.params.panel === "pr" ? [...THREAD_ASKS, prService.handedOff] : THREAD_ASKS}
+    >
       <ThreadPage {...props} />
     </Framed>
   );

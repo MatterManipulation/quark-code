@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+// How many trips to its computer a place takes before it is drawn: it asks
+// for every state it reads at once, so a window far away waits one trip. A
+// new `useLive` or `useSetting` in the start or the thread's page that isn't
+// among what the place asks for (`Asks`) adds a trip, and fails here.
+import { testClient, testFrame, testPeers, testWindowPort } from "@matter/testing";
+import { Suspense } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, test, vi } from "vitest";
+import ui from "../ui/index.tsx";
+import { onAllMethods, PAGE_STATES, setLive } from "./thread/window-testing.tsx";
+
+// Matter's own box needs its whole page.
+vi.mock("@matter/ui", async (original) => ({
+  ...(await original<typeof import("@matter/ui")>()),
+  NewConversation: () => <i>The message box</i>,
+}));
+
+const REPOSITORY = "r00000000001";
+const THREAD = "t00000000001";
+const STATES: Readonly<Record<string, unknown>> = {
+  ...PAGE_STATES,
+  threads: [
+    {
+      id: THREAD,
+      agentKey: THREAD,
+      title: "Fix login",
+      place: { _tag: "active" },
+      order: 0,
+      activeAt: 0,
+      repositories: [
+        {
+          id: "m00000000001",
+          repositoryId: REPOSITORY,
+          folder: "app",
+          start: null,
+          worktree: { _tag: "present", branch: "code/x", base: "abc1234", port: 4100 },
+          setup: { _tag: "done", command: "none", notes: [] },
+        },
+      ],
+      held: null,
+    },
+  ],
+  repositories: [
+    {
+      id: REPOSITORY,
+      title: "acme/app",
+      source: { _tag: "remote", url: "https://github.com/acme/app.git" },
+      trust: { _tag: "repository" },
+      trustedSettings: [],
+    },
+  ],
+  syncRecords: { [REPOSITORY]: { fetchedAt: 1, failure: null, files: null } },
+  progress: [],
+  waitingForClone: {},
+  lastTarget: null,
+  scriptRuns: {},
+  handedOff: [],
+  editor: "none",
+  localChanges: 0,
+  list: { hosts: [] },
+};
+
+let gone: (() => void) | undefined;
+afterEach(() => {
+  gone?.();
+  gone = undefined;
+});
+
+/** Draws `view` with nothing answered yet, then answers a trip at a time all
+ * that was asked, `never` apart, until the calls `until` names are made: the
+ * states each trip asked for first. */
+async function arrive(view: string, params: object, until: readonly string[], never?: string) {
+  // React's own scheduler, as in Matter: `act` would hide what waits.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  const port = testWindowPort();
+  onAllMethods(port, (member) => (member === "branches" ? ["main"] : []));
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  gone = () => {
+    root.unmount();
+    element.remove();
+    vi.unstubAllGlobals();
+  };
+  const window = testPeers([{ name: "here", port, here: true }]).window(
+    testFrame().wrap(<Suspense>{ui.View && <ui.View client={testClient()} />}</Suspense>),
+    { at: { view, params } },
+  );
+  const trips: string[][] = [];
+  const known = new Set<string>();
+  const asked = () => port.follows.filter((each) => !known.has(each.member));
+  const made = () => until.every((member) => port.calls.some((each) => each.member === member));
+  root.render(window.element);
+  do {
+    await vi.waitFor(() => expect(asked().length > 0 || made()).toBe(true), 10_000);
+    // All of one trip: React has drawn what it can without an answer.
+    for (let before = -1; before !== asked().length; ) {
+      before = asked().length;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const now = asked();
+    const states = now.filter((each) => each.input === undefined).map((each) => each.member);
+    if (states.length > 0) trips.push([...new Set(states)]);
+    for (const { member } of now) {
+      known.add(member);
+      if (member !== never) setLive(port, member, STATES[member]);
+    }
+  } while (!made());
+  return { port, trips, element };
+}
+
+test("the start asks for every state it reads in one trip, and for its branches once", async () => {
+  const { port, trips, element } = await arrive("start", {}, ["engines", "branches"]);
+  expect(trips.slice(1)).toEqual([]);
+  await vi.waitFor(() => expect(element.textContent).toContain("The message box"));
+  const reads = () => port.calls.filter((each) => each.member === "branches").length;
+  expect(reads()).toBe(1);
+  // A fetch since reads them again.
+  setLive(port, "syncRecords", { [REPOSITORY]: { fetchedAt: 2, failure: null, files: null } });
+  await vi.waitFor(() => expect(reads()).toBe(2));
+});
+
+test("a thread, with its Changes, asks for every state it reads in one trip", async () => {
+  // Changes' own read, begun last, once its settings are there.
+  const { trips } = await arrive("thread", { id: THREAD }, ["open", "lineThreads"]);
+  expect(trips.slice(1)).toEqual([]);
+});
+
+test("a setting that never comes holds back only the part that reads it", async () => {
+  const { element } = await arrive("thread", { id: THREAD }, ["open"], "diffColors");
+  await vi.waitFor(() => expect(element.textContent).toContain("Opening Changes"));
+  expect(element.textContent).toContain("Thread details");
+});
