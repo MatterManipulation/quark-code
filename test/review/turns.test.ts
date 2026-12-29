@@ -6,9 +6,7 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
 import { Comparison } from "../../src/domain/diffs/shapes.ts";
-import { SETTLE_UNDO_MS, threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { edgesOf } from "../../src/review/points.ts";
 import { reviewService, type Section } from "../../src/review/service.ts";
@@ -18,9 +16,12 @@ import { threadsService } from "../../src/threads/service.ts";
 import {
   type Code,
   cloned,
+  commit,
   folderOf,
   git,
+  membershipOf,
   originRepo,
+  settledWorktrees,
   setupEnded,
   start,
   startedThread,
@@ -60,24 +61,9 @@ describe("A turn's checkpoints", () => {
       const history = yield* quark.call(reviewService.history, { threadId: id });
       assert.deepStrictEqual(history[0]?.counts, { files: 1, additions: 1, deletions: 0 });
       const folder = folderOf(quark, id, membership);
-      git(folder, "add", "first.txt");
-      git(
-        folder,
-        "-c",
-        "user.name=Pat",
-        "-c",
-        "user.email=pat@example.invalid",
-        "commit",
-        "--quiet",
-        "-m",
-        "Record the turn",
-      );
-      yield* quark.call(threadListService.settle, { threadId: id });
-      yield* TestClock.adjust(`${SETTLE_UNDO_MS} millis`);
-      yield* quark.until(
-        threadsService.threads,
-        (all) => all.find((t) => t.id === id)?.repositories[0]?.worktree._tag === "removed",
-      );
+      yield* commit(folder, {}, "Record the turn");
+      yield* settledWorktrees(quark, id);
+      assert.strictEqual((yield* membershipOf(quark, id)).worktree._tag, "removed");
       assert.deepStrictEqual(yield* quark.call(reviewService.turns, { threadId: id }), turns);
       assert.deepStrictEqual(
         (yield* quark.call(reviewService.history, { threadId: id }))[0]?.counts,

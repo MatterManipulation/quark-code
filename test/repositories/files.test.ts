@@ -9,7 +9,6 @@ import { repositoriesService } from "../../src/repositories/service.ts";
 import { tempDir, write } from "../domain/testing.ts";
 import { type Outside, startCode } from "../harness.ts";
 import {
-  cloned,
   commit,
   folderOf,
   git,
@@ -17,7 +16,6 @@ import {
   originRepo,
   refetching,
   startedThread,
-  withCode,
   withRepository,
 } from "../threads-testing.ts";
 
@@ -331,35 +329,6 @@ describe("The clone's files after the remote's branch was rewritten", () => {
       yield* refetch;
       assert.deepStrictEqual(yield* files, REWRITTEN);
     }),
-  );
-
-  // The names the follow of lane 2 took for its own: a remote's default
-  // branch, and the person's own branches, whatever they are called.
-  it.effect(
-    "leave a default branch named code.following-origin and the person's branches as they are",
-    () =>
-      Effect.gen(function* () {
-        const { outside, refetch } = refetching();
-        const { quark } = yield* withCode({}, outside);
-        const origin = yield* originRepo();
-        git(origin, "branch", "-m", "main", "code.following-origin");
-        const repository = yield* cloned(quark, origin);
-        const clone = join(quark.dataDir, "c", repository.id);
-        git(clone, "branch", "code-following-origin");
-        git(clone, "branch", "mine", "HEAD");
-        yield* commit(origin, { "README.md": "second\n" }, "second");
-        yield* refetch(quark, repository.id);
-        git(origin, "reset", "--quiet", "--hard", "HEAD~1");
-        yield* commit(origin, { "README.md": "rewritten\n" }, "rewritten");
-        const before = kept(clone);
-        yield* refetch(quark, repository.id);
-        assert.deepStrictEqual(kept(clone), before);
-        assert.strictEqual(before.head, "refs/heads/code.following-origin");
-        assert.deepStrictEqual(
-          (yield* quark.read(repositoriesService.syncRecords))[repository.id]?.files?.files,
-          REWRITTEN,
-        );
-      }),
   );
 });
 

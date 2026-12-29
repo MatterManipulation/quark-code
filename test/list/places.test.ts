@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { threadListService } from "../../src/list/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { type Code, start, threadOf, withCode } from "../threads-testing.ts";
+import { type Code, running, start, threadOf, withCode } from "../threads-testing.ts";
 
 describe("A thread's place", () => {
   it.effect("is pinned, snoozed and woken by hand, keeping its place in the order", () =>
@@ -87,10 +87,7 @@ describe("A thread's turn", () => {
         (turns) => turns[agentKey]?._tag === "done",
       );
       assert.deepStrictEqual(done[agentKey], { _tag: "done", at: 58_000 });
-      yield* quark.until(threadsService.agents, (agents) => {
-        const agent = agents[agentKey];
-        return agent?._tag === "open" && !agent.running;
-      });
+      yield* running(quark, agentKey, false);
       const read = yield* quark.call(threadListService.readThread, { threadId: id });
       assert.deepStrictEqual([read.place, read.status], ["active", "completed"]);
       const listed = yield* quark.call(threadListService.listThreads, {});

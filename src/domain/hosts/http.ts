@@ -5,7 +5,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Caught } from "../coded.ts";
+import { Caught, tried } from "../coded.ts";
 
 const decoder = new TextDecoder();
 const EMPTY_BYTES = new Uint8Array(0);
@@ -46,20 +46,18 @@ export class Http extends Context.Service<
         Effect.sync(() => new AbortController()),
         (controller) =>
           Effect.gen(function* () {
-            const response = yield* Effect.tryPromise({
-              try: () =>
-                fetch(request.url, {
-                  method: request.method,
-                  headers: {
-                    ...request.headers,
-                    ...(request.body === undefined ? {} : { "content-type": "application/json" }),
-                  },
-                  ...(request.body === undefined ? {} : { body: request.body }),
-                  redirect: "manual",
-                  signal: controller.signal,
-                }),
-              catch: (cause) => new Caught({ cause }),
-            }).pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())));
+            const response = yield* tried(() =>
+              fetch(request.url, {
+                method: request.method,
+                headers: {
+                  ...request.headers,
+                  ...(request.body === undefined ? {} : { "content-type": "application/json" }),
+                },
+                ...(request.body === undefined ? {} : { body: request.body }),
+                redirect: "manual",
+                signal: controller.signal,
+              }),
+            ).pipe(Effect.onInterrupt(() => Effect.sync(() => controller.abort())));
             const chunks: Uint8Array[] = [];
             let size = 0;
             let cut = false;
@@ -71,10 +69,7 @@ export class Http extends Context.Service<
                 (iterator) =>
                   Effect.gen(function* () {
                     while (true) {
-                      const next = yield* Effect.tryPromise({
-                        try: () => iterator.next(),
-                        catch: (cause) => new Caught({ cause }),
-                      }).pipe(
+                      const next = yield* tried(() => iterator.next()).pipe(
                         Effect.tapError(() =>
                           Effect.sync(() => {
                             done = true;
@@ -103,10 +98,7 @@ export class Http extends Context.Service<
                   const close = iterator.return?.bind(iterator);
                   if (done || close === undefined) return Effect.void;
                   // AsyncIteratorClose preserves the body's thrown refusal.
-                  return Effect.tryPromise({
-                    try: () => close(),
-                    catch: (cause) => new Caught({ cause }),
-                  }).pipe(Effect.catch(() => Effect.void));
+                  return tried(() => close()).pipe(Effect.catch(() => Effect.void));
                 },
               );
             }

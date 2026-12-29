@@ -15,7 +15,8 @@ export function GhSignIn({ code, openPage }: { code: string; openPage: () => voi
         that sign-in too.
       </p>
       <p className="code-gh-sign-in-code">
-        <span className="code-read-only">{code}</span>
+        {/* The code is drawn in cells: read whole, once, by a screen reader. */}
+        <span className="code-sr">{code}</span>
         {Array.from(code.matchAll(/./g), (char) =>
           char[0] === "-" ? (
             <span key={char.index} aria-hidden className="code-gh-sign-in-dash">

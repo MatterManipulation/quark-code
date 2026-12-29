@@ -93,7 +93,6 @@ export function useKeptValue<T>(
   key: string,
   answer: T | undefined,
   merge?: (before: T, next: T) => T,
-  enabled = true,
   /** Stable display identity decoupled from `readRevision`: while this hook
    * stays mounted for the same `(scope, stableKey)` and `cache.epoch`, a live
    * write invalidation refreshes in place instead of flashing empty/ghost UI.
@@ -108,9 +107,8 @@ export function useKeptValue<T>(
     stableKey: string;
     value: T | undefined;
   } | null>(null);
-  const before = enabled ? cache.get<T>(scope, key) : undefined;
+  const before = cache.get<T>(scope, key);
   const fallback =
-    enabled &&
     stableKey !== undefined &&
     mounted.current !== null &&
     mounted.current.cache === cache &&
@@ -123,16 +121,12 @@ export function useKeptValue<T>(
   const value =
     answer === undefined ? prior : prior !== undefined && merge ? merge(prior, answer) : answer;
   useLayoutEffect(() => {
-    if (!enabled) {
-      mounted.current = null;
-      return;
-    }
     if (answer !== undefined && value !== undefined) {
       cache.keep(scope, key, value);
       if (stableKey !== undefined) {
         mounted.current = { cache, epoch: cache.epoch, scope, stableKey, value };
       }
     }
-  }, [cache, scope, key, answer, value, enabled, stableKey]);
+  }, [cache, scope, key, answer, value, stableKey]);
   return value;
 }

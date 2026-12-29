@@ -65,12 +65,11 @@ export function useViewedTicks(
   const [overlay, setOverlay] = useState<Overlay>(new Map());
   const [failed, setFailed] = useState(false);
   const queued = useRef(new Map<string, { viewed: boolean; revision: string | null }>());
-  const flying = useRef(new Map<string, number>());
+  /** The files of the write that is going: presses meanwhile wait for it,
+   * one write at a time. */
+  const flying = useRef<ReadonlySet<string>>(new Set());
   const answeredAt = useRef(new Map<string, number>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const writes = useRef(0);
-  /** A write is going: presses meanwhile wait for it, one write at a time. */
-  const going = useRef(false);
   const states = read?.value
     ? new Map(read.value.files.map((file) => [file.path, file.state] as const))
     : null;
@@ -78,13 +77,11 @@ export function useViewedTicks(
 
   const flush = useEffectEvent(() => {
     timer.current = null;
-    if (going.current) return;
+    if (flying.current.size > 0) return;
     const batch = [...queued.current];
     if (batch.length === 0) return;
     queued.current = new Map();
-    going.current = true;
-    const write = ++writes.current;
-    for (const [path] of batch) flying.current.set(path, write);
+    flying.current = new Set(batch.map(([path]) => path));
     void mark
       .run({
         ...at,
@@ -95,16 +92,13 @@ export function useViewedTicks(
         ),
       })
       .then((ran) => {
-        going.current = false;
+        const sent = [...flying.current];
+        flying.current = new Set();
         // What was pressed while it went goes next.
         if (queued.current.size > 0 && timer.current === null)
           timer.current = setTimeout(flush, VIEWED_BATCH_MS);
-        const mine = batch
-          .map(([path]) => path)
-          .filter((path) => flying.current.get(path) === write);
-        for (const path of mine) flying.current.delete(path);
         if (!ran.ok) {
-          const owned = new Set(mine.filter((path) => !queued.current.has(path)));
+          const owned = new Set(sent.filter((path) => !queued.current.has(path)));
           setOverlay((before) => {
             const next = new Map(before);
             for (const [path, { viewed }] of batch)
@@ -117,14 +111,14 @@ export function useViewedTicks(
         // From the next read on, whatever it says: a push between the write
         // and that read comes back Changed, and the press must not stand over it.
         const now = Date.now();
-        for (const path of mine) answeredAt.current.set(path, now);
+        for (const path of sent) answeredAt.current.set(path, now);
       });
   });
 
   // A read settles the presses it answers.
   const settle = useEffectEvent(() => {
     if (readAt === null) return;
-    const waiting = new Set([...queued.current.keys(), ...flying.current.keys()]);
+    const waiting = new Set([...queued.current.keys(), ...flying.current]);
     const answered = new Map(answeredAt.current);
     setOverlay((before) => settled(before, states, readAt, waiting, answered));
     for (const [path, answered] of answeredAt.current)

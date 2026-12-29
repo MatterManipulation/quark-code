@@ -55,16 +55,12 @@ export const listHandlers = Effect.gen(function* () {
             (entry) => entry.ref,
           ),
         );
+        const sized = SIZED.has(sort) ? yield* lists.stats(refs) : { stats: [], failure: null };
         const sizes = new Map(
-          SIZED.has(sort)
-            ? (yield* lists.stats(refs)).stats.map(
-                (each) =>
-                  [
-                    prKey(each.ref),
-                    { additions: each.additions, deletions: each.deletions },
-                  ] as const,
-              )
-            : [],
+          sized.stats.map(
+            (each) =>
+              [prKey(each.ref), { additions: each.additions, deletions: each.deletions }] as const,
+          ),
         );
         const { answer, next } = answerOf({
           of,
@@ -73,6 +69,7 @@ export const listHandlers = Effect.gen(function* () {
           sort,
           text: askOf(scope).text,
           sizes,
+          unsized: sized.failure,
         });
         return { ...answer, next: next === null ? null : yield* lists.keep(next) };
       }),

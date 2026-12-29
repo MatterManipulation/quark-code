@@ -130,20 +130,10 @@ const ThreadEntry = Schema.Struct({
 
 /** One item of a pull request's activity. */
 export const ActivityItem = Schema.Union([
-  Schema.TaggedStruct("comment", {
-    id: Schema.String,
-    author: Schema.NullOr(Account),
-    body: Schema.String,
-    at: Schema.String,
-    url: Schema.NullOr(Schema.String),
-  }),
+  Schema.TaggedStruct("comment", ThreadEntry.fields),
   Schema.TaggedStruct("verdict", {
-    id: Schema.String,
-    author: Schema.NullOr(Account),
+    ...ThreadEntry.fields,
     verdict: Schema.NullOr(PrReviewState),
-    body: Schema.String,
-    at: Schema.String,
-    url: Schema.NullOr(Schema.String),
     /** Given on the head read now; null where the host doesn't say. */
     onHead: Schema.NullOr(Schema.Boolean),
   }),

@@ -1,7 +1,7 @@
 // The review guides' service: the window's reads and acts (its Guide tab and
-// Settings come later, over these), and the agent's three tools, T3's
-// `write_pull_request_guides` and `read_pull_request_guide` and the writer's
-// own `submit_pull_request_guide`. The window imports this file: no Node here.
+// Settings), and the agent's three tools, T3's `write_pull_request_guides` and
+// `read_pull_request_guide` and the writer's own `submit_pull_request_guide`.
+// The window imports this file: no Node here.
 import { CodedError, defineService } from "@matter/sdk";
 import * as Schema from "effect/Schema";
 import { PrRefreshWait } from "../domain/prs/failures.ts";
@@ -121,7 +121,7 @@ const Outcome = Schema.Struct({
 const AnsweredStop = Schema.Struct({ ...GuideStop.fields, moreFiles: Schema.Int });
 
 export const guidesService = defineService("guides", {
-  /** The person's settings for guides; their page comes later. */
+  /** The person's settings for guides. */
   settings: GuideSettings,
   setSettings: { input: { settings: GuideSettings }, errors: [] },
   /** A pull request's guide, its run and its head now, while a window shows

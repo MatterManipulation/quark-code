@@ -56,20 +56,14 @@ function Marker({ event, muted = false }: { event: TimelineEvent; muted?: boolea
 
 function IconMarker({ glyph }: { glyph: Parameters<typeof Glyph>[0]["name"] }) {
   return (
-    <span className="code-pr-marker" data-icon="">
+    <span className="code-pr-marker">
       <Glyph name={glyph} />
     </span>
   );
 }
 
 /** One comment, as T3's ConversationCard: who, what, when, its tools, its words. */
-function ConversationCard({
-  event,
-  showPath = true,
-}: {
-  event: TimelineEvent;
-  showPath?: boolean;
-}) {
+function ConversationCard({ event }: { event: TimelineEvent }) {
   return (
     <article className="code-pr-event-card">
       <div className="code-pr-event-head">
@@ -80,12 +74,6 @@ function ConversationCard({
           </span>
           <MetaLine className="code-pr-small">
             <When at={event.at} />
-            {showPath && event.path !== null && (
-              <span className="code-pr-path-small">
-                <Glyph name="fileCode" />
-                {event.path}
-              </span>
-            )}
           </MetaLine>
         </div>
         {event.comment !== undefined && <Reactions comment={event.comment} />}
@@ -175,11 +163,11 @@ function ThreadEvent({ event }: { event: TimelineEvent }) {
       </div>
       {expanded && (
         <>
-          <ConversationCard event={event} showPath={false} />
+          <ConversationCard event={event} />
           {thread.replies.length > 0 && (
             <div className="code-pr-event-replies">
               {thread.replies.map((reply) => (
-                <ConversationCard key={reply.id} event={reply} showPath={false} />
+                <ConversationCard key={reply.id} event={reply} />
               ))}
             </div>
           )}
@@ -221,12 +209,6 @@ function CommitEvent({ event }: { event: TimelineEvent }) {
 }
 
 function LifecycleEvent({ event }: { event: TimelineEvent }) {
-  const label =
-    event.kind === "opened"
-      ? "Pull request opened"
-      : event.kind === "merged"
-        ? "Pull request merged"
-        : "Pull request closed";
   return (
     <div className="code-pr-event" data-kind={event.kind}>
       <IconMarker
@@ -237,7 +219,7 @@ function LifecycleEvent({ event }: { event: TimelineEvent }) {
       <div className="code-pr-lifecycle">
         <span>
           {event.actor !== null && <strong>{event.actor.name}</strong>}
-          <strong>{label}</strong>
+          <strong>{event.title}</strong>
         </span>
         <span className="code-pr-small code-pr-muted">
           <When at={event.at} />
@@ -304,13 +286,6 @@ function Row({ row, newest }: { row: TimelineRow; newest: string | null }) {
   const outcome = outcomeOf(event.comment?.verdict ?? null);
   if (outcome !== null)
     return <VerdictEvent event={event} outcome={outcome} stale={isStale(event.at, newest)} />;
-  if (event.kind === "comment" || event.kind === "review")
-    return (
-      <div className="code-pr-event" data-kind="comment">
-        <Marker event={event} />
-        <ConversationCard event={event} />
-      </div>
-    );
   return <LifecycleEvent event={event} />;
 }
 
