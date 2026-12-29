@@ -211,7 +211,7 @@ function MembershipSetup({
           >
             <span>{title}</span>
             <span
-              className="code-setup-words"
+              className="code-setup-words code-truncate"
               role={standing.kind === "failed" && !fold.open ? "alert" : undefined}
             >
               {line}

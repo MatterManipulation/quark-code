@@ -4,8 +4,9 @@
 // is its repository's on the host, so its repository must be one of Code's.
 import type { AgentKey } from "@matter/sdk";
 import * as Effect from "effect/Effect";
-import { type HostRepo, hostRepoOf, repoSlug } from "../domain/hosts/repo.ts";
+import { hostRepoOf, repoSlug, sameRepo } from "../domain/hosts/repo.ts";
 import { type PrRef, prKey, prName } from "../domain/prs/model.ts";
+import { prOfUrl } from "../prs/name.ts";
 import { PullRequests } from "../prs/prs.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { hasRemote, type Remote } from "../repositories/syncing.ts";
@@ -31,31 +32,6 @@ export interface Target {
   readonly repository?: string;
   readonly number?: number;
 }
-
-const GITHUB_PR = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
-const BITBUCKET_PR =
-  /^https:\/\/bitbucket\.org\/([^/]+)\/([^/]+)\/pull-requests\/(\d+)(?:[/?#].*)?$/i;
-
-/** The pull request a host's page for it names; none for any other address. */
-export const prOfUrl = (url: string): PrRef | null => {
-  const trimmed = url.trim();
-  for (const [pattern, host] of [
-    [GITHUB_PR, "github.com"],
-    [BITBUCKET_PR, "bitbucket.org"],
-  ] as const) {
-    const found = pattern.exec(trimmed);
-    if (found === null) continue;
-    const [, owner = "", name = "", number = "0"] = found;
-    const parsed = Number(number);
-    if (!Number.isSafeInteger(parsed) || parsed < 1) return null;
-    return { repo: { host, owner, name }, number: parsed };
-  }
-  return null;
-};
-
-/** Hosts compare repositories without case. */
-const sameRepo = (one: HostRepo, other: HostRepo) =>
-  one.host === other.host && repoSlug(one).toLowerCase() === repoSlug(other).toLowerCase();
 
 export const locator = Effect.gen(function* () {
   const repositories = yield* Repositories;

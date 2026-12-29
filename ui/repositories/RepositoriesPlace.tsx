@@ -151,7 +151,7 @@ export function Add({
     >
       {!sheet && <h2 id="code-add">Add a repository</h2>}
       <form
-        className="code-form code-form-two"
+        className="code-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (acting.current || busy || entry === "" || refused) return;

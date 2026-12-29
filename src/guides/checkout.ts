@@ -7,7 +7,8 @@
 // again when the head isn't in it yet, which brings origin's branches, so a
 // head no branch of origin has (a fork's) isn't found.
 import * as Effect from "effect/Effect";
-import { Git, text } from "../domain/git/git.ts";
+import { commitOf } from "../domain/git/commit-of.ts";
+import { Git } from "../domain/git/git.ts";
 import { parseReviewGuideChange } from "./normalize.ts";
 import { GuideFailed } from "./service.ts";
 
@@ -18,16 +19,6 @@ const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const
 const CHANGE_BYTES = 64 * 1024 * 1024;
 
 const failed = (detail: string) => new GuideFailed({ reason: detail });
-
-/** The commit `revision` names in the clone, if it names one. */
-const commitOf = (repository: string, cwd: string, revision: string) =>
-  Effect.gen(function* () {
-    const ran = yield* (yield* Git).run(
-      ["rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`],
-      { cwd, repository, ok: [1] },
-    );
-    return ran.code === 0 ? text(ran.stdout).trim() : null;
-  });
 
 /** The full commit of the head the host reported for #`number`: in the
  * clone as it is, else after `fetch`, a fetch of the clone now. */

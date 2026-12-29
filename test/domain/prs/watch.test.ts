@@ -35,6 +35,8 @@ const comment = (id: string, author: Account = REVIEWER, body = "Please rename t
   line: null,
 });
 
+const comments = (n: number) => Array.from({ length: n }, (_, at) => comment(`issue:${at + 1}`));
+
 const status = (
   number: number,
   options: {
@@ -184,8 +186,6 @@ describe("Watch PR", () => {
   });
 
   it("pauses after three wakes in a row with nothing from the person, and Resume wakes for what is outstanding", () => {
-    const comments = (n: number) =>
-      Array.from({ length: n }, (_, at) => comment(`issue:${at + 1}`));
     const { state, wakes, paused } = run([
       read(status(1)),
       read(status(1, { comments: comments(1) })),
@@ -204,8 +204,6 @@ describe("Watch PR", () => {
   });
 
   it("counts again from the person's message", () => {
-    const comments = (n: number) =>
-      Array.from({ length: n }, (_, at) => comment(`issue:${at + 1}`));
     const { wakes, paused } = run([
       read(status(1)),
       read(status(1, { comments: comments(1) })),
@@ -338,8 +336,6 @@ describe("Watch PR", () => {
   });
 
   it("takes back a wake a turn kept from going: its news waits, and it doesn't count", () => {
-    const comments = (n: number) =>
-      Array.from({ length: n }, (_, at) => comment(`issue:${at + 1}`));
     const { state } = run([
       read(status(1)),
       read(status(1, { comments: comments(1) })),

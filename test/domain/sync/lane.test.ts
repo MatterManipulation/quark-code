@@ -135,23 +135,9 @@ describe("The sync lane", () => {
   // out of the line while `second` still waits), before `first` is told.
   const handing = (then: (lane: Lane, first: Fiber.Fiber<unknown>) => Effect.Effect<void>) =>
     Effect.gen(function* () {
-      const lane = yield* makeLane;
-      const log: string[] = [];
-      const release = yield* Deferred.make<void>();
-      const holding = yield* Effect.forkChild(
-        Deferred.await(release).pipe(lane.turn("queued", "held")),
-      );
-      yield* until(lane, (keys) => keys.length === 0);
-      const turn = (turn: Turn, key: string) =>
-        Effect.gen(function* () {
-          const fiber = yield* Effect.forkChild(
-            Effect.sync(() => log.push(key)).pipe(lane.turn(turn, key)),
-          );
-          yield* until(lane, (keys) => keys.includes(key));
-          return fiber;
-        });
-      const first = yield* turn("queued", "first");
-      const second = yield* turn("queued", "second");
+      const { lane, log, release, holding, ask } = yield* held;
+      const first = yield* ask("queued", "first");
+      const second = yield* ask("queued", "second");
       const watching = yield* Effect.forkChild(
         until(lane, (keys) => keys.length === 1 && keys[0] === "second").pipe(
           Effect.andThen(then(lane, first)),
@@ -175,11 +161,11 @@ describe("The sync lane", () => {
       const { lane, log } = yield* handing((_, first) =>
         Effect.sync(() => first.interruptUnsafe()),
       );
-      assert.deepStrictEqual(log, ["second"]);
+      assert.deepStrictEqual(log, ["held ends", "second"]);
       assert.deepStrictEqual(yield* lane.waitingNow, []);
       // Free again: a new turn takes it at once.
       yield* Effect.sync(() => log.push("again")).pipe(lane.turn("waited", "again"));
-      assert.deepStrictEqual(log, ["second", "again"]);
+      assert.deepStrictEqual(log, ["held ends", "second", "again"]);
     }),
   );
 
@@ -188,7 +174,7 @@ describe("The sync lane", () => {
       const { lane, log } = yield* handing((lane) =>
         Effect.andThen(lane.awaited("first"), lane.awaited("second")),
       );
-      assert.deepStrictEqual(log, ["first", "second"]);
+      assert.deepStrictEqual(log, ["held ends", "first", "second"]);
       assert.deepStrictEqual(yield* lane.waitingNow, []);
     }),
   );

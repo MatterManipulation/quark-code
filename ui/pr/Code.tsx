@@ -92,65 +92,18 @@ function indexFile(file: PrDiffFile): FileIndex {
     { readonly position: PrReviewPosition; readonly hunk: number }
   >();
   if (file.lines.kind !== "text") return { places, anchored };
-  const rightHunk = new Map<number, number>();
-  const leftHunk = new Map<number, number>();
-  for (let hunkIndex = 0; hunkIndex < file.lines.hunks.length; hunkIndex += 1) {
-    const hunk = file.lines.hunks[hunkIndex];
-    if (hunk === undefined) continue;
-    for (const each of hunk.lines) {
-      if (each.new !== null && !rightHunk.has(each.new)) rightHunk.set(each.new, hunkIndex);
-      if (each.kind !== "add" && each.old !== null && !leftHunk.has(each.old))
-        leftHunk.set(each.old, hunkIndex);
+  for (const [index, hunk] of file.lines.hunks.entries())
+    for (const line of hunk.lines) {
+      const position = positionOf(line);
+      if (position === null) continue;
+      // A removed line is drawn on the old side, any other where it is now.
+      const place = line.kind === "del" ? `old:${line.old}` : `new:${line.new}`;
+      anchored.set(place, { position, hunk: index });
+      if (line.new !== null) places.set(`right:${line.new}`, place);
+      if (line.kind !== "add" && line.old !== null) places.set(`left:${line.old}`, place);
     }
-  }
-  for (const hunk of file.lines.hunks) {
-    for (const each of hunk.lines) {
-      if (each.new !== null) {
-        const rightKey = `right:${each.new}`;
-        if (!places.has(rightKey)) places.set(rightKey, `new:${each.new}`);
-        const newKey = `new:${each.new}`;
-        if (!anchored.has(newKey)) {
-          const position = positionOf(each);
-          if (position !== null) {
-            const { line: number, side } = anchorOf(position);
-            const hunkIndex = side === "right" ? rightHunk.get(number) : leftHunk.get(number);
-            if (hunkIndex !== undefined) anchored.set(newKey, { position, hunk: hunkIndex });
-          }
-        }
-      }
-      if (each.kind !== "add" && each.old !== null) {
-        const leftKey = `left:${each.old}`;
-        if (!places.has(leftKey))
-          places.set(leftKey, each.kind === "del" ? `old:${each.old}` : `new:${each.new}`);
-        if (each.kind === "del") {
-          const oldKey = `old:${each.old}`;
-          if (!anchored.has(oldKey)) {
-            const position = positionOf(each);
-            if (position !== null) {
-              const { line: number, side } = anchorOf(position);
-              const hunkIndex = side === "right" ? rightHunk.get(number) : leftHunk.get(number);
-              if (hunkIndex !== undefined) anchored.set(oldKey, { position, hunk: hunkIndex });
-            }
-          }
-        }
-      }
-    }
-  }
   return { places, anchored };
 }
-
-/** The place a line comment or thread is drawn under: a removed line on the
- * old side, any other where it is now, on the new. */
-const placeOf = (file: PrDiffFile, side: "left" | "right", line: number): string | null => {
-  if (file.lines.kind !== "text") return null;
-  for (const hunk of file.lines.hunks)
-    for (const each of hunk.lines) {
-      if (side === "right" && each.new === line) return `new:${line}`;
-      if (side === "left" && each.kind !== "add" && each.old === line)
-        return each.kind === "del" ? `old:${line}` : `new:${each.new}`;
-    }
-  return null;
-};
 
 /** A page of the diff as it last landed, and whether it is reading. */
 interface Landed {
@@ -791,10 +744,9 @@ const isFolded = (
   viewed: boolean,
 ) => choices.get(path) ?? (override === null ? viewed : override === "folded");
 
-/** A link into the pull request's changes to show, and when it was followed. */
+/** A link into the pull request's changes to show. */
 export interface Reveal {
   readonly link: DiffLink;
-  readonly asked: number;
 }
 
 export function CodeTab({
@@ -909,7 +861,6 @@ function CodeScope({
     readKey(prService.viewed.member, revision),
     viewedNow && answered(viewedNow) ? viewedNow : undefined,
     undefined,
-    true,
     prService.viewed.member,
   );
   const viewedValue = viewedRead.kind === "failed" ? undefined : heldViewed;
@@ -1024,14 +975,16 @@ function CodeScope({
     }
     const byFile = new Map<string, PrDiffFile>();
     for (const file of files) byFile.set(file.path, file);
+    // Each file a thread names, indexed once.
+    const indexed = new Map<string, FileIndex>();
     const byPath = new Map<string, PrReviewThread[]>();
     const unplaced: PrReviewThread[] = [];
     for (const thread of threads) {
       const file = byFile.get(thread.path);
+      if (file !== undefined && !indexed.has(file.path)) indexed.set(file.path, indexFile(file));
       if (
         file !== undefined &&
-        thread.line !== null &&
-        placeOf(file, thread.side, thread.line) !== null
+        indexed.get(file.path)?.places.has(`${thread.side}:${thread.line}`)
       ) {
         const list = byPath.get(file.path);
         if (list) list.push(thread);

@@ -4,24 +4,17 @@
 // can't be connected for this stage: what it answers to writes is hand-built).
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-import type { Credential } from "../../../src/domain/hosts/api.ts";
 import * as Bitbucket from "../../../src/domain/hosts/bitbucket.ts";
 import * as GitHub from "../../../src/domain/hosts/github.ts";
 import { ReadHead } from "../../../src/domain/prs/model.ts";
 import { refusedForAgents } from "../../../src/prs/name.ts";
-import { fixture, replay } from "../testing.ts";
+import {
+  bitbucketCredential as bitbucket,
+  fixture,
+  githubCredential as github,
+  replay,
+} from "../testing.ts";
 
-const github: Credential = {
-  host: "github.com",
-  authorization: Redacted.make("Bearer gho_test_token"),
-  secrets: [Redacted.make("gho_test_token")],
-};
-const bitbucket: Credential = {
-  host: "bitbucket.org",
-  authorization: Redacted.make("Basic dGVzdA=="),
-  secrets: [Redacted.make("dGVzdA==")],
-};
 const pr = {
   repo: { host: "github.com", owner: "pat-example", name: "review-sandbox" },
   number: 12,
@@ -322,6 +315,37 @@ describe("A review on GitHub", () => {
       }).pipe(Effect.provide(host.layer));
     },
   );
+
+  it.effect("a typed number GitHub doesn't have leaves what the search found", () => {
+    // GitHub's answer to such a number, as recorded 2026-12-29, with invented titles.
+    const host = replay({
+      [`POST ${GRAPHQL}#RepositoryReferences`]: {
+        body: JSON.stringify({
+          data: {
+            search: {
+              nodes: [{ __typename: "Issue", number: 120, title: "Old", issueState: "CLOSED" }],
+            },
+            repository: { issueOrPullRequest: null },
+          },
+          errors: [
+            {
+              type: "NOT_FOUND",
+              path: ["repository", "issueOrPullRequest"],
+              message: "Could not resolve to an issue or pull request with the number of 999.",
+            },
+          ],
+        }),
+      },
+    });
+    return Effect.gen(function* () {
+      const references = yield* GitHub.referencesOf(github, pr, "999");
+      assert.deepStrictEqual(
+        references.map((each) => each.number),
+        [120],
+      );
+      assert.strictEqual(host.sent.length, 1);
+    }).pipe(Effect.provide(host.layer));
+  });
 });
 
 const bbPr = {

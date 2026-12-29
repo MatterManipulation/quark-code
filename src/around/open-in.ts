@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { Caught } from "../domain/coded.ts";
+import { tried } from "../domain/coded.ts";
 import { Programs } from "../domain/programs.ts";
 import { Desktop } from "./desktop.ts";
 import {
@@ -26,8 +26,9 @@ import {
   systemdRelease,
   type Target,
 } from "./editors.ts";
+import { AppUnavailable, OpenFailed, OpenUnavailable } from "./errors.ts";
 import { localNameOf, tailnetNameOf } from "./remote-links.ts";
-import { AppUnavailable, OpenFailed, OpenUnavailable, type Reached } from "./service.ts";
+import type { Reached } from "./service.ts";
 
 /** How long a look or a launch may take; past it, it is ended. */
 const LOOK = "10 seconds";
@@ -103,10 +104,7 @@ export class OpenIn extends Context.Service<
         );
 
       const text = (file: string) =>
-        Effect.tryPromise({
-          try: () => readFile(file, "utf8"),
-          catch: (cause) => new Caught({ cause }),
-        }).pipe(Effect.catch(() => Effect.succeed(null)));
+        tried(() => readFile(file, "utf8")).pipe(Effect.catch(() => Effect.succeed(null)));
 
       const bundleId = (app: string) =>
         Effect.gen(function* () {
@@ -167,10 +165,9 @@ export class OpenIn extends Context.Service<
         const path = (env.PATH ?? "").split(delimiter).filter(Boolean);
         const entries = new Map<string, string>();
         for (const dir of dataDirs.map((each) => join(each, "applications")))
-          for (const name of yield* Effect.tryPromise({
-            try: () => readdir(dir),
-            catch: (cause) => new Caught({ cause }),
-          }).pipe(Effect.catch(() => Effect.succeed([] as string[]))))
+          for (const name of yield* tried(() => readdir(dir)).pipe(
+            Effect.catch(() => Effect.succeed([] as string[])),
+          ))
             if (!entries.has(name)) entries.set(name, join(dir, name));
         const found: Found[] = [];
         for (const editor of EDITORS) {
@@ -207,10 +204,9 @@ export class OpenIn extends Context.Service<
             const prefix = segment.slice(0, segment.indexOf("*"));
             const next: string[] = [];
             for (const folder of folders)
-              for (const name of yield* Effect.tryPromise({
-                try: () => readdir(folder),
-                catch: (cause) => new Caught({ cause }),
-              }).pipe(Effect.catch(() => Effect.succeed([] as string[]))))
+              for (const name of yield* tried(() => readdir(folder)).pipe(
+                Effect.catch(() => Effect.succeed([] as string[])),
+              ))
                 if (name.startsWith(prefix)) next.push(join(folder, name));
             folders = next;
           }

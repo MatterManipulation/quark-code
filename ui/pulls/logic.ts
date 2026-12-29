@@ -18,9 +18,6 @@ import { prKey } from "../../src/domain/prs/model.ts";
 import type { ListHost, ListScope, PrList } from "../../src/prs/list-service.ts";
 import type { PullsParams } from "./place.ts";
 
-/** T3's `PAGE_SIZE`: a page of a host's list. */
-export const PAGE = 99;
-
 /** The list the place asks for: its menus, and what was typed. */
 export const scopeOf = (params: PullsParams): ListScope => {
   const filters: ListFilters = {
@@ -54,6 +51,13 @@ export const filterCountOf = (params: PullsParams): number =>
     params.checks !== undefined,
     params.author !== undefined,
   ].filter(Boolean).length + (params.labels?.length ?? 0);
+
+/** Every host's rows. */
+export const rowsOf = (list: PrList | undefined): readonly ListEntry[] =>
+  list?.hosts.flatMap((each) => [
+    ...(each.list?.authored ?? []),
+    ...(each.list?.reviewRequested ?? []),
+  ]) ?? [];
 
 /** Each host's rows together, each group newest first. */
 export const together = (hosts: readonly ListHost[]): ListGroups => ({
@@ -92,13 +96,7 @@ export const sizedSort = (sort: ListSort) =>
 
 /** Whether the list spans both hosts: a row then says its host. */
 export const spansHosts = (list: PrList) =>
-  new Set(
-    list.hosts.flatMap((each) =>
-      [...(each.list?.authored ?? []), ...(each.list?.reviewRequested ?? [])].map(
-        (entry) => entry.ref.repo.host,
-      ),
-    ),
-  ).size > 1;
+  new Set(rowsOf(list).map((entry) => entry.ref.repo.host)).size > 1;
 
 /** Which of T3's empty states: words searched for, filters, or none. */
 export const emptyKindOf = (params: PullsParams): "search" | "filtered" | "none" =>

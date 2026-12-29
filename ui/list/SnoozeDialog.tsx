@@ -53,7 +53,9 @@ export function SnoozeDialog({
           onClose();
         }}
       >
-        <h2 id={heading}>Snooze {what}</h2>
+        <h2 id={heading} className="code-truncate">
+          Snooze {what}
+        </h2>
         <p className="code-hint">It comes back to your list then, marked Woke.</p>
         <TextField
           type="datetime-local"

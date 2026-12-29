@@ -1,8 +1,7 @@
-// What a guide's writer is told, and how a call names a pull request.
+// What a guide's writer is told.
 import { describe, expect, it } from "vitest";
 import type { PrActivity } from "../../src/domain/prs/detail.ts";
 import { buildReviewGuidePrompt, settledReviewSummary } from "../../src/guides/prompt.ts";
-import { prOfUrl } from "../../src/guides/target.ts";
 
 const input = {
   number: 12,
@@ -91,21 +90,5 @@ describe("The writer's prompt", () => {
       "- a.ts (resolved, ada): Use the existing helper",
       `- c.ts (outdated, ada): ${"y".repeat(200)}…`,
     ]);
-  });
-});
-
-describe("A pull request's address", () => {
-  it("names a GitHub or Bitbucket pull request, and nothing else", () => {
-    expect(prOfUrl("https://github.com/acme/app/pull/12/files")).toEqual({
-      repo: { host: "github.com", owner: "acme", name: "app" },
-      number: 12,
-    });
-    expect(prOfUrl("https://bitbucket.org/ws/repo/pull-requests/7")).toEqual({
-      repo: { host: "bitbucket.org", owner: "ws", name: "repo" },
-      number: 7,
-    });
-    expect(prOfUrl("https://github.com.evil.example/acme/app/pull/12")).toBeNull();
-    expect(prOfUrl("http://github.com/acme/app/pull/12")).toBeNull();
-    expect(prOfUrl("https://github.com/acme/app/issues/12")).toBeNull();
   });
 });

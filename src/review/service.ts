@@ -193,6 +193,20 @@ const readFailures = [
   GitInputInvalid,
   ...gitFailures,
 ] as const;
+const restoreFailures = [
+  ...readFailures,
+  AgentWorking,
+  ThreadChanged,
+  SetupRunning,
+  RestoreRefused,
+  FileChanged,
+  RestoreStale,
+  NothingToRestore,
+  RestoreStopped,
+  RestoreLandedElsewhere,
+  WorktreeMoved,
+  OperationUnfinished,
+] as const;
 
 const pageCursor = Schema.optionalKey(
   Schema.String.check(Schema.isMaxCodePoints(512)).annotate({
@@ -345,20 +359,7 @@ export const reviewService = defineService("review", {
   restore: {
     input: { threadId: ThreadId, target: RestoreTarget },
     output: Schema.Struct({ restored: Schema.Array(Schema.String) }),
-    errors: [
-      ...readFailures,
-      AgentWorking,
-      ThreadChanged,
-      SetupRunning,
-      RestoreRefused,
-      FileChanged,
-      RestoreStale,
-      NothingToRestore,
-      RestoreStopped,
-      RestoreLandedElsewhere,
-      WorktreeMoved,
-      OperationUnfinished,
-    ],
+    errors: restoreFailures,
   },
 
   /** The person's comment on lines of a diff, sent to the thread's agent as
@@ -416,22 +417,7 @@ export const reviewService = defineService("review", {
    * earlier agent remains owned by the thread until deletion. */
   editFrom: {
     input: { threadId: ThreadId, point: Schema.Int, files: Schema.Boolean },
-    errors: [
-      ...readFailures,
-      ConversationMoved,
-      AgentWorking,
-      TurnNotForkable,
-      ThreadChanged,
-      SetupRunning,
-      RestoreRefused,
-      FileChanged,
-      RestoreStale,
-      NothingToRestore,
-      RestoreStopped,
-      RestoreLandedElsewhere,
-      WorktreeMoved,
-      OperationUnfinished,
-    ],
+    errors: [...restoreFailures, ConversationMoved, TurnNotForkable],
   },
 
   /** A page of a comparison's files in path order, `PAGE` at most; `after`
@@ -511,20 +497,7 @@ export const reviewAgentService = defineService("review-agent", {
       destructive: true,
     },
     output: Schema.Struct({ restored: Schema.Array(Schema.String) }),
-    errors: [
-      ...readFailures,
-      AgentWorking,
-      ThreadChanged,
-      SetupRunning,
-      RestoreRefused,
-      FileChanged,
-      RestoreStale,
-      NothingToRestore,
-      RestoreStopped,
-      RestoreLandedElsewhere,
-      WorktreeMoved,
-      OperationUnfinished,
-    ],
+    errors: restoreFailures,
   },
   commentOnLines: {
     input: {
@@ -570,23 +543,7 @@ export const reviewAgentService = defineService("review-agent", {
       asks: true,
       destructive: true,
     },
-    errors: [
-      ...readFailures,
-      NotForOwnAgent,
-      ConversationMoved,
-      AgentWorking,
-      TurnNotForkable,
-      ThreadChanged,
-      SetupRunning,
-      RestoreRefused,
-      FileChanged,
-      RestoreStale,
-      NothingToRestore,
-      RestoreStopped,
-      RestoreLandedElsewhere,
-      WorktreeMoved,
-      OperationUnfinished,
-    ],
+    errors: [...restoreFailures, NotForOwnAgent, ConversationMoved, TurnNotForkable],
   },
   replyOnLine: {
     input: { ...toolThreadInput, ...LineReplyInput.fields },

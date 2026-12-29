@@ -11,10 +11,10 @@ import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { threadListService } from "../../src/list/service.ts";
-import type { ThreadId } from "../../src/stored/ids.ts";
-import { threadsService } from "../../src/threads/service.ts";
+import { heldPoint } from "../domain/testing.ts";
 import { acted, mergedPull, openPulls, PULLS, prAnswers, withGitHub } from "../git/git-testing.ts";
 import type { Outside } from "../harness.ts";
+import { running, threadOf } from "../threads-testing.ts";
 import { eventually, readAgain, readUntil, withPr, withPrOn } from "./prs-testing.ts";
 
 const API = "https://api.github.com/repos/acme/app";
@@ -41,15 +41,16 @@ const answering = (): NonNullable<Outside["answers"]> => ({
   },
 });
 
-/** The thread's agent key. */
-const agentOf = (quark: Effect.Success<ReturnType<typeof withPr>>["quark"], id: ThreadId) =>
-  Effect.map(
-    quark.read(threadsService.threads),
-    (all) => all.find((thread) => thread.id === id)?.agentKey ?? "",
-  );
-
 const wakes = (quark: Effect.Success<ReturnType<typeof withPr>>["quark"]) =>
   quark.agents.messages.filter((each) => each.text.startsWith("Watch:"));
+
+/** Watch on for the thread, its first read taken as history. */
+const watching = ({ quark, at }: Pick<Effect.Success<ReturnType<typeof withPr>>, "quark" | "at">) =>
+  Effect.gen(function* () {
+    yield* readUntil(quark, (state) => state === "open");
+    yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
+    yield* readAgain(quark);
+  });
 
 /** Watch on for the thread, then paused by three wakes with nothing from the person between. */
 const pausedWatch = (
@@ -58,10 +59,8 @@ const pausedWatch = (
 ) =>
   Effect.gen(function* () {
     const { quark, at } = code;
-    yield* readUntil(quark, (state) => state === "open");
-    yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
-    yield* readAgain(quark);
-    const key = yield* agentOf(quark, at.threadId);
+    yield* watching(code);
+    const key = (yield* threadOf(quark, at.threadId)).agentKey;
     const said: (readonly [number, string, string])[] = [];
     for (let n = 1; n <= 3; n += 1) {
       said.push([10 + n, "sam-example", `Comment ${n}`]);
@@ -129,7 +128,7 @@ describe("Watch PR", () => {
       yield* quark.restart;
       assert.deepStrictEqual(yield* quark.read(gitService.watches), { [at.threadId]: "on" });
       yield* readAgain(quark);
-      const key = yield* agentOf(quark, at.threadId);
+      const key = (yield* threadOf(quark, at.threadId)).agentKey;
       yield* code.turn(key, true);
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([3, "sam-example", "One more thing"]) });
       yield* readAgain(quark);
@@ -224,16 +223,11 @@ describe("Watch PR", () => {
   );
 
   /** Git's worktree removal held until `release`, saying when it starts. */
-  const holdingRemoval = () =>
-    Effect.gen(function* () {
-      const held = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const gitWaits = (args: readonly string[]) =>
-        args[0] === "worktree" && args[1] === "remove"
-          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(release))
-          : undefined;
-      return { held, release, gitWaits };
-    });
+  const holdingRemoval = Effect.map(heldPoint, (point) => ({
+    ...point,
+    gitWaits: (args: readonly string[]) =>
+      args[0] === "worktree" && args[1] === "remove" ? point.wait : undefined,
+  }));
 
   /** No wake, after letting what was told run on a while. */
   const stillNoWake = (quark: Effect.Success<ReturnType<typeof withPr>>["quark"]) =>
@@ -247,21 +241,19 @@ describe("Watch PR", () => {
     () =>
       Effect.gen(function* () {
         const answers = answering();
-        const hold = yield* holdingRemoval();
+        const hold = yield* holdingRemoval;
         const { quark, at } = yield* withPr(answers, { gitWaits: hold.gitWaits });
         // Released whatever happens, before Code stops, so a failed test ends.
         yield* Effect.addFinalizer(() => Deferred.succeed(hold.release, undefined));
-        yield* readUntil(quark, (state) => state === "open");
-        yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
-        yield* readAgain(quark);
+        yield* watching({ quark, at });
         // Settled by hand: past its Undo, it removes the clean worktree in the thread's lane.
         yield* quark.call(threadListService.settle, { threadId: at.threadId });
         // Its Undo time waits on Matter's clock from whenever its wait began.
-        for (let steps = 0; steps < 30 && !(yield* Deferred.isDone(hold.held)); steps += 1) {
+        for (let steps = 0; steps < 30 && !(yield* Deferred.isDone(hold.reached)); steps += 1) {
           yield* TestClock.adjust("1 second");
           yield* Effect.promise(() => new Promise((done) => setTimeout(done, 2)));
         }
-        yield* Deferred.await(hold.held);
+        yield* Deferred.await(hold.reached);
         Object.assign(answers, {
           [ISSUE_COMMENTS]: comments([30, "sam-example", "During the act"]),
         });
@@ -276,53 +268,50 @@ describe("Watch PR", () => {
   it.effect("reaches no agent for a thread deleted while its wake waited", () =>
     Effect.gen(function* () {
       const answers = answering();
-      const hold = yield* holdingRemoval();
-      const { quark, at } = yield* withPr(answers, { gitWaits: hold.gitWaits });
+      const hold = yield* holdingRemoval;
+      let opens = 0;
+      const { quark, at } = yield* withPr(answers, {
+        gitWaits: hold.gitWaits,
+        openWaits: () => {
+          opens += 1;
+          return undefined;
+        },
+      });
       // Released whatever happens, before Code stops, so a failed test ends.
       yield* Effect.addFinalizer(() => Deferred.succeed(hold.release, undefined));
-      yield* readUntil(quark, (state) => state === "open");
-      yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
-      yield* readAgain(quark);
-      const opened = quark.agents.opened.length;
+      yield* watching({ quark, at });
       const deleting = yield* Effect.forkChild(
         quark.call(threadListService.delete, { threadIds: [at.threadId] }),
       );
-      yield* Deferred.await(hold.held);
+      yield* Deferred.await(hold.reached);
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([31, "sam-example", "Too late"]) });
       yield* readAgain(quark);
       yield* Deferred.succeed(hold.release, undefined);
       yield* Fiber.join(deleting);
+      // Matter refuses an agent whose folder is gone, so a wake shows as an open asked for.
+      opens = 0;
       yield* stillNoWake(quark);
-      assert.strictEqual(quark.agents.opened.length, opened);
+      assert.strictEqual(opens, 0);
     }),
   );
 
   /** Matter's opening of an agent held, once `hold.on`, until `release`. */
-  const holdingOpen = () =>
-    Effect.gen(function* () {
-      const held = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const hold = { on: false };
-      const openWaits = () =>
-        hold.on
-          ? Effect.andThen(Deferred.succeed(held, undefined), Deferred.await(release))
-          : undefined;
-      return { hold, held, release, openWaits };
-    });
+  const holdingOpen = Effect.map(heldPoint, (point) => {
+    const hold = { on: false };
+    return { ...point, hold, openWaits: () => (hold.on ? point.wait : undefined) };
+  });
 
   it.effect("sends no wake that Turn off stopped while the agent opened", () =>
     Effect.gen(function* () {
       const answers = answering();
-      const opening = yield* holdingOpen();
+      const opening = yield* holdingOpen;
       const { quark, at } = yield* withPr(answers, { openWaits: opening.openWaits });
       yield* Effect.addFinalizer(() => Deferred.succeed(opening.release, undefined));
-      yield* readUntil(quark, (state) => state === "open");
-      yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
-      yield* readAgain(quark);
+      yield* watching({ quark, at });
       opening.hold.on = true;
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([40, "sam-example", "Stopped"]) });
       yield* readAgain(quark);
-      yield* Deferred.await(opening.held);
+      yield* Deferred.await(opening.reached);
       yield* quark.call(gitService.watch, { threadId: at.threadId, on: false });
       yield* Deferred.succeed(opening.release, undefined);
       yield* stillNoWake(quark);
@@ -332,24 +321,19 @@ describe("Watch PR", () => {
   it.effect("keeps a wake for later when a turn began while the agent opened", () =>
     Effect.gen(function* () {
       const answers = answering();
-      const opening = yield* holdingOpen();
+      const opening = yield* holdingOpen;
       const code = yield* withPr(answers, { openWaits: opening.openWaits });
       const { quark, at } = code;
       yield* Effect.addFinalizer(() => Deferred.succeed(opening.release, undefined));
-      yield* readUntil(quark, (state) => state === "open");
-      yield* quark.call(gitService.watch, { threadId: at.threadId, on: true });
-      yield* readAgain(quark);
-      const key = yield* agentOf(quark, at.threadId);
+      yield* watching(code);
+      const key = (yield* threadOf(quark, at.threadId)).agentKey;
       opening.hold.on = true;
       Object.assign(answers, { [ISSUE_COMMENTS]: comments([41, "sam-example", "Later"]) });
       yield* readAgain(quark);
-      yield* Deferred.await(opening.held);
+      yield* Deferred.await(opening.reached);
       // The person sends something: a turn begins before the wake can go.
       yield* code.turn(key, true);
-      yield* quark.until(threadsService.agents, (all) => {
-        const agent = all[key];
-        return agent?._tag === "open" && agent.running;
-      });
+      yield* running(quark, key, true);
       opening.hold.on = false;
       yield* Deferred.succeed(opening.release, undefined);
       yield* stillNoWake(quark);

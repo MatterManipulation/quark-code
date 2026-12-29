@@ -78,7 +78,6 @@ export function GuideTab({
     readKey(guidesService.guide.member, revision),
     answerOf(read) ?? undefined,
     undefined,
-    true,
     guidesService.guide.member,
   );
   const data = read.kind === "failed" ? undefined : kept;
@@ -121,23 +120,23 @@ export function GuideTab({
 
   if (guide === null)
     return (
-      <div className="code-guide-empty">
+      <div className="code-pr-unavailable code-guide-empty">
         {seenPresence}
-        <p className="code-guide-empty-title">
+        <p className="code-pr-unavailable-title">
           {running
             ? "Writing a review guide"
             : failure === null
               ? "No review guide yet"
               : "Could not write a review guide"}
         </p>
-        <p className="code-pr-muted code-guide-empty-text">
+        <p className="code-pr-muted">
           {running
             ? "An agent is reading the change. A large one takes a few minutes. You can leave; you will be told when it is ready."
             : failure === null
               ? "A guide is a tour of the change: stops through the code in reading order, with the calls only a maintainer can make."
               : FAILURE_HINT}
         </p>
-        <span className="code-guide-empty-actions">
+        <span className="code-pr-unavailable-actions">
           {writeButton(failure === null ? "Write guide" : "Try again", "sm")}
           {failure === null || running ? null : <OpenSettings size="sm" />}
         </span>

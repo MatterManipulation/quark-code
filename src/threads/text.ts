@@ -14,3 +14,14 @@ export const boundedText = (value: string, bytes: number, from: "start" | "end" 
   }
   return { text, truncated: text.length < value.length };
 };
+
+/** `text` in at most `max` code points, a cut one ending in an ellipsis. */
+export const cutTo = (text: string, max: number) => {
+  const points = [...text];
+  return points.length <= max
+    ? text
+    : `${points
+        .slice(0, max - 1)
+        .join("")
+        .trimEnd()}…`;
+};

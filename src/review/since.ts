@@ -10,7 +10,7 @@ import { Comparison } from "../domain/diffs/shapes.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
 import type { ThreadId } from "../stored/ids.ts";
 import type { Reviewed } from "../stored/review.ts";
-import { Store } from "../stored/store.ts";
+import { preparedOnce, Store } from "../stored/store.ts";
 import type { Thread } from "../stored/threads.ts";
 import { Points } from "./points.ts";
 import type { Section } from "./service.ts";
@@ -25,19 +25,7 @@ const prepareStatements = (store: (typeof Store)["Service"]) => ({
   ),
 });
 
-const statementsCache = new WeakMap<
-  (typeof Store)["Service"],
-  ReturnType<typeof prepareStatements>
->();
-
-const statements = (store: (typeof Store)["Service"]) => {
-  let cached = statementsCache.get(store);
-  if (cached === undefined) {
-    cached = prepareStatements(store);
-    statementsCache.set(store, cached);
-  }
-  return cached;
-};
+const statements = preparedOnce(prepareStatements);
 
 const reviewedOf = Effect.fn("reviewedOf")(function* (thread: ThreadId) {
   const store = yield* Store;
