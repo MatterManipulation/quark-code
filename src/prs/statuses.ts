@@ -5,6 +5,7 @@
 // Every kept pull request that hasn't merged is held on the lane; one that
 // merged is written so (`merged_at`), and a thread whose every pull request
 // merged settles.
+import { isDeepStrictEqual } from "node:util";
 import { type QuarkState, State } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -35,19 +36,6 @@ export const liveOf = (read: PrRead): PrLive => ({
   }),
 });
 
-/** Whether two reads produce identical `PrLive` snapshots. */
-export const sameRead = (one: PrRead, other: PrRead): boolean =>
-  one === other ||
-  (one.readAt === other.readAt &&
-    one.checksAt === other.checksAt &&
-    one.retryAt === other.retryAt &&
-    one.askedAt === other.askedAt &&
-    // Beside a status `liveOf` leaves the badge out.
-    (Option.isSome(one.status) ||
-      (one.badge?.state === other.badge?.state && one.badge?.title === other.badge?.title)) &&
-    Option.getOrUndefined(one.status) === Option.getOrUndefined(other.status) &&
-    Option.getOrUndefined(one.failure) === Option.getOrUndefined(other.failure));
-
 export class PrStatuses extends Context.Service<
   PrStatuses,
   {
@@ -76,12 +64,8 @@ export class PrStatuses extends Context.Service<
       /** Closed-unmerged pull requests no longer held on the lane, whose last
        * `"closed"` snapshot stays in `state` until removed, reopened, or access changes. */
       const closedKeys = new Set<string>();
-      const publishedReads = new Map<string, PrRead>();
 
-      let indexedKept: KeptPrs | undefined;
-      let keptByKey = new Map<string, MembershipId[]>();
       const indexOf = (kept: KeptPrs): ReadonlyMap<string, readonly MembershipId[]> => {
-        if (indexedKept === kept) return keptByKey;
         const next = new Map<string, MembershipId[]>();
         for (const [membership, pr] of Object.entries(kept)) {
           const key = prKey(pr.ref);
@@ -89,8 +73,6 @@ export class PrStatuses extends Context.Service<
           if (list === undefined) next.set(key, [membership as MembershipId]);
           else list.push(membership as MembershipId);
         }
-        indexedKept = kept;
-        keptByKey = next;
         return next;
       };
 
@@ -108,7 +90,6 @@ export class PrStatuses extends Context.Service<
           for (const key of closedKeys) {
             if (!openKeys.has(key)) {
               closedKeys.delete(key);
-              publishedReads.delete(key);
               droppedClosed.push(key);
             }
           }
@@ -186,25 +167,18 @@ export class PrStatuses extends Context.Service<
               }
             }
           }
-          const changed: [string, PrRead][] = [];
-          for (const [key, read] of reads) {
-            const previous = publishedReads.get(key);
-            if (previous === undefined || !sameRead(previous, read)) {
-              publishedReads.set(key, read);
-              changed.push([key, read]);
-            }
-          }
-          const removed: string[] = [];
-          for (const key of [...publishedReads.keys()]) {
-            if (!reads.has(key) && !closedKeys.has(key)) {
-              publishedReads.delete(key);
-              removed.push(key);
-            }
-          }
+          const shown = yield* state.get;
+          const changed = [...reads].flatMap(([key, read]) => {
+            const live = liveOf(read);
+            return isDeepStrictEqual(shown[key], live) ? [] : [[key, live] as const];
+          });
+          const removed = Object.keys(shown).filter(
+            (key) => !reads.has(key) && !closedKeys.has(key),
+          );
           if (changed.length > 0 || removed.length > 0)
             yield* state.change((draft) => {
               for (const key of removed) delete draft[key];
-              for (const [key, read] of changed) draft[key] = liveOf(read);
+              for (const [key, live] of changed) draft[key] = live;
             });
           for (const key of newlyClosed) yield* FiberMap.remove(holds, key);
           if (reopened) yield* hold(kept);

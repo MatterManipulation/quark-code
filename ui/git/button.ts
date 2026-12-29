@@ -1,10 +1,10 @@
 // The one button's logic, tested without a window: what it says and does for
 // where a branch stands, which failures wait for the person's trust, the
-// words for a push Git couldn't sign in for, the commit as a terminal
-// command, and what stays picked when the dialog reads the worktree again.
+// words for a push Git couldn't sign in for, and what stays picked when the
+// dialog reads the worktree again.
 
 import type { IconName } from "@matter/ui";
-import { type Check, type PrStatus, prPage } from "../../src/domain/prs/model.ts";
+import { type Check, prPage } from "../../src/domain/prs/model.ts";
 import type { PrLive, Standing } from "../../src/git/service.ts";
 import { type KeptPr, onBranch } from "../../src/stored/prs.ts";
 import type { WatchFace } from "../../src/stored/watches.ts";
@@ -199,37 +199,28 @@ export interface PrWords {
   readonly word: string;
   readonly tone: "ok" | "warn" | "danger" | null;
   readonly pulse: boolean;
-  readonly comments: number;
-  readonly reason: string | null;
   readonly failed: readonly Check[];
   readonly canMerge: boolean;
 }
 
 export const prWordsOf = (kept: KeptPr, live: PrLive | undefined): PrWords => {
   const plain = {
-    reason: null,
     failed: [],
     tone: null,
     pulse: false,
-    comments: 0,
     canMerge: false,
   } as const;
   if (kept.mergedAt !== null) return { ...plain, word: "Merged", tone: "ok" };
   if (live?.failure)
     return { ...plain, word: `Couldn’t read its status: ${live.failure.reason}`, tone: "warn" };
   const status = live?.status ?? null;
-  if (status === null)
-    return live?.failure
-      ? { ...plain, word: `Couldn't read it: ${live.failure.reason}`, tone: "warn" }
-      : { ...plain, word: "Reading its status…" };
+  if (status === null) return { ...plain, word: "Reading its status…" };
   if (status.state === "merged") return { ...plain, word: "Merged", tone: "ok" };
   if (status.state === "closed") return { ...plain, word: "Closed" };
   const canMerge = status.state === "open" && status.merge.can === true;
   const failed = status.checks.filter((check) => check.state === "failed");
   const common = {
     pulse: false,
-    comments: status.comments.length,
-    reason: mergeReasonOf(status),
     canMerge,
     failed,
   };
@@ -255,12 +246,6 @@ export const prWordsOf = (kept: KeptPr, live: PrLive | undefined): PrWords => {
     tone:
       status.checks.length > 0 && status.checks.every((c) => c.state === "passed") ? "ok" : null,
   };
-};
-
-const mergeReasonOf = (status: PrStatus): string | null => {
-  if (status.state === "draft") return "Draft";
-  if (status.state !== "open" || status.merge.can === true) return null;
-  return status.merge.can === false ? status.merge.why : "It can't be merged yet.";
 };
 
 /** The thread's Watch PR line: whether it is on, paused, and what it says;

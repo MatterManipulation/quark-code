@@ -31,8 +31,8 @@ import type {
 import type {
   PrDiffFile,
   PrFilesViewed,
-  PrListedComment,
   PrMention,
+  PrPostedComment,
   PrReference,
   PrReviewPosted,
   PrReviewSent,
@@ -142,11 +142,8 @@ export class Hosts extends Context.Service<
     readonly detail: (ref: PrRef) => Effect.Effect<PrDetail, HostFailure>;
     /** What has been said and done on it: comments, review threads, verdicts, commits. */
     readonly activity: (ref: PrRef) => Effect.Effect<PrActivity, HostFailure>;
-    /** What the viewer may do with it, read now: the check before a write.
-     * This, `checkReports`, `create`, `ready` and `merge` are acts: they go
-     * out through a background pause and may spend GitHub's reserve. */
-    /** The viewer's standing, read now, with what GitHub's same read says of
-     * the pull request (`StandingRead`). */
+    /** The viewer's standing, read now as an act: the check before a write,
+     * with what GitHub's same read says of the pull request (`StandingRead`). */
     readonly standing: (ref: PrRef) => Effect.Effect<StandingRead, HostFailure>;
     /** `head`'s checks, read alone: a shown pull request's are read more often. */
     readonly checks: (ref: PrRef, head: string) => Effect.Effect<readonly Check[], HostFailure>;
@@ -294,7 +291,7 @@ export class Hosts extends Context.Service<
     readonly reviewComments: (
       ref: GitHubPrRef,
       review: number,
-    ) => Effect.Effect<readonly PrListedComment[], HostFailure>;
+    ) => Effect.Effect<readonly PrPostedComment[], HostFailure>;
     /** Answers the reply's id. */
     readonly replyToThread: (
       ref: PrRef,
@@ -351,12 +348,6 @@ export class Hosts extends Context.Service<
       const readGhToken = (fresh: boolean) =>
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
-          if (!fresh) {
-            const state = yield* Ref.get(ghCache);
-            if (state.cached !== null && now - state.cached.at < GH_TOKEN_TTL_MS)
-              return Option.some(state.cached.token);
-            if (state.inFlight !== null) return yield* Deferred.await(state.inFlight);
-          }
           type GhPick =
             | { readonly _tag: "hit"; readonly token: Redacted.Redacted<string> }
             | {
@@ -479,6 +470,11 @@ export class Hosts extends Context.Service<
        * through a pause and may spend GitHub's reserve. */
       const asAct = <A>(call: Effect.Effect<A, HostFailure>) =>
         Effect.provideService(call, Interactive, true);
+      /** A write: an act, with `gh`'s token read afresh. */
+      const write = <A>(
+        host: Host,
+        use: (credential: Credential) => Effect.Effect<A, HostFailure, Http>,
+      ) => asAct(signedIn(host, use, undefined, true));
 
       /** Each sign-in's account, by what it sends: an account behind a credential never changes. */
       const accounts = new Map<string, Account>();
@@ -560,58 +556,26 @@ export class Hosts extends Context.Service<
             ? signedIn(ref.repo.host, (each) => GitHub.breakdownOf(each, ref))
             : Effect.succeed(null),
         edit: (ref, change) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) =>
-                ref.repo.host === "github.com"
-                  ? GitHub.editPr(each, ref, change)
-                  : Bitbucket.editPr(each, ref, change),
-              undefined,
-              true,
-            ),
+          write(ref.repo.host, (each) =>
+            ref.repo.host === "github.com"
+              ? GitHub.editPr(each, ref, change)
+              : Bitbucket.editPr(each, ref, change),
           ),
         comment: (ref, body) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) => reader(ref.repo.host).commentOn(each, ref, body),
-              undefined,
-              true,
-            ),
-          ),
+          write(ref.repo.host, (each) => reader(ref.repo.host).commentOn(each, ref, body)),
         editComment: (ref, comment, body) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) =>
-                ref.repo.host === "github.com"
-                  ? GitHub.editComment(each, comment, body)
-                  : Bitbucket.editComment(each, ref, comment.id, body),
-              undefined,
-              true,
-            ),
+          write(ref.repo.host, (each) =>
+            ref.repo.host === "github.com"
+              ? GitHub.editComment(each, comment, body)
+              : Bitbucket.editComment(each, ref, comment.id, body),
           ),
         react: (ref, subject, content, on) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) => GitHub.react(each, subject, content, on),
-              undefined,
-              true,
-            ),
-          ),
+          write(ref.repo.host, (each) => GitHub.react(each, subject, content, on)),
         resolve: (ref, thread, resolved) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) =>
-                ref.repo.host === "github.com"
-                  ? GitHub.resolveThread(each, thread, resolved)
-                  : Bitbucket.resolveThread(each, ref, thread, resolved),
-              undefined,
-              true,
-            ),
+          write(ref.repo.host, (each) =>
+            ref.repo.host === "github.com"
+              ? GitHub.resolveThread(each, thread, resolved)
+              : Bitbucket.resolveThread(each, ref, thread, resolved),
           ),
         reviewerCandidates: (ref, search) =>
           asAct(
@@ -623,36 +587,20 @@ export class Hosts extends Context.Service<
           ),
         members: (repo) => asAct(signedIn(repo.host, (each) => Bitbucket.members(each, repo))),
         requestReviewers: (ref, reviewers, requested) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) => reader(ref.repo.host).requestReviewers(each, ref, reviewers, requested),
-              undefined,
-              true,
-            ),
+          write(ref.repo.host, (each) =>
+            reader(ref.repo.host).requestReviewers(each, ref, reviewers, requested),
           ),
         labelCandidates: (ref, applied) =>
           asAct(signedIn(ref.repo.host, (each) => GitHub.labelCandidates(each, ref, applied))),
         setLabels: (ref, names, applied) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) => GitHub.setLabels(each, ref, names, applied),
-              undefined,
-              true,
-            ),
-          ),
+          write(ref.repo.host, (each) => GitHub.setLabels(each, ref, names, applied)),
         standing: (ref) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each): Effect.Effect<StandingRead, HostFailure, Http> =>
-                ref.repo.host === "github.com"
-                  ? GitHub.standingReadOf(each, ref)
-                  : Effect.map(Bitbucket.standingOf(each, ref), (standing) => ({ standing })),
-              undefined,
-              true,
-            ),
+          write(
+            ref.repo.host,
+            (each): Effect.Effect<StandingRead, HostFailure, Http> =>
+              ref.repo.host === "github.com"
+                ? GitHub.standingReadOf(each, ref)
+                : Effect.map(Bitbucket.standingOf(each, ref), (standing) => ({ standing })),
           ),
         checks: (ref, head) =>
           signedIn(ref.repo.host, (each) =>
@@ -672,71 +620,43 @@ export class Hosts extends Context.Service<
         identify,
         account,
         create: (repo, draft) =>
-          asAct(
-            signedIn(
-              repo.host,
-              (each) => reader(repo.host).createPr(each, repo, draft),
-              undefined,
-              true,
-            ),
-          ),
+          write(repo.host, (each) => reader(repo.host).createPr(each, repo, draft)),
         findOpen: (repo, branch) =>
           signedIn(repo.host, (each) => reader(repo.host).findOpen(each, repo, branch)),
         merge: (ref, options) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each): Effect.Effect<MergeOutcome, HostFailure, Http> =>
-                ref.repo.host === "github.com"
-                  ? GitHub.mergePr(each, ref, options)
-                  : Bitbucket.mergePr(each, ref, options),
-              undefined,
-              true,
-            ),
+          write(
+            ref.repo.host,
+            (each): Effect.Effect<MergeOutcome, HostFailure, Http> =>
+              ref.repo.host === "github.com"
+                ? GitHub.mergePr(each, ref, options)
+                : Bitbucket.mergePr(each, ref, options),
           ),
         act: (ref, act) => {
           if (ref.repo.host !== "github.com")
             return act.action === "close"
-              ? asAct(
-                  signedIn(ref.repo.host, (each) => Bitbucket.decline(each, ref), undefined, true),
-                )
+              ? write(ref.repo.host, (each) => Bitbucket.decline(each, ref))
               : Effect.fail(new PrHostCannot({ action: act.action }));
-          return asAct(
-            signedIn(
-              ref.repo.host,
-              (each): Effect.Effect<void, HostFailure, Http> => {
-                switch (act.action) {
-                  case "disable-auto-merge":
-                  case "ready":
-                  case "draft":
-                    return GitHub.simpleAct(each, ref, act.action);
-                  case "close":
-                  case "reopen":
-                    return GitHub.setOpen(each, ref, act.action === "reopen");
-                  case "update-branch":
-                    return GitHub.updateBranch(each, ref, act);
-                  case "delete-branch":
-                    return GitHub.deleteBranch(each, ref, act.reviewed, act.shown);
-                }
-              },
-              undefined,
-              true,
-            ),
-          );
+          return write(ref.repo.host, (each): Effect.Effect<void, HostFailure, Http> => {
+            switch (act.action) {
+              case "disable-auto-merge":
+              case "ready":
+              case "draft":
+                return GitHub.simpleAct(each, ref, act.action);
+              case "close":
+              case "reopen":
+                return GitHub.setOpen(each, ref, act.action === "reopen");
+              case "update-branch":
+                return GitHub.updateBranch(each, ref, act);
+              case "delete-branch":
+                return GitHub.deleteBranch(each, ref, act.reviewed, act.shown);
+            }
+          });
         },
-        revert: (ref) =>
-          asAct(signedIn(ref.repo.host, (each) => GitHub.revertPr(each, ref), undefined, true)),
+        revert: (ref) => write(ref.repo.host, (each) => GitHub.revertPr(each, ref)),
         pendingRuns: (ref, head, branch) =>
           asAct(signedIn(ref.repo.host, (each) => GitHub.pendingRuns(each, ref, head, branch))),
         approveWorkflows: (ref, reviewed, runs) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) => GitHub.approveWorkflows(each, ref, reviewed, runs),
-              undefined,
-              true,
-            ),
-          ),
+          write(ref.repo.host, (each) => GitHub.approveWorkflows(each, ref, reviewed, runs)),
         searchPrs: (input) => signedIn("github.com", (each) => GitHubList.searchPrs(each, input)),
         listRepoPrs: (input) =>
           signedIn("bitbucket.org", (each) => BitbucketList.listPrs(each, input)),
@@ -770,39 +690,20 @@ export class Hosts extends Context.Service<
           ),
         filesViewed: (ref) => signedIn(ref.repo.host, (each) => GitHub.filesViewedOf(each, ref)),
         setFilesViewed: (ref, presses) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) => GitHub.setFilesViewed(each, ref, presses),
-              undefined,
-              true,
-            ),
-          ),
+          write(ref.repo.host, (each) => GitHub.setFilesViewed(each, ref, presses)),
         reviewComments: (ref, review) =>
           signedIn(ref.repo.host, (each) => GitHub.reviewCommentsOf(each, ref, review)),
         submitReview: (ref, review) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) =>
-                ref.repo.host === "github.com"
-                  ? GitHub.submitReview(each, ref, review)
-                  : Bitbucket.submitReview(each, ref, review),
-              undefined,
-              true,
-            ),
+          write(ref.repo.host, (each) =>
+            ref.repo.host === "github.com"
+              ? GitHub.submitReview(each, ref, review)
+              : Bitbucket.submitReview(each, ref, review),
           ),
         replyToThread: (ref, thread, body) =>
-          asAct(
-            signedIn(
-              ref.repo.host,
-              (each) =>
-                ref.repo.host === "github.com"
-                  ? GitHub.replyToThread(each, thread, body)
-                  : Bitbucket.replyToThread(each, ref, thread, body),
-              undefined,
-              true,
-            ),
+          write(ref.repo.host, (each) =>
+            ref.repo.host === "github.com"
+              ? GitHub.replyToThread(each, thread, body)
+              : Bitbucket.replyToThread(each, ref, thread, body),
           ),
         threadComments: (ref, thread, cursor) =>
           signedIn(ref.repo.host, (each) => GitHub.threadCommentsOf(each, ref, thread, cursor)),

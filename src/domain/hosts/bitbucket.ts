@@ -37,7 +37,7 @@ import {
 } from "../prs/model.ts";
 import { filesOfPatch } from "../prs/patch.ts";
 import { all, type Credential, refusedIn, send, sendRaw, type Viewed } from "./api.ts";
-import { baseMoved, type HostFailure, HostRefused, queueChanged } from "./failures.ts";
+import { baseMoved, type HostFailure, HostRefused, headMoved, queueChanged } from "./failures.ts";
 import type { Http } from "./http.ts";
 import type { HostRepo } from "./repo.ts";
 
@@ -71,6 +71,16 @@ type Pull = typeof Pull.Type;
 /** One page of a Bitbucket list: its items, and the next page's address while there is one. */
 const paged = <A, I>(item: Schema.Codec<A, I>) =>
   Schema.Struct({ values: Schema.Array(item), next: Schema.optionalKey(Schema.String) });
+
+/** Every item of the Bitbucket list at `path`, page after page. */
+const listed = <A, I>(credential: Credential, path: string, item: Schema.Codec<A, I>) =>
+  all(
+    credential,
+    path,
+    paged(item),
+    (page) => page.values,
+    (page) => page.next,
+  );
 
 const Status = Schema.Struct({
   key: Schema.String,
@@ -133,13 +143,7 @@ export const checksOf = (
   credential: Credential,
   ref: PrRef,
 ): Effect.Effect<readonly Check[], HostFailure, Http> =>
-  all(
-    credential,
-    `${pullPath(ref)}/statuses?pagelen=100`,
-    paged(Status),
-    (page) => page.values,
-    (page) => page.next,
-  ).pipe(
+  listed(credential, `${pullPath(ref)}/statuses?pagelen=100`, Status).pipe(
     Effect.map((statuses) =>
       statuses.map((status) => ({
         name: status.name ?? status.key,
@@ -167,32 +171,16 @@ export const readPr = (
   Effect.gen(function* () {
     const path = pullPath(ref);
     const pull = yield* read(credential, ref);
-    const list = <A, I>(what: string, item: Schema.Codec<A, I>) =>
-      all(
-        credential,
-        `${path}/${what}?pagelen=100`,
-        paged(item),
-        (page) => page.values,
-        (page) => page.next,
-      );
     const open = stateOf(pull) === "open" || stateOf(pull) === "draft";
-    const readConflicting: Effect.Effect<boolean, HostFailure, Http> = open
-      ? send(credential, "GET", `${path}/mergeability/checks`, Mergeability).pipe(
-          Effect.map(({ body }) => {
-            const reason = body.values.find(
-              (each) => each.type === "git_mergeability_check",
-            )?.reason;
-            return reason === "conflicts" || reason === "merge_impossible";
-          }),
-          Effect.catchTag("HOST_REFUSED", () => Effect.succeed(false)),
-        )
+    const readConflicting = open
+      ? Effect.map(gitMergeability(credential, ref), conflicts)
       : Effect.succeed(false);
     // Whether it conflicts is Git's check, as the detail reads it; a check that fails on Bitbucket's side says nothing.
     const [checks, comments, tasks, conflicting] = yield* Effect.all(
       [
         checksOf(credential, ref),
-        list("comments", CommentItem),
-        list("tasks", Task),
+        listed(credential, `${path}/comments?pagelen=100`, CommentItem),
+        listed(credential, `${path}/tasks?pagelen=100`, Task),
         readConflicting,
       ],
       { concurrency: 4 },
@@ -200,13 +188,8 @@ export const readPr = (
     // A vote is a verdict with no words, one a participant, as it stands now:
     // Watch's alone, so read while it is open.
     const votes = (open ? pull.participants : []).flatMap((each) => {
-      const verdict =
-        each.state === "changes_requested"
-          ? ("changes_requested" as const)
-          : each.approved || each.state === "approved"
-            ? ("approved" as const)
-            : undefined;
-      return verdict === undefined || each.user === undefined
+      const verdict = verdictOf(each);
+      return verdict === null || each.user === undefined
         ? []
         : [{ user: each.user, verdict, at: each.participated_on ?? null }];
     });
@@ -384,16 +367,8 @@ const Participant = Schema.Struct({
 });
 
 const DetailPull = Schema.Struct({
-  id: Schema.Int,
-  title: Schema.String,
-  description: Schema.String,
-  state: Schema.Literals(["OPEN", "MERGED", "DECLINED", "SUPERSEDED"]),
-  draft: Schema.Boolean,
+  ...Pull.fields,
   author: Schema.NullOr(User),
-  source: Schema.Struct({
-    branch: Schema.Struct({ name: Schema.String }),
-    commit: Schema.Struct({ hash: Schema.String }),
-  }),
   destination: Schema.Struct({
     branch: Schema.Struct({ name: Schema.String }),
     commit: Schema.optionalKey(Schema.NullOr(Schema.Struct({ hash: Schema.String }))),
@@ -410,6 +385,21 @@ const Mergeability = Schema.Struct({
     Schema.Struct({ type: Schema.String, reason: Schema.optionalKey(Schema.String) }),
   ),
 });
+
+/** Git's reason in the mergeability checks. One that fails on Bitbucket's side
+ * leaves it unknown, as T3's `recoverRead`. */
+const gitMergeability = (
+  credential: Credential,
+  ref: PrRef,
+): Effect.Effect<string | undefined, HostFailure, Http> =>
+  send(credential, "GET", `${pullPath(ref)}/mergeability/checks`, Mergeability).pipe(
+    Effect.map(
+      ({ body }) => body.values.find((each) => each.type === "git_mergeability_check")?.reason,
+    ),
+    Effect.catchTag("HOST_REFUSED", () => Effect.succeed(undefined)),
+  );
+const conflicts = (reason: string | undefined) =>
+  reason === "conflicts" || reason === "merge_impossible";
 
 const Permission = Schema.Struct({ permission: Schema.String });
 
@@ -480,7 +470,7 @@ export const standingOf = (
     Effect.withSpan("Bitbucket.standingOf"),
   );
 
-const verdictOf = (participant: typeof Participant.Type): PrReviewer["verdict"] =>
+const verdictOf = (participant: { readonly state: string | null; readonly approved: boolean }) =>
   participant.state === "changes_requested"
     ? "changes_requested"
     : participant.state === "approved" || participant.approved
@@ -517,29 +507,15 @@ export const detailOf = (
       const stats =
         base === undefined
           ? null
-          : yield* all(
+          : yield* listed(
               credential,
               `${repoPath(ref.repo)}/diffstat/${enc(pull.source.commit.hash)}..${enc(base)}?pagelen=50`,
-              paged(DiffStat),
-              (page) => page.values,
-              (page) => page.next,
+              DiffStat,
             );
       return { pull, stats };
     });
-    // A secondary read that fails on Bitbucket's side leaves it unknown, as T3's `recoverRead`.
-    const readGit: Effect.Effect<string | undefined, HostFailure, Http> = send(
-      credential,
-      "GET",
-      `${path}/mergeability/checks`,
-      Mergeability,
-    ).pipe(
-      Effect.map(
-        ({ body }) => body.values.find((each) => each.type === "git_mergeability_check")?.reason,
-      ),
-      Effect.catchTag("HOST_REFUSED", () => Effect.succeed(undefined)),
-    );
     const [{ pull, stats }, git, standing] = yield* Effect.all(
-      [readPullAndStats, readGit, standingOf(credential, ref)],
+      [readPullAndStats, gitMergeability(credential, ref), standingOf(credential, ref)],
       { concurrency: 3 },
     );
     const state = stateOf({ ...pull, participants: [] });
@@ -580,7 +556,7 @@ export const detailOf = (
       mergeability:
         git === "clean"
           ? ("mergeable" as const)
-          : git === "conflicts" || git === "merge_impossible"
+          : conflicts(git)
             ? ("conflicting" as const)
             : ("unknown" as const),
       behindBy: null,
@@ -653,7 +629,8 @@ export const threadsOf = (
   });
 };
 
-/** What has been said and done on a pull request, read from Bitbucket now, resolving `viewer` concurrently. */
+/** What has been said and done on a pull request, read from Bitbucket now, resolving `viewer` concurrently.
+ * A verdict is a participant's vote, with no words of its own. */
 export const activityWith = (
   credential: Credential,
   ref: PrRef,
@@ -661,19 +638,11 @@ export const activityWith = (
 ): Effect.Effect<PrActivity, HostFailure, Http> =>
   Effect.gen(function* () {
     const path = pullPath(ref);
-    const list = <A, I>(what: string, item: Schema.Codec<A, I>) =>
-      all(
-        credential,
-        `${path}/${what}`,
-        paged(item),
-        (page) => page.values,
-        (page) => page.next,
-      );
     const [pullAnswer, rawComments, commits, me] = yield* Effect.all(
       [
         send(credential, "GET", path, DetailPull),
-        list("comments?pagelen=100", ThreadComment),
-        list("commits?pagelen=50", PullCommit),
+        listed(credential, `${path}/comments?pagelen=100`, ThreadComment),
+        listed(credential, `${path}/commits?pagelen=50`, PullCommit),
         viewerEffect,
       ],
       { concurrency: 4 },
@@ -735,15 +704,6 @@ export const activityWith = (
       threadsTruncated: false,
     };
   }).pipe(Effect.withSpan("Bitbucket.activityOf"));
-
-/** What has been said and done on a pull request, read from Bitbucket now.
- * A verdict is a participant's vote, with no words of its own. */
-export const activityOf = (
-  credential: Credential,
-  ref: PrRef,
-  me: Account,
-): Effect.Effect<PrActivity, HostFailure, Http> =>
-  activityWith(credential, ref, Effect.succeed(me));
 
 // The acts on a pull request's words and people, as T3's
 // `BitbucketPullRequestApi` sends them.
@@ -878,13 +838,6 @@ const DIFF_BYTES = 8 * 1024 * 1024;
 /** A file read whole to unfold its unchanged lines. */
 const FILE_BYTES = 1024 * 1024;
 
-const Commits = Schema.Struct({
-  source: Schema.Struct({ commit: Schema.Struct({ hash: Schema.String }) }),
-  destination: Schema.Struct({
-    commit: Schema.optionalKey(Schema.NullOr(Schema.Struct({ hash: Schema.String }))),
-  }),
-});
-
 const isCommit = (commit: string) => /^[0-9a-f]{7,64}$/.test(commit);
 
 /**
@@ -904,7 +857,7 @@ export const diffOf = (
       return yield* refusedIn(credential, "That isn't a commit of this pull request.");
     let spec = commit;
     if (spec === null) {
-      const pull = (yield* send(credential, "GET", pullPath(ref), Commits)).body;
+      const pull = (yield* send(credential, "GET", pullPath(ref), DetailPull)).body;
       const base = pull.destination.commit?.hash;
       spec =
         base === undefined
@@ -1074,13 +1027,7 @@ export const mergePr = (
     let message: string | undefined;
     if (options.dropAgentCredits && options.method !== "rebase") {
       const pull = yield* read();
-      const commits = yield* all(
-        credential,
-        `${path}/commits?pagelen=50`,
-        paged(PullCommit),
-        (page) => page.values,
-        (page) => page.next,
-      );
+      const commits = yield* listed(credential, `${path}/commits?pagelen=50`, PullCommit);
       const own = mergeMessageOf({
         branch: pull.source.branch.name,
         number: ref.number,
@@ -1096,11 +1043,7 @@ export const mergePr = (
     }
     const now = yield* read();
     if (!sameHead(now.source.commit.hash, options.reviewed))
-      return yield* new HostRefused({
-        host: "bitbucket.org",
-        status: 409,
-        said: "Its head moved since you reviewed it",
-      });
+      return yield* headMoved("bitbucket.org");
     // A retarget while the card waited: the base it shows is the one it merges into.
     if (now.destination.branch.name !== options.base) return yield* baseMoved("bitbucket.org");
     if (options.queue) return yield* queueChanged("bitbucket.org");

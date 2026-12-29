@@ -4,47 +4,39 @@
 // stopped, and the diff stats a list leaves out.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
-import type { Credential } from "../../../src/domain/hosts/api.ts";
 import {
   badgesOf,
   searchPrs,
   searchQuery,
   statsOf,
 } from "../../../src/domain/hosts/github-list.ts";
-import { Http } from "../../../src/domain/hosts/http.ts";
 import type { ListAsk } from "../../../src/domain/prs/list.ts";
-import { fixture } from "../testing.ts";
+import { githubCredential as credential, replay, type Sent } from "../testing.ts";
 
-const credential: Credential = {
-  host: "github.com",
-  authorization: Redacted.make("Bearer test"),
-  secrets: [Redacted.make("test")],
-};
 const ME = "pat-example";
 const open: ListAsk = { state: "open", involvement: "all", text: "", filters: {} };
 const OURS = "pat-example/review-sandbox".toLowerCase();
 
-/** GitHub's GraphQL as recorded, by the search asked and the rows asked for. */
-const github = (answers: Readonly<Record<string, string>>) => {
-  const asked: { q: string; first: number; after: string | null }[] = [];
-  const layer = Layer.succeed(Http, {
-    send: (request) =>
-      Effect.sync(() => {
-        const { variables } = JSON.parse(request.body ?? "{}") as {
-          variables: { q: string; first: number; after: string | null };
-        };
-        asked.push(variables);
-        const file = answers[`${variables.q} ${variables.first} ${variables.after ?? ""}`];
-        if (file === undefined) throw new Error(`No answer for ${JSON.stringify(variables)}`);
-        return { status: 200, headers: {}, text: fixture(`github/${file}`) };
-      }),
-  });
-  return { layer, asked };
-};
+const GRAPHQL = "POST https://api.github.com/graphql";
+const SEARCH = `${GRAPHQL}#PullRequestSearch`;
+/** The rows each search asked for. */
+const sizes = (sent: readonly Sent[]) =>
+  sent.map((each) => (each.body as { variables: { first: number } }).variables.first);
 
 const AUTHORED = `is:pr is:open author:${ME} sort:updated-desc`;
+
+/** The viewer's own open ones, but for what a test changes. */
+const search = (over: Partial<Parameters<typeof searchPrs>[1]> = {}) =>
+  searchPrs(credential, {
+    group: "authored",
+    viewer: ME,
+    ask: open,
+    repo: null,
+    cursor: undefined,
+    limit: 3,
+    keep: () => true,
+    ...over,
+  });
 
 describe("GitHub's search for the list", () => {
   it("is T3's query across the whole host, one for each group", () => {
@@ -108,17 +100,9 @@ describe("GitHub's search for the list", () => {
 
   it.effect("reads every row of a group in one request, as GitHub answered them", () =>
     Effect.gen(function* () {
-      const { layer, asked } = github({ [`${AUTHORED} 100 `]: "search-authored.json" });
-      const read = yield* searchPrs(credential, {
-        group: "authored",
-        viewer: ME,
-        ask: open,
-        repo: null,
-        cursor: undefined,
-        limit: 99,
-        keep: () => true,
-      }).pipe(Effect.provide(layer));
-      assert.lengthOf(asked, 1);
+      const { layer, sent } = replay({ [`${SEARCH} ${AUTHORED}`]: "github/search-authored.json" });
+      const read = yield* search({ limit: 99 }).pipe(Effect.provide(layer));
+      assert.deepStrictEqual(sizes(sent), [100]);
       assert.isNull(read.next);
       assert.deepStrictEqual(
         read.entries.map((entry) => `${entry.ref.repo.name}#${entry.ref.number}`).slice(0, 3),
@@ -141,21 +125,13 @@ describe("GitHub's search for the list", () => {
   it.effect("goes on from the last row it took, leaving out those it gave at that instant", () =>
     Effect.gen(function* () {
       const boundary = "2026-11-18T01:46:21Z";
-      const { layer, asked } = github({
-        [`${AUTHORED} 4 `]: "search-authored-p1.json",
-        [`is:pr is:open author:${ME} updated:<=${boundary} sort:updated-desc 5 `]:
-          "search-authored-next.json",
+      const { layer, sent } = replay({
+        [`${SEARCH} ${AUTHORED}`]: "github/search-authored-p1.json",
+        [`${SEARCH} is:pr is:open author:${ME} updated:<=${boundary} sort:updated-desc`]:
+          "github/search-authored-next.json",
       });
       const read = (cursor?: { updatedBefore: string; seen: readonly string[] }) =>
-        searchPrs(credential, {
-          group: "authored",
-          viewer: ME,
-          ask: open,
-          repo: null,
-          cursor,
-          limit: 3,
-          keep: () => true,
-        }).pipe(Effect.provide(layer));
+        search({ cursor }).pipe(Effect.provide(layer));
       const first = yield* read();
       assert.deepStrictEqual(
         first.entries.map((entry) => entry.ref.number),
@@ -172,24 +148,17 @@ describe("GitHub's search for the list", () => {
         [6, 10, 9],
       );
       assert.strictEqual(second.next?.updatedBefore, "2026-11-18T01:02:25Z");
-      assert.deepStrictEqual(
-        asked.map((each) => each.first),
-        [4, 5],
-      );
+      assert.deepStrictEqual(sizes(sent), [4, 5]);
     }),
   );
 
   it.effect("drops rows outside Code's repositories, and stops once it has its rows", () =>
     Effect.gen(function* () {
-      const { layer, asked } = github({ [`${AUTHORED} 4 `]: "search-authored-p1.json" });
+      const { layer, sent } = replay({
+        [`${SEARCH} ${AUTHORED}`]: "github/search-authored-p1.json",
+      });
       // Only the first repository's: the second's row is dropped, so a page gives three.
-      const read = yield* searchPrs(credential, {
-        group: "authored",
-        viewer: ME,
-        ask: open,
-        repo: null,
-        cursor: undefined,
-        limit: 3,
+      const read = yield* search({
         keep: (entry) => `${entry.ref.repo.owner}/${entry.ref.repo.name}`.toLowerCase() === OURS,
       }).pipe(Effect.provide(layer));
       assert.deepStrictEqual(
@@ -197,7 +166,7 @@ describe("GitHub's search for the list", () => {
         [11, 8, 6],
       );
       // Three kept at the page's end: the read stops there, its cursor at #6.
-      assert.lengthOf(asked, 1);
+      assert.deepStrictEqual(sizes(sent), [4]);
       assert.strictEqual(read.next?.updatedBefore, "2026-11-18T01:16:59Z");
     }),
   );
@@ -206,21 +175,14 @@ describe("GitHub's search for the list", () => {
 describe("GitHub's diff stats for listed rows", () => {
   it.effect("reads several in one request and leaves out one GitHub can't find", () =>
     Effect.gen(function* () {
-      const bodies: unknown[] = [];
-      const layer = Layer.succeed(Http, {
-        send: (request) =>
-          Effect.sync(() => {
-            bodies.push(JSON.parse(request.body ?? "{}"));
-            return { status: 200, headers: {}, text: fixture("github/stats-with-missing.json") };
-          }),
-      });
+      const { layer, sent } = replay({ [GRAPHQL]: "github/stats-with-missing.json" });
       const repo = { host: "github.com", owner: ME, name: "review-sandbox" } as const;
       const stats = yield* statsOf(credential, [
         { repo, number: 11 },
         { repo: { ...repo, name: "review-sandbox-2" }, number: 2 },
         { repo, number: 999 },
       ]).pipe(Effect.provide(layer));
-      assert.lengthOf(bodies, 1);
+      assert.lengthOf(sent, 1);
       assert.deepStrictEqual(
         stats.map((each) => [each.ref.number, each.additions, each.deletions]),
         [
@@ -235,25 +197,18 @@ describe("GitHub's diff stats for listed rows", () => {
 describe("GitHub's badges for the background's light read", () => {
   it.effect("reads each state in one request, each at its place, null for one it can't find", () =>
     Effect.gen(function* () {
-      const queries: string[] = [];
       const pull = (state: string, isDraft = false) => ({
         pullRequest: { title: `${state} one`, state, isDraft },
       });
-      const layer = Layer.succeed(Http, {
-        send: (request) =>
-          Effect.sync(() => {
-            queries.push(JSON.parse(request.body ?? "{}").query);
-            const data = {
-              p0: pull("OPEN"),
-              p1: null,
-              p2: pull("OPEN", true),
-              p3: pull("MERGED"),
-              p4: pull("CLOSED", true),
-            };
-            const errors = [{ type: "NOT_FOUND", path: ["p1"], message: "Could not resolve" }];
-            return { status: 200, headers: {}, text: JSON.stringify({ data, errors }) };
-          }),
-      });
+      const data = {
+        p0: pull("OPEN"),
+        p1: null,
+        p2: pull("OPEN", true),
+        p3: pull("MERGED"),
+        p4: pull("CLOSED", true),
+      };
+      const errors = [{ type: "NOT_FOUND", path: ["p1"], message: "Could not resolve" }];
+      const { layer, sent } = replay({ [GRAPHQL]: { body: JSON.stringify({ data, errors }) } });
       const repo = { host: "github.com", owner: ME, name: "review-sandbox" } as const;
       const badges = yield* badgesOf(
         credential,
@@ -266,8 +221,8 @@ describe("GitHub's badges for the background's light read", () => {
         { title: "MERGED one", state: "merged" },
         { title: "CLOSED one", state: "closed" },
       ]);
-      assert.lengthOf(queries, 1);
-      assert.include(queries[0], "{title state isDraft}");
+      assert.lengthOf(sent, 1);
+      assert.include(JSON.stringify(sent[0]?.body), "{title state isDraft}");
     }),
   );
 });

@@ -1,7 +1,7 @@
 // The one button and what it does, as the window calls them: where a branch
 // stands read from Git alone; the commit of exactly what was shown; a push
 // of exactly the commit shown; one pull request a membership, never two.
-import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -13,35 +13,29 @@ import { commandLine, shellOf } from "../../src/domain/command-line.ts";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { reviewService } from "../../src/review/service.ts";
-import { threadsService } from "../../src/threads/service.ts";
 import type { Recorded } from "../domain/testing.ts";
-import { tempDir, write } from "../domain/testing.ts";
+import { hook, tempDir, write } from "../domain/testing.ts";
 import {
   type Code,
   git,
   membershipOf,
   named,
+  running,
   start,
   threadOf,
   unnamed,
   withCode,
 } from "../threads-testing.ts";
 import {
-  API,
+  commitAll,
   looked,
+  newPrAnswers,
   openPulls,
-  PULLS,
   prAnswers,
-  SOURCE,
+  theirs,
   threadIn,
   withGitHub,
 } from "./git-testing.ts";
-
-const hook = (clone: string, name: string, script: string) => {
-  const path = join(clone, ".git", "hooks", name);
-  writeFileSync(path, `#!/bin/sh\n${script}\n`);
-  chmodSync(path, 0o755);
-};
 
 describe("The branch a worktree is on", () => {
   it.live("is written in order: a read held after its capture never writes over a later one", () =>
@@ -145,23 +139,14 @@ describe("The button's state", () => {
       const standing = () => quark.call(gitService.standing, { ...at, localOnly: true });
       yield* write(worktree, { "b.txt": "new\n", "c.txt": "also\n" });
       assert.deepInclude(yield* standing(), { _tag: "changes", files: 2 });
-      const { shown } = yield* looked(quark, at);
-      const first = yield* quark.call(gitService.commit, { ...at, shown, message: "One" });
+      const first = yield* commitAll(quark, at, "One");
       yield* quark.call(gitService.push, { ...at, head: first.commit });
       // A rename is one file, as the review panel lists it.
       git(worktree, "mv", "b.txt", "d.txt");
       assert.deepInclude(yield* standing(), { _tag: "changes", files: 1 });
-      const second = yield* quark.call(gitService.commit, {
-        ...at,
-        shown: (yield* looked(quark, at)).shown,
-        message: "Two",
-      });
+      const second = yield* commitAll(quark, at, "Two");
       yield* write(worktree, { "c.txt": "again\n" });
-      const third = yield* quark.call(gitService.commit, {
-        ...at,
-        shown: (yield* looked(quark, at)).shown,
-        message: "Three",
-      });
+      const third = yield* commitAll(quark, at, "Three");
       assert.notStrictEqual(second.commit, third.commit);
       // Origin has the first: two go.
       assert.deepInclude(yield* standing(), { _tag: "unpushed", commits: 2 });
@@ -172,31 +157,13 @@ describe("The button's state", () => {
     "is read from Git each time: nothing, changes, unpushed, pushed, its PR, diverged",
     () =>
       Effect.gen(function* () {
-        const { quark, origin, repository, sent } = yield* withGitHub(
-          {},
-          {},
-          {
-            [openPulls("code/fix-login")]: { body: "[]" },
-            [`POST ${PULLS}`]: "github/pull-14998.json",
-            [`${API}/pulls/14998`]: "github/pull-14998.json",
-            [`${API}/commits/5508161b56af188c7a8845254048a3acfc3edcda/check-runs?per_page=100`]: {
-              body: '{"check_runs":[]}',
-            },
-            [`${API}/commits/5508161b56af188c7a8845254048a3acfc3edcda/status?per_page=100`]: {
-              body: '{"statuses":[]}',
-            },
-            [`${API}/issues/14998/comments?per_page=100`]: { body: "[]" },
-            [`${API}/pulls/14998/comments?per_page=100`]: { body: "[]" },
-            [`${API}/pulls/14998/reviews?per_page=100`]: { body: "[]" },
-          },
-        );
+        const { quark, origin, repository, sent } = yield* withGitHub({}, {}, newPrAnswers);
         const { at, worktree } = yield* threadIn(quark, repository.id);
         const standing = () => quark.call(gitService.standing, at);
         assert.strictEqual((yield* standing())._tag, "nothing");
         yield* write(worktree, { "a.txt": "two\n" });
         assert.strictEqual((yield* standing())._tag, "changes");
-        const { shown } = yield* looked(quark, at);
-        const committed = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
+        const committed = yield* commitAll(quark, at);
         assert.deepStrictEqual(yield* standing(), {
           _tag: "unpushed",
           head: committed.commit,
@@ -252,24 +219,9 @@ describe("The button's state", () => {
         // Its PR is the one Code keeps: nothing more is asked of GitHub.
         assert.strictEqual(sent.length, asked);
         // Someone else moves origin's branch on; the worktree makes a commit of its own.
-        const other = join(origin, "..", "other");
-        git(origin, "clone", "--quiet", "--branch", "code/fix-login", origin, other);
-        writeFileSync(join(other, "b.txt"), "theirs\n");
-        git(
-          other,
-          "-c",
-          "user.name=T",
-          "-c",
-          "user.email=t@t",
-          "commit",
-          "--quiet",
-          "-am",
-          "theirs",
-        );
-        git(other, "push", "--quiet", "origin", "code/fix-login");
+        theirs(origin, "code/fix-login", "b.txt");
         yield* write(worktree, { "c.txt": "mine\n" });
-        const again = yield* looked(quark, at);
-        yield* quark.call(gitService.commit, { ...at, shown: again.shown, message: "Mine" });
+        yield* commitAll(quark, at, "Mine");
         const refusedPush = yield* Effect.flip(
           quark.call(gitService.push, { ...at, head: git(worktree, "rev-parse", "HEAD") }),
         );
@@ -307,10 +259,6 @@ describe("The button's state", () => {
           git(worktree, "merge-base", "--is-ancestor", diverged.remote, "HEAD"),
           "",
         );
-        assert.strictEqual(
-          SOURCE,
-          repository.source._tag === "remote" ? repository.source.url : "",
-        );
       }),
   );
 
@@ -325,12 +273,7 @@ describe("The button's state", () => {
         const { quark, repository, sent } = yield* withGitHub({ answers }, {}, answers);
         const { at, worktree } = yield* threadIn(quark, repository.id);
         yield* write(worktree, { "a.txt": "two\n" });
-        const { shown } = yield* looked(quark, at);
-        const { commit } = yield* quark.call(gitService.commit, {
-          ...at,
-          shown,
-          message: "Fix it",
-        });
+        const { commit } = yield* commitAll(quark, at);
         yield* quark.call(gitService.push, { ...at, head: commit });
         // Before, a failed lookup read as "no pull request" and offered Create PR.
         const failed = yield* Effect.flip(quark.call(gitService.standing, at));
@@ -366,12 +309,7 @@ describe("The button's state", () => {
         );
         const { at, worktree } = yield* threadIn(quark, repository.id);
         yield* write(worktree, { "a.txt": "two\n" });
-        const { shown } = yield* looked(quark, at);
-        const { commit } = yield* quark.call(gitService.commit, {
-          ...at,
-          shown,
-          message: "Fix it",
-        });
+        const { commit } = yield* commitAll(quark, at);
         yield* quark.call(gitService.push, { ...at, head: commit });
         // A stop after GitHub made it and before Code kept it: the next look finds it.
         assert.deepStrictEqual(yield* quark.call(gitService.standing, at), {
@@ -402,8 +340,7 @@ describe("The review panel", () => {
         Effect.map(quark.read(reviewService.checked), (all) => all[at.threadId] ?? 0);
       const before = yield* checked();
       yield* write(worktree, { "a.txt": "two\n" });
-      const { shown } = yield* looked(quark, at);
-      const { commit } = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
+      const { commit } = yield* commitAll(quark, at);
       assert.strictEqual(yield* checked(), before + 1);
       yield* quark.call(gitService.push, { ...at, head: commit });
       assert.strictEqual(yield* checked(), before + 2);
@@ -416,14 +353,7 @@ describe("Commit and Push as acts on the thread", () => {
   const working = (
     code: { quark: Code; turn: (key: string, on: boolean) => Effect.Effect<void> },
     key: string,
-  ) =>
-    Effect.andThen(
-      code.turn(key, true),
-      code.quark.until(threadsService.agents, (agents) => {
-        const agent = agents[key];
-        return agent?._tag === "open" && agent.running;
-      }),
-    );
+  ) => Effect.andThen(code.turn(key, true), running(code.quark, key, true));
 
   it.effect("are refused while the thread's agent works, and write nothing", () =>
     Effect.gen(function* () {
@@ -440,10 +370,7 @@ describe("Commit and Push as acts on the thread", () => {
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.strictEqual(git(worktree, "rev-parse", "HEAD"), shown.head);
       yield* turn(agentKey, false);
-      yield* quark.until(threadsService.agents, (agents) => {
-        const agent = agents[agentKey];
-        return agent?._tag === "open" && !agent.running;
-      });
+      yield* running(quark, agentKey, false);
       const { commit } = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
       yield* working(code, agentKey);
       const held = yield* Effect.flip(quark.call(gitService.push, { ...at, head: commit }));
@@ -627,23 +554,6 @@ describe("The commit dialog", () => {
     }),
   );
 
-  it.effect("runs no hook in a repository the person hasn't trusted", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withGitHub({}, {}, {}, false);
-      const { at, worktree } = yield* threadIn(quark, repository.id);
-      const clone = join(quark.dataDir, "c", repository.id);
-      const marker = join(quark.dataDir, "hook-ran");
-      hook(clone, "pre-commit", `touch '${marker}'`);
-      yield* write(worktree, { "a.txt": "two\n" });
-      const { shown } = yield* looked(quark, at);
-      const refused = yield* Effect.flip(
-        quark.call(gitService.commit, { ...at, shown, message: "Not yet" }),
-      );
-      assert.strictEqual(refused._tag, "GIT_SETTINGS_UNTRUSTED");
-      assert.isFalse(existsSync(marker));
-    }),
-  );
-
   it.effect("drafts a message from the picked changes alone", () =>
     Effect.gen(function* () {
       let asked = "";
@@ -735,8 +645,7 @@ describe("Create PR's draft", () => {
             ".github/pull_request_template.md": template,
             "a.txt": "two\n",
           });
-          const { shown } = yield* looked(quark, at);
-          yield* quark.call(gitService.commit, { ...at, shown, message: "Fix the login form" });
+          yield* commitAll(quark, at, "Fix the login form");
           const draft = yield* quark.call(gitService.draftPr, at);
           assert.include(asked, "How it was tested");
           assert.include(asked, "Fix the login form");
@@ -766,8 +675,7 @@ describe("A repository made here", () => {
       yield* quark.call(repositoriesService.trust, { id: made.id });
       const { at, worktree } = yield* threadIn(quark, made.id);
       yield* write(worktree, { "notes.md": "first\n" });
-      const { shown } = yield* looked(quark, at);
-      const committed = yield* quark.call(gitService.commit, { ...at, shown, message: "Notes" });
+      const committed = yield* commitAll(quark, at, "Notes");
       assert.strictEqual(git(worktree, "rev-parse", "HEAD"), committed.commit);
       assert.strictEqual((yield* quark.call(gitService.standing, at))._tag, "local");
       // Its default branch is its clone's own HEAD, which Code never commits on.

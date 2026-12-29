@@ -5,12 +5,13 @@
 // differs from the host's latest is sent: reviewers taken back first (a host
 // that keeps one reviewer takes the new one), labels put on first (the row
 // is never empty between the writes), 25 at a time.
-import { useCall } from "@matter/sdk/window";
+import { useCall, useRead } from "@matter/sdk/window";
 import { Button, SearchField, Tooltip, usePopover } from "@matter/ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { PrLabelCandidates, PrReviewerCandidates } from "../../src/domain/prs/detail.ts";
 import { prService } from "../../src/prs/service.ts";
 import { useFloat } from "../floating.ts";
+import { useRested } from "../rested.ts";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 import { batches, isSelected, type Selection, selectionChanges, toggleSelection } from "./logic.ts";
 import { usePrScope } from "./scope.ts";
@@ -189,10 +190,8 @@ export function ReviewerPicker({ onSaid }: { onSaid: (words: string | null) => v
   const [query, setQuery] = useState("");
   const [draft, setDraft] = useState<Selection<Candidate>>(new Map());
   const listed = useCall(prService.reviewerCandidates);
-  const searched = useCall(prService.reviewerCandidates, { latest: true });
   const request = useCall(prService.requestReviewers);
   const [loaded, setLoaded] = useState<PrReviewerCandidates | null>(null);
-  const [found, setFound] = useState<{ query: string; list: PrReviewerCandidates } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { run: list } = listed;
   // Read when it opens: who has access changes rarely, but who is asked doesn't.
@@ -205,22 +204,16 @@ export function ReviewerPicker({ onSaid }: { onSaid: (words: string | null) => v
     });
   }, [open, list, at]);
   // Past the first hundred, the host is asked, 250 ms after typing stops.
-  const { run: search } = searched;
   const wanted = query.trim();
+  const rested = useRested(wanted, 250);
   const asksHost = open && searchable && loaded?.truncated === true && wanted.length > 0;
-  useEffect(() => {
-    if (!asksHost) return;
-    const timer = setTimeout(
-      () =>
-        void search({ ...at, search: wanted }).then((ran) => {
-          if (ran.ok) setFound({ query: wanted, list: ran.value });
-        }),
-      250,
-    );
-    return () => clearTimeout(timer);
-  }, [asksHost, wanted, search, at]);
+  const searched = useRead(
+    prService.reviewerCandidates,
+    asksHost && rested === wanted ? { ...at, search: wanted } : undefined,
+  );
+  const found = searched.kind === "ready" ? searched.value : null;
   const needle = wanted.toLowerCase();
-  const host = found?.query === wanted ? found.list.candidates : [];
+  const host = found?.candidates ?? [];
   const known = new Set((loaded?.candidates ?? []).map((each) => `${each.kind}:${each.id}`));
   const candidates = [
     ...(loaded?.candidates ?? []).filter(
@@ -236,13 +229,13 @@ export function ReviewerPicker({ onSaid }: { onSaid: (words: string | null) => v
       ? null
       : !searchable
         ? "This repository has more people with access than are listed here. Ask for the rest on the host."
-        : found?.query === wanted && found.list.truncated
+        : found?.truncated === true
           ? "More people match than the host returned. Keep typing to narrow it down."
           : "This repository has more people with access than are listed here. Search to find them.";
   const close = (next: boolean) => {
     setOpen(next);
     if (next) return;
-    const latest = [...(loaded?.candidates ?? []), ...(found?.list.candidates ?? [])];
+    const latest = [...(loaded?.candidates ?? []), ...(found?.candidates ?? [])];
     const { add, remove } = selectionChanges(
       draft,
       (key, person) =>
@@ -284,9 +277,15 @@ export function ReviewerPicker({ onSaid }: { onSaid: (words: string | null) => v
       searchLabel="Search people with access"
       pending={
         (loaded === null && error === null) ||
-        (asksHost && candidates.length === 0 && found?.query !== wanted)
+        (asksHost && candidates.length === 0 && found === null && searched.kind !== "failed")
       }
-      error={loaded === null ? error : null}
+      error={
+        loaded === null
+          ? error
+          : searched.kind === "failed" && candidates.length === 0
+            ? refused(searched.problem)
+            : null
+      }
       candidates={candidates}
       emptyLabel="Nobody else has access to this repository."
       noMatchLabel="Nobody with access matches that."

@@ -3,6 +3,7 @@
 // and that the person hasn't looked at since. Live and never stored: a
 // restart forgets an unseen end, and a turn under way when Code starts has
 // no start time.
+import { isDeepStrictEqual } from "node:util";
 import { Agents, type QuarkState, State } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -11,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { logged } from "../jobs.ts";
-import { jsonEqual, reconcile } from "../stored/store.ts";
+import { reconcile } from "../stored/store.ts";
 import { Threads } from "../threads/threads.ts";
 import { threadListService } from "./service.ts";
 import { type Heard, NOTHING_HEARD, returnedBetween, turnNow, turnsAfter } from "./status.ts";
@@ -43,7 +44,7 @@ export class Turns extends Context.Service<
               const next = turnsAfter(was, statuses, now);
               return [[was, next] as const, next];
             });
-            if (!jsonEqual(before.turns, after.turns))
+            if (!isDeepStrictEqual(before.turns, after.turns))
               yield* state.change((draft) => {
                 reconcile(draft, after.turns);
               });

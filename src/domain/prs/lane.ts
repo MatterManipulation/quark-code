@@ -44,6 +44,7 @@ import { fallbackCooldownMs, Interactive } from "../hosts/policy.ts";
 import type { Host } from "../hosts/repo.ts";
 
 import type { PrActivity, PrBreakdown, PrDetail } from "./detail.ts";
+import { sameHead } from "./diff.ts";
 import type { Check, PrBadge, PrRef, PrStatus } from "./model.ts";
 import { isGitHub, prKey } from "./model.ts";
 import { emptyPrReadCache, type PrReadCache, revisionOf } from "./read-cache.ts";
@@ -115,7 +116,6 @@ export interface PrRead {
   /** Failed reads in a row, and when the lane may read it again after them. */
   readonly failures: number;
   readonly retryAt: number;
-  readonly revision?: number;
   readonly expectedHead?: string;
   readonly supersededHead?: string;
 }
@@ -187,16 +187,13 @@ interface LaneState {
 /** How long a failed light read is left. */
 const BADGES_WAIT_MS = fallbackCooldownMs(Number.POSITIVE_INFINITY);
 
-/** The wait after `failures` failures in a row: T3's, 30 s doubling to 15 min. */
-export const backoff = (failures: number): number => fallbackCooldownMs(failures);
-
 /** How long a failed read waits before the lane asks again: a refusal for a
  * scope the token lacks waits the longest at once, as asking again can't
  * help until the connection is fixed. */
 const waitAfter = (failure: HostFailure, failures: number): number =>
   failure instanceof HostRefused && failure.required !== undefined
     ? fallbackCooldownMs(Number.POSITIVE_INFINITY)
-    : backoff(failures);
+    : fallbackCooldownMs(failures);
 
 /** Whether a failure is the host's as a whole rather than this pull request's. */
 export const hostWide = (failure: HostFailure): boolean =>
@@ -312,7 +309,7 @@ const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
 /** The host's hold after a host-wide failure at `now`. */
 const heldAfter = (state: LaneState, host: Host, failure: HostFailure, now: number): Hold => {
   const failures = (state.hosts.get(host)?.failures ?? 0) + 1;
-  const waited = now + backoff(failures);
+  const waited = now + fallbackCooldownMs(failures);
   return {
     failures,
     // The policy has already said when a host that limited Code takes requests again.
@@ -493,6 +490,8 @@ export class PrLane extends Context.Service<
       asked: Asked,
       pace: (value: A) => Duration.Duration,
     ) => Effect.Effect<Held<A>, HostFailure>;
+    /** `ref`'s detail kept for its pace: a minute, ten once it is merged or closed. */
+    readonly detail: (ref: PrRef, asked: Asked) => Effect.Effect<Held<PrDetail>, HostFailure>;
     /** Every held pull request as last read, now and as it changes. */
     readonly reads: Stream.Stream<ReadonlyMap<string, PrRead>>;
     /** Shows `ref` whole while the caller's scope lasts: its detail,
@@ -620,12 +619,10 @@ export class PrLane extends Context.Service<
             if (capacity > 0) return yield* new PrRefreshWait({ retryAt: capacity });
             const isWatched = ((yield* SubscriptionRef.get(state)).watched?.get(key) ?? 0) > 0;
             const exit = yield* Effect.exit(hosts.read(ref, { standing: isWatched }));
-            if (exit._tag === "Failure" && Option.isNone(exitFailure(exit.cause)))
-              return yield* Effect.failCause(exit.cause).pipe(Effect.orDie);
             const outcome =
               exit._tag === "Success"
                 ? { status: exit.value }
-                : { failure: Option.getOrThrow(exitFailure(exit.cause)) };
+                : { failure: yield* failureIn(exit.cause) };
             const at = yield* now;
             const result = yield* SubscriptionRef.modify(state, (current) => {
               if (version !== versionOf(`status:${key}`)) return [undefined, current] as const;
@@ -773,12 +770,10 @@ export class PrLane extends Context.Service<
                   ? afterChecks(current, ref, head, exit.value, at)
                   : current,
               );
-            const failure = exitFailure(exit.cause);
-            if (Option.isNone(failure))
-              return yield* Effect.failCause(exit.cause).pipe(Effect.orDie);
+            const failure = yield* failureIn(exit.cause);
             yield* SubscriptionRef.update(state, (current) =>
               version === versionOf(name) && current.reads.has(prKey(ref))
-                ? afterRead(current, ref, { failure: failure.value }, at)
+                ? afterRead(current, ref, { failure }, at)
                 : current,
             );
           });
@@ -955,9 +950,7 @@ export class PrLane extends Context.Service<
                   });
                   return held;
                 }
-                const failure = exitFailure(exit.cause);
-                if (Option.isNone(failure))
-                  return yield* Effect.failCause(exit.cause).pipe(Effect.orDie);
+                const failure = yield* failureIn(exit.cause);
                 yield* updatePart(name, (slot) => {
                   if (version !== versionOf(name) || (slot.shown === undefined && kind !== "list"))
                     return slot;
@@ -966,25 +959,25 @@ export class PrLane extends Context.Service<
                     ...slot,
                     failures,
                     retryAt: Math.max(
-                      ended + waitAfter(failure.value, failures),
-                      failure.value instanceof HostRefused ? (failure.value.retryAt ?? 0) : 0,
+                      ended + waitAfter(failure, failures),
+                      failure instanceof HostRefused ? (failure.retryAt ?? 0) : 0,
                     ),
-                    failure: { failure: failure.value, at: ended },
+                    failure: { failure, at: ended },
                   };
                 });
-                if (hostWide(failure.value))
+                if (hostWide(failure))
                   yield* SubscriptionRef.update(state, (current) =>
                     version === versionOf(name)
                       ? {
                           ...current,
                           hosts: new Map(current.hosts).set(
                             host,
-                            heldAfter(current, host, failure.value, ended),
+                            heldAfter(current, host, failure, ended),
                           ),
                         }
                       : current,
                   );
-                return yield* failure.value;
+                return yield* failure;
               }),
             );
             if (version !== versionOf(name)) return yield* new PrReadExpired({ host });
@@ -1096,23 +1089,14 @@ export class PrLane extends Context.Service<
             const moved =
               status !== undefined &&
               (read?.readAt ?? 0) >= before.readAt &&
-              (status.state !== before.value.state ||
-                !(
-                  before.value.head.startsWith(status.head) ||
-                  status.head.startsWith(before.value.head)
-                ));
+              (status.state !== before.value.state || !sameHead(before.value.head, status.head));
             const pace = () => (isSettled(before.value.state) ? MERGED_GAP : READ_GAP);
             yield* readShown({ ...detailRead(ref, "detail"), pace }, moved ? "now" : "paced");
             const slotsAfter = yield* SubscriptionRef.get(partSlots);
             const afterDetail = detailOf(slotsAfter, ref);
             const after = afterDetail.detail.held;
             const updated = after?.value.updatedAt !== before.value.updatedAt;
-            const headChanged =
-              after !== null &&
-              !(
-                before.value.head.startsWith(after.value.head) ||
-                after.value.head.startsWith(before.value.head)
-              );
+            const headChanged = after !== null && !sameHead(before.value.head, after.value.head);
             yield* Effect.all(
               [
                 readShown({ ...detailRead(ref, "activity"), pace }, updated ? "now" : "paced"),
@@ -1309,7 +1293,6 @@ export class PrLane extends Context.Service<
                   ...kept,
                   status: Option.none(),
                   readAt: null,
-                  revision: (read.revision ?? 0) + 1,
                   ...(expectedHead === undefined ? {} : { expectedHead }),
                   ...(expectedHead !== undefined && supersededHead !== undefined
                     ? { supersededHead }
@@ -1338,6 +1321,10 @@ export class PrLane extends Context.Service<
           refresh,
           refreshInTurn,
           kept,
+          detail: (ref, asked) =>
+            kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, ({ state }) =>
+              isSettled(state) ? MERGED_GAP : READ_GAP,
+            ),
           reads: SubscriptionRef.changes(state).pipe(
             Stream.map((s) => {
               const out = new Map<string, PrRead>();
@@ -1359,6 +1346,9 @@ export class PrLane extends Context.Service<
 /** Whether a read learned something: a status, or why it failed. */
 const learned = (read: PrRead) => Option.isSome(read.status) || Option.isSome(read.failure);
 
-/** The host failure a read's cause holds, when it holds one and no defect. */
-const exitFailure = <E>(cause: Cause.Cause<E>): Option.Option<E> =>
-  Cause.hasDies(cause) ? Option.none() : Cause.findErrorOption(cause);
+/** The host failure in a read's cause; one that holds a defect, or no failure, dies with it. */
+export const failureIn = <E>(cause: Cause.Cause<E>): Effect.Effect<E> =>
+  Option.match(Cause.hasDies(cause) ? Option.none<E>() : Cause.findErrorOption(cause), {
+    onNone: () => Effect.orDie(Effect.failCause(cause)),
+    onSome: Effect.succeed,
+  });

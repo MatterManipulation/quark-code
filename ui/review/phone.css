@@ -113,18 +113,12 @@
   border-bottom: 0;
 }
 .code-file-path[data-plain] {
-  appearance: none;
   align-items: baseline;
   gap: 9px;
   min-height: 46px;
-  padding: 0;
-  border: 0;
-  background: transparent;
   font-family: var(--matter-font);
   font-size: 14px;
   line-height: 46px;
-  text-align: start;
-  cursor: pointer;
 }
 .code-file-path[data-plain]:focus-visible {
   outline: none;

@@ -3,7 +3,7 @@
 // changed against its first parent.
 import { useLive, useRead } from "@matter/sdk/window";
 import { ListState, MenuField, ProblemNotice, relativeTime, useNow } from "@matter/ui";
-import { useContext, useId, useState } from "react";
+import { useContext, useId } from "react";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { type BranchCommits, reviewService } from "../../src/review/service.ts";
 import type { MembershipId } from "../../src/stored/ids.ts";
@@ -20,17 +20,8 @@ interface Picked {
   readonly sha: string;
 }
 
-/** The commit shown: the one picked while its list still holds it, else the
- * newest of the first repository that has any. */
-export function shownCommit(lists: readonly BranchCommits[], picked: Picked | null): Picked | null {
-  const holds = (each: Picked) =>
-    lists.some(
-      (list) =>
-        list.membershipId === each.membershipId &&
-        list.listed._tag === "listed" &&
-        list.listed.commits.some((commit) => commit.sha === each.sha),
-    );
-  if (picked !== null && holds(picked)) return picked;
+/** The commit shown until one is picked: the newest of the first repository that has any. */
+export function shownCommit(lists: readonly BranchCommits[]): Picked | null {
   for (const list of lists)
     if (list.listed._tag === "listed" && list.listed.commits[0] !== undefined)
       return { membershipId: list.membershipId, sha: list.listed.commits[0].sha };
@@ -43,7 +34,6 @@ export function OneCommit({ thread, view }: { thread: Thread; view: View }) {
   useReadAgainAt(moves, read);
   const lists = useReviewValue(reviewService.commits, { threadId: thread.id }, read);
   const { params, change } = useThreadLocation();
-  const [picked, setPicked] = useState<Picked | null>(null);
   const chooser = useContext(FileChooser);
   if (read.kind === "failed") return <ProblemNotice problem={read.problem} />;
   if (lists === undefined) return <ListState tone="loading">Reading the commits…</ListState>;
@@ -62,7 +52,7 @@ export function OneCommit({ thread, view }: { thread: Thread; view: View }) {
     return <ListState>That commit is not on this thread's branch.</ListState>;
   const shown =
     requested === undefined
-      ? shownCommit(lists, picked)
+      ? shownCommit(lists)
       : { membershipId: requested.membershipId, sha: params.commit as string };
   const pick = (next: Picked) => {
     // Another commit lists other files: a file held lets go.
@@ -70,8 +60,7 @@ export function OneCommit({ thread, view }: { thread: Thread; view: View }) {
     const repository = thread.repositories.find(
       (membership) => membership.id === next.membershipId,
     )?.repositoryId;
-    if (change === undefined) setPicked(next);
-    else change({ commit: next.sha, repository });
+    change?.({ commit: next.sha, repository });
   };
   return (
     <>

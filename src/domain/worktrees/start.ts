@@ -7,9 +7,24 @@ import * as Effect from "effect/Effect";
 import { Git } from "../git/git.ts";
 import type { Worktree } from "../thread.ts";
 import { defaultBranch, defaultBranchRef } from "./commands.ts";
-import { BRANCHES_LISTED, StartBranchMissing } from "./failures.ts";
+import { BRANCHES_LISTED, BranchInvalid, StartBranchMissing } from "./failures.ts";
 
 const ORIGIN_BRANCHES = "refs/remotes/origin/";
+
+/** Refuses a branch name Git doesn't take, or one it would read as an option. */
+export const validBranch = Effect.fnUntraced(function* (
+  repository: string,
+  cwd: string,
+  branch: string,
+) {
+  const git = yield* Git;
+  const valid = yield* git.run(["check-ref-format", "--branch", branch], {
+    cwd,
+    repository,
+    ok: [1, 128],
+  });
+  if (valid.code !== 0 || branch.startsWith("-")) return yield* new BranchInvalid({ branch });
+});
 
 /** Origin's branches as the clone last fetched them, by name: the default
  * first, the rest in Git's order. None for a repository made here. */

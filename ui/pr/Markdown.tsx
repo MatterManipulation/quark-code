@@ -182,7 +182,7 @@ const inline = (
 ): ReactNode[] => {
   const out: ReactNode[] = [];
   const pattern =
-    /(`+)([\s\S]*?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|(?<![\w*])\*(?!\s)([\s\S]+?)(?<!\s)\*(?!\*)|(?<![\w_])_(?!\s)([\s\S]+?)(?<!\s)_(?![\w_])|([\n\u2028])/g;
+    /(`+)([\s\S]*?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[((?:!\[[^\]]*\]\([^)]*\)|[^\]])+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<)]+[^\s<).,;:!?'"])|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|~~([\s\S]+?)~~|(?<![\w*])\*(?!\s)([\s\S]+?)(?<!\s)\*(?!\*)|(?<![\w_])_(?!\s)([\s\S]+?)(?<!\s)_(?![\w_])|([\n\u2028])/g;
   let last = 0;
   let n = 0;
   const link = (label: ReactNode, url: string) =>
@@ -206,9 +206,14 @@ const inline = (
     last = index + match[0].length;
     if (match[1] !== undefined) out.push(<code key={`${key}${n++}`}>{match[2]}</code>);
     else if (match[4] !== undefined) out.push(link(match[3] || "Image", match[4]));
-    else if (match[6] !== undefined)
-      out.push(link(inline(match[5] as string, open, breaks, `${key}${n}l`), match[6]));
-    else if (match[7] !== undefined) out.push(link(match[7], match[7]));
+    else if (match[6] !== undefined) {
+      // An image in a link is its name there: the link is to the page, not the picture.
+      const label = (match[5] as string).replace(
+        /!\[([^\]]*)\]\([^)]*\)/g,
+        (_, name) => name || "Image",
+      );
+      out.push(link(inline(label, open, breaks, `${key}${n}l`), match[6]));
+    } else if (match[7] !== undefined) out.push(link(match[7], match[7]));
     else if (match[8] !== undefined) out.push(link(match[8], match[8]));
     else if (match[9] !== undefined || match[10] !== undefined)
       out.push(
@@ -234,12 +239,13 @@ const inline = (
 const BREAK = "\u2028";
 
 /** A body's words without its HTML, line for line as written: comments go
- * (their lines stay, empty), tags give way to what they hold. */
+ * (their lines stay, empty), tags give way to what they hold, and inline code
+ * keeps both. */
 export const withoutHtml = (text: string) =>
-  text
-    .replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ""))
-    .replace(/<br\s*\/?>/gi, BREAK)
-    .replace(/<\/?[a-zA-Z][\w-]*(?:\s[^<>\n]*)?\/?>/g, "");
+  text.replace(
+    /(`+)[^\n]*?\1|<!--[\s\S]*?-->|(<br\s*\/?>)|<\/?[a-z][\w-]*(?:\s[^<>\n]*)?\/?>/gi,
+    (part, code, br) => (code ? part : br ? BREAK : part.replace(/[^\n]/g, "")),
+  );
 
 export const Markdown = memo(function Markdown({
   text,

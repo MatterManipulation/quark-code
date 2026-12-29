@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import type { PrRead } from "../../src/domain/prs/lane.ts";
 import type { PrStatus } from "../../src/domain/prs/model.ts";
 import type { PrLive } from "../../src/git/service.ts";
-import { sameRead } from "../../src/prs/statuses.ts";
+import { liveOf } from "../../src/prs/statuses.ts";
 import type { MembershipId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { prItemsOf } from "../../ui/list/sidebar-logic.ts";
@@ -38,6 +38,6 @@ it("counts a light read's badge as news only while no status is read", () => {
     retryAt: 0,
   };
   const read: PrRead = { ...unread, status: Option.some(status) };
-  assert.isFalse(sameRead(unread, { ...unread, badge }));
-  assert.isTrue(sameRead(read, { ...read, badge }));
+  assert.deepStrictEqual(liveOf({ ...unread, badge }).badge, badge);
+  assert.deepStrictEqual(liveOf({ ...read, badge }), liveOf(read));
 });

@@ -15,7 +15,7 @@ import { gitToolsService } from "../../src/git/tools-service.ts";
 import { prService } from "../../src/prs/service.ts";
 import { prToolsService } from "../../src/prs/tools-service.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { fixture, offScreen, write } from "../domain/testing.ts";
+import { fixture, heldPoint, offScreen, write } from "../domain/testing.ts";
 import {
   API,
   acted,
@@ -137,8 +137,7 @@ describe("The person's pull requests with every allowed action off", () => {
 describe("Pull request tools", () => {
   it.effect("refuse a head changed while Code drafts the text, before publishing", () =>
     Effect.gen(function* () {
-      const drafting = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
+      const drafting = yield* heldPoint;
       const answers = { ...prAnswers(), ...creates() };
       const { quark, repository, sent } = yield* withGitHub(
         { answers },
@@ -146,9 +145,7 @@ describe("Pull request tools", () => {
           permissions: { git: true },
           generate: (request) =>
             request.purpose === "Draft a pull request"
-              ? Effect.andThen(Deferred.succeed(drafting, undefined), Deferred.await(release)).pipe(
-                  Effect.as({ title: "Repair login", body: "The change." }),
-                )
+              ? Effect.as(drafting.wait, { title: "Repair login", body: "The change." })
               : Effect.succeed({ name: "Fix login" }),
         },
       );
@@ -164,7 +161,7 @@ describe("Pull request tools", () => {
       const opening = yield* Effect.forkScoped(
         Effect.flip(quark.agent.call(gitToolsService.openPullRequest, { ...at, head: commit })),
       );
-      yield* Deferred.await(drafting);
+      yield* Deferred.await(drafting.reached);
       git(
         worktree,
         "-c",
@@ -177,7 +174,7 @@ describe("Pull request tools", () => {
         "-m",
         "Moved during drafting",
       );
-      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.succeed(drafting.release, undefined);
       const refused = yield* Fiber.join(opening);
       assert.strictEqual(refused._tag, "PR_NOT_PUSHED");
       assert.isFalse(sent.some((each) => each.method === "POST"));
@@ -411,6 +408,31 @@ describe("Pull request tools", () => {
     }),
   );
 
+  it.effect("a closed pull request keeps its last state while Code reads only others", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = prAnswers();
+      const code = yield* withPr(answers as ReturnType<typeof prAnswers>);
+      const { quark, sent } = code;
+      yield* readUntil(quark, (state) => state === "open");
+      const pull = `${API}/pulls/15001`;
+      answers[pull] = {
+        body: JSON.stringify({
+          ...JSON.parse(fixture("github/pull-15001.json")),
+          state: "closed",
+        }),
+      };
+      yield* readUntil(quark, (state) => state === "closed");
+      const other = "github.com/acme/app#15002";
+      yield* anotherPr(code, answers, 15002);
+      yield* readUntil(quark, (state) => state === "open", other);
+      const asked = sent.filter((each) => each.url === pull).length;
+      yield* readAgain(quark, other);
+      assert.strictEqual(sent.filter((each) => each.url === pull).length, asked);
+      const all = yield* quark.read(gitService.prStatuses);
+      assert.strictEqual(all[KEY]?.status?.state, "closed");
+    }),
+  );
+
   it.effect("merge on a card from a read within the minute, with nothing of Code on screen", () =>
     Effect.gen(function* () {
       const answers = merges();
@@ -569,8 +591,7 @@ describe("Pull request tools", () => {
 
   it.effect("refuse a merge whose checks changed while its card waited off screen", () =>
     Effect.gen(function* () {
-      const shown = yield* Deferred.make<void>();
-      const yes = yield* Deferred.make<void>();
+      const card = yield* heldPoint;
       const answers = merges();
       const { quark, at, sent } = yield* withPrOn(
         yield* withGitHub(
@@ -579,9 +600,7 @@ describe("Pull request tools", () => {
             permissions: { git: true },
             answer: (asked) =>
               asked.title.startsWith("Merge pull request")
-                ? Effect.andThen(Deferred.succeed(shown, undefined), Deferred.await(yes)).pipe(
-                    Effect.as("confirmed" as const),
-                  )
+                ? Effect.as(card.wait, "confirmed" as const)
                 : "confirmed",
           },
           answers,
@@ -599,7 +618,7 @@ describe("Pull request tools", () => {
           }),
         ),
       );
-      yield* Deferred.await(shown);
+      yield* Deferred.await(card.reached);
       Object.assign(answers, { [CHECK_RUNS]: checkRun("new check", "failure") });
       // While the card waits, the merge holds the pull request on the lane,
       // whose pace then reads it with no window on screen.
@@ -610,7 +629,7 @@ describe("Pull request tools", () => {
         yield* TestClock.adjust("10 seconds");
         yield* Effect.promise(() => new Promise((done) => setTimeout(done, 20)));
       }
-      yield* Deferred.succeed(yes, undefined);
+      yield* Deferred.succeed(card.release, undefined);
       const refused = yield* Fiber.join(merging);
       // A failure the card didn't warn of: named, not a head that moved.
       assert.deepInclude(refused, {
