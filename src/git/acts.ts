@@ -89,8 +89,10 @@ import {
 } from "./service.ts";
 import { readStanding } from "./standing.ts";
 
-/** What of a diff a draft is read from, at most; past it, the files alone. */
-const DRAFT_DIFF_BYTES = 2 * 1024 * 1024;
+/** What of a diff a draft is read from, at most; past it, the files alone.
+ * It holds for each batch of paths, so it goes with their size
+ * (`BATCH_UNITS` in `domain/git/paths.ts`): raise one, raise the other. */
+const DRAFT_DIFF_BYTES = 8 * 1024 * 1024;
 /** The repository's recent commit subjects a draft follows the style of. */
 const SUBJECTS = "12";
 
