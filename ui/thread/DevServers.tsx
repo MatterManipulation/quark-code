@@ -4,11 +4,12 @@
 // so it goes on when this place goes. Looked for while this shows.
 // Nothing here ends a server: whoever started it owns it.
 import { useLive, useRead } from "@matter/sdk/window";
-import { Button, ListState, ProblemNotice } from "@matter/ui";
-import { useId, useState } from "react";
+import { Button, CopyButton, ListState } from "@matter/ui";
+import { useId } from "react";
 import { type Server, serversService } from "../../src/around/servers-service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { ReadFailed } from "../ReadFailed.tsx";
 import { useHoldChanges } from "./hold-changes.tsx";
 
 export function DevServers({ thread }: { thread: Thread }) {
@@ -26,12 +27,7 @@ export function DevServers({ thread }: { thread: Thread }) {
         Dev servers
       </h3>
       {found.kind === "failed" ? (
-        <div className="code-review-state">
-          <ProblemNotice problem={found.problem} />
-          <Button size="sm" onClick={found.again}>
-            Try again
-          </Button>
-        </div>
+        <ReadFailed problem={found.problem} again={found.again} />
       ) : shown === undefined || !shown.looked ? (
         <p className="code-hint" aria-busy="true">
           Looking for dev servers…
@@ -71,14 +67,13 @@ function Row({
 }) {
   const changes = useHoldChanges();
   const control = `server:${server.membershipId}` as const;
-  const [copied, setCopied] = useState(false);
   return (
     <li className="code-servers-row">
-      <span className="code-servers-address" title={server.address}>
+      <span className="code-servers-address code-truncate" title={server.address}>
         {server.address.replace("http://", "")}
       </span>
       {where !== null && (
-        <span className="code-servers-where" title={where}>
+        <span className="code-servers-where code-truncate" title={where}>
           {where}
         </span>
       )}
@@ -91,16 +86,7 @@ function Row({
         >
           Open
         </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={`Copy ${server.address}`}
-          onClick={() =>
-            void navigator.clipboard.writeText(server.address).then(() => setCopied(true))
-          }
-        >
-          {copied ? "Copied" : "Copy"}
-        </Button>
+        <CopyButton text={server.address} label={`Copy ${server.address}`} />
       </span>
     </li>
   );

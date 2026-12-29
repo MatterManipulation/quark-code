@@ -139,7 +139,8 @@ export interface PrReviewSent {
   readonly head: ReadHead;
 }
 
-/** A line comment a review posted, by the id the host gave it. */
+/** A line comment a review posted, by the id the host gave it: no line where
+ * GitHub's list says none. */
 export interface PrPostedComment {
   readonly id: string;
   readonly path: string;
@@ -154,14 +155,6 @@ export interface PrReviewPosted {
   readonly comments: readonly PrPostedComment[] | null;
   /** GitHub's number for the review, whose line comments a read names. */
   readonly reviewNumber?: number;
-}
-
-/** A line comment of a posted review as GitHub lists it: its id and path,
- * and its line where the list says one (it gives diff positions instead). */
-export interface PrListedComment {
-  readonly id: string;
-  readonly path: string;
-  readonly line: number | null;
 }
 
 /** Someone `@` completes: a GitHub login and the name they go by. */

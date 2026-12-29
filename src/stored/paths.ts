@@ -11,7 +11,7 @@ import { Quark } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Caught } from "../domain/coded.ts";
+import { tried } from "../domain/coded.ts";
 import { FOLDER_MAX } from "../threads/worktree-folder.ts";
 import { DataFolderTooLong } from "./failures.ts";
 import type { CopyId, RepositoryId, ThreadId } from "./ids.ts";
@@ -76,7 +76,7 @@ export const somethingAt = (path: string): boolean => {
 /** Whether something is at `path`. What can't be looked at counts as there:
  * whoever uses it next says why it can't. */
 export const exists = (path: string) =>
-  Effect.tryPromise({ try: () => lstat(path), catch: (cause) => new Caught({ cause }) }).pipe(
+  tried(() => lstat(path)).pipe(
     Effect.as(true),
     Effect.catch(({ cause }) => Effect.succeed((cause as NodeJS.ErrnoException).code !== "ENOENT")),
   );

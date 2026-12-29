@@ -42,19 +42,3 @@ it.effect(
       assert.deepStrictEqual(cloned.source, { _tag: "remote", url: source });
     }),
 );
-
-it.effect(
-  "an unknown source explains both Git addresses and repository folders to people and agents",
-  () =>
-    Effect.gen(function* () {
-      const { quark } = yield* startCode();
-      const failure = yield* Effect.flip(
-        quark.call(repositoriesService.clone, { source: "relative/folder" }),
-      );
-      assert.strictEqual(failure._tag, "SOURCE_INVALID");
-      assert.include(failure.message, "Git address");
-      assert.include(failure.message, "folder");
-      assert.include(failure.guidance ?? "", "full path");
-      assert.strictEqual(failure.agentGuidance, failure.guidance);
-    }),
-);

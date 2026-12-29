@@ -3,10 +3,6 @@
 // line changed, and the same rows side by side for the split layout.
 import type { DiffLine, Hunk } from "../../src/domain/diffs/shapes.ts";
 
-/** A text's lines with their numbers from `first`, which are who they are. */
-export const numbered = (text: string, first = 1) =>
-  text.split("\n").map((line, index) => ({ number: first + index, text: line }));
-
 /** Characters `[start, end)` of a line that changed. */
 export type Span = readonly [number, number];
 

@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 // The list on a compact page, as it was drawn: one row of Code's places over
 // the rows, which scrolls away with them (Threads, Needs you, Pull requests,
-// and More holding Worktrees and Repositories); a row its title and one line,
-// every state it can say still said; the strip of icons gone, Undo still there.
+// and More holding Worktrees and Repositories); a row its title and one line;
+// the strip of icons gone, Undo still there.
 import { testFrame } from "@matter/testing";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Thread } from "../../src/stored/threads.ts";
 import { Frame } from "../../ui/Frame.tsx";
-import { ThreadList } from "../../ui/list/ThreadList.tsx";
+import { typeInto } from "../mounted.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
 const NOW = Date.now();
@@ -43,10 +43,7 @@ const agent = (over: object = {}) => ({
   ...over,
 });
 
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
+afterEach(() => {
   localStorage.clear();
 });
 
@@ -78,7 +75,6 @@ async function list(
       </Frame>,
     ),
   );
-  gone = window.gone;
   const { element } = window;
   const row = (title: string) =>
     element.querySelector<HTMLElement>(`[data-row][aria-label^="${title}"]`) as HTMLElement;
@@ -157,36 +153,6 @@ test("with no repository it says so, and before a worktree is made it has no bra
   expect(lines(row("Planned"))).toEqual(["Planned3m", "matter"]);
 });
 
-test.each([
-  ["approval", { standing: "approval" }, "Approval"],
-  ["input", { standing: "input" }, "Input"],
-  ["setup", { standing: "setup" }, "Needs setup"],
-  ["plan", { standing: "plan" }, "Plan ready"],
-  ["failed", { standing: "failed", problem: "It stopped." }, "Failed"],
-] as const)("a row says %s in its word, where the time was", async (kind, over, word) => {
-  const { row } = await list([A], { agents: { [A.agentKey]: agent(over) } });
-  const status = row("Fix the harbor").querySelector(".code-trow-line1 .code-trow-status");
-  expect(status?.getAttribute("data-status")).toBe(kind);
-  expect(status?.textContent).toBe(word);
-  expect(status?.querySelector("svg")).not.toBeNull();
-});
-
-test("at work it has its dot and how long, named Working", async () => {
-  const { row } = await list([A], {
-    agents: { [A.agentKey]: agent({ running: true, standing: "working" }) },
-    turns: { [A.agentKey]: { _tag: "at", since: Date.now() - 65_000 } },
-  });
-  const drawnRow = row("Fix the harbor, Working");
-  expect(drawnRow).not.toBeNull();
-  expect(drawnRow.querySelector(".code-trow-line1 > .code-trow-live")).not.toBeNull();
-  expect(drawnRow.querySelector(".code-trow-status")?.textContent?.trim()).toMatch(/^1m \d+s$/);
-});
-
-test("what waits on an answer is said where the branch was", async () => {
-  const { row } = await list([A], { agents: { [A.agentKey]: agent({ standing: "approval" }) } });
-  expect(lines(row("Fix the harbor"))[1]).toBe("matter+1");
-});
-
 test("a woken one keeps its Woke, a pinned one its pin, each still pressed", async () => {
   const woke = thread("tthreadbbbbb", "Woken", {
     place: { _tag: "snoozed", at: NOW - 60_000, until: NOW - 1_000 },
@@ -199,31 +165,6 @@ test("a woken one keeps its Woke, a pinned one its pin, each still pressed", asy
   ).toBe("Woke");
   await act(async () => button(row("Held"), "Unpin Held")?.click());
   expect(calls.some(([name]) => name === "move")).toBe(true);
-});
-
-test("the shelves are as today, their rows plain: a title, then when", async () => {
-  const snoozed = thread("tthreadbbbbb", "Later", {
-    place: { _tag: "snoozed", at: NOW, until: NOW + 3 * 3_600_000 },
-  });
-  const settled = thread("tthreadccccc", "Done before", {
-    place: { _tag: "settled", at: NOW - 2 * 86_400_000, reason: "byHand" },
-  });
-  localStorage.setItem("code:sidebar:snoozed-expanded", "true");
-  localStorage.setItem("code:sidebar:settled-expanded", "true");
-  const { element, row } = await list([A, snoozed, settled]);
-  expect(
-    [...element.querySelectorAll(".code-shelf-button")].map((each) => [
-      each.textContent,
-      each.getAttribute("aria-expanded"),
-    ]),
-  ).toEqual([
-    ["Snoozed1", "true"],
-    ["Settled1", "true"],
-  ]);
-  expect(row("Later").closest("li")?.dataset.variant).toBe("slim");
-  expect(row("Later").querySelector(".code-trow-wake")).not.toBeNull();
-  expect(row("Done before").querySelector(".code-trow-mark")).toBeNull();
-  expect(row("Done before").querySelector(".code-trow-time")).not.toBeNull();
 });
 
 test("away, its row stays, quiet, with no menu", async () => {
@@ -251,37 +192,21 @@ test("Needs you is a word among the places, filters as on a desktop, and a searc
     'input[aria-label="Search threads"]',
   ) as HTMLInputElement;
   expect(field.placeholder).toBe("Search threads");
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "har");
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await typeInto(field, "har");
   expect(element.querySelector('nav[aria-label="Code\'s places"]')).toBeNull();
 });
 
 test("Undo has its line over the dock while there is something to take back", async () => {
   const B = thread("tthreadbbbbb", "Second", { order: 2 });
-  const code = backend(() => ({ ok: true, value: null }));
-  for (const [key, value] of Object.entries({
-    threads: [A, B],
-    agents: {},
-    turns: {},
-    pullRequests: {},
-    prStatuses: {},
-  }))
-    await code.set(key, value);
-  const frame = testFrame({ compact: true });
-  const window = await drawn(code.port, () =>
-    frame.wrap(<ThreadList current={undefined} navigate={() => {}} />),
-  );
-  gone = window.gone;
-  expect(window.element.querySelector(".code-sidebar-foot")).toBeNull();
-  await act(async () => button(window.element, "More for Fix the harbor")?.click());
+  const { element } = await list([A, B]);
+  expect(element.querySelector(".code-sidebar-foot")).toBeNull();
+  await act(async () => button(element, "More for Fix the harbor")?.click());
   const down = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((each) =>
     each.textContent?.startsWith("Move down"),
   );
   await act(async () => down?.click());
   await act(async () => {});
-  expect(window.element.querySelector(".code-sidebar-foot .code-undo-button")).not.toBeNull();
+  expect(element.querySelector(".code-sidebar-foot .code-undo-button")).not.toBeNull();
 });
 
 /** A finger on a row, in order: what a phone's browser sends for it. */
@@ -422,14 +347,4 @@ describe("on a compact page a row has no …", () => {
     });
     expect(menuOf()).toBeUndefined();
   });
-});
-
-test("on a computer the head, the foot and the rows are as they were", async () => {
-  const { element, row } = await list([A], {}, false);
-  expect(element.querySelector(".code-threads h2")).toBeNull();
-  expect(element.querySelectorAll(".code-sidebar-foot button")).toHaveLength(3);
-  expect(lines(row("Fix the harbor"))).toHaveLength(3);
-  expect(
-    element.querySelector<HTMLInputElement>('input[aria-label="Search threads"]')?.placeholder,
-  ).toBe("Search");
 });

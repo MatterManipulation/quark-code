@@ -5,17 +5,10 @@
 // once per reviewer.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Redacted from "effect/Redacted";
-import type { Credential } from "../../../src/domain/hosts/api.ts";
 import { listPrs, predicatesOf } from "../../../src/domain/hosts/bitbucket-list.ts";
 import type { ListAsk, ListCursor } from "../../../src/domain/prs/list.ts";
-import { fixture, replay } from "../testing.ts";
+import { bitbucketCredential as credential, fixture, replay } from "../testing.ts";
 
-const credential: Credential = {
-  host: "bitbucket.org",
-  authorization: Redacted.make("Basic dGVzdA=="),
-  secrets: [Redacted.make("dGVzdA==")],
-};
 const aui = { host: "bitbucket.org", owner: "atlassian", name: "aui" } as const;
 /** An author and reviewer of the recorded answers. */
 const SAM = { id: "{e9c176b0-d88f-4e03-ab3c-fd7472391e5a}", name: "Sam Example" };
@@ -29,6 +22,18 @@ const ask = (over: Partial<ListAsk> = {}): ListAsk => ({
 const LIST = "https://api.bitbucket.org/2.0/repositories/atlassian/aui/pullrequests";
 const urlOf = (asked: ListAsk, cursor?: ListCursor) =>
   `${LIST}?pagelen=50&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(predicatesOf(aui, SAM, asked, cursor).join(" AND "))}`;
+
+/** Sam's list of aui, but for what a test changes. */
+const listing = (over: Partial<Parameters<typeof listPrs>[1]> = {}) =>
+  listPrs(credential, {
+    repo: aui,
+    viewer: SAM,
+    ask: ask(),
+    cursor: undefined,
+    limit: 5,
+    keep: () => true,
+    ...over,
+  });
 
 describe("Bitbucket's read of a repository for the list", () => {
   it("names the viewer as author or reviewer, with the state in q", () => {
@@ -64,14 +69,7 @@ describe("Bitbucket's read of a repository for the list", () => {
   it.effect("puts the viewer's own in Authored and the rest in Review requested", () =>
     Effect.gen(function* () {
       const { layer, sent } = replay({ [urlOf(ask())]: "bitbucket/pulls-involving-open.json" });
-      const read = yield* listPrs(credential, {
-        repo: aui,
-        viewer: SAM,
-        ask: ask(),
-        cursor: undefined,
-        limit: 99,
-        keep: () => true,
-      }).pipe(Effect.provide(layer));
+      const read = yield* listing({ limit: 99 }).pipe(Effect.provide(layer));
       assert.lengthOf(sent, 1);
       assert.isNull(read.next);
       const recorded = JSON.parse(fixture("bitbucket/pulls-involving-open.json")) as {
@@ -97,15 +95,8 @@ describe("Bitbucket's read of a repository for the list", () => {
     Effect.gen(function* () {
       const merged = ask({ state: "merged" });
       const { layer } = replay({ [urlOf(merged)]: "bitbucket/pulls-involving-merged.json" });
-      const read = yield* listPrs(credential, {
-        repo: aui,
-        viewer: SAM,
-        ask: merged,
-        cursor: undefined,
-        // Fewer than the first page holds once each is taken once.
-        limit: 30,
-        keep: () => true,
-      }).pipe(Effect.provide(layer));
+      // Fewer than the first page holds once each is taken once.
+      const read = yield* listing({ ask: merged, limit: 30 }).pipe(Effect.provide(layer));
       const numbers = [...read.authored, ...read.reviewRequested].map((entry) => entry.ref.number);
       assert.lengthOf(numbers, 30);
       assert.lengthOf(new Set(numbers), 30);
@@ -124,15 +115,7 @@ describe("Bitbucket's read of a repository for the list", () => {
         [urlOf(ask())]: "bitbucket/pulls-involving-open.json",
         [urlOf(ask(), cursor)]: "bitbucket/pulls-involving-open-next.json",
       });
-      const read = (from?: ListCursor) =>
-        listPrs(credential, {
-          repo: aui,
-          viewer: SAM,
-          ask: ask(),
-          cursor: from,
-          limit: 5,
-          keep: () => true,
-        }).pipe(Effect.provide(layer));
+      const read = (from?: ListCursor) => listing({ cursor: from }).pipe(Effect.provide(layer));
       const first = yield* read();
       assert.deepStrictEqual(first.next, cursor);
       const second = yield* read(first.next ?? undefined);
@@ -146,13 +129,8 @@ describe("Bitbucket's read of a repository for the list", () => {
   it.effect("reads nothing from a boundary that isn't an instant", () =>
     Effect.gen(function* () {
       const { layer, sent } = replay({});
-      const read = yield* listPrs(credential, {
-        repo: aui,
-        viewer: SAM,
-        ask: ask(),
+      const read = yield* listing({
         cursor: { updatedBefore: '2026-11-17" OR state="MERGED', seen: [] },
-        limit: 5,
-        keep: () => true,
       }).pipe(Effect.provide(layer));
       assert.lengthOf(sent, 0);
       assert.lengthOf(read.reviewRequested, 0);
@@ -173,14 +151,7 @@ describe("Bitbucket's read of a repository for the list", () => {
       };
       const asked = ask({ filters: { author: "renovate" } });
       const { layer } = replay({ [urlOf(asked)]: { body: JSON.stringify(built) } });
-      const read = yield* listPrs(credential, {
-        repo: aui,
-        viewer: SAM,
-        ask: asked,
-        cursor: undefined,
-        limit: 5,
-        keep: () => true,
-      }).pipe(Effect.provide(layer));
+      const read = yield* listing({ ask: asked }).pipe(Effect.provide(layer));
       assert.deepStrictEqual(
         [...read.authored, ...read.reviewRequested].map((entry) => entry.ref.number),
         [one?.id],

@@ -4,13 +4,10 @@
 // be drawn again for what it shows to stay true. Nothing here is stored.
 
 import { SETTLE_UNDO_MS, titlesWords } from "../../src/list/service.ts";
-
-export { titlesWords };
-
 import { asleep, atWork, begunAt, raisedHand, type Status } from "../../src/list/status.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
-import { relativeTick, wakeKey } from "./sidebar-logic.ts";
+import { wakeKey } from "./sidebar-logic.ts";
 
 export const isMerged = (thread: Thread): boolean =>
   thread.place._tag === "settled" && thread.place.reason === "merged";
@@ -171,18 +168,6 @@ const HOUR = 60 * MINUTE;
  * when something last happened in it. */
 export const restingAt = (thread: Thread): number =>
   thread.place._tag === "settled" ? thread.place.at : thread.activeAt;
-
-/** The soonest moment after `now` at which what the list shows changes by
- * time alone: a resting row's time, a snoozed thread waking, an Undo ending.
- * Infinity when nothing does. A working row's timer ticks on its own. */
-export const nextChange = (threads: readonly Thread[], now: number): number =>
-  Math.min(
-    ...threads.flatMap((thread) => [
-      relativeTick(restingAt(thread), now),
-      thread.place._tag === "snoozed" && thread.place.until > now ? thread.place.until : Infinity,
-      undoEnds(thread) > now ? undoEnds(thread) : Infinity,
-    ]),
-  );
 
 /** The soonest moment after `now` at which the list's structure or Undo
  * changes by time alone (a snoozed thread waking or an Undo ending).

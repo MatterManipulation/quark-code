@@ -12,6 +12,7 @@ import {
   type ReadHead,
 } from "../domain/prs/model.ts";
 import { WAKES_BEFORE_PAUSE } from "../domain/prs/watch.ts";
+import { cutTo } from "../threads/text.ts";
 
 /** How much of a commit's id a card shows. */
 const SHORT_COMMIT = 12;
@@ -45,20 +46,12 @@ const NAMED_FAILED = 3;
 /** The most of one check's name the row shows, in code points. */
 const NAME_CODE_POINTS = 80;
 
-/** A check's name as the row shows it: cut where it runs long. */
-const shortName = (name: string) => {
-  const points = [...name];
-  return points.length <= NAME_CODE_POINTS
-    ? name
-    : `${points.slice(0, NAME_CODE_POINTS - 1).join("")}…`;
-};
-
 /** The checks in a line, at a glance: the first failed ones by name and a
  * count of the rest ("build, lint, test and 3 more failed"). */
 export const checksLine = (status: Pick<MergeShown, "checks">): string => {
   const failed = status.checks.filter((check) => check.state === "failed");
   if (failed.length > 0) {
-    const named = failed.slice(0, NAMED_FAILED).map((check) => shortName(check.name));
+    const named = failed.slice(0, NAMED_FAILED).map((check) => cutTo(check.name, NAME_CODE_POINTS));
     const rest = failed.length - named.length;
     const last = rest > 0 ? `${rest} more` : named.pop();
     return `${named.length === 0 ? last : `${named.join(", ")} and ${last}`} failed`;

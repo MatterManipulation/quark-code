@@ -103,8 +103,6 @@ CREATE TABLE viewed (
   pair TEXT NOT NULL,
   PRIMARY KEY (thread_id, repository_id, path)
 ) STRICT;
--- The point the person last marked reviewed, one a thread: Since your review
--- compares it with the latest. Written by \`review/since.ts\` alone.
 -- A conversation on lines of a diff, and its messages in order. Written by
 -- \`review/lines.ts\` alone.
 CREATE TABLE line_threads (

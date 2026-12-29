@@ -322,32 +322,14 @@ export class Acts extends Context.Service<
         });
 
       return Acts.of({
-        confirmed: <Rch extends Reach, P, A, E1, E2, R1, R2>(
-          thread: Thread,
-          reach: Rch,
-          ask: (
-            shown: Reviewed,
-          ) => Effect.Effect<{ readonly card: Confirmation; readonly plan: P }, E1, R1>,
-          act: (
-            shown: Reviewed,
-            plan: P,
-            still: Effect.Effect<void, ThreadChanged | ThreadNotFound | ReviewFailure>,
-          ) => Effect.Effect<A, E2, R2>,
-        ) =>
+        confirmed: (thread, reach, ask, act) =>
           Effect.gen(function* () {
             const shown = yield* reviewed(thread, reach);
             const { card, plan } = yield* ask(shown);
             yield* Person.confirm(card);
             return yield* actOn(thread, reach, shown, (now, still) => act(now, plan, still));
           }),
-        confirmedEach: <Rch extends Reach, P, A, E1, E2, R1, R2>(
-          each: readonly Thread[],
-          reach: Rch,
-          ask: (
-            shown: readonly Reviewed[],
-          ) => Effect.Effect<{ readonly card: Confirmation; readonly plan: P }, E1, R1>,
-          act: (shown: Reviewed, plan: P) => Effect.Effect<A, E2, R2>,
-        ) =>
+        confirmedEach: (each, reach, ask, act) =>
           Effect.gen(function* () {
             const shown = yield* Effect.forEach(each, (thread) => reviewed(thread, reach));
             const { card, plan } = yield* ask(shown);

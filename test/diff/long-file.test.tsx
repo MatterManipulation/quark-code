@@ -262,13 +262,17 @@ test("what is copied is drawn whole first, where it reaches lines to come", asyn
 
 test("a long file come to from above is drawn in steps; from below at once, until it is folded", async () => {
   let near: (isIntersecting: boolean) => void = () => {};
+  let watched: Element | undefined;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(say: (entries: unknown[]) => void) {
-        near = (isIntersecting) => say([{ isIntersecting, boundingClientRect: { height: 900 } }]);
+        near = (isIntersecting) =>
+          say([{ target: watched, isIntersecting, boundingClientRect: { height: 900 } }]);
       }
-      observe() {}
+      observe(target: Element) {
+        watched = target;
+      }
       unobserve() {}
       disconnect() {}
     },

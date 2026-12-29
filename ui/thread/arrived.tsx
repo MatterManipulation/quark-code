@@ -20,8 +20,8 @@ import { threadsService } from "../../src/threads/service.ts";
 /** Each pick is the same, so a value changing redraws nothing here. */
 const arrived = () => true;
 
-/** Waits for what the thread's shell draws with: its header, Git button,
- * setup and conversation. */
+/** Waits for what the thread's shell draws with: its details card, Git
+ * button, setup and conversation. */
 export function useShellArrived() {
   useLive(threadsService.threads, arrived);
   useLive(threadsService.agents, arrived);

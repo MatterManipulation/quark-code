@@ -74,13 +74,20 @@ export class CloneNotReplaced extends CodedError<CloneNotReplaced>()("CLONE_NOT_
     dir: Schema.String,
     /** Where the old clone is when it couldn't be put back at `dir`. */
     kept: Schema.NullOr(Schema.String),
+    /** Why a file `.worktreeinclude` names couldn't be taken along. */
+    problem: Schema.optionalKey(Schema.String),
     cause: Schema.Defect(),
   },
-  message: ({ dir, kept }) =>
-    kept === null
-      ? `Code couldn't replace the clone at ${dir}.`
-      : `Code couldn't replace the clone at ${dir}; the old one is at ${kept}.`,
-  guidance: "Close what has files open in it, then Clone again.",
+  message: ({ dir, kept, problem }) =>
+    problem !== undefined
+      ? `Code couldn't replace the clone at ${dir}: ${problem}.`
+      : kept === null
+        ? `Code couldn't replace the clone at ${dir}.`
+        : `Code couldn't replace the clone at ${dir}; the old one is at ${kept}.`,
+  guidance: ({ problem }) =>
+    problem === undefined
+      ? "Close what has files open in it, then Clone again."
+      : "Change that file or .worktreeinclude, then Clone again.",
 }) {}
 
 /** Clone again would lose threads' work: their worktrees, branches and points live in the clone. */
