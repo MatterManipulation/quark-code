@@ -1,5 +1,16 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -808,6 +819,29 @@ describe("Worktrees.create", () => {
         assert.isFalse(existsSync(path));
         assert.deepStrictEqual(yield* registered(repository.clone), [repository.clone]);
         assert.deepStrictEqual(yield* Ref.get(yield* Kept), []);
+      }).pipe(Effect.provide(layerWith(false))),
+  );
+
+  it.effect.skipIf(process.platform === "win32")(
+    "a link in a worktree's place, or above it, lends its record to no other folder",
+    () =>
+      Effect.gen(function* () {
+        const { repository, folder } = yield* fixture();
+        const thread = join(folder, "thread");
+        mkdirSync(thread);
+        const { worktree } = yield* create(thread, repository);
+        const standing = (path: string) =>
+          Effect.exit(Effect.flatMap(Worktrees, (all) => all.standing({ ...worktree, path })));
+        // Someone's folder, holding a copy of the worktree's own `.git`.
+        const theirs = join(folder, "theirs", "app");
+        yield* write(theirs, { ".git": readFileSync(join(worktree.path, ".git"), "utf8") });
+        renameSync(worktree.path, join(folder, "moved"));
+        symlinkSync(theirs, worktree.path);
+        assert.deepInclude(failureOf(yield* standing(theirs)), { _tag: "FOLDER_TAKEN" });
+        rmSync(worktree.path);
+        rmdirSync(thread);
+        symlinkSync(join(folder, "theirs"), thread);
+        assert.deepInclude(failureOf(yield* standing(theirs)), { _tag: "FOLDER_TAKEN" });
       }).pipe(Effect.provide(layerWith(false))),
   );
 

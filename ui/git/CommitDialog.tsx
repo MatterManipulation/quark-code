@@ -298,6 +298,7 @@ export function CommitDialog({
             )}
           </div>
         )}
+        <ProblemNotice problem={trust.problem?.code === "DECLINED" ? undefined : trust.problem} />
         {committing && look !== null && one !== undefined && (
           <Running
             method={gitService.commit}

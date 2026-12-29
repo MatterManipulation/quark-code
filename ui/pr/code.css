@@ -293,7 +293,7 @@
 }
 .code-pr-conv-card,
 .code-pr-pending-card,
-.code-pr-draft {
+.code-pr-draft-card {
   display: flex;
   flex-direction: column;
   gap: 8px;

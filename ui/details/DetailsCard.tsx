@@ -338,13 +338,16 @@ function ShortRow({
   listed: { known, row },
   prefix,
   shown,
+  keep,
 }: {
   thread: Thread;
   listed: Listed;
   prefix: string;
   shown: boolean;
+  /** Keeps it with Code as the chosen one. */
+  keep: (membershipId: MembershipId) => void;
 }) {
-  const keep = useCall(gitService.choose);
+  const kept = useLive(gitService.chosen, (all) => all[thread.id]);
   const restore = useCall(threadsService.runSetup);
   const unreached = useComputer()?.reached === false;
   const own = splitName(known.title, prefix).own;
@@ -360,8 +363,8 @@ function ShortRow({
         onClick={(event) => {
           // This row becomes the chosen one's: the focus stays in the card.
           event.currentTarget.closest<HTMLElement>(".code-details-card")?.focus();
-          choose(thread.id, known.id as MembershipId);
-          void keep.run({ threadId: thread.id, membershipId: known.id as MembershipId });
+          choose(thread.id, known.id as MembershipId, kept);
+          keep(known.id as MembershipId);
         }}
       >
         <span className="code-details-short-own">{own}</span>
@@ -406,6 +409,8 @@ function Several({
   const [more, setMore] = useState(false);
   const { listed, prefix } = useRepositoryRows(thread, asked, shown);
   const { membership: chosen } = useChosen(thread);
+  // Run here: a chosen row leaves at once, and would end its own call. The latest pick wins.
+  const keep = useCall(gitService.choose, { latest: true });
   // Shown again after being closed, the card reads every repository again, as
   // the switcher did as it opened; the initial `placement: null → docked`
   // open already triggers the first read without incrementing `asked`.
@@ -447,7 +452,14 @@ function Several({
         </div>
       )}
       {visible.map((each) => (
-        <ShortRow key={each.known.id} thread={thread} listed={each} prefix={prefix} shown={shown} />
+        <ShortRow
+          key={each.known.id}
+          thread={thread}
+          listed={each}
+          prefix={prefix}
+          shown={shown}
+          keep={(membershipId) => void keep.run({ threadId: thread.id, membershipId })}
+        />
       ))}
       {others.length > SHORT_ROWS && (
         <button

@@ -57,9 +57,12 @@ export const prNamer = (acts: GitActs) =>
       readonly url?: string;
     }) {
       if (given.url !== undefined && given.membershipId === undefined) {
-        const ref = prOfUrl(given.url);
-        if (ref === null) return yield* new PrNotInCode();
-        yield* ofCode(repositories, ref);
+        const asked = prOfUrl(given.url);
+        if (asked === null) return yield* new PrNotInCode();
+        // As the clone's own address writes it, which threads hold theirs by:
+        // a host takes any capitals, `prKey` doesn't.
+        const repo = hostRepo(yield* repositoryOf(repositories, asked)) ?? asked.repo;
+        const ref = { repo, number: asked.number };
         const held = yield* heldBy(ref);
         if (held !== undefined) return held satisfies PrNamed;
         return { at: null, pr: { ref, branch: "", mergedAt: null } } satisfies PrNamed;

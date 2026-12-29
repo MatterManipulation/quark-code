@@ -278,34 +278,32 @@ const withNested = Effect.gen(function* () {
 
 describe("Git that doesn't start", () => {
   /** Code's Git over programs that never start, as Matter says why. */
-  const notStarting = (message: string) =>
+  const notStarting = (reason: string) =>
     Layer.fresh(Git.layer).pipe(
       Layer.provide(untrusted),
       Layer.provideMerge(
         Layer.succeed(
           Programs,
           Programs.of({
-            command: () => Effect.fail({ _tag: "PROCESS_FAILED", message }),
+            command: () =>
+              Effect.fail({ _tag: "PROCESS_FAILED", message: "git couldn't be run.", reason }),
           }),
         ),
       ),
     );
-  const started = (message: string) =>
+  const started = (reason: string) =>
     Effect.gen(function* () {
       const cwd = yield* tempDir;
       return yield* Effect.flip((yield* Git).run(["--version"], { cwd, repository: null }));
-    }).pipe(Effect.provide(notStarting(message)));
+    }).pipe(Effect.provide(notStarting(reason)));
 
   it.effect("says Git isn't installed only where there is no such program", () =>
     Effect.gen(function* () {
-      const missing = yield* started("The command couldn't start: spawn git ENOENT");
+      const missing = yield* started("COMMAND_NOT_FOUND");
       assert.strictEqual(missing._tag, "GIT_UNAVAILABLE");
-      const refused = yield* started("The command couldn't start: spawn git EACCES");
+      const refused = yield* started("COMMAND_START_FAILED");
       assert.deepInclude(refused, { _tag: "GIT_NOT_STARTED", command: "git --version" });
-      assert.strictEqual(
-        refused.message,
-        "Git didn't start: The command couldn't start: spawn git EACCES",
-      );
+      assert.strictEqual(refused.message, "Git didn't start: git couldn't be run.");
     }),
   );
 });

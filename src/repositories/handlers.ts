@@ -24,7 +24,7 @@ import type { Repository } from "../stored/repositories.ts";
 import { Copies } from "../threads/copies.ts";
 import { Threads } from "../threads/threads.ts";
 import { addingCard, type Planned, refusedOf, toAdd } from "./adding.ts";
-import { onlyHere } from "./only-here.ts";
+import { holds, onlyHere, stillKept } from "./only-here.ts";
 import { Repositories } from "./repositories.ts";
 import {
   type AddResult,
@@ -243,10 +243,9 @@ export const repositoriesHandlers = Effect.gen(function* () {
     repository: Repository,
     folder: string,
     agent: boolean,
-    fromOrigin?: string,
-    replacing = false,
+    how?: Parameters<typeof onlyHere>[2],
   ) =>
-    onlyHere(repository, folder, fromOrigin, replacing).pipe(
+    onlyHere(repository, folder, how).pipe(
       Effect.provide(reading),
       Effect.catchTag("GIT_SETTINGS_UNTRUSTED", (failure) =>
         agent
@@ -258,7 +257,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
               .pipe(
                 Effect.andThen(
                   Effect.flatMap(repositories.find(repository.id), (current) =>
-                    onlyHere(current, folder, fromOrigin, replacing).pipe(Effect.provide(reading)),
+                    onlyHere(current, folder, how).pipe(Effect.provide(reading)),
                   ),
                 ),
               )
@@ -330,9 +329,8 @@ export const repositoriesHandlers = Effect.gen(function* () {
     // still there holds nothing of the person's (the sync lane's guard
     // lets it through too), and one no remote holds was rewritten.
     const fromOrigin = (yield* syncing.records.get)[id]?.files?.fromOrigin;
-    const read = (current: Repository) =>
-      onlyHere(current, folder, fromOrigin, true).pipe(Effect.provide(reading));
-    const shown = yield* inspect(repository, folder, agent, fromOrigin, true);
+    const how = { fromOrigin, replacing: true };
+    const shown = yield* inspect(repository, folder, agent, how);
     if (shown.branches.length > 0)
       return yield* new RepositoryInUse({
         repository: repository.title,
@@ -354,15 +352,18 @@ export const repositoriesHandlers = Effect.gen(function* () {
         confirmLabel: "Clone again",
         danger: true,
       });
+    const read = (current: Repository) =>
+      onlyHere(current, folder, { ...how, kept: shown.kept }).pipe(Effect.provide(reading));
     // The swap follows this at once (`RepoSync.cloneAgain`): the grant is
     // its last read, after the clone and its threads are read again.
-    const reviewed = Effect.gen(function* () {
+    const reviewed = Effect.fn(function* (fresh: string | null) {
       const current = yield* repositories.find(id);
       if (
         current.title !== repository.title ||
         !hasRemote(current) ||
         current.source.url !== repository.source.url ||
-        (yield* read(current)).digest !== shown.digest
+        (yield* read(current)).digest !== shown.digest ||
+        (fresh !== null && !(yield* holds(fresh, shown.kept).pipe(Effect.provide(reading))))
       )
         return yield* new RepositoryChanged();
       yield* unused(current);
@@ -370,7 +371,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
     });
     // Read once before queueing so drift on the card fails the call itself,
     // then again inside the sync lane and immediately before its swap.
-    yield* reviewed;
+    yield* reviewed(null);
     yield* syncing.idle(id);
     yield* start(
       id,
@@ -405,6 +406,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
     // What the person confirmed is what goes: still idle, and the table
     // itself refuses one a thread has come to work in.
     yield* syncing.idle(id);
+    const kept = yield* stillKept(asked, folder, shown.kept).pipe(Effect.provide(reading));
     // In the sync lane's turn and the clone's: a fetch of it under way
     // ends first, none starts in a folder that is going, and the clone is
     // read again; any change since the card refuses before anything goes.
@@ -413,7 +415,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
     // leaves of it goes when Code starts.
     const going = join(paths.clones, `${REMOVED}${id}`);
     yield* Effect.gen(function* () {
-      const now = yield* onlyHere(asked, folder).pipe(Effect.provide(reading));
+      const now = yield* onlyHere(asked, folder, { kept }).pipe(Effect.provide(reading));
       if (now.digest !== shown.digest) return yield* new RepositoryChanged();
       // An agent's yes may be long past: the lane may have waited behind a
       // clone. The person may have turned the action off meanwhile.

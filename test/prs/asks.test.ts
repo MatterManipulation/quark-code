@@ -21,7 +21,7 @@ import { connectionsService, repositoriesService } from "../../src/repositories/
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
 import { newMembershipId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { failureOf, type Sent, write } from "../domain/testing.ts";
+import { failureOf, fixture, type Sent, write } from "../domain/testing.ts";
 import { API, PR_HEAD } from "../git/git-testing.ts";
 import { connected } from "../harness.ts";
 import {
@@ -39,11 +39,13 @@ import {
   closedWithBranch,
   forkRunWaiting,
   fromOwnFork,
+  GRAPHQL,
   HEAD_BRANCH,
   type Own,
   SHORT,
   said,
   started,
+  startedChanging,
   TITLE,
   waitingOnChecks,
   writes,
@@ -1198,6 +1200,64 @@ describe("Code's other tools that declare asks", () => {
         assert.strictEqual(code.quark.asked.length, asked + 1);
         assert.deepStrictEqual(yield* state, before);
         assert.deepStrictEqual(code.quark.asked.at(-1)?.input, card);
+      }),
+    );
+});
+
+/** GitHub's answers with 15001 changed: `pull` over its own, `viewer` over the
+ * same pull request beside the viewer's standing, `repository` over its repository. */
+const changedTo =
+  (pull: object, viewer: object, repository: object = {}) =>
+  (all: Record<string, unknown>) => {
+    const at = { pull: `${API}/pulls/15001`, viewer: `${GRAPHQL}#ViewerPermissions` };
+    const parsed = (answer: unknown) =>
+      JSON.parse(typeof answer === "string" ? fixture(answer) : (answer as { body: string }).body);
+    const [own, standing] = [parsed(all[at.pull]), parsed(all[at.viewer])];
+    const { head, base } = { head: {}, base: {}, ...pull };
+    Object.assign(own, pull, {
+      head: { ...own.head, ...head },
+      base: { ...own.base, ...base },
+    });
+    Object.assign(standing.data.repository, repository);
+    Object.assign(standing.data.repository.pullRequest, viewer);
+    all[at.pull] = { body: JSON.stringify(own) };
+    all[at.viewer] = { body: JSON.stringify(standing) };
+  };
+
+describe("A fact a pull request's card shows, changed while the card waits", () => {
+  const merge = (own: Own, at: Code["at"]) =>
+    own.call(gitToolsService.mergePullRequest, { ...at, head: PR_HEAD, method: "merge" });
+  const autoMerge = (own: Own, at: Code["at"]) =>
+    own.call(prToolsService.enablePullRequestAutoMerge, { ...at, head: PR_HEAD });
+  const pushed = "f".repeat(40);
+  const checks = {
+    [`${API}/commits/${pushed}/check-runs?per_page=100`]: "github/checkruns-15001.json",
+    [`${API}/commits/${pushed}/status?per_page=100`]: "github/status-15001.json",
+  };
+  const changed = (fact: string) => ({ _tag: "PR_CHANGED", fact });
+  const other = { viewerPermission: "ADMIN", nameWithOwner: "sam/other" };
+  // biome-ignore format: one fact a row
+  const FACTS = [
+    { fact: "head", call: merge, answers: checks, git: true, change: changedTo({ head: { sha: pushed } }, { headRefOid: pushed }), refused: { _tag: "PR_HEAD_MOVED" } },
+    { fact: "base", call: merge, git: true, change: changedTo({ base: { ref: "staging" } }, { baseRefName: "staging" }), refused: { _tag: "PR_BASE_MOVED" } },
+    { fact: "state", call: merge, git: true, change: changedTo({ state: "closed", closed_at: "2026-11-10T18:00:00Z" }, { state: "CLOSED" }), refused: changed("state") },
+    { fact: "queue", call: merge, git: true, change: changedTo({}, { isMergeQueueEnabled: true }), refused: changed("merge queue") },
+    { fact: "method", call: autoMerge, answers: waitingOnChecks(), change: changedTo({}, {}, { mergeCommitAllowed: false }), refused: changed("merge method") },
+    { fact: "fork", answers: fromOwnFork(false), change: changedTo({}, { headRepository: other }), refused: changed("fork"),
+      call: (own: Own, at: Code["at"]) => own.call(prToolsService.setPullRequestMaintainerEdits, { ...at, allowed: true }) },
+    { fact: "branch", answers: closedWithBranch(), state: "closed", change: changedTo({ head: { ref: "code/other" } }, { headRefName: "code/other" }), refused: changed("branch"),
+      call: (own: Own, at: Code["at"]) => own.call(prToolsService.deletePullRequestBranch, { ...at, head: PR_HEAD }) },
+  ];
+  for (const { fact, call, answers = {}, state, git: byGit, change, refused } of FACTS)
+    it.effect(`its ${fact}: refused after the yes, nothing written`, () =>
+      Effect.gen(function* () {
+        const code = yield* startedChanging(answers, change, state, byGit ? "git" : undefined);
+        const written = writes(code.sent).length;
+        const asked = code.quark.asked.length;
+        const after = yield* Effect.exit<unknown, unknown, never>(call(code.own, code.at));
+        assert.strictEqual(code.quark.asked.length, asked + 1);
+        assert.deepInclude(failureOf(after), refused);
+        assert.lengthOf(writes(code.sent), written);
       }),
     );
 });

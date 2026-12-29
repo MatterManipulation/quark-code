@@ -419,7 +419,7 @@ function ChangedFile({
   const opening = useCall(openInService.openFile);
   const here = useHere();
   const remote = useRemoteFile();
-  const [remoteProblem, setRemoteProblem] = useState<{
+  const [openProblem, setOpenProblem] = useState<{
     readonly message: string;
     readonly guidance?: string;
   }>();
@@ -428,17 +428,20 @@ function ChangedFile({
    * from the thread's computer, in an editor on the person's own, over SSH,
    * at the file's start (`remote.tsx`). */
   const openFile = (line: number | undefined) => {
+    setOpenProblem(undefined);
     if (remote !== undefined) {
-      setRemoteProblem(undefined);
       void remote(file.path, membershipId).catch((error: unknown) =>
-        setRemoteProblem(problemOf(error)),
+        setOpenProblem(problemOf(error)),
       );
       return;
     }
     void opening
       .run({ threadId, membershipId, path: file.path, ...(line === undefined ? {} : { line }) })
       .then((ran) => {
-        if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
+        if (ran.ok && !ran.value.opened)
+          client
+            ?.openPath(ran.value.path)
+            .catch((error: unknown) => setOpenProblem(problemOf(error)));
       });
   };
   const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
@@ -519,7 +522,7 @@ function ChangedFile({
       notice={
         <>
           <ProblemNotice problem={shownProblem(restore.problem)} />
-          <ProblemNotice problem={opening.problem ?? remoteProblem} />
+          <ProblemNotice problem={opening.problem ?? openProblem} />
           {missingLine && (
             <p className="code-hint">Line {params.line} is not on this comparison's new side.</p>
           )}

@@ -1000,12 +1000,19 @@ const REVIEW_STATES: Readonly<Record<string, PrReviewer["verdict"]>> = {
   DISMISSED: "dismissed",
 };
 
-/** Each reviewer's latest submitted review, by account. */
+/** Each reviewer's latest decision, by account, or their latest comment where
+ * they made none: GitHub keeps a reply on a line as a review that comments,
+ * which leaves an approval, a request for changes or a dismissal as it was. */
 const latestReviews = (reviews: readonly VerdictReview[]) => {
   const latest = new Map<string, VerdictReview>();
-  for (const review of reviews)
-    if (review.user !== null && review.submitted_at !== undefined && review.state in REVIEW_STATES)
-      latest.set(String(review.user.id), review);
+  for (const review of reviews) {
+    if (review.user === null || review.submitted_at === undefined) continue;
+    if (!(review.state in REVIEW_STATES)) continue;
+    const id = String(review.user.id);
+    const kept = latest.get(id);
+    if (review.state === "COMMENTED" && kept !== undefined && kept.state !== "COMMENTED") continue;
+    latest.set(id, review);
+  }
   return latest;
 };
 

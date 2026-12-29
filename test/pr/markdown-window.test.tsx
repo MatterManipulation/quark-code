@@ -38,6 +38,13 @@ test("HTML in a body is its words, never markup, and its comments go", async () 
   expect(element.textContent).not.toContain("bot state");
 });
 
+test("inline code keeps the tags and comments it names", async () => {
+  const { element } = await drawn(
+    "Return `Map<string>` in ``a ` <div>``, not `<!-- x -->` <b>here</b>",
+  );
+  expect(element.textContent).toBe("Return Map<string> in a ` <div>, not <!-- x --> here");
+});
+
 test("only an http or https link opens, in the person's browser", async () => {
   const { element, opened } = await drawn(
     "[docs](https://example.com/a) and [run](javascript:alert(1)) and <https://example.com/b>",

@@ -140,7 +140,8 @@ export const SUBCOMMANDS = {
   "write-tree": "writes",
   clone: "remote",
   fetch: "remote",
-  /** A folder given to add: whether Git finds a repository there to clone. */
+  /** A folder given to add: whether Git finds a repository there to clone.
+   * A clone's own remote: which tags it has. */
   "ls-remote": "remote",
   remote: "remote",
   /** A trusted code.json's `submodules`: it clones them in a new worktree. */
@@ -176,11 +177,9 @@ const purposeOf = (command: string | undefined): Use | undefined =>
     : undefined;
 
 /** Why Git didn't start, as Matter says it. Only no such program is Git
- * not installed: Matter's failure says so in the system's own word for it
- * (Node's `spawn git ENOENT`), the one sign it gives, read here alone and
- * tested; any other reason is said as it is, with Try again. */
+ * not installed; any other reason is said as it is, with Try again. */
 const notStarted = (command: string, cause: NotStarted) =>
-  /\bENOENT\b/.test(cause.message)
+  cause.reason === "COMMAND_NOT_FOUND"
     ? new GitUnavailable({ command, cause })
     : new GitNotStarted({ command, reason: cause.message });
 
@@ -440,7 +439,7 @@ export class Git extends Context.Service<
      * settings listed once for all of it: a setting added meanwhile is seen
      * by the next look, never by this one. Nothing listed outlives `work`,
      * and a look inside it lists anew. A look is commands run back to back
-     * in one place, never across a wait (`DESIGN.md`, Git). */
+     * in one place, never across a wait. */
     readonly listingOnce: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
     /** Runs `work` as part of the look under way, or as a look of its own:
      * for a few commands run back to back that a look may hold. */

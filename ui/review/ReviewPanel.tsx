@@ -521,9 +521,15 @@ function ThisTurn({ thread, view, active }: { thread: Thread; view: View; active
             const selected = rows.find((each) => each.number === Number(value));
             // The newest turn is no pin: the panel follows the next one too.
             const newest = selected === rows.at(-1);
-            if (change !== undefined && selected !== undefined && "point" in selected.shown)
-              change({ point: newest ? undefined : selected.shown.point });
-            else setPicked(newest ? null : Number(value));
+            const point =
+              !newest && selected !== undefined && "point" in selected.shown
+                ? selected.shown.point
+                : undefined;
+            change?.({ point });
+            // One the place can't name (no checkpoint, or no place) is held here.
+            setPicked(
+              newest || (point !== undefined && change !== undefined) ? null : Number(value),
+            );
           }}
           options={rows.map((each) => ({
             value: String(each.number),

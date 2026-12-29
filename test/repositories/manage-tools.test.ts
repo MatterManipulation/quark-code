@@ -1,10 +1,13 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { hooksIn } from "../../src/domain/git/hooks.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
+import { trustCard } from "../../src/repositories/trusting.ts";
 import { startCode } from "../harness.ts";
 import {
   cloned,
@@ -13,12 +16,22 @@ import {
   holding,
   originRepo,
   refetching,
+  shownByMatter,
   start,
   withRepository,
 } from "../threads-testing.ts";
 
 /** Agents are allowed to add and remove repositories: every test here calls an agent's door. */
 const allowed = { permissions: { repositories: true } };
+
+/** A release in `clone` that is on no branch, only its tag's. */
+const released = (clone: string) =>
+  Effect.gen(function* () {
+    git(clone, "switch", "--quiet", "--detach");
+    yield* commit(clone, { "release.txt": "1\n" }, "release");
+    git(clone, "tag", "v1");
+    git(clone, "switch", "--quiet", "main");
+  });
 
 describe("Repository management tools", () => {
   for (const act of ["remove", "cloneAgain"] as const) {
@@ -95,6 +108,89 @@ describe("Repository management tools", () => {
       assert.deepStrictEqual(yield* quark.read(repositoriesService.repositories), []);
     }),
   );
+
+  it.effect(
+    "Remove asks the remote for its tags once when its card lists every commit on no branch, and refuses a branch made after it",
+    () =>
+      Effect.gen(function* () {
+        let asks = 0;
+        let clone = "";
+        const { quark, repository } = yield* withRepository(
+          {},
+          {
+            answer: () => {
+              git(clone, "branch", "late");
+              return "confirmed";
+            },
+          },
+          {
+            gitWaits: (args) => {
+              if (args.includes("ls-remote") && args.includes("--tags")) asks += 1;
+              return undefined;
+            },
+          },
+        );
+        clone = join(quark.dataDir, "c", repository.id);
+        yield* released(clone);
+        const refused = yield* Effect.flip(
+          quark.call(repositoriesService.remove, { id: repository.id }),
+        );
+        assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        assert.deepStrictEqual(quark.asked[0]?.input.rows, [
+          { label: "On no branch", value: "1 commit", warn: true },
+        ]);
+        assert.strictEqual(asks, 1);
+        assert.strictEqual(git(clone, "branch", "--list", "late").trim(), "late");
+      }),
+  );
+
+  for (const [act, during] of [
+    ["remove", "the card waited"],
+    ["cloneAgain", "the fresh clone downloaded"],
+  ] as const)
+    it.effect(`${act} keeps a release whose tag its remote dropped while ${during}`, () =>
+      Effect.gen(function* () {
+        let remote = "";
+        const drop = () => git(remote, "tag", "-d", "v1");
+        const downloading = yield* Deferred.make<void>();
+        const { quark, repository, origin } = yield* withRepository(
+          {},
+          {
+            ...allowed,
+            answer: () => {
+              if (act === "remove") drop();
+              return "confirmed";
+            },
+          },
+          {
+            gitWaits: (args) =>
+              remote !== "" && args[0] === "clone"
+                ? Effect.andThen(Effect.sync(drop), Deferred.succeed(downloading, undefined))
+                : undefined,
+          },
+        );
+        remote = origin;
+        const clone = join(quark.dataDir, "c", repository.id);
+        yield* released(clone);
+        git(origin, "fetch", "--quiet", clone, "tag", "v1");
+        const { id } = repository;
+        if (act === "remove") {
+          const refused = yield* Effect.flip(
+            quark.agent.call(repositoriesService.removeRepository, { id }),
+          );
+          assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
+        } else {
+          yield* quark.agent.call(repositoriesService.cloneRepositoryAgain, { id });
+          yield* Deferred.await(downloading);
+          yield* quark.until(repositoriesService.progress, (all) => all.length === 0);
+          const records = yield* quark.read(repositoriesService.syncRecords);
+          assert.strictEqual(records[id]?.failure?.code, "REPOSITORY_CHANGED");
+        }
+        // The card had nothing to say of it: the remote held it then.
+        assert.deepStrictEqual(quark.asked[0]?.input.rows ?? [], []);
+        assert.strictEqual(git(clone, "show", "v1:release.txt"), "1");
+      }),
+    );
 
   it.effect(
     "an agent's Remove that waited after the yes deletes nothing once the action is off",
@@ -442,5 +538,63 @@ describe("Repository management tools", () => {
         assert.include(refused.agentGuidance ?? "", "remove");
         assert.lengthOf(quark.asked, 0);
       }),
+  );
+});
+
+describe("The card that asks for trust", () => {
+  const hook = (name: string, text: string) => ({
+    key: `hooks/${name}`,
+    shown: `hooks/${name}`,
+    digest: name,
+    text,
+    size: text.length,
+    path: `/clone/.git/hooks/${name}`,
+  });
+  const cardOf = (hooks: readonly ReturnType<typeof hook>[]) =>
+    trustCard({ title: "app", clone: "/clone" }, hooks);
+
+  it("shows a long hook whole, and names whatever it can't show as not shown", () => {
+    const long = "echo a line of a long hook\n".repeat(1_000);
+    const whole = cardOf([hook("pre-commit", long)]);
+    assert.isTrue(shownByMatter(whole));
+    assert.strictEqual(whole.details?.items.map(({ body }) => body).join(""), long);
+
+    const cut = cardOf([hook("pre-commit", long.repeat(20)), hook("pre-push", "echo push\n")]);
+    assert.isTrue(shownByMatter(cut));
+    assert.deepStrictEqual(cut.rows?.at(-1), {
+      label: "Not shown whole",
+      value: `/clone/.git/hooks/pre-commit (${long.length * 20} bytes)`,
+      warn: true,
+    });
+    assert.strictEqual(cut.details?.items.at(-1)?.body, "echo push\n");
+
+    const many = cardOf(Array.from({ length: 60 }, (_, at) => hook(`helper-${at}`, "echo\n")));
+    assert.isTrue(shownByMatter(many));
+    assert.strictEqual(
+      many.rows?.at(-1)?.value,
+      Array.from({ length: 10 }, (_, at) => `/clone/.git/hooks/helper-${at + 50} (5 bytes)`).join(
+        ", ",
+      ),
+    );
+  });
+
+  it.effect("says a hook isn't text, how many bytes it has and where it is", () =>
+    Effect.gen(function* () {
+      const folder = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), "hooks-"))),
+        (made) => Effect.sync(() => rmSync(made, { recursive: true })),
+      );
+      // As Code joins it to the folder Git names, on Windows too.
+      const path = `${folder}/pre-commit`;
+      writeFileSync(path, Buffer.from([0x7f, 0x45, 0xff, 0x01]));
+      const card = trustCard({ title: "app", clone: "/clone" }, yield* hooksIn(folder));
+      assert.isTrue(shownByMatter(card));
+      assert.deepStrictEqual(card.rows?.at(-1), {
+        label: "Not shown whole",
+        value: `${path} (not text, 4 bytes)`,
+        warn: true,
+      });
+      assert.isUndefined(card.details);
+    }),
   );
 });

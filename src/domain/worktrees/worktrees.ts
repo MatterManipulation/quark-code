@@ -185,6 +185,15 @@ const SIZE_CONCURRENCY = 32;
 const SIZE_TTL_MS = 15_000;
 const SIZE_CACHE_LIMIT = 256;
 
+/** What `read` answers of the disk now, or `none` where it can't. */
+const orElse = <A>(read: () => A, none: A): A => {
+  try {
+    return read();
+  } catch {
+    return none;
+  }
+};
+
 const commandEnv = (worktree: Worktree) => ({
   CODE_REPOSITORY: worktree.repository,
   CODE_WORKTREE: worktree.path,
@@ -653,6 +662,14 @@ export class Worktrees extends Context.Service<
         );
       });
 
+      /** A path as two are compared. On Windows one folder has many spellings:
+       * `/` where Node has `\\`, another case, a short name. Elsewhere it stands
+       * as written: a link followed would pass one folder off as another. */
+      const comparable = (path: string) =>
+        process.platform === "win32"
+          ? orElse(() => realpathSync.native(path), resolve(path)).toLowerCase()
+          : resolve(path);
+
       /** Git's record of the worktree at `path`, or none: read from the
        * clone, never from inside a folder that may be someone's. */
       const recordAt = (repository: string, clone: string, path: string) =>
@@ -663,12 +680,14 @@ export class Worktrees extends Context.Service<
             kind: "read",
           }),
           (listed) => {
-            const same = new Set([path]);
-            if (existsSync(path)) same.add(realpathSync(path));
+            const same = new Set([
+              comparable(path),
+              comparable(orElse(() => realpathSync(path), path)),
+            ]);
             for (const record of listed.split("\0\0")) {
               const lines = record.split("\0");
               const at = lines.find((line) => line.startsWith("worktree "))?.slice(9);
-              if (at === undefined || !same.has(at)) continue;
+              if (at === undefined || !same.has(comparable(at))) continue;
               return { branch: lines.find((line) => line.startsWith("branch "))?.slice(7) ?? null };
             }
             return null;
@@ -692,8 +711,9 @@ export class Worktrees extends Context.Service<
           const admin = realpathSync(resolve(path, named));
           const back = readFileSync(join(admin, "gitdir"), "utf8").trim();
           return (
-            dirname(admin) === realpathSync(admins) &&
-            realpathSync(resolve(admin, back)) === realpathSync(join(path, ".git"))
+            comparable(dirname(admin)) === comparable(realpathSync(admins)) &&
+            comparable(realpathSync(resolve(admin, back))) ===
+              comparable(realpathSync(join(path, ".git")))
           );
         } catch {
           return false;

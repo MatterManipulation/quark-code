@@ -15,6 +15,7 @@ import {
   type Code,
   folderOf,
   git,
+  shownByMatter,
   startedThread,
   threadOf,
   withRepository,
@@ -275,6 +276,47 @@ describe("A restore's card", () => {
       { label: "Left as they are", value: "api" },
     ]);
     assert.include(card.details?.items[0]?.body, "e.ts: changes");
+  });
+
+  it("is one Matter shows however many files differ, saying how many it leaves out", () => {
+    const cardOf = (files: number, repositories = 1) =>
+      restoreCard(
+        { kind: "thread", point: 1 },
+        {
+          repositories: Array.from({ length: repositories }, (_, at) => ({
+            repositoryId: `r${at}`,
+            repository: `app-${at}`,
+            files: Array.from({ length: files }, (_, n) => ({
+              path: `src/some/folder/of/the/app/component-${n}.tsx`,
+              change: "changes" as const,
+            })),
+          })),
+          untouched: [],
+          revision: "x",
+        },
+      );
+    const named = (card: ReturnType<typeof cardOf>) =>
+      (card.details?.items ?? []).flatMap(({ body }) => body.match(/: changes$/gm) ?? []).length;
+    const whole = cardOf(300);
+    assert.isTrue(shownByMatter(whole));
+    assert.strictEqual(named(whole), 300);
+    const cut = cardOf(20_000);
+    assert.isTrue(shownByMatter(cut));
+    assert.include(cut.details?.items.at(-1)?.body, `${20_000 - named(cut)} more files`);
+    assert.isTrue(shownByMatter(cardOf(3, 60)));
+  });
+
+  it("names a file whose name is too long for the title whole in its details", () => {
+    const path = `${"folder/".repeat(50)}a.ts`;
+    const card = restoreCard({ kind: "file", repository: "r1", path, comparison: {} } as never, {
+      repositories: [
+        { repositoryId: "r1", repository: "app", files: [{ path, change: "changes" }] },
+      ],
+      untouched: [],
+      revision: "x",
+    });
+    assert.isTrue(shownByMatter(card));
+    assert.strictEqual(card.details?.items[0]?.body, `${path}: changes`);
   });
 
   it("answers in the words its title asks: Undo for a file or a change, Restore for a point", () => {

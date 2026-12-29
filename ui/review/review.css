@@ -85,10 +85,10 @@
   font-size: 13px;
   font-weight: 600;
 }
-.code-review-section > .code-hint {
+:is(.code-review-section, .code-repository-files) > .code-hint {
   margin: 0;
 }
-.code-review-section > button {
+:is(.code-review-section, .code-repository-files) > button {
   align-self: start;
 }
 .code-review-state {

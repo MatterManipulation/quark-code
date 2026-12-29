@@ -63,10 +63,18 @@ export class Search extends Context.Service<
       const existingEntries = store.prepare<[string], { entry: string }>(
         "SELECT entry FROM lines WHERE agent_key = ?",
       );
-      const said = store.prepare<[string], { thread_id: ThreadId; text: string }>(
+      // Each thread's newest line that matches, so one said often in a few
+      // threads leaves out no other thread.
+      const said = store.prepare<[string, string], { thread_id: ThreadId; text: string }>(
         `SELECT l.thread_id, snippet(line_search, 0, '', '', '…', 16) AS text
            FROM line_search JOIN lines l ON l.id = line_search.rowid
-           WHERE line_search MATCH ? ORDER BY l.at DESC LIMIT 400`,
+           WHERE line_search MATCH ? AND l.id IN (
+             SELECT id FROM (
+               SELECT m.id, row_number() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC) AS nth
+                 FROM line_search s JOIN lines m ON m.id = s.rowid
+                 WHERE s.line_search MATCH ?
+             ) WHERE nth = 1
+           ) ORDER BY l.at DESC`,
       );
       /** One reading into the index at a time. */
       const lane = yield* Semaphore.make(1);
@@ -184,7 +192,8 @@ export class Search extends Context.Service<
               ];
             });
             const shown = new Set(named.map((each) => each.threadId));
-            const rows = yield* store.read((db) => db.all(said, prefixes(words)));
+            const match = prefixes(words);
+            const rows = yield* store.read((db) => db.all(said, match, match));
             const spoken: Found[] = [];
             for (const row of rows) {
               const thread = byId.get(row.thread_id);

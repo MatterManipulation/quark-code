@@ -269,13 +269,14 @@ function useOpenFile(thread: Thread, path: string): { button: ReactNode; notice:
   }>();
   if (!here && remote === undefined) return { button: null, notice: null };
   const press = () => {
+    setProblem(undefined);
     if (remote !== undefined) {
-      setProblem(undefined);
       void remote(path, null).catch((error: unknown) => setProblem(problemOf(error)));
       return;
     }
     void opening.run({ threadId: thread.id, membershipId: null, path }).then((ran) => {
-      if (ran.ok && !ran.value.opened) void client?.openPath(ran.value.path);
+      if (ran.ok && !ran.value.opened)
+        client?.openPath(ran.value.path).catch((error: unknown) => setProblem(problemOf(error)));
     });
   };
   return {

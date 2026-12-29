@@ -1,5 +1,6 @@
 // What a repository's row says, from its record, its sync record and the
 // lane's progress: one state at a time, the lane's before the records'.
+import { localFolderOf } from "../../src/domain/local-source.ts";
 import type { SyncRecord } from "../../src/domain/sync/records.ts";
 import type { RepositoryProgress } from "../../src/repositories/service.ts";
 import type { Repository } from "../../src/stored/repositories.ts";
@@ -88,7 +89,9 @@ export const sourceOf = (row: Repository) =>
 export const hostLabelOf = (row: Repository): string => {
   if (row.source._tag !== "remote") return "Made in Code";
   const address = row.source.url.trim();
-  const scp = /^[^@/\s]+@([^:/\s]+):/.exec(address);
+  // First: a Windows folder's drive reads as a host.
+  if (localFolderOf(address) !== null) return "Local folder";
+  const scp = /^(?:[^@/\s]+@)?([^:/\s]+):(?!\/\/)/.exec(address);
   const host =
     scp?.[1] ?? (URL.canParse(address) ? new URL(address).hostname || undefined : undefined);
   if (host === undefined) return "Local folder";
