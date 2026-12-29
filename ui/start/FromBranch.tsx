@@ -7,6 +7,26 @@ import { useEffect, useRef, useState } from "react";
 /** Past this many branches, the menu opens on a search. */
 const SEARCHED_FROM = 8;
 
+/** The most branches drawn at once: thousands of them freeze the window. */
+const DRAWN = 100;
+
+/** The branches with `query` in their name: the one it names, then those it
+ * starts, then the rest, each in the list's order. */
+function matching(branches: readonly string[], query: string): readonly string[] {
+  const words = query.trim().toLowerCase();
+  if (words === "") return branches;
+  const named: string[] = [];
+  const started: string[] = [];
+  const rest: string[] = [];
+  for (const branch of branches) {
+    const name = branch.toLowerCase();
+    const at = name.indexOf(words);
+    if (at < 0) continue;
+    (name === words ? named : at === 0 ? started : rest).push(branch);
+  }
+  return [...named, ...started, ...rest];
+}
+
 export function FromBranch({
   branches,
   main,
@@ -36,9 +56,11 @@ export function FromBranch({
     if (!open) return setQuery("");
     if (searched) search.current?.focus({ preventScroll: true });
   }, [open, searched]);
-  const words = query.trim().toLowerCase();
-  const shown =
-    words === "" ? branches : branches.filter((name) => name.toLowerCase().includes(words));
+  const found = matching(branches, query);
+  // The chosen branch is always drawn: after the others, when it is past them.
+  const chosen = found.indexOf(value);
+  const shown = chosen < DRAWN ? found.slice(0, DRAWN) : [...found.slice(0, DRAWN - 1), value];
+  const more = found.length - shown.length;
   const label = value === main ? `From ${value}, the default branch` : `From ${value}`;
   return (
     <span ref={wrap} className="matter-menu-field code-from">
@@ -82,12 +104,14 @@ export function FromBranch({
             className="code-from-list"
             onKeyDown={onKeyDown}
           >
-            {shown.map((name) => (
+            {shown.map((name, at) => (
               <button
                 key={name}
                 type="button"
                 role="option"
                 aria-selected={name === value}
+                aria-posinset={(name === value ? chosen : at) + 1}
+                aria-setsize={found.length}
                 className="matter-menu-item code-from-item"
                 title={name}
                 onClick={() => {
@@ -106,6 +130,9 @@ export function FromBranch({
             ))}
           </div>
           {shown.length === 0 && <p className="code-from-none">No branch matches.</p>}
+          {more > 0 && (
+            <p className="code-from-none">{more.toLocaleString()} more. Type to narrow them.</p>
+          )}
         </div>
       )}
     </span>
