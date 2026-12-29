@@ -1,5 +1,6 @@
 // Code's clones kept current: one lane for every fetch and clone, one at a
-// time, on screen or not (`lane.ts`: what someone waits on goes first).
+// time in a repository, on screen or not (`lane.ts`: what someone waits on
+// goes first, beside other repositories' work).
 // Quiet repositories back off from 30 minutes to four hours; a changed fetch
 // or use resets them to 30 minutes. The stalest due repository goes first,
 // spaced over their individual intervals.
@@ -94,7 +95,7 @@ export class SyncedRepos extends Context.Service<
   { readonly list: Effect.Effect<readonly Synced[]> }
 >()("@matter/code/SyncedRepos") {}
 
-/** The repository the lane works on now, and how far a clone has got. */
+/** A repository the lane works on now, and how far a clone has got. */
 export interface Running {
   readonly id: string;
   readonly progress: Option.Option<CloneProgress>;
@@ -222,10 +223,10 @@ export class RepoSync extends Context.Service<
   {
     /** Every repository's record, now and as it changes. */
     readonly records: Stream.Stream<SyncRecords>;
-    /** The repository the lane is fetching or cloning now. */
-    readonly running: Stream.Stream<Option.Option<Running>>;
+    /** The repositories the lane is fetching or cloning now, in the order they started. */
+    readonly running: Stream.Stream<readonly Running[]>;
     /** The turns waiting, in the order the lane will take them, each by its
-     * repository's id (null: the background's, a removal's). */
+     * repository's id (null: the background's). */
     readonly waiting: Stream.Stream<readonly (string | null)[]>;
     /** Brings it current in the next waited turn: its first clone when it
      * has none yet, else a fetch. The person's Fetch, Try again and Add, an
@@ -260,9 +261,11 @@ export class RepoSync extends Context.Service<
     >;
     /** A repository used by a thread, Refresh or Open folder returns to 30 minutes. */
     readonly used: (id: string) => Effect.Effect<void, StateWriteFailed>;
-    /** Runs work of another owner that must not overlap a fetch (removing a
-     * repository) in a waited turn. */
-    readonly inLane: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+    /** Runs work of another owner that must not overlap the repository's
+     * fetch (removing it) in a waited turn. */
+    readonly inLane: (
+      id: string,
+    ) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("@matter/code/RepoSync") {
   static readonly layer = Layer.effect(
@@ -271,7 +274,7 @@ export class RepoSync extends Context.Service<
       const git = yield* Git;
       const store = yield* SyncStore;
       const clones = yield* SyncedRepos;
-      const running = yield* SubscriptionRef.make<Option.Option<Running>>(Option.none());
+      const running = yield* SubscriptionRef.make<readonly Running[]>([]);
       const lane = yield* makeLane;
       const lastStart = yield* SubscriptionRef.make<number | null>(null);
       const now = Effect.clockWith((clock) => clock.currentTimeMillis);
@@ -308,7 +311,10 @@ export class RepoSync extends Context.Service<
           const found = list.find((each) => each.id === id);
           if (found === undefined || found.source !== chosen.source || found.clone !== chosen.clone)
             return yield* new RepoGone({ repository: chosen.name });
-          yield* SubscriptionRef.set(running, Option.some({ id, progress: Option.none() }));
+          yield* SubscriptionRef.update(running, (all) => [
+            ...all,
+            { id, progress: Option.none() },
+          ]);
           const exit = yield* Effect.exit(
             Effect.gen(function* () {
               const refs = background && found.cloned ? yield* refsOf(found) : "";
@@ -345,14 +351,20 @@ export class RepoSync extends Context.Service<
             });
           }
           yield* exit;
-        }).pipe(Effect.ensuring(SubscriptionRef.set(running, Option.none())));
+        }).pipe(
+          Effect.ensuring(
+            SubscriptionRef.update(running, (all) => all.filter(({ id }) => id !== chosen.id)),
+          ),
+        );
 
       /** Git's progress lines, kept as how far the running clone has got. */
       const progressOf = (id: string) => (line: string) =>
         Option.match(cloneProgress(line), {
           onNone: () => Effect.void,
           onSome: (progress) =>
-            SubscriptionRef.set(running, Option.some({ id, progress: Option.some(progress) })),
+            SubscriptionRef.update(running, (all) =>
+              all.map((each) => (each.id === id ? { id, progress: Option.some(progress) } : each)),
+            ),
         });
 
       /** Fetches the clone, its default branch following the remote's (`ORIGIN_HEAD`). */
@@ -483,6 +495,7 @@ export class RepoSync extends Context.Service<
           at,
         );
         if (Option.isNone(due)) return;
+        yield* lane.named(due.value.id);
         yield* SubscriptionRef.set(lastStart, at);
         // How Git went is on the repository's record. A record that couldn't
         // be written fails the check, and the pace backs off.
@@ -680,7 +693,7 @@ export class RepoSync extends Context.Service<
               Effect.andThen(readCloneFiles(repo).pipe(Effect.provideService(Git, git))),
             ),
           ).pipe(lane.turn("waited", repository.id), Effect.withSpan("RepoSync.cloneAgain")),
-        inLane: lane.turn("waited", null),
+        inLane: (id) => lane.turn("waited", id),
       });
     }),
   );

@@ -390,7 +390,7 @@ describe("Synced sync", () => {
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
         const gate = yield* Deferred.make<void>();
-        const busy = yield* Effect.forkChild(sync.inLane(Deferred.await(gate)));
+        const busy = yield* Effect.forkChild(sync.inLane(app.id)(Deferred.await(gate)));
         const repair = yield* Effect.forkChild(Effect.flip(sync.fetchNow(app)));
         yield* Effect.yieldNow;
         listed[0] = { ...app, source: `${app.source}-elsewhere` };
@@ -777,7 +777,7 @@ it.effect("a thread's reused fresh fetch still resets its quiet interval", () =>
 );
 
 it.effect(
-  "a waited fetch asked while ten first clones queue runs next; the running clone is never cut; the background takes what is left",
+  "a waited fetch asked while ten first clones queue runs beside the running clone, which is never cut; the background takes what is left",
   () =>
     Effect.gen(function* () {
       const { app } = yield* repositories;
@@ -850,16 +850,14 @@ it.effect(
         yield* lined(rest.length + 1);
         clones.push(yield* Effect.forkChild(sync.fetchLater(last)));
         yield* lined(rest.length + 2);
-        const fetched = yield* Effect.forkChild(sync.fetchNow(app));
-        assert.deepStrictEqual(Option.getOrThrow(yield* lined(rest.length + 3)), [
-          "app",
+        yield* sync.fetchNow(app);
+        assert.deepStrictEqual(Option.getOrThrow(yield* lined(rest.length + 2)), [
           ...rest.map((each) => each.id),
           null,
           last.id,
         ]);
-        assert.deepStrictEqual(ran, ["clone clone-0"]);
+        assert.deepStrictEqual(ran, ["clone clone-0", "fetch app"]);
         yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(fetched);
         yield* Effect.forEach(clones, Fiber.join);
         yield* Fiber.join(checked);
       }).pipe(Effect.provide(syncOf([app, quiet, ...queued], stored, background, runner)));
@@ -874,4 +872,45 @@ it.effect(
       assert.isTrue(existsSync(join(folder, "clone-0", ".git")));
       assert.strictEqual(stored.records["clone-0"]?.failure, null);
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
+);
+
+it.effect("a waited fetch runs beside the background's of another repository, both shown", () =>
+  Effect.gen(function* () {
+    const { app } = yield* repositories;
+    const quiet: Synced = { ...(yield* repositories).app, id: "quiet", name: "quiet" };
+    yield* TestClock.adjust(SYNC_MS);
+    // app was fetched just now, quiet half an hour ago: only quiet is due.
+    const stored = {
+      records: { app: { fetchedAt: SYNC_MS, failure: null } } as SyncRecords,
+    };
+    const gates = { app: yield* Deferred.make<void>(), quiet: yield* Deferred.make<void>() };
+    const real = yield* Git;
+    const runner = Layer.succeed(Git, {
+      ...real,
+      run: (args, call) =>
+        args[0] === "fetch"
+          ? Effect.andThen(
+              Deferred.await(call.repository === "app" ? gates.app : gates.quiet),
+              real.run(args, call),
+            )
+          : real.run(args, call),
+    });
+    yield* Effect.gen(function* () {
+      const sync = yield* RepoSync;
+      const shown = (...ids: string[]) =>
+        sync.running.pipe(
+          Stream.filter((all) => all.map(({ id }) => id).join() === ids.join()),
+          Stream.runHead,
+        );
+      yield* shown("quiet");
+      const fetched = yield* Effect.forkChild(sync.fetchNow(app));
+      yield* shown("quiet", "app");
+      yield* Deferred.succeed(gates.app, undefined);
+      yield* Fiber.join(fetched);
+      yield* shown("quiet");
+      yield* Deferred.succeed(gates.quiet, undefined);
+      yield* shown();
+      assert.isNull(stored.records.quiet?.failure);
+    }).pipe(Effect.provide(syncOf([app, quiet], stored, pace, runner)));
+  }).pipe(Effect.scoped, Effect.provide(gitLayer)),
 );

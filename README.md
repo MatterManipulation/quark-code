@@ -180,7 +180,7 @@ Use **List Code’s repositories** to find a clone’s absolute folder, default 
 
 After fetching, its clone’s files fast-forward to the remote’s default branch when they are clean. When the remote’s branch was rewritten, the clone stays as it was and says so; **Clone again** on its row follows the rewrite. Local changes, local commits, another branch or a file collision leave them alone and say why on the repository. Threads’ worktrees stay as they are.
 
-The shared lane takes one fetch or clone at a time and serves what someone waits on first: your Fetch, a thread starting and an agent’s Refresh go ahead of an agent’s list of repositories to add and the background’s fetches.
+A repository takes one fetch or clone at a time. What someone waits on (your Fetch, a thread starting, an agent’s Refresh) doesn’t wait for other repositories, up to four at once; an agent’s list of repositories to add and the background’s fetches go one at a time, once nothing else runs.
 
 A new worktree copies ignored files named in `.worktreeinclude`, such as a `.env`, from Code's clone. **Open folder** on the repository's row opens that clone. Repository commands and options go in `.matter/code.json`; set its `$schema` to Code's `schemas/code.json` for editor help. Its `scripts`, each a `name` and a `command`, run from the thread's details, as **Open in** does: **Run <name>** for the one run last (the first until then), the others in the menu beside it, once you trust the file as you do its setup. **Add action** there opens the worktree's `.matter/code.json` in your editor; a script you add runs once that change reaches the default branch and you trust it.
 

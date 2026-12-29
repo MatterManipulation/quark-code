@@ -42,27 +42,22 @@ const stageOf = ({ progress }: Running): RepositoryProgress["stage"] =>
     }),
   });
 
-/** What the windows read of the lane: the repository it works on, then the
+/** What the windows read of the lane: the repositories it works on, then the
  * work asked for in the order the lane will take it; asked work that hasn't
  * joined the lane yet, in the order asked, last. */
 const progressOf = (
   asked: readonly RepositoryId[],
   lane: readonly (string | null)[],
-  working: (Running & { readonly id: RepositoryId }) | undefined,
+  working: readonly (Running & { readonly id: RepositoryId })[],
 ): RepositoryProgress[] => {
-  const place = (id: RepositoryId) =>
-    id === working?.id ? -1 : lane.includes(id) ? lane.indexOf(id) : lane.length;
-  const ids = [
-    ...(working === undefined || asked.includes(working.id) ? [] : [working.id]),
-    ...asked,
-  ].sort((a, b) => place(a) - place(b));
-  return ids.map((repositoryId) => ({
-    repositoryId,
-    stage:
-      working !== undefined && repositoryId === working.id
-        ? stageOf(working)
-        : { _tag: "waiting" as const },
-  }));
+  const place = (id: RepositoryId) => (lane.includes(id) ? lane.indexOf(id) : lane.length);
+  return [
+    ...working.map((each) => ({ repositoryId: each.id, stage: stageOf(each) })),
+    ...asked
+      .filter((id) => !working.some((each) => each.id === id))
+      .sort((a, b) => place(a) - place(b))
+      .map((repositoryId) => ({ repositoryId, stage: { _tag: "waiting" as const } })),
+  ];
 };
 
 export class Syncing extends Context.Service<
@@ -119,20 +114,12 @@ export class Syncing extends Context.Service<
       ).pipe(
         Stream.runForEach(([waiting, lane, running]) =>
           Effect.gen(function* () {
-            const working = Option.getOrUndefined(running);
-            const found =
-              working === undefined
-                ? undefined
-                : (yield* repositories.state.get).find(
-                    (repository) => repository.id === working.id,
-                  );
-            const next = progressOf(
-              waiting,
-              lane,
-              working === undefined || found === undefined
-                ? undefined
-                : { ...working, id: found.id },
-            );
+            const all = running.length === 0 ? [] : yield* repositories.state.get;
+            const working = running.flatMap((each) => {
+              const found = all.find((repository) => repository.id === each.id);
+              return found === undefined ? [] : [{ ...each, id: found.id }];
+            });
+            const next = progressOf(waiting, lane, working);
             if (!jsonEqual(yield* progress.get, next)) yield* progress.set(next);
           }),
         ),
