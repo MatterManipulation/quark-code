@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { DiffLine } from "../../src/domain/diffs/shapes.ts";
 import type { PrReviewThread } from "../../src/domain/prs/detail.ts";
 import {
@@ -1030,6 +1031,27 @@ function CodeScope({
     [],
   );
 
+  const foldAll = (to: "folded" | "expanded") => {
+    setOverride(to);
+    setChoices(new Map());
+  };
+  // Folded, the files before the one in view no longer hold it there: its
+  // header stays where it is seen, at the top if its lines ran past it.
+  const collapseAll = () => {
+    const view = scrollRef.current;
+    const top = view?.getBoundingClientRect().top ?? 0;
+    const file = [...(view?.querySelectorAll(".code-file") ?? [])].find(
+      (each) => each.getBoundingClientRect().bottom > top,
+    );
+    const seen = Math.max(top, file?.getBoundingClientRect().top ?? top);
+    flushSync(() => foldAll("folded"));
+    if (!view || !file) return;
+    // From the start: at the end of a list with files still to load the browser
+    // would hold the place it had, and go back to it once there is room.
+    view.scrollTop = 0;
+    view.scrollTop = file.getBoundingClientRect().top - seen;
+  };
+
   const showFile = (path: string) => {
     setChoices((before) => new Map(before).set(path, false));
     const target = scrollRef.current?.querySelector<HTMLElement>(
@@ -1258,10 +1280,7 @@ function CodeScope({
               className="code-pr-tool"
               aria-label={allFolded ? "Expand all files" : "Collapse all files"}
               icon={<Glyph name={allFolded ? "expandAll" : "collapseAll"} />}
-              onClick={() => {
-                setOverride(allFolded ? "expanded" : "folded");
-                setChoices(new Map());
-              }}
+              onClick={() => (allFolded ? foldAll("expanded") : collapseAll())}
             />
           </Tooltip>
         )}

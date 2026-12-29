@@ -4,7 +4,15 @@
 // the commit dialog) reads the file and passes what came back.
 import type { Read } from "@matter/sdk/window";
 import { Button, Icon, ProblemNotice, Tooltip } from "@matter/ui";
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
 import {
   type Commenting,
@@ -126,33 +134,42 @@ export function FileDiff({
   // whoever shows it keeps it (a file a link names, until its line is shown).
   // With its lines already loaded it starts away, at an estimated height, so files
   // off the screen don't highlight and draw thousands of lines before the first look.
-  const [away, setAway] = useState<number | null>(() =>
-    !folded &&
+  // A folded one has it too, for when it unfolds: Expand all unfolds every file
+  // at once.
+  const room = () =>
     onNear !== undefined &&
     !kept &&
     replaced === undefined &&
     diff.kind === "ready" &&
     diff.value.kind === "text"
       ? estimateHeight(diff.value)
-      : null,
-  );
+      : null;
+  const [away, setAway] = useState(room);
   const keepsDrawn = commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
   useNear(
     section,
     onNear &&
-      ((near, element, height) => {
+      ((near, element) => {
         onNear(near, element);
         // The focus stays where it is, drawn.
-        const focused = element.contains(document.activeElement);
+        const focused = !folded && element.contains(document.activeElement);
+        // Its lines' height, or that of the room kept for them.
+        const height = folded ? 0 : element.lastElementChild?.getBoundingClientRect().height;
         setAway((before) => {
           if (near || focused) return null;
-          if (height !== undefined && height > 0) return height;
-          return before;
+          if (height) return height;
+          return before ?? (folded ? room() : null);
         });
       }),
     !folded,
   );
-  const undrawn = away !== null && !keepsDrawn && !kept;
+  // Unfolded in view, its lines come with it: the observer says so a frame late.
+  useLayoutEffect(() => {
+    const at = folded ? undefined : section.current?.getBoundingClientRect();
+    if (at && at.bottom > 0 && at.top < window.innerHeight) setAway(null);
+  }, [folded, section]);
+  // Folded it is its header alone, whatever room its lines took.
+  const undrawn = !folded && away !== null && !keepsDrawn && !kept;
   return (
     <section
       ref={section}
@@ -163,7 +180,6 @@ export function FileDiff({
       aria-label={file.path}
       data-folded={folded || undefined}
       data-away={undrawn || undefined}
-      style={undrawn ? { minHeight: away } : undefined}
     >
       <FileHead
         file={file}
@@ -194,6 +210,9 @@ export function FileDiff({
           {after}
         </div>
       )}
+      {/* Not a height on the section: changing one there turns off the
+          browser's scroll anchoring, and Expand all would lose the place. */}
+      {undrawn && <div style={{ height: away }} />}
     </section>
   );
 }
@@ -201,11 +220,11 @@ export function FileDiff({
 function estimateHeight(diff: Extract<FileLines, { kind: "text" }>): number {
   let lines = 0;
   for (const hunk of diff.hunks) lines += hunk.lines.length + (hunk.folded > 0 ? 1 : 0);
-  // Header (~36px) + 20px per line, clamped to avoid runaway scrollbar estimates.
-  return Math.max(56, Math.min(2_400, 36 + lines * 20));
+  // 20px per line, clamped to avoid runaway scrollbar estimates.
+  return Math.max(20, Math.min(2_400, lines * 20));
 }
 
-type NearListener = (near: boolean, height: number) => void;
+type NearListener = (near: boolean) => void;
 
 const nearListeners = new Map<Element, NearListener>();
 let nearObserver: IntersectionObserver | undefined;
@@ -215,8 +234,7 @@ let nearObserver: IntersectionObserver | undefined;
 function observeNear(target: Element, listener: NearListener): () => void {
   nearObserver ??= new IntersectionObserver(
     (entries) => {
-      for (const entry of entries)
-        nearListeners.get(entry.target)?.(entry.isIntersecting, entry.boundingClientRect.height);
+      for (const entry of entries) nearListeners.get(entry.target)?.(entry.isIntersecting);
     },
     { rootMargin: "900px 0px" },
   );
@@ -228,22 +246,21 @@ function observeNear(target: Element, listener: NearListener): () => void {
   };
 }
 
-/** Calls `near` while the element is within a screen or so of the view,
- * with its height as last laid out. */
+/** Calls `near` while the element is within a screen or so of the view. */
 function useNear(
   element: RefObject<HTMLElement | null>,
-  near: ((near: boolean, element: HTMLElement, height?: number) => void) | undefined,
+  near: ((near: boolean, element: HTMLElement) => void) | undefined,
   unfolded: boolean,
 ) {
-  const onNear = useEffectEvent((value: boolean, height?: number) => {
+  const onNear = useEffectEvent((value: boolean) => {
     const target = element.current;
-    if (target) near?.(value, target, height);
+    if (target) near?.(value, target);
   });
   const watching = near !== undefined && unfolded;
   useEffect(() => {
     const target = element.current;
     if (!watching || !target) return;
-    const stop = observeNear(target, (value, height) => onNear(value, height));
+    const stop = observeNear(target, (value) => onNear(value));
     return () => {
       stop();
       onNear(false);
