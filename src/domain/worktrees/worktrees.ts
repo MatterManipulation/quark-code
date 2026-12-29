@@ -186,6 +186,15 @@ const SIZE_CONCURRENCY = 32;
 const SIZE_TTL_MS = 15_000;
 const SIZE_CACHE_LIMIT = 256;
 
+/** What `read` answers of the disk now, or `none` where it can't. */
+const orElse = <A>(read: () => A, none: A): A => {
+  try {
+    return read();
+  } catch {
+    return none;
+  }
+};
+
 const commandEnv = (worktree: Worktree) => ({
   CODE_REPOSITORY: worktree.repository,
   CODE_WORKTREE: worktree.path,
@@ -588,9 +597,10 @@ export class Worktrees extends Context.Service<
       });
 
       /** A path as two are compared: on Windows Git lists them with `/` where
-       * Node has `\\`, and their case tells no two folders apart. */
+       * Node has `\\`, and their case tells no two folders apart. One that
+       * can't be read, as one going meanwhile, stands as it is written. */
       const comparable = (path: string) => {
-        const full = existsSync(path) ? realpathSync.native(path) : resolve(path);
+        const full = orElse(() => realpathSync.native(path), resolve(path));
         return process.platform === "win32" ? full.toLowerCase() : full;
       };
 
@@ -610,7 +620,7 @@ export class Worktrees extends Context.Service<
               const at = lines.find((line) => line.startsWith("worktree "))?.slice(9);
               // A link in its place is no worktree Git made: followed, it
               // would lend its record to the folder it leads to.
-              if (at === undefined || (existsSync(at) && lstatSync(at).isSymbolicLink())) continue;
+              if (at === undefined || orElse(() => lstatSync(at).isSymbolicLink(), false)) continue;
               if (comparable(at) !== same) continue;
               return { branch: lines.find((line) => line.startsWith("branch "))?.slice(7) ?? null };
             }
