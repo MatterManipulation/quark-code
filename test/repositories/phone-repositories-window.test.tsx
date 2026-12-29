@@ -5,15 +5,10 @@
 // adding is the page.
 import { testClient, testFrame } from "@matter/testing";
 import { act } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { RepositoriesPlace } from "../../ui/repositories/RepositoriesPlace.tsx";
+import { typeInto } from "../mounted.tsx";
 import { type Answer, backend, button, drawn, PAGE_STATES } from "../thread/window-testing.tsx";
-
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
 
 const repository = (id: string, title: string) => ({
   id,
@@ -25,13 +20,6 @@ const repository = (id: string, title: string) => ({
 const harbor = repository("rharbor00000", "harbor");
 const web = repository("rweb00000000", "harbor-web");
 const fetched = { fetchedAt: 1, failure: null };
-
-/** Types `words` into `field` as a person does. */
-const typeInto = (field: HTMLInputElement, words: string) =>
-  act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
 
 async function phone(
   rows: readonly ReturnType<typeof repository>[],
@@ -49,7 +37,6 @@ async function phone(
   const window = await drawn(code.port, () =>
     frame.wrap(<RepositoriesPlace params={{}} client={testClient()} />),
   );
-  gone = window.gone;
   const sheet = () =>
     document.querySelector<HTMLElement>('[role="dialog"][aria-labelledby]') ?? undefined;
   const field = () =>
@@ -126,7 +113,6 @@ test("with no repository yet, adding is the page's one button; the dock's search
   await act(async () => button(empty.element, "Add a repository")?.click());
   expect(empty.field()).toBeDefined();
   await empty.gone();
-  gone = undefined;
 
   const view = await phone([harbor, web]);
   const search = document.querySelector<HTMLInputElement>(

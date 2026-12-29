@@ -20,7 +20,7 @@ Don't read it to wait for checks or review, or as a last step of your work: turn
 
 ## Find the person's pull requests
 
-`list_pull_requests` lists the open pull requests in Code's repositories that the person wrote (`authored`) or is asked to review (`reviewRequested`), as the Pull requests page shows them: `state`, `involvement`, `host`, `repositoryId`, `sort` and a `query` with qualifiers (`label:`, `author:`, `draft:`, `review:`, `checks:`). Each row's `url` is what `read_pull_request` takes. A read within 30 s answers the held one; `hosts` says when each host was read and why one couldn't be. Follow `next` with the same filters.
+`list_pull_requests` lists the open pull requests in Code's repositories that the person wrote (`authored`) or is asked to review (`reviewRequested`), as the Pull requests page shows them: `state`, `involvement`, `host`, `repositoryId`, `sort` and a `query` with qualifiers (`label:`, `author:`, `draft:`, `review:`, `checks:`). Each row's `url` is what `read_pull_request` takes. A read within 30 s answers the held one; `hosts` says when each host was read and why one, or its rows' sizes, couldn't be. Follow `next` with the same filters.
 
 When a Bitbucket scope refusal names the token's required scopes, ask the person to replace it in Code’s Settings → Connections. Continue after they replace it.
 

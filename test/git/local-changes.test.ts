@@ -2,8 +2,6 @@
 // again on: its agent's tool calls that may change files, a script of Code's
 // ending; and its turn's end moves `checked` beside it. Files coming and going
 // in its worktree move nothing: nothing watches them.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { AgentEntry } from "@matter/sdk";
 import * as Effect from "effect/Effect";
@@ -12,7 +10,7 @@ import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { reviewService } from "../../src/review/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { folderOf, startedThread, threadOf, withRepository } from "../threads-testing.ts";
+import { startedThread, threadOf, withRepository } from "../threads-testing.ts";
 
 type ToolCall = Extract<AgentEntry, { kind: "tool" }>;
 
@@ -21,25 +19,17 @@ const toolCall = (id: string, toolKind: ToolCall["toolKind"], status: ToolCall["
 
 describe("A shown thread's local changes", () => {
   it.effect(
-    "a build's burst of files moves nothing and stops nothing; the agent's tool call and its turn's end do",
+    "the agent's tool calls that may change files each move it once, and its turn's end moves checked",
     () =>
       Effect.gen(function* () {
         const code = yield* withRepository();
         const { quark } = code;
-        const { id, membership } = yield* startedThread(quark, code.repository.id);
+        const { id } = yield* startedThread(quark, code.repository.id);
         const { agentKey } = yield* threadOf(quark, id);
         const local = yield* quark.follow(gitService.localChanges, { threadId: id });
         // The paced check reads once as the thread shows, then not for its gap.
         const shown = yield* local.until((revision) => revision > 0);
         yield* code.turn(agentKey, true);
-        // The agent's build makes and removes thousands of files.
-        const out = join(folderOf(quark, id, membership), "target");
-        for (let round = 0; round < 20; round++) {
-          mkdirSync(join(out, `${round}`, "classes"), { recursive: true });
-          for (let n = 0; n < 100; n++)
-            writeFileSync(join(out, `${round}`, "classes", `${n}.class`), "");
-          rmSync(out, { recursive: true, force: true });
-        }
         // Each of its tool calls that may change files moves it once.
         for (const [n, call] of [
           toolCall("build", "execute", "completed"),

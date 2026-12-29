@@ -21,14 +21,10 @@ const fieldsOf = (facts: object) => facts as Readonly<Record<string, unknown>>;
 
 /** How a refusal names each fact a card shows, where it isn't its key. */
 const FACT_WORDS: Readonly<Record<string, string>> = {
-  state: "state",
-  title: "title",
-  fork: "fork",
   maintainerEdits: "say over maintainers' edits",
   queue: "merge queue",
   method: "merge method",
   credits: "Co-Authored-By setting",
-  branch: "branch",
   repository: "branch's repository",
 };
 

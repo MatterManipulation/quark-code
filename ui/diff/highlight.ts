@@ -18,7 +18,7 @@ export interface Token {
 
 interface Language {
   keywords: ReadonlySet<string>;
-  lineComments: readonly string[];
+  lineComment?: string;
   /** Its block comment; a line that starts with `*` continues one. */
   block?: readonly [string, string];
   quotes: string;
@@ -63,7 +63,7 @@ const SQL = words(`
   transaction union unique update values view when where with`);
 const NONE: ReadonlySet<string> = new Set();
 
-const js: Language = { keywords: JS, lineComments: ["//"], block: ["/*", "*/"], quotes: "\"'`" };
+const js: Language = { keywords: JS, lineComment: "//", block: ["/*", "*/"], quotes: "\"'`" };
 const LANGUAGES: Record<string, Language> = {
   ts: js,
   mts: js,
@@ -73,29 +73,29 @@ const LANGUAGES: Record<string, Language> = {
   cjs: js,
   tsx: { ...js, tags: true },
   jsx: { ...js, tags: true },
-  json: { keywords: DATA, lineComments: ["//"], quotes: '"' },
-  jsonc: { keywords: DATA, lineComments: ["//"], block: ["/*", "*/"], quotes: '"' },
-  go: { keywords: GO, lineComments: ["//"], block: ["/*", "*/"], quotes: "\"'`" },
-  rs: { keywords: RUST, lineComments: ["//"], block: ["/*", "*/"], quotes: '"' },
-  py: { keywords: PYTHON, lineComments: ["#"], quotes: "\"'" },
-  rb: { keywords: RUBY, lineComments: ["#"], quotes: "\"'" },
-  sh: { keywords: SHELL, lineComments: ["#"], quotes: "\"'" },
-  bash: { keywords: SHELL, lineComments: ["#"], quotes: "\"'" },
-  zsh: { keywords: SHELL, lineComments: ["#"], quotes: "\"'" },
-  yaml: { keywords: DATA, lineComments: ["#"], quotes: "\"'" },
-  yml: { keywords: DATA, lineComments: ["#"], quotes: "\"'" },
-  toml: { keywords: DATA, lineComments: ["#"], quotes: "\"'" },
-  css: { keywords: NONE, lineComments: [], block: ["/*", "*/"], quotes: "\"'" },
-  scss: { keywords: NONE, lineComments: ["//"], block: ["/*", "*/"], quotes: "\"'" },
-  sql: { keywords: SQL, lineComments: ["--"], block: ["/*", "*/"], quotes: "'", anyCase: true },
-  html: { keywords: NONE, lineComments: [], block: ["<!--", "-->"], quotes: "\"'", tags: true },
-  xml: { keywords: NONE, lineComments: [], block: ["<!--", "-->"], quotes: "\"'", tags: true },
-  svg: { keywords: NONE, lineComments: [], block: ["<!--", "-->"], quotes: "\"'", tags: true },
+  json: { keywords: DATA, lineComment: "//", quotes: '"' },
+  jsonc: { keywords: DATA, lineComment: "//", block: ["/*", "*/"], quotes: '"' },
+  go: { keywords: GO, lineComment: "//", block: ["/*", "*/"], quotes: "\"'`" },
+  rs: { keywords: RUST, lineComment: "//", block: ["/*", "*/"], quotes: '"' },
+  py: { keywords: PYTHON, lineComment: "#", quotes: "\"'" },
+  rb: { keywords: RUBY, lineComment: "#", quotes: "\"'" },
+  sh: { keywords: SHELL, lineComment: "#", quotes: "\"'" },
+  bash: { keywords: SHELL, lineComment: "#", quotes: "\"'" },
+  zsh: { keywords: SHELL, lineComment: "#", quotes: "\"'" },
+  yaml: { keywords: DATA, lineComment: "#", quotes: "\"'" },
+  yml: { keywords: DATA, lineComment: "#", quotes: "\"'" },
+  toml: { keywords: DATA, lineComment: "#", quotes: "\"'" },
+  css: { keywords: NONE, block: ["/*", "*/"], quotes: "\"'" },
+  scss: { keywords: NONE, lineComment: "//", block: ["/*", "*/"], quotes: "\"'" },
+  sql: { keywords: SQL, lineComment: "--", block: ["/*", "*/"], quotes: "'", anyCase: true },
+  html: { keywords: NONE, block: ["<!--", "-->"], quotes: "\"'", tags: true },
+  xml: { keywords: NONE, block: ["<!--", "-->"], quotes: "\"'", tags: true },
+  svg: { keywords: NONE, block: ["<!--", "-->"], quotes: "\"'", tags: true },
 };
 for (const extension of ["java", "kt", "kts", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "m"])
   LANGUAGES[extension] = {
     keywords: C_LIKE,
-    lineComments: ["//"],
+    lineComment: "//",
     block: ["/*", "*/"],
     quotes: "\"'",
   };
@@ -151,9 +151,7 @@ export function highlight(text: string, language: Language | undefined): Token[]
       plainStart = -1;
     }
   };
-  const { block, lineComments, quotes, tags, keywords, anyCase } = language;
-  const lineComment0 = lineComments[0];
-  const lineCommentFirst = lineComment0 !== undefined ? lineComment0.charCodeAt(0) : -1;
+  const { block, lineComment, quotes, tags, keywords, anyCase } = language;
   const blockStart = block?.[0];
   const blockEnd = block?.[1];
   const blockFirst = blockStart !== undefined ? blockStart.charCodeAt(0) : -1;
@@ -168,13 +166,7 @@ export function highlight(text: string, language: Language | undefined): Token[]
   }
   while (at < len) {
     const code = text.charCodeAt(at);
-    if (
-      lineCommentFirst >= 0 &&
-      (code === lineCommentFirst || lineComments.length > 1) &&
-      (lineComments.length === 1
-        ? text.startsWith(lineComment0 as string, at)
-        : lineComments.some((mark) => text.startsWith(mark, at)))
-    ) {
+    if (lineComment !== undefined && text.startsWith(lineComment, at)) {
       flushPlain();
       push(text.slice(at), "comment");
       break;

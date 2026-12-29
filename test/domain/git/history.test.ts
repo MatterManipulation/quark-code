@@ -5,27 +5,8 @@ import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { Git, RAW_HISTORY } from "../../../src/domain/git/git.ts";
-import { Trust } from "../../../src/domain/trust.ts";
-import { nodePrograms } from "../node-programs.ts";
-import { clone, repo, sh, tempDir } from "../testing.ts";
-
-/** Git over a Trust that trusts the repository and exactly `digests` of its own. */
-const trusting = (digests: Set<string>) =>
-  Layer.fresh(Git.layer).pipe(
-    Layer.provide(
-      Layer.succeed(
-        Trust,
-        Trust.of({
-          trusts: () => Effect.succeed(true),
-          madeFrom: () => Effect.succeed(true),
-          settings: () => Effect.succeed(digests),
-        }),
-      ),
-    ),
-    Layer.provideMerge(nodePrograms),
-  );
+import { clone, gitTrusting, repo, sh, tempDir } from "../testing.ts";
 
 it.effect(
   "a commit made as the person, its hook and Code's reads see a replace ref as the terminal does; whose a commit is reads none",
@@ -44,7 +25,7 @@ it.effect(
       writeFileSync(hook, `#!/bin/sh\ngit show HEAD:README.md > '${seen}'\n`);
       chmodSync(hook, 0o755);
       const digests = new Set<string>();
-      const layer = trusting(digests);
+      const layer = gitTrusting(digests);
       yield* Effect.gen(function* () {
         const git = yield* Git;
         // The person trusts what the clone has of its own now, the hook included.

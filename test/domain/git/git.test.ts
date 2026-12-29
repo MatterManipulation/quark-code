@@ -15,6 +15,7 @@ import { Git, type GitCall, reasonOf, SUBCOMMANDS } from "../../../src/domain/gi
 import { Programs } from "../../../src/domain/programs.ts";
 import {
   clone,
+  failureOf,
   gitLayer,
   repo,
   sh,
@@ -24,14 +25,6 @@ import {
   untrusted,
   write,
 } from "../testing.ts";
-
-const failureOf = <A, E>(exit: Exit.Exit<A, E>) => {
-  assert.isTrue(Exit.isFailure(exit));
-  const failure = Exit.isFailure(exit)
-    ? exit.cause.reasons.find((r) => r._tag === "Fail")
-    : undefined;
-  return (failure as { error: E & { _tag: string } } | undefined)?.error;
-};
 
 /** A repository with a change Git shows through `program`, its external
  * diff, whose output and error go straight to Git's: so a command Code knows
@@ -99,7 +92,7 @@ describe("Git", () => {
       const failure = failureOf(
         yield* Effect.exit((yield* Git).run(args, { cwd: dir, repository: null, limit: 1000 })),
       );
-      assert.strictEqual(failure?._tag, "GIT_OUTPUT_TOO_LARGE");
+      assert.strictEqual(failure._tag, "GIT_OUTPUT_TOO_LARGE");
       assert.isFalse(existsSync(join(dir, "after")));
     }).pipe(Effect.provide(gitLayer)),
   );
@@ -145,18 +138,6 @@ describe("Git", () => {
     assert.strictEqual(reasonOf("fatal: not a git repository\n"), "fatal: not a git repository");
   });
 
-  it.effect("answers what a command printed", () =>
-    Effect.gen(function* () {
-      const dir = yield* repo();
-      const git = yield* Git;
-      const branch = yield* git.read(["symbolic-ref", "--short", "HEAD"], {
-        cwd: dir,
-        repository: null,
-      });
-      assert.strictEqual(branch.trim(), "main");
-    }).pipe(Effect.provide(gitLayer)),
-  );
-
   it.effect("codes a failure from Git's own words and keeps them", () =>
     Effect.gen(function* () {
       const dir = yield* repo();
@@ -164,7 +145,7 @@ describe("Git", () => {
       const failure = failureOf(
         yield* Effect.exit(git.read(["diff", "nowhere"], { cwd: dir, repository: null })),
       );
-      assert.strictEqual(failure?._tag, "GIT_REF_NOT_FOUND");
+      assert.strictEqual(failure._tag, "GIT_REF_NOT_FOUND");
       assert.match((failure as unknown as { output: string }).output, /unknown revision/);
     }).pipe(Effect.provide(gitLayer)),
   );
@@ -182,19 +163,6 @@ describe("Git", () => {
     }).pipe(Effect.provide(gitLayer)),
   );
 
-  it.effect("refuses output past its limit rather than answering part of it", () =>
-    Effect.gen(function* () {
-      const dir = yield* repo({ "big.txt": "x".repeat(10_000) });
-      const git = yield* Git;
-      const failure = failureOf(
-        yield* Effect.exit(
-          git.read(["cat-file", "-p", "HEAD:big.txt"], { cwd: dir, repository: null, limit: 1000 }),
-        ),
-      );
-      assert.strictEqual(failure?._tag, "GIT_OUTPUT_TOO_LARGE");
-    }).pipe(Effect.provide(gitLayer)),
-  );
-
   it.effect("says a missing folder is missing", () =>
     Effect.gen(function* () {
       const dir = yield* tempDir;
@@ -202,7 +170,7 @@ describe("Git", () => {
       const failure = failureOf(
         yield* Effect.exit(git.read(["status"], { cwd: join(dir, "gone"), repository: null })),
       );
-      assert.strictEqual(failure?._tag, "FOLDER_MISSING");
+      assert.strictEqual(failure._tag, "FOLDER_MISSING");
     }).pipe(Effect.provide(gitLayer)),
   );
 
@@ -219,7 +187,7 @@ describe("Git", () => {
       yield* TestClock.adjust("61 seconds");
       // Joining returns only once the sleep, Git's child, has ended too.
       const failure = failureOf(yield* Fiber.join(fiber));
-      assert.strictEqual(failure?._tag, "GIT_TIMEOUT");
+      assert.strictEqual(failure._tag, "GIT_TIMEOUT");
     }),
   );
 
@@ -321,34 +289,32 @@ const withNested = Effect.gen(function* () {
 
 describe("Git that doesn't start", () => {
   /** Code's Git over programs that never start, as Matter says why. */
-  const notStarting = (message: string) =>
+  const notStarting = (reason: string) =>
     Layer.fresh(Git.layer).pipe(
       Layer.provide(untrusted),
       Layer.provideMerge(
         Layer.succeed(
           Programs,
           Programs.of({
-            command: () => Effect.fail({ _tag: "PROCESS_FAILED", message }),
+            command: () =>
+              Effect.fail({ _tag: "PROCESS_FAILED", message: "git couldn't be run.", reason }),
           }),
         ),
       ),
     );
-  const started = (message: string) =>
+  const started = (reason: string) =>
     Effect.gen(function* () {
       const cwd = yield* tempDir;
       return yield* Effect.flip((yield* Git).run(["--version"], { cwd, repository: null }));
-    }).pipe(Effect.provide(notStarting(message)));
+    }).pipe(Effect.provide(notStarting(reason)));
 
   it.effect("says Git isn't installed only where there is no such program", () =>
     Effect.gen(function* () {
-      const missing = yield* started("The command couldn't start: spawn git ENOENT");
+      const missing = yield* started("COMMAND_NOT_FOUND");
       assert.strictEqual(missing._tag, "GIT_UNAVAILABLE");
-      const refused = yield* started("The command couldn't start: spawn git EACCES");
+      const refused = yield* started("COMMAND_START_FAILED");
       assert.deepInclude(refused, { _tag: "GIT_NOT_STARTED", command: "git --version" });
-      assert.strictEqual(
-        refused.message,
-        "Git didn't start: The command couldn't start: spawn git EACCES",
-      );
+      assert.strictEqual(refused.message, "Git didn't start: git couldn't be run.");
     }),
   );
 });

@@ -6,7 +6,7 @@ import { asIs, type Guard } from "../allowed.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
 import type { RepositoryId, ThreadId } from "../stored/ids.ts";
 import type { ViewedMark } from "../stored/review.ts";
-import { Store } from "../stored/store.ts";
+import { preparedOnce, Store } from "../stored/store.ts";
 import type { Thread } from "../stored/threads.ts";
 
 const prepareStatements = (store: (typeof Store)["Service"]) => ({
@@ -23,19 +23,7 @@ const prepareStatements = (store: (typeof Store)["Service"]) => ({
   ),
 });
 
-const statementsCache = new WeakMap<
-  (typeof Store)["Service"],
-  ReturnType<typeof prepareStatements>
->();
-
-const statements = (store: (typeof Store)["Service"]) => {
-  let cached = statementsCache.get(store);
-  if (cached === undefined) {
-    cached = prepareStatements(store);
-    statementsCache.set(store, cached);
-  }
-  return cached;
-};
+const statements = preparedOnce(prepareStatements);
 
 export const viewedMarks = Effect.fn("viewedMarks")(function* (thread: ThreadId) {
   const store = yield* Store;

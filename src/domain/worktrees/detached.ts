@@ -5,14 +5,10 @@
 import { mkdir, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import * as Effect from "effect/Effect";
-import { Caught } from "../coded.ts";
+import { tried } from "../coded.ts";
 import { Git } from "../git/git.ts";
 
-const removed = (path: string) =>
-  Effect.tryPromise({
-    try: () => rm(path, { recursive: true, force: true }),
-    catch: (cause) => new Caught({ cause }),
-  });
+const removed = (path: string) => tried(() => rm(path, { recursive: true, force: true }));
 
 /** Adds the worktree at `path`, a folder of its own, at `commit`. Git's
  * record of one whose folder went is cleared first, which touches no file. */
@@ -24,10 +20,7 @@ export const addDetached = Effect.fn("Detached.add")(function* (input: {
 }) {
   const git = yield* Git;
   const { repository, clone, path, commit } = input;
-  yield* Effect.tryPromise({
-    try: () => mkdir(dirname(path), { recursive: true }),
-    catch: (cause) => new Caught({ cause }),
-  }).pipe(Effect.orDie);
+  yield* tried(() => mkdir(dirname(path), { recursive: true })).pipe(Effect.orDie);
   yield* git.serial(clone)(
     git.inLook(
       Effect.gen(function* () {

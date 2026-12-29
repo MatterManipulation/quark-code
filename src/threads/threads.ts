@@ -8,11 +8,12 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { inLane, makeLanes } from "../domain/lanes.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../stored/ids.ts";
 import { Failure } from "../stored/repositories.ts";
-import { checked, published, type Reading, rowJson, Store } from "../stored/store.ts";
+import { checked, published, type Reading, rowJson, Store, type Writing } from "../stored/store.ts";
 import {
   FirstMessage,
   type Held,
@@ -113,13 +114,7 @@ const threadOf = (
 
 /** A membership about to be kept, its worktree planned, with the folder
  * its worktree will be in, named as it joins (`threads/worktree-folder.ts`). */
-export interface NewMembership {
-  readonly id: MembershipId;
-  readonly repositoryId: RepositoryId;
-  readonly folder: string;
-  /** The branch on origin its worktree starts from; none: the default branch. */
-  readonly start: string | null;
-}
+export type NewMembership = Pick<Membership, "id" | "repositoryId" | "folder" | "start">;
 
 /** Where `placeAt` puts a thread: before a thread of this computer (none:
  * after every one), or at a position in the list of every computer's
@@ -199,11 +194,11 @@ export class Threads extends Context.Service<
      * was made: written only by where the branch's standing is read
      * (`git/standing.ts`). A removed worktree keeps the last. */
     readonly branchMoved: (id: MembershipId, branch: string) => Effect.Effect<void, StoreFailed>;
-    /** The worktree went: its port is another's to take. */
     readonly worktreeSettling: (
       id: MembershipId,
       state: "kept" | null,
     ) => Effect.Effect<void, StoreFailed>;
+    /** The worktree went: its port is another's to take. */
     readonly worktreeRemoved: (id: MembershipId) => Effect.Effect<void, StoreFailed>;
     /** A setup starts: how the one before it ended no longer says how it stands. */
     readonly setupBegan: (id: MembershipId) => Effect.Effect<void, StoreFailed>;
@@ -261,11 +256,6 @@ export class Threads extends Context.Service<
       at: number,
       returnToTop?: boolean,
     ) => Effect.Effect<void, StoreFailed>;
-    /** The thread of agent `agentKey` came back to the person (a turn of it
-     * ended, or it waits on them): it goes ahead of every other in their
-     * list at `at`, as a new thread does. A pinned or settled one keeps its
-     * place. */
-    readonly returned: (agentKey: string, at: number) => Effect.Effect<void, StoreFailed>;
     /** Puts a thread that isn't settled in Pinned or among the active (a
      * snoozed one wakes) where `where` says: an agent's `move_thread` names
      * a thread, the window a position. `settled` when it is, and nothing
@@ -487,6 +477,10 @@ export class Threads extends Context.Service<
       /** Each thread's lane, while something holds or waits for it. */
       const lanes = yield* makeLanes<ThreadId>();
 
+      /** A write that answers nothing: the copy is published when it changed a row. */
+      const changing = (work: (db: Writing) => number) =>
+        changeIf((db) => ({ changed: work(db) > 0, answer: undefined }));
+
       return Threads.of({
         state,
         deleted,
@@ -555,37 +549,17 @@ export class Threads extends Context.Service<
             const changed = db.run(made, branch, base, port, id) === 1;
             return { changed, answer: changed ? ("kept" as const) : ("gone" as const) };
           }),
-        startChosen: (id, start) =>
-          changeIf((db) => ({
-            changed: db.run(restarted, start, id, start) > 0,
-            answer: undefined,
-          })),
-        branchMoved: (id, branch) =>
-          changeIf((db) => ({ changed: db.run(moved, branch, id, branch) > 0, answer: undefined })),
+        startChosen: (id, start) => changing((db) => db.run(restarted, start, id, start)),
+        branchMoved: (id, branch) => changing((db) => db.run(moved, branch, id, branch)),
         worktreeSettling: (id, state) =>
-          changeIf((db) => ({
-            changed: db.run(worktreeSettling, state, id, state) > 0,
-            answer: undefined,
-          })),
-        worktreeRemoved: (id) =>
-          changeIf((db) => ({ changed: db.run(removed, id) > 0, answer: undefined })),
-        setupBegan: (id) =>
-          changeIf((db) => ({ changed: db.run(forgetSetup, id) > 0, answer: undefined })),
-        setupEnded: (id, ended) =>
-          changeIf((db) => ({
-            changed: db.run(endSetup, setupEnded.encode(ended), id) > 0,
-            answer: undefined,
-          })),
+          changing((db) => db.run(worktreeSettling, state, id, state)),
+        worktreeRemoved: (id) => changing((db) => db.run(removed, id)),
+        setupBegan: (id) => changing((db) => db.run(forgetSetup, id)),
+        setupEnded: (id, ended) => changing((db) => db.run(endSetup, setupEnded.encode(ended), id)),
         retitle: (id, from, to) =>
-          from === to
-            ? Effect.void
-            : changeIf((db) => ({ changed: db.run(title, to, id, from) > 0, answer: undefined })),
-        sent: (id) => changeIf((db) => ({ changed: db.run(dropSend, id) > 0, answer: undefined })),
-        sendFailed: (id, why) =>
-          changeIf((db) => ({
-            changed: db.run(failSend, failure.encode(why), id) > 0,
-            answer: undefined,
-          })),
+          from === to ? Effect.void : changing((db) => db.run(title, to, id, from)),
+        sent: (id) => changing((db) => db.run(dropSend, id)),
+        sendFailed: (id, why) => changing((db) => db.run(failSend, failure.encode(why), id)),
         settle: (id, at, reason) =>
           changeIf((db) => {
             const changed =
@@ -657,16 +631,13 @@ export class Threads extends Context.Service<
         earlierAgents: (id) =>
           store.read((db) => db.all(earlierRows, id).map((row) => row.agent_key)),
         touched: (who, at, returnToTop = false) =>
-          changeIf((db) => {
-            let count =
+          changing((db) => {
+            const count =
               "thread" in who
                 ? db.run(touchThread, at, who.thread, at)
                 : db.run(touchAgent, at, who.agent, at);
-            if (returnToTop && "agent" in who) count += db.run(lift, -at, who.agent);
-            return { changed: count > 0, answer: undefined };
+            return returnToTop && "agent" in who ? count + db.run(lift, -at, who.agent) : count;
           }),
-        returned: (agentKey, at) =>
-          changeIf((db) => ({ changed: db.run(lift, -at, agentKey) > 0, answer: undefined })),
         placeAt: (id, to, where) =>
           changeIf((db) => {
             if (db.get(threadRow, id) === undefined)
@@ -694,3 +665,14 @@ export class Threads extends Context.Service<
     }),
   );
 }
+
+/** Reads a table's rows again after each deletion of a thread, which takes its own (the cascade). */
+export const syncedOnDelete = (
+  threads: Threads["Service"],
+  sync: Effect.Effect<void, StoreFailed>,
+) =>
+  threads.deleted.changes.pipe(
+    Stream.drop(1),
+    Stream.runForEach(() => sync.pipe(Effect.ignore)),
+    Effect.forkScoped,
+  );

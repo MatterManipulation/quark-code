@@ -5,8 +5,7 @@
 // ended unseen is Completed, and a thread at rest says nothing. A word
 // beside every mark, so none rests on colour alone.
 import { Icon, StatusDot, Working } from "@matter/ui";
-import { atWork, needsPerson, STATUS_WORDS, type TurnLive } from "../../src/list/status.ts";
-import { durationLabel } from "./sidebar-logic.ts";
+import { atWork, needsPerson, STATUS_WORDS } from "../../src/list/status.ts";
 import type { Shown } from "./thread-list-state.ts";
 
 export const SHOWN_WORDS: Readonly<Record<Shown["kind"], string>> = {
@@ -30,14 +29,9 @@ const toneOf = (status: Shown): { tone?: "danger" | "ok" | "warn" } =>
 
 export function StatusMark({
   status,
-  turn,
-  now,
   settled = false,
 }: {
   status: Shown | null;
-  turn: TurnLive | undefined;
-  /** The time now, for how long it has stood so; none draws no time. */
-  now?: number;
   /** The thread is put away, said where no Settled heading says it. */
   settled?: boolean;
 }) {
@@ -47,10 +41,6 @@ export function StatusMark({
         Settled
       </span>
     ) : null;
-  const since =
-    now === undefined || status.kind === "settingUp" || !("since" in status)
-      ? null
-      : (status.since ?? (turn?._tag === "at" ? turn.since : null));
   return (
     <span
       className="code-thread-status"
@@ -66,7 +56,6 @@ export function StatusMark({
         <StatusDot size="sm" {...toneOf(status)} />
       )}
       {SHOWN_WORDS[status.kind]}
-      {since !== null && now !== undefined ? ` ${durationLabel(now - since)}` : ""}
     </span>
   );
 }

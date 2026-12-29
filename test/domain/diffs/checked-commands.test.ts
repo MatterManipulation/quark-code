@@ -9,39 +9,9 @@ import * as Layer from "effect/Layer";
 import { Checkpoints } from "../../../src/domain/checkpoints/checkpoints.ts";
 import { Diffs } from "../../../src/domain/diffs/diffs.ts";
 import { Comparison } from "../../../src/domain/diffs/shapes.ts";
-import { Git } from "../../../src/domain/git/git.ts";
-import { Programs } from "../../../src/domain/programs.ts";
-import { nodePrograms } from "../node-programs.ts";
-import { repo, sh, tempDir, untrusted, worktreeOf, write } from "../testing.ts";
+import { holding, repo, sh, tempDir, worktreeOf, write } from "../testing.ts";
 
-/** Git whose first command matching `holds` waits, once started, to be let go. */
-const holding = (holds: (args: readonly string[]) => boolean) =>
-  Effect.gen(function* () {
-    const started = yield* Deferred.make<void>();
-    const go = yield* Deferred.make<void>();
-    let held = false;
-    const programs = Layer.effect(
-      Programs,
-      Effect.map(Effect.service(Programs), (real) =>
-        Programs.of({
-          command: (file, args, options) => {
-            if (held || !holds(args)) return real.command(file, args, options);
-            held = true;
-            return Effect.andThen(
-              Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(go)),
-              real.command(file, args, options),
-            );
-          },
-        }),
-      ),
-    ).pipe(Layer.provide(nodePrograms));
-    const git = Layer.fresh(Git.layer).pipe(Layer.provide([untrusted, programs]));
-    return {
-      started,
-      go,
-      layer: Layer.mergeAll(Diffs.layer, Checkpoints.layer).pipe(Layer.provideMerge(git)),
-    };
-  });
+const services = Layer.mergeAll(Diffs.layer, Checkpoints.layer);
 
 describe("A diff's commands", () => {
   it.live("refuse one file's patch after a setting written since its size was read", () =>
@@ -62,7 +32,7 @@ describe("A diff's commands", () => {
         yield* sh(at.clone, "config", "diff.external", "touch ran; true");
         yield* Deferred.succeed(hold.go, undefined);
         assert.deepInclude(yield* Fiber.join(reading), { _tag: "GIT_SETTINGS_UNTRUSTED" });
-      }).pipe(Effect.provide(hold.layer));
+      }).pipe(Effect.provide(services.pipe(Layer.provideMerge(hold.git))));
     }),
   );
 
@@ -89,7 +59,7 @@ describe("A diff's commands", () => {
         yield* sh(at.clone, "config", "diff.external", "touch ran; true");
         yield* Deferred.succeed(hold.go, undefined);
         assert.deepInclude(yield* Fiber.join(listing), { _tag: "GIT_SETTINGS_UNTRUSTED" });
-      }).pipe(Effect.provide(hold.layer));
+      }).pipe(Effect.provide(services.pipe(Layer.provideMerge(hold.git))));
     }),
   );
 });

@@ -20,7 +20,6 @@ import type { Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "../threads/agents.ts";
 import { Threads } from "../threads/threads.ts";
 import type { Found } from "./service.ts";
-import type { TurnLive } from "./status.ts";
 import { Turns } from "./turns.ts";
 
 /** Entries Matter gives a journal page. */
@@ -63,10 +62,18 @@ export class Search extends Context.Service<
       const existingEntries = store.prepare<[string], { entry: string }>(
         "SELECT entry FROM lines WHERE agent_key = ?",
       );
-      const said = store.prepare<[string], { thread_id: ThreadId; text: string }>(
+      // Each thread's newest line that matches, so one said often in a few
+      // threads leaves out no other thread.
+      const said = store.prepare<[string, string], { thread_id: ThreadId; text: string }>(
         `SELECT l.thread_id, snippet(line_search, 0, '', '', '…', 16) AS text
            FROM line_search JOIN lines l ON l.id = line_search.rowid
-           WHERE line_search MATCH ? ORDER BY l.at DESC LIMIT 400`,
+           WHERE line_search MATCH ? AND l.id IN (
+             SELECT id FROM (
+               SELECT m.id, row_number() OVER (PARTITION BY m.thread_id ORDER BY m.at DESC) AS nth
+                 FROM line_search s JOIN lines m ON m.id = s.rowid
+                 WHERE s.line_search MATCH ?
+             ) WHERE nth = 1
+           ) ORDER BY l.at DESC`,
       );
       /** One reading into the index at a time. */
       const lane = yield* Semaphore.make(1);
@@ -75,15 +82,6 @@ export class Search extends Context.Service<
       const read = yield* Ref.make(
         new Map<string, { readonly entries: number; readonly through: number }>(),
       );
-
-      const hasUnindexed = (
-        shown: Readonly<Record<string, TurnLive>>,
-        done: ReadonlyMap<string, { readonly entries: number; readonly through: number }>,
-      ) => {
-        for (const [key, turn] of Object.entries(shown))
-          if (turn._tag === "done" && (done.get(key)?.through ?? -1) < turn.at) return true;
-        return false;
-      };
 
       /** Reads the thread's agent's journal on from where this run left it. */
       const index = (thread: Thread, ended: number) =>
@@ -145,11 +143,7 @@ export class Search extends Context.Service<
 
       // Each turn that ends has its journal read into the index.
       yield* turns.state.changes.pipe(
-        Stream.runForEach((shown) =>
-          Effect.flatMap(Ref.get(read), (done) =>
-            hasUnindexed(shown, done) ? caughtUp.pipe(Effect.ignore) : Effect.void,
-          ),
-        ),
+        Stream.runForEach(() => caughtUp.pipe(Effect.ignore)),
         Effect.forkScoped,
       );
 
@@ -184,7 +178,8 @@ export class Search extends Context.Service<
               ];
             });
             const shown = new Set(named.map((each) => each.threadId));
-            const rows = yield* store.read((db) => db.all(said, prefixes(words)));
+            const match = prefixes(words);
+            const rows = yield* store.read((db) => db.all(said, match, match));
             const spoken: Found[] = [];
             for (const row of rows) {
               const thread = byId.get(row.thread_id);
