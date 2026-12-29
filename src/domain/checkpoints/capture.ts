@@ -2,8 +2,8 @@
 // person or the agent uses. Ported from `code/src/snapshot.ts`; T3 Code's
 // capture reuses the real index’s stat cache while keeping its writes private.
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
 import { GitFailed } from "../git/failures.ts";
 import { Git } from "../git/git.ts";
@@ -23,6 +23,27 @@ const UNFINISHED: ReadonlyArray<readonly [string, string]> = [
 /** A Git operation left unfinished in this worktree's Git directory. */
 export const unfinishedAt = (gitDir: string): string | null =>
   UNFINISHED.find(([marker]) => existsSync(join(gitDir, marker)))?.[1] ?? null;
+
+/** Fast local `.git` directory lookup for a worktree root; returns `null` when
+ * `GIT_DIR` is overridden or `.git` isn't a plain dir / `gitdir:` file so the
+ * caller falls back to `git rev-parse --absolute-git-dir`. */
+export const localGitDir = (path: string): string | null => {
+  if (process.env.GIT_DIR !== undefined) return null;
+  try {
+    const dotGit = join(path, ".git");
+    const stat = lstatSync(dotGit);
+    if (stat.isDirectory()) return dotGit;
+    if (!stat.isFile() || stat.size > 4096) return null;
+    const line = readFileSync(dotGit, "utf8").split(/\r?\n/, 1)[0] ?? "";
+    if (!line.startsWith("gitdir:")) return null;
+    const target = line.slice("gitdir:".length).trim();
+    if (target.length === 0) return null;
+    const resolved = resolve(path, target);
+    return lstatSync(resolved).isDirectory() ? resolved : null;
+  } catch {
+    return null;
+  }
+};
 
 export interface Captured {
   /** HEAD's commit, or null on a branch with no commit yet. */

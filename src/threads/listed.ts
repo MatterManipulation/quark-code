@@ -19,6 +19,7 @@ import {
 } from "../domain/worktrees/failures.ts";
 import {
   type RemovalFailure,
+  type WorktreeCounts,
   type WorktreeFacts,
   Worktrees,
 } from "../domain/worktrees/worktrees.ts";
@@ -97,6 +98,14 @@ export class Listed extends Context.Service<
       item: Present,
     ) => Effect.Effect<
       WorktreeFacts,
+      GitFailure | WorktreeMoved | OperationUnfinished | FolderTaken
+    >;
+    /** What the list shows of a worktree: with the revision Delete now is
+     * bound to only where it can be deleted now, since that takes a snapshot. */
+    readonly shownOf: (
+      item: Present,
+    ) => Effect.Effect<
+      WorktreeCounts & Partial<Pick<WorktreeFacts, "revision">>,
       GitFailure | WorktreeMoved | OperationUnfinished | FolderTaken
     >;
     /** Removes a listed worktree, changes and all, in its thread's lane, if
@@ -183,12 +192,15 @@ export class Listed extends Context.Service<
         Effect.filter(all, ({ worktree }) => exists(worktree.path), { concurrency: 8 }),
       );
 
-      const factsOf = ({ worktree, copy }: Present) =>
+      const held = ({ worktree, copy }: Present) =>
         Effect.gen(function* () {
           if (copy !== undefined && !(yield* copies.holds(worktree)))
             return yield* new FolderTaken({ path: worktree.path });
-          return yield* worktrees.facts(worktree);
+          return worktree;
         });
+      const factsOf = (item: Present) => Effect.flatMap(held(item), worktrees.facts);
+      const shownOf = (item: Present) =>
+        deletable(item) ? factsOf(item) : Effect.flatMap(held(item), worktrees.counts);
 
       const removeListed = (found: Present, revision: string, guard: Guard) =>
         threads.lane(found.thread.id)(
@@ -222,7 +234,7 @@ export class Listed extends Context.Service<
           }),
         );
 
-      return Listed.of({ rows, inventory, present, listedAs, factsOf, removeListed });
+      return Listed.of({ rows, inventory, present, listedAs, factsOf, shownOf, removeListed });
     }),
   );
 }

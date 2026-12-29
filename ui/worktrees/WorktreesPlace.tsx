@@ -70,7 +70,7 @@ function useDeleteNow(row: WorktreeRow, again: () => void) {
     busy: remove.busy,
     problem: remove.problem,
     press: () => {
-      if (row.facts._tag !== "read") return;
+      if (row.facts._tag !== "read" || row.facts.revision === undefined) return;
       void remove.run({ membershipId: row.membershipId, revision: row.facts.revision }).then(again);
     },
   };

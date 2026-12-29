@@ -16,8 +16,14 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { type Captured, capture, headOf } from "../checkpoints/capture.ts";
-import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures.ts";
+import {
+  type Captured,
+  capture,
+  headOf,
+  localGitDir,
+  unfinishedAt,
+} from "../checkpoints/capture.ts";
+import { OperationUnfinished, type WorktreeMoved } from "../checkpoints/failures.ts";
 import { Caught } from "../coded.ts";
 import type { GitFailure } from "../git/failures.ts";
 import { Git, RAW_HISTORY, text } from "../git/git.ts";
@@ -160,6 +166,9 @@ export interface WorktreeFacts {
   /** What Delete now is bound to: the changed and untracked files, as listed. */
   readonly revision: string;
 }
+
+/** The facts that need no snapshot: all a row shows without Delete now. */
+export type WorktreeCounts = Omit<WorktreeFacts, "repository" | "branch" | "path" | "revision">;
 
 export type Settled =
   | { readonly kind: "removed" }
@@ -381,6 +390,10 @@ export class Worktrees extends Context.Service<
     readonly facts: (
       worktree: Worktree,
     ) => Effect.Effect<WorktreeFacts, GitFailure | WorktreeMoved | OperationUnfinished>;
+    /** The facts of a worktree that can't be deleted now, by the same rules. */
+    readonly counts: (
+      worktree: Worktree,
+    ) => Effect.Effect<WorktreeCounts, GitFailure | OperationUnfinished>;
     /** Disk size is read separately, so rows appear before an ignored-file walk ends. */
     readonly size: (
       worktree: Worktree,
@@ -1160,13 +1173,14 @@ export class Worktrees extends Context.Service<
 
       /** The worktree's loose commits, as it is at `head`. History is read as
        * it is: a replace ref or a graft could make one look held. */
-      const looseAt = (worktree: Worktree, head: string | null) =>
+      const looseAt = (worktree: Worktree, head: string | null, ...options: readonly string[]) =>
         head === null
           ? Effect.succeed<readonly string[]>([])
           : git
               .read(
                 [
                   "rev-list",
+                  ...options,
                   head,
                   "--glob=refs/worktree",
                   "--not",
@@ -1196,21 +1210,53 @@ export class Worktrees extends Context.Service<
         );
       });
 
+      const countsOf = (status: string, loose: readonly string[]): WorktreeCounts => {
+        const counts = statusCounts(status);
+        return {
+          ...counts,
+          loose: loose.length,
+          settling: counts.changed + counts.untracked + loose.length === 0 ? "removes" : "keeps",
+        };
+      };
+
+      const counts = Effect.fn("Worktrees.counts")(
+        function* (worktree: Worktree) {
+          const { path, repositoryId: repository } = worktree;
+          const [status, loose] = yield* Effect.all(
+            [
+              statusOf(worktree),
+              // A branch with no commit yet has none: its HEAD names nothing.
+              looseAt(worktree, "HEAD", "--ignore-missing"),
+            ],
+            { concurrency: 2 },
+          );
+          // Refused as its snapshot would be.
+          const operation = unfinishedAt(
+            localGitDir(path) ??
+              (yield* git.read(["rev-parse", "--absolute-git-dir"], {
+                cwd: path,
+                repository,
+              })).trim(),
+          );
+          if (operation !== null) return yield* new OperationUnfinished({ path, operation });
+          return countsOf(status, loose);
+        },
+        git.listingOnce,
+        Effect.provide(context),
+      );
+
       const facts = Effect.fn("Worktrees.facts")(
         function* (worktree: Worktree) {
           const [status, index, captured] = yield* Effect.all(
             [statusOf(worktree), indexOf(worktree), capture(worktree.path, worktree.repositoryId)],
             { concurrency: 3 },
           );
-          const counts = statusCounts(status);
           const loose = yield* looseAt(worktree, captured.head);
           return {
             repository: worktree.repository,
             branch: captured.branch,
             path: worktree.path,
-            ...counts,
-            loose: loose.length,
-            settling: counts.changed + counts.untracked + loose.length === 0 ? "removes" : "keeps",
+            ...countsOf(status, loose),
             revision: revisionOf(status, index, captured, loose),
           } satisfies WorktreeFacts;
         },
@@ -1399,6 +1445,7 @@ export class Worktrees extends Context.Service<
         standing,
         setupOf,
         facts,
+        counts,
         settle,
         deleteNow,
       });
