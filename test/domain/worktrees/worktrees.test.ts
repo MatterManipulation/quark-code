@@ -2,9 +2,11 @@ import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -758,20 +760,25 @@ describe("Worktrees.create", () => {
   );
 
   it.effect.skipIf(process.platform === "win32")(
-    "a link where a worktree was lends its record to no other folder",
+    "a link in a worktree's place, or above it, lends its record to no other folder",
     () =>
       Effect.gen(function* () {
         const { repository, folder } = yield* fixture();
-        const { worktree } = yield* create(folder, repository);
-        // Someone's folder holding the worktree's own `.git`, and a link to it at the worktree's place.
-        const theirs = join(folder, "theirs");
+        const thread = join(folder, "thread");
+        mkdirSync(thread);
+        const { worktree } = yield* create(thread, repository);
+        const standing = (path: string) =>
+          Effect.exit(Effect.flatMap(Worktrees, (all) => all.standing({ ...worktree, path })));
+        // Someone's folder, holding a copy of the worktree's own `.git`.
+        const theirs = join(folder, "theirs", "app");
         yield* write(theirs, { ".git": readFileSync(join(worktree.path, ".git"), "utf8") });
         renameSync(worktree.path, join(folder, "moved"));
         symlinkSync(theirs, worktree.path);
-        const refused = yield* Effect.exit(
-          (yield* Worktrees).standing({ ...worktree, path: theirs }),
-        );
-        assert.deepInclude(failureOf(refused), { _tag: "FOLDER_TAKEN", path: theirs });
+        assert.deepInclude(failureOf(yield* standing(theirs)), { _tag: "FOLDER_TAKEN" });
+        rmSync(worktree.path);
+        rmdirSync(thread);
+        symlinkSync(join(folder, "theirs"), thread);
+        assert.deepInclude(failureOf(yield* standing(theirs)), { _tag: "FOLDER_TAKEN" });
       }).pipe(Effect.provide(layerWith(false))),
   );
 
