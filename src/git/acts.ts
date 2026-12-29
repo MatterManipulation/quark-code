@@ -229,17 +229,7 @@ export const gitActs = Effect.gen(function* () {
 
   /** Each file that differs between two commits or trees, in path order. */
   const changed = (worktree: Worktree, from: string, to: string) =>
-    Effect.gen(function* () {
-      const comparison = new Comparison({ repository: worktree.repositoryId, from, to });
-      const files: DiffFile[] = [];
-      let after: string | undefined;
-      do {
-        const page = yield* diffs.files(worktree, comparison, "shown", after);
-        files.push(...page.files);
-        after = page.next ?? undefined;
-      } while (after !== undefined);
-      return files;
-    });
+    diffs.all(worktree, new Comparison({ repository: worktree.repositoryId, from, to }), "shown");
 
   /** The repository's recent commit subjects, for a draft in its style. */
   const subjects = (cwd: string, repository: string) =>
@@ -356,8 +346,6 @@ export const gitActs = Effect.gen(function* () {
     }).pipe(Effect.provide(outside));
   });
 
-  /** A pull request's title and body from the branch's commits, following
-   * the repository's template where the person said to. */
   /** HEAD's subject: its message's first line. */
   const prSubject = Effect.fn(function* (input: At) {
     const { worktree } = yield* at(input);
@@ -375,6 +363,8 @@ export const gitActs = Effect.gen(function* () {
     return message.trim();
   });
 
+  /** A pull request's title and body from the branch's commits, following
+   * the repository's template where the person said to. */
   const prDraft = Effect.fn(function* (input: At) {
     const { worktree } = yield* at(input);
     const cwd = worktree.path;
@@ -555,16 +545,16 @@ export const gitActs = Effect.gen(function* () {
         ? Effect.fail(new PrNoWorkflowsWaiting())
         : Effect.fail(new PrNotNow({ action, state: pr.state }));
 
-  /** Whether the host can do `action` to `ref` and its viewer may, the
-   * viewer's standing read now, in the act's turn: T3's `runAction` ("Read
-   * fresh before writes; client permissions may be stale or bypassed"). A
-   * merge method is checked against the host's, an update's against the
-   * viewer's. */
   const support = (ref: PrRef, action: PrAct) =>
     supportsPrAct(capabilitiesOf(ref.repo.host), action)
       ? Effect.void
       : Effect.fail(new PrHostCannot({ action }));
 
+  /** Whether the host can do `action` to `ref` and its viewer may, the
+   * viewer's standing read now, in the act's turn: T3's `runAction` ("Read
+   * fresh before writes; client permissions may be stale or bypassed"). A
+   * merge method is checked against the host's, an update's against the
+   * viewer's. */
   const permitAction = Effect.fn(function* (
     ref: PrRef,
     action: PrAct,
@@ -772,6 +762,15 @@ export const gitActs = Effect.gen(function* () {
     return kept === "queued" || kept === "auto" ? kept : ("merged" as const);
   });
 
+  /** The pull request Code keeps for a membership's `branch`, unless its host
+   * said it is closed. */
+  const keptFrom = Effect.fnUntraced(function* (membershipId: MembershipId, branch: string) {
+    const now = yield* pulls.of(membershipId);
+    if (now === null || now.branch !== branch) return null;
+    const live = yield* statuses.state.get;
+    return live[prKey(now.ref)]?.status?.state === "closed" ? null : now;
+  });
+
   /** Looks, through the lane, for an open pull request on the host for each
    * of the thread's repositories that could have one Code doesn't keep: on a
    * named branch other than its default, by the branch its standing last
@@ -783,7 +782,6 @@ export const gitActs = Effect.gen(function* () {
   }) {
     const thread = yield* threads.find(input.threadId);
     const records = yield* syncing.records.get;
-    const live = yield* statuses.state.get;
     const failed = yield* Effect.forEach(
       thread.repositories.filter(
         (each) => input.membershipId === undefined || each.id === input.membershipId,
@@ -798,13 +796,7 @@ export const gitActs = Effect.gen(function* () {
           const repo = hostRepo(repository);
           if (repo === null || worktree.branch === records[repository.id]?.files?.defaultBranch)
             return [];
-          const now = yield* pulls.of(membership.id);
-          if (
-            now !== null &&
-            now.branch === worktree.branch &&
-            live[prKey(now.ref)]?.status?.state !== "closed"
-          )
-            return [];
+          if ((yield* keptFrom(membership.id, worktree.branch)) !== null) return [];
           const open = yield* Effect.exit(
             lookUp(repo, worktree.branch, input.again === true ? "now" : "paced"),
           );
@@ -826,6 +818,7 @@ export const gitActs = Effect.gen(function* () {
 
   return {
     discoverPrs,
+    keptFrom,
     stillWaiting,
     dropAgentCredits,
     draftByDefault,

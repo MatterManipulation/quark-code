@@ -49,7 +49,7 @@
     },
     {
       "title": "Start a thread",
-      "body": "Say what you want done and choose a repository, or none. The agent works on a branch in Code's own copy, so your checkout stays as it is. Also start on… gives the same task to other models, each in a thread of its own. An agent can move a thread to another engine, model or effort, as you can in its box; Fast mode stays yours. Its terminal, Files and dev server open beside the conversation in the thread's own folder. Thread details in the title row holds Open in, the scripts (shared with agents), each repository's branch, Git button and Changes. ⌘J shows or hides the terminal."
+      "body": "Say what you want done and choose a repository, or none. The agent works on a branch in Code's own copy, so your checkout stays as it is. Run on another model gives the same task to more models, each in a thread of its own. An agent can move a thread to another engine, model or effort, as you can in its box; Fast mode stays yours. Its terminal, Files and dev server open beside the conversation in the thread's own folder. Thread details in the title row holds Open in, the scripts (shared with agents), each repository's branch, Git button and Changes. ⌘J shows or hides the terminal."
     },
     {
       "title": "Review what it did",

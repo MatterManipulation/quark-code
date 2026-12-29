@@ -45,7 +45,6 @@ import { useDetailsReveal } from "../details/reveal.ts";
 import { useChosen } from "../git/chosen.ts";
 import { shortcutHint } from "../shortcut-hint.ts";
 import { linkedEditorOf, onPhone } from "./remote.tsx";
-import "./open-in.css";
 
 /** How the last try went, when it failed. */
 type Problem = { readonly message: string; readonly guidance?: string };
@@ -167,17 +166,13 @@ export function OpenIn({
         ? { words: `Open on ${page.host}`, press: () => tried(client.openExternal(page.url)) }
         : null;
   return (
-    <div className="code-details-row code-open-in">
+    <div className="code-details-row">
       <span className="code-details-sign">
         <ChromeIcon name="open" />
       </span>
       {own === null ? (
         <span className="code-details-words code-details-quiet">
-          {found.kind === "failed"
-            ? "Open in"
-            : ready === undefined
-              ? "Looking for apps…"
-              : "Open in"}
+          {found.kind !== "failed" && ready === undefined ? "Looking for apps…" : "Open in"}
         </span>
       ) : (
         <button

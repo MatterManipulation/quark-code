@@ -10,7 +10,7 @@ import { PrReactionContent, PrUpdateMethod } from "../domain/prs/detail.ts";
 import { REVIEW_COMMENTS } from "../domain/prs/diff.ts";
 import { PrBaseMoved, PrChanged, PrHeadMoved, PrReviewCut } from "../domain/prs/failures.ts";
 import { HeadCommit, MergeMethodSchema } from "../domain/prs/model.ts";
-import { PrNotOpen, PrReplaced } from "../git/service.ts";
+import { PrNotOpen, PrNoWorkflowsWaiting, PrReplaced } from "../git/service.ts";
 import { ThreadRequired } from "../threads/tool-input.ts";
 import {
   LIMIT_WAITS,
@@ -28,7 +28,6 @@ import {
   PrLabelsUnknown,
   PrLineNotInDiff,
   PrMaintainerEditsNotAllowed,
-  PrNoWorkflowsWaiting,
   PrReviewEmpty,
   PrReviewersUnknown,
   PrTeamsElsewhere,

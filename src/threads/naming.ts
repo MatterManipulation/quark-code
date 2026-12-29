@@ -9,6 +9,7 @@ import { NAME_MAX } from "@matter/sdk";
 import { Generate } from "@matter/sdk/backend";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import { cutTo } from "./text.ts";
 
 /** How long a send's worktree waits for a model's name before its branch
  * takes the fallback's words. */
@@ -18,16 +19,6 @@ const BRANCH_WORDS = 4;
 const KIND = "coding task";
 /** What of each part of a conversation the model reads. */
 const PART_CODE_POINTS = 1_500;
-
-const cut = (text: string, length: number) => {
-  const points = [...text];
-  return points.length <= length
-    ? text
-    : `${points
-        .slice(0, length - 1)
-        .join("")
-        .trimEnd()}…`;
-};
 
 export interface Name {
   readonly title: string;
@@ -55,7 +46,7 @@ export const fallbackName = (message: string): Name => {
     // A closing full stop goes, as the kit's names drop it (`nameOf`): a
     // title is a name, and cards ask "Delete <title>?".
     title:
-      cut(
+      cutTo(
         line
           .replace(/`/g, "")
           .replace(/[.。]+$/u, "")

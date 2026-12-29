@@ -63,9 +63,3 @@ export function sinceReview(
  * file clears it and a change elsewhere doesn't. */
 export const viewedKey = (repository: string, file: Pick<DiffFile, "path" | "pair">) =>
   `${repository}\0${file.path}\0${file.pair}`;
-
-export const isViewed = (
-  marks: ReadonlySet<string>,
-  repository: string,
-  file: Pick<DiffFile, "path" | "pair">,
-) => marks.has(viewedKey(repository, file));

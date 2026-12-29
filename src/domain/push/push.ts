@@ -13,7 +13,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { headOf } from "../checkpoints/capture.ts";
 import { commandLine, shellOf } from "../command-line.ts";
@@ -23,7 +22,7 @@ import type { GitFailure } from "../git/failures.ts";
 import { Git, reasonOf, text } from "../git/git.ts";
 import { changedKeys } from "../git/settings.ts";
 import { asPersonTrusted } from "../person.ts";
-import { GitInputInvalid, NoRemote, ObjectId, type Worktree } from "../thread.ts";
+import { type GitInputInvalid, NoRemote, objectId, type Worktree } from "../thread.ts";
 import type { Trust } from "../trust.ts";
 import { keptBranches } from "../worktrees/start.ts";
 import {
@@ -128,9 +127,7 @@ export class Pushes extends Context.Service<
         offer: (event: PushEvent) => Effect.Effect<void>,
       ) =>
         Effect.gen(function* () {
-          const head = yield* Schema.decodeUnknownEffect(ObjectId)(shown.head).pipe(
-            Effect.mapError(() => new GitInputInvalid()),
-          );
+          const head = yield* objectId(shown.head);
           const cwd = worktree.path;
           const repository = worktree.repositoryId;
           if (address === null) return yield* new NoRemote();

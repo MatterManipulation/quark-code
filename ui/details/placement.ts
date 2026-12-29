@@ -3,8 +3,7 @@
 // chatCanvasLayout.ts, MIT, © T3 Tools Inc.): docked at the conversation's
 // right (in the middle of its height, `details.css`; T3's sits at the top)
 // while the conversation keeps at least 640 px beside it and its clearance,
-// else hidden, folded behind the title row's button as a popover. Pure,
-// so the rule is tested at its boundary without a window.
+// else hidden, folded behind the title row's button as a popover.
 
 /** The card's width: T3's `--thread-details-panel-width`, 17.5rem. */
 export const CARD_WIDTH = 280;
@@ -34,10 +33,6 @@ export const placementOf = (main: {
     ? "docked"
     : "folded";
 
-/** The least width of the main area that docks the card: 1012 px. */
-export const DOCKS_FROM =
-  CARD_WIDTH + CARD_GAP + DETAILS_CARD_CLEARANCE + LANE_PADDING + MIN_CHAT_WIDTH;
-
 interface Box {
   readonly left: number;
   readonly top: number;
@@ -52,13 +47,11 @@ interface Box {
 export const popoverPlace = ({
   anchor,
   bounds,
-  width = CARD_WIDTH,
 }: {
   readonly anchor: Box;
   readonly bounds: Box;
-  readonly width?: number;
 }) => {
-  const fits = Math.min(width, bounds.right - bounds.left - CARD_GAP * 2);
+  const fits = Math.min(CARD_WIDTH, bounds.right - bounds.left - CARD_GAP * 2);
   const left = Math.max(
     bounds.left + CARD_GAP,
     Math.min(anchor.right - fits, bounds.right - CARD_GAP - fits),

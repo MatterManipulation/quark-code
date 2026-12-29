@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Caught, CodedError } from "../domain/coded.ts";
+import { CodedError, tried } from "../domain/coded.ts";
 import type { GitFailure } from "../domain/git/failures.ts";
 import { Worktree } from "../domain/thread.ts";
 import { branchName } from "../domain/worktrees/branch.ts";
@@ -47,6 +47,7 @@ import { checked, Store } from "../stored/store.ts";
 import type { Thread } from "../stored/threads.ts";
 import { fallbackName } from "./naming.ts";
 import { ThreadNotFound } from "./service.ts";
+import { cutTo } from "./text.ts";
 import { Threads } from "./threads.ts";
 import { copyRemovedOf, copyWorktreeOf, worktreeOf } from "./worktree.ts";
 
@@ -129,13 +130,9 @@ interface Source {
 const LABEL_MAX = 256;
 const TOLD_MAX = 8_000;
 
-const cut = (words: string, max: number) => {
-  const points = [...words];
-  return points.length <= max ? words : `${points.slice(0, max - 1).join("")}…`;
-};
-
 /** A copy's branches as its subagent's row shows them. */
-const labelOf = (branches: readonly string[]) => cut([...new Set(branches)].join(", "), LABEL_MAX);
+const labelOf = (branches: readonly string[]) =>
+  cutTo([...new Set(branches)].join(", "), LABEL_MAX);
 
 /** What its starter is told of one worktree: its branch, where it starts,
  * what stayed out of it and how its work is taken. */
@@ -162,7 +159,7 @@ const namedSetup = (command: string) =>
 const instructionsOf = (
   worktrees: readonly { readonly worktree: Worktree; readonly command: string | null }[],
 ) =>
-  cut(
+  cutTo(
     [
       "You work in Git worktrees made for you alone, each on a branch of its own. Work inside them, and use Git itself there: Code's own Git tools act on the thread's worktrees, not yours. Commit your work before you end, since the one who started you takes it from your branch; never push. Files Git ignores go with a worktree when it is removed. A worktree's setup may still be running or may have failed: if something you need isn't there and its setup command is named below, run that one yourself in its worktree, with CODE_REPOSITORY (its name), CODE_WORKTREE (its folder) and PORT set.",
       ...worktrees.map(
@@ -344,12 +341,7 @@ export class Copies extends Context.Service<
           if (all.length === 0) return;
           for (const { source, taken: branch } of all)
             yield* worktrees.untake(source.worktree, branch);
-          yield* Effect.ignore(
-            Effect.tryPromise({
-              try: () => rmdir(folder),
-              catch: (cause) => new Caught({ cause }),
-            }),
-          );
+          yield* Effect.ignore(tried(() => rmdir(folder)));
         });
 
       const plan = Effect.fn("Copies.plan")(function* ({
@@ -413,7 +405,7 @@ export class Copies extends Context.Service<
           copy,
           folder,
           label: labelOf(planned.map((each) => each.taken.branch)),
-          told: cut(
+          told: cutTo(
             [
               ...planned.map(({ source, taken: branch }) =>
                 toldLine(source.repository.title, branch),

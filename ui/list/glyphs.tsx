@@ -2,28 +2,28 @@
 // Matter's registry lacks: Lucide's (ISC), drawn on Matter's grid as its own
 // glyphs are. Size and colour come from the class; beside words they are
 // decorative.
-import { IconFrame } from "@matter/ui";
+import { Icon, IconFrame, type IconName } from "@matter/ui";
+import { drawings as pr } from "../pr/glyphs.tsx";
 
-const dashed = (
-  <>
-    <path d="M10.1 2.182a10 10 0 0 1 3.8 0" />
-    <path d="M13.9 21.818a10 10 0 0 1-3.8 0" />
-    <path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" />
-    <path d="M2.182 13.9a10 10 0 0 1 0-3.8" />
-    <path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" />
-    <path d="M21.818 10.1a10 10 0 0 1 0 3.8" />
-    <path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" />
-    <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" />
-  </>
-);
+/** Matter's own, where it has the shape. */
+const SHARED = {
+  /** Un-settle. */
+  undo: "undo",
+  pin: "pin",
+  pinOff: "unpin",
+  /** Snooze. */
+  clock: "clock",
+  /** Settle. */
+  check: "check",
+} as const satisfies Record<string, IconName>;
 
 const drawings = {
-  /** Lucide's circle-dashed: work under way. */
-  working: dashed,
+  /** Work under way. */
+  working: pr.circleDashed,
   /** Lucide's circle-dot-dashed: waiting on its own work. */
   waiting: (
     <>
-      {dashed}
+      {pr.circleDashed}
       <circle cx="12" cy="12" r="1" />
     </>
   ),
@@ -51,13 +51,8 @@ const drawings = {
       <path d="M12 16h.01" />
     </>
   ),
-  /** Lucide's circle-check: a turn ended unseen. */
-  done: (
-    <>
-      <circle cx="12" cy="12" r="10" />
-      <path d="m9 12 2 2 4-4" />
-    </>
-  ),
+  /** A turn ended unseen. */
+  done: pr.circleCheck,
   /** Lucide's alarm-clock: a snooze's wake. */
   alarm: (
     <>
@@ -80,13 +75,6 @@ const drawings = {
       <path d="M4 4 2 6" />
     </>
   ),
-  /** Lucide's undo-2: un-settle. */
-  undo: (
-    <>
-      <path d="M9 14 4 9l5-5" />
-      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
-    </>
-  ),
   /** Lucide's git-branch. */
   branch: (
     <>
@@ -106,68 +94,18 @@ const drawings = {
       <path d="M12 6h5a2 2 0 0 1 2 2v7" />
     </>
   ),
-  /** Lucide's git-pull-request-draft. */
-  prDraft: (
-    <>
-      <circle cx="18" cy="18" r="3" />
-      <circle cx="6" cy="6" r="3" />
-      <path d="M18 6V5" />
-      <path d="M18 11v-1" />
-      <path d="M6 9v12" />
-    </>
-  ),
-  /** Lucide's git-pull-request-closed. */
-  prClosed: (
-    <>
-      <circle cx="6" cy="6" r="3" />
-      <path d="M6 9v12" />
-      <path d="m21 3-6 6" />
-      <path d="m21 9-6-6" />
-      <path d="M18 11.5V15" />
-      <circle cx="18" cy="18" r="3" />
-    </>
-  ),
-  /** Lucide's git-merge: a merged pull request. */
-  prMerged: (
-    <>
-      <circle cx="18" cy="18" r="3" />
-      <circle cx="6" cy="6" r="3" />
-      <path d="M6 21V9a9 9 0 0 0 9 9" />
-    </>
-  ),
-  /** Lucide's pin. */
-  pin: (
-    <>
-      <path d="M12 17v5" />
-      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
-    </>
-  ),
-  /** Lucide's pin-off. */
-  pinOff: (
-    <>
-      <path d="M12 17v5" />
-      <path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" />
-      <path d="m2 2 20 20" />
-      <path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" />
-    </>
-  ),
-  /** Lucide's clock: snooze. */
-  clock: (
-    <>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M12 6v6l4 2" />
-    </>
-  ),
-  /** Lucide's check: settle. */
-  check: <path d="M20 6 9 17l-5-5" />,
+  prDraft: pr.draft,
+  prClosed: pr.closed,
+  prMerged: pr.merged,
 } as const;
 
-export type GlyphName = keyof typeof drawings;
+export type GlyphName = keyof typeof drawings | keyof typeof SHARED;
 
 export function Glyph({ name, className }: { name: GlyphName; className?: string }) {
-  return (
-    <IconFrame className={className ? `code-glyph ${className}` : "code-glyph"}>
-      {drawings[name]}
-    </IconFrame>
+  const classes = className ? `code-glyph ${className}` : "code-glyph";
+  return name in SHARED ? (
+    <Icon name={SHARED[name as keyof typeof SHARED]} className={classes} />
+  ) : (
+    <IconFrame className={classes}>{drawings[name as keyof typeof drawings]}</IconFrame>
   );
 }

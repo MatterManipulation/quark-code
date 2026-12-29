@@ -41,6 +41,7 @@ import type { ThreadId } from "../stored/ids.ts";
 import { published, type Reading, rowJson, Store } from "../stored/store.ts";
 import type { ThreadNotFound } from "../threads/service.ts";
 import { Threads } from "../threads/threads.ts";
+import type { Named } from "./holds-service.ts";
 import { HoldsFull, holdsService, PageNotOpened, TabLeftOpen } from "./holds-service.ts";
 
 /** What the person typed as a web address: one with a scheme as it is, a
@@ -59,13 +60,6 @@ export const pageAddress = (typed: string) => {
     /^127(\.\d{1,3}){3}$/.test(host ?? "");
   return `${local ? "http" : "https"}://${text}`;
 };
-
-/** An item an agent names: its quark's id, kind and id. */
-export interface Named {
-  readonly quark: string;
-  readonly kind: string;
-  readonly id: string;
-}
 
 /** How an agent names a video Code holds: Code's own quark and kind, its path as the id. */
 export const VIDEO = { quark: "code", kind: "video" } as const;

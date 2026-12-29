@@ -1,6 +1,6 @@
 // One repository's changed files added up, from the same first page the
 // review panel lists (one read, shared by the panel, its overview and the
-// header's switcher), kept while it is read again.
+// details card), kept while it is read again.
 import { useRead } from "@matter/sdk/window";
 import type { Comparison, DiffFile, Whitespace } from "../../src/domain/diffs/shapes.ts";
 import { reviewService } from "../../src/review/service.ts";

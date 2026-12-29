@@ -16,21 +16,24 @@ import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import definition from "../../src/index.ts";
 import { threadListService } from "../../src/list/service.ts";
+import { prService } from "../../src/prs/service.ts";
 import { CARD_COMMENTS, CARD_TEXT, prToolsService } from "../../src/prs/tools-service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
 import { newMembershipId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { failureOf, type Sent, write } from "../domain/testing.ts";
+import { failureOf, fixture, type Sent, write } from "../domain/testing.ts";
 import { API, PR_HEAD } from "../git/git-testing.ts";
 import { connected } from "../harness.ts";
 import {
   cloned,
   folderOf,
+  forksOf,
   originRepo,
   settledWorktrees,
   startedThread,
   threadOf,
+  twoTurns,
   withRepository,
 } from "../threads-testing.ts";
 import {
@@ -39,6 +42,7 @@ import {
   closedWithBranch,
   forkRunWaiting,
   fromOwnFork,
+  GRAPHQL,
   HEAD_BRANCH,
   type Own,
   SHORT,
@@ -55,7 +59,6 @@ interface Shape {
   readonly name: string;
   /** The tool, by its member's name. */
   readonly tool: string;
-  readonly asks: true | undefined;
   /** The host's answers where this shape needs others. */
   readonly answers?: Record<string, unknown>;
   /** The pull request's state once read, open unless said. */
@@ -69,6 +72,63 @@ interface Shape {
 }
 
 const reviews = (each: Sent) => each.method === "POST" && each.url.endsWith("/pulls/15001/reviews");
+
+/** The card turning auto-merge on shows, however the head was named. */
+const autoMergeCard = () => ({
+  title: "Merge #15001 on its own once it may?",
+  summary: `${TITLE} → trunk. GitHub merges it once checks and reviews pass, including commits pushed after auto-merge is turned on.`,
+  rows: [
+    {
+      label: "Commit",
+      value: SHORT,
+    },
+    {
+      label: "Method",
+      value: "Merge",
+    },
+  ],
+  confirmLabel: "Turn on auto-merge",
+  danger: true,
+});
+
+/** The merge card, however the head was named. */
+const mergeCard = (readAt: number) => ({
+  title: "Merge pull request #15001?",
+  summary: `${TITLE} → trunk · 1 commit. As its host said at ${new Date(readAt).toLocaleTimeString()}.`,
+  rows: [
+    {
+      label: "Pull request",
+      value: "https://github.com/acme/app/pull/15001",
+    },
+    {
+      label: "Commit",
+      value: SHORT,
+    },
+    {
+      label: "Method",
+      value: "Merge commit",
+    },
+    {
+      label: "Checks",
+      value: "Checks passed",
+    },
+    {
+      label: "Review",
+      value: "Waiting for review",
+    },
+  ],
+  details: {
+    label: "Every check",
+    items: [
+      {
+        title: "24 checks",
+        body: "check-requirements / close-unmet-requirements: passed\nclose-from-default-branch: passed\nclose-unmet-requirements: passed\ncheck-requirements / check-requirements: passed\nready-for-review: passed\nlabel-external: passed\nclose-no-help-wanted: passed\nCodeQL: passed\ncopilot-pull-request-reviewer: passed\ncheck-requirements / close-unmet-requirements: passed\nclose-no-help-wanted: passed\ncheck-requirements / check-requirements: passed\nclose-from-default-branch / close-from-default-branch: passed\nready-for-review: passed\nclose-unmet-requirements: passed\nlabel-external / label_issues: passed\nintegration-tests (windows-latest): passed\nbuild (ubuntu-latest): passed\nintegration-tests (ubuntu-latest): passed\nbuild (macos-latest): passed\nbuild (windows-latest): passed\nintegration-tests (macos-latest): passed\nCodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml): passed\nCodeQL-Build (actions, none, security-and-quality): passed",
+      },
+    ],
+  },
+  confirmLabel: "Merge",
+  danger: true,
+});
 
 /** Every valid input shape of the pull request tools whose owner is the person's card. */
 const CARDED: readonly Shape[] = [
@@ -86,7 +146,6 @@ const CARDED: readonly Shape[] = [
       confirmLabel: "Approve",
     }),
     tool: "reviewPullRequest",
-    asks: prToolsService.reviewPullRequest.spec.tool?.asks,
     answers: anothers(),
     call: (own, at) =>
       own.call(prToolsService.reviewPullRequest, { ...at, head: PR_HEAD, verdict: "approve" }),
@@ -127,7 +186,6 @@ const CARDED: readonly Shape[] = [
       confirmLabel: "Request changes",
     }),
     tool: "reviewPullRequest",
-    asks: prToolsService.reviewPullRequest.spec.tool?.asks,
     answers: anothers(),
     call: (own, at) =>
       own.call(prToolsService.reviewPullRequest, {
@@ -163,7 +221,6 @@ const CARDED: readonly Shape[] = [
       confirmLabel: "Allow edits",
     }),
     tool: "setPullRequestMaintainerEdits",
-    asks: prToolsService.setPullRequestMaintainerEdits.spec.tool?.asks,
     answers: fromOwnFork(false),
     call: (own, at) =>
       own.call(prToolsService.setPullRequestMaintainerEdits, { ...at, allowed: true }),
@@ -191,7 +248,6 @@ const CARDED: readonly Shape[] = [
       confirmLabel: "Stop edits",
     }),
     tool: "setPullRequestMaintainerEdits",
-    asks: prToolsService.setPullRequestMaintainerEdits.spec.tool?.asks,
     answers: fromOwnFork(true),
     call: (own, at) =>
       own.call(prToolsService.setPullRequestMaintainerEdits, { ...at, allowed: false }),
@@ -199,24 +255,8 @@ const CARDED: readonly Shape[] = [
   },
   {
     name: "turn auto-merge on",
-    card: () => ({
-      title: "Merge #15001 on its own once it may?",
-      summary: `${TITLE} → trunk. GitHub merges it once checks and reviews pass, including commits pushed after auto-merge is turned on.`,
-      rows: [
-        {
-          label: "Commit",
-          value: SHORT,
-        },
-        {
-          label: "Method",
-          value: "Merge",
-        },
-      ],
-      confirmLabel: "Turn on auto-merge",
-      danger: true,
-    }),
+    card: autoMergeCard,
     tool: "enablePullRequestAutoMerge",
-    asks: prToolsService.enablePullRequestAutoMerge.spec.tool?.asks,
     answers: waitingOnChecks(),
     call: (own, at) =>
       own.call(prToolsService.enablePullRequestAutoMerge, { ...at, head: PR_HEAD }),
@@ -226,24 +266,8 @@ const CARDED: readonly Shape[] = [
   },
   {
     name: "turn auto-merge on, named by its short head",
-    card: () => ({
-      title: "Merge #15001 on its own once it may?",
-      summary: `${TITLE} → trunk. GitHub merges it once checks and reviews pass, including commits pushed after auto-merge is turned on.`,
-      rows: [
-        {
-          label: "Commit",
-          value: SHORT,
-        },
-        {
-          label: "Method",
-          value: "Merge",
-        },
-      ],
-      confirmLabel: "Turn on auto-merge",
-      danger: true,
-    }),
+    card: autoMergeCard,
     tool: "enablePullRequestAutoMerge",
-    asks: prToolsService.enablePullRequestAutoMerge.spec.tool?.asks,
     answers: waitingOnChecks(),
     call: (own, at) =>
       own.call(prToolsService.enablePullRequestAutoMerge, { ...at, head: PR_HEAD.slice(0, 7) }),
@@ -269,7 +293,6 @@ const CARDED: readonly Shape[] = [
       confirmLabel: "Mark viewed",
     }),
     tool: "markPullRequestFilesViewed",
-    asks: prToolsService.markPullRequestFilesViewed.spec.tool?.asks,
     call: (own, at) =>
       own.call(prToolsService.markPullRequestFilesViewed, {
         ...at,
@@ -297,7 +320,6 @@ const CARDED: readonly Shape[] = [
       confirmLabel: "Mark not viewed",
     }),
     tool: "markPullRequestFilesViewed",
-    asks: prToolsService.markPullRequestFilesViewed.spec.tool?.asks,
     call: (own, at) =>
       own.call(prToolsService.markPullRequestFilesViewed, {
         ...at,
@@ -326,7 +348,6 @@ const CARDED: readonly Shape[] = [
       danger: true,
     }),
     tool: "deletePullRequestBranch",
-    asks: prToolsService.deletePullRequestBranch.spec.tool?.asks,
     answers: closedWithBranch(),
     state: "closed",
     call: (own, at) => own.call(prToolsService.deletePullRequestBranch, { ...at, head: PR_HEAD }),
@@ -360,7 +381,6 @@ const CARDED: readonly Shape[] = [
       danger: true,
     }),
     tool: "approvePullRequestWorkflows",
-    asks: prToolsService.approvePullRequestWorkflows.spec.tool?.asks,
     answers: forkRunWaiting(),
     call: (own, at) =>
       own.call(prToolsService.approvePullRequestWorkflows, { ...at, head: PR_HEAD }),
@@ -368,45 +388,8 @@ const CARDED: readonly Shape[] = [
   },
   {
     name: "merge",
-    card: (readAt) => ({
-      title: "Merge pull request #15001?",
-      summary: `${TITLE} → trunk · 1 commit. As its host said at ${new Date(readAt).toLocaleTimeString()}.`,
-      rows: [
-        {
-          label: "Pull request",
-          value: "https://github.com/acme/app/pull/15001",
-        },
-        {
-          label: "Commit",
-          value: SHORT,
-        },
-        {
-          label: "Method",
-          value: "Merge commit",
-        },
-        {
-          label: "Checks",
-          value: "Checks passed",
-        },
-        {
-          label: "Review",
-          value: "Waiting for review",
-        },
-      ],
-      details: {
-        label: "Every check",
-        items: [
-          {
-            title: "24 checks",
-            body: "check-requirements / close-unmet-requirements: passed\nclose-from-default-branch: passed\nclose-unmet-requirements: passed\ncheck-requirements / check-requirements: passed\nready-for-review: passed\nlabel-external: passed\nclose-no-help-wanted: passed\nCodeQL: passed\ncopilot-pull-request-reviewer: passed\ncheck-requirements / close-unmet-requirements: passed\nclose-no-help-wanted: passed\ncheck-requirements / check-requirements: passed\nclose-from-default-branch / close-from-default-branch: passed\nready-for-review: passed\nclose-unmet-requirements: passed\nlabel-external / label_issues: passed\nintegration-tests (windows-latest): passed\nbuild (ubuntu-latest): passed\nintegration-tests (ubuntu-latest): passed\nbuild (macos-latest): passed\nbuild (windows-latest): passed\nintegration-tests (macos-latest): passed\nCodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml): passed\nCodeQL-Build (actions, none, security-and-quality): passed",
-          },
-        ],
-      },
-      confirmLabel: "Merge",
-      danger: true,
-    }),
+    card: mergeCard,
     tool: "mergePullRequest",
-    asks: gitToolsService.mergePullRequest.spec.tool?.asks,
     answers: { [`PUT ${API}/pulls/15001/merge`]: { body: "{}" } },
     permission: "git",
     call: (own, at) =>
@@ -415,45 +398,8 @@ const CARDED: readonly Shape[] = [
   },
   {
     name: "merge, named by its short head",
-    card: (readAt) => ({
-      title: "Merge pull request #15001?",
-      summary: `${TITLE} → trunk · 1 commit. As its host said at ${new Date(readAt).toLocaleTimeString()}.`,
-      rows: [
-        {
-          label: "Pull request",
-          value: "https://github.com/acme/app/pull/15001",
-        },
-        {
-          label: "Commit",
-          value: SHORT,
-        },
-        {
-          label: "Method",
-          value: "Merge commit",
-        },
-        {
-          label: "Checks",
-          value: "Checks passed",
-        },
-        {
-          label: "Review",
-          value: "Waiting for review",
-        },
-      ],
-      details: {
-        label: "Every check",
-        items: [
-          {
-            title: "24 checks",
-            body: "check-requirements / close-unmet-requirements: passed\nclose-from-default-branch: passed\nclose-unmet-requirements: passed\ncheck-requirements / check-requirements: passed\nready-for-review: passed\nlabel-external: passed\nclose-no-help-wanted: passed\nCodeQL: passed\ncopilot-pull-request-reviewer: passed\ncheck-requirements / close-unmet-requirements: passed\nclose-no-help-wanted: passed\ncheck-requirements / check-requirements: passed\nclose-from-default-branch / close-from-default-branch: passed\nready-for-review: passed\nclose-unmet-requirements: passed\nlabel-external / label_issues: passed\nintegration-tests (windows-latest): passed\nbuild (ubuntu-latest): passed\nintegration-tests (ubuntu-latest): passed\nbuild (macos-latest): passed\nbuild (windows-latest): passed\nintegration-tests (macos-latest): passed\nCodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml): passed\nCodeQL-Build (actions, none, security-and-quality): passed",
-          },
-        ],
-      },
-      confirmLabel: "Merge",
-      danger: true,
-    }),
+    card: mergeCard,
     tool: "mergePullRequest",
-    asks: gitToolsService.mergePullRequest.spec.tool?.asks,
     answers: { [`PUT ${API}/pulls/15001/merge`]: { body: "{}" } },
     permission: "git",
     call: (own, at) =>
@@ -471,26 +417,20 @@ const CARDED: readonly Shape[] = [
 ];
 
 /** Every valid input shape of the pull request tools split from those, whose owner is the mode. */
-const MODED: readonly Shape[] = [
+const MODED: readonly Omit<Shape, "tool">[] = [
   {
     name: "edit a title",
-    tool: "editPullRequest",
-    asks: prToolsService.editPullRequest.spec.tool?.asks,
     call: (own, at) => own.call(prToolsService.editPullRequest, { ...at, title: "Dark mode" }),
     sends: (each) => each.method === "PATCH" && said(each) === '{"title":"Dark mode"}',
   },
   {
     name: "edit a description",
-    tool: "editPullRequest",
-    asks: prToolsService.editPullRequest.spec.tool?.asks,
     call: (own, at) =>
       own.call(prToolsService.editPullRequest, { ...at, body: "Adds a dark theme." }),
     sends: (each) => each.method === "PATCH" && said(each) === '{"body":"Adds a dark theme."}',
   },
   {
     name: "edit a title and description",
-    tool: "editPullRequest",
-    asks: prToolsService.editPullRequest.spec.tool?.asks,
     call: (own, at) =>
       own.call(prToolsService.editPullRequest, { ...at, title: "Dark mode", body: "Adds it." }),
     sends: (each) =>
@@ -498,8 +438,6 @@ const MODED: readonly Shape[] = [
   },
   {
     name: "comment on lines",
-    tool: "commentOnPullRequestLines",
-    asks: prToolsService.commentOnPullRequestLines.spec.tool?.asks,
     call: (own, at) =>
       own.call(prToolsService.commentOnPullRequestLines, {
         ...at,
@@ -511,8 +449,6 @@ const MODED: readonly Shape[] = [
   },
   {
     name: "turn auto-merge off",
-    tool: "setPullRequestState",
-    asks: prToolsService.setPullRequestState.spec.tool?.asks,
     call: (own, at) =>
       own.call(prToolsService.setPullRequestState, { ...at, act: "disable-auto-merge" }),
     sends: (each) => said(each).includes("DisablePullRequestAutoMerge"),
@@ -523,7 +459,6 @@ describe("A pull request tool that declares asks", () => {
   for (const shape of CARDED)
     it.effect(`${shape.name}: a card first, nothing sent on a no, one card for a yes`, () =>
       Effect.gen(function* () {
-        assert.isTrue(shape.asks);
         const { quark, at, sent, own, decision } = yield* started(
           shape.answers,
           shape.state,
@@ -557,7 +492,6 @@ describe("A pull request tool without asks", () => {
   for (const shape of MODED)
     it.effect(`${shape.name}: follows the mode, with no card`, () =>
       Effect.gen(function* () {
-        assert.isUndefined(shape.asks);
         const { quark, at, sent, own, decision } = yield* started(shape.answers);
         // A card would be declined: the call goes through only because none shows.
         decision.now = "cancelled";
@@ -674,37 +608,6 @@ describe("The two kinds' input shapes", () => {
     }),
   );
 
-  it.effect("leave an edit that names nothing refused before it is sent", () =>
-    Effect.gen(function* () {
-      const { quark, at, sent, own } = yield* started(undefined);
-      const written = writes(sent).length;
-      const asked = quark.asked.length;
-      const empty = yield* Effect.exit(own.call(prToolsService.editPullRequest, at));
-      assert.strictEqual(failureOf(empty)._tag, "PR_EDIT_EMPTY");
-      assert.strictEqual(quark.asked.length, asked);
-      assert.lengthOf(writes(sent), written);
-    }),
-  );
-
-  it.effect("leave marks on a head that moved refused before any card", () =>
-    Effect.gen(function* () {
-      const { quark, at, sent, own } = yield* started(undefined);
-      const written = writes(sent).length;
-      const asked = quark.asked.length;
-      const moved = yield* Effect.exit(
-        own.call(prToolsService.markPullRequestFilesViewed, {
-          ...at,
-          head: "0".repeat(40),
-          files: ["src/a.ts"],
-          viewed: true,
-        }),
-      );
-      assert.strictEqual(failureOf(moved)._tag, "PR_HEAD_MOVED");
-      assert.strictEqual(quark.asked.length, asked);
-      assert.lengthOf(writes(sent), written);
-    }),
-  );
-
   it.effect("leave a review its card can't show whole refused before any request", () =>
     Effect.gen(function* () {
       const { quark, at, sent, own } = yield* started(anothers());
@@ -738,35 +641,45 @@ describe("The two kinds' input shapes", () => {
     }),
   );
 
-  it.effect("leave a request for changes that says nothing refused before any request", () =>
-    Effect.gen(function* () {
-      const { quark, at, sent, own } = yield* started(anothers());
-      const requests = sent.length;
-      const asked = quark.asked.length;
-      const empty = yield* Effect.exit(
-        own.call(prToolsService.reviewPullRequest, {
-          ...at,
-          head: PR_HEAD,
-          verdict: "request-changes",
-        }),
-      );
-      assert.strictEqual(failureOf(empty)._tag, "PR_REVIEW_EMPTY");
-      assert.strictEqual(quark.asked.length, asked);
-      assert.lengthOf(sent, requests);
-    }),
+  it.effect(
+    "leave a verdict the viewer may not give refused before any card, and the window's",
+    () =>
+      Effect.gen(function* () {
+        // Their own pull request: GitHub takes no approval of it.
+        const { quark, at, sent, own } = yield* started(undefined);
+        const asked = quark.asked.length;
+        const approve = { ...at, head: PR_HEAD, verdict: "approve" } as const;
+        const refused = [
+          yield* Effect.exit(Effect.asVoid(own.call(prToolsService.reviewPullRequest, approve))),
+          yield* Effect.exit(quark.call(prService.review, { ...approve, body: "", comments: [] })),
+        ];
+        for (const exit of refused)
+          assert.deepInclude(failureOf(exit), {
+            _tag: "PR_VERDICT_NOT_ALLOWED",
+            verdict: "approve",
+          });
+        assert.strictEqual(quark.asked.length, asked);
+        assert.lengthOf(sent.filter(reviews), 0);
+      }),
   );
 
-  /** Each tool bound to the head it shows, named by another head. */
   const ELSEWHERE_HEAD = "0".repeat(40);
-  const MOVED: readonly Omit<Shape, "asks" | "sends" | "tool">[] = [
+  /** Calls refused before any card, each with its failure. */
+  const REFUSED: readonly (Omit<Shape, "sends" | "tool" | "card"> & {
+    readonly tag: string;
+    /** Refused before any request at all, not only before a write. */
+    readonly silent?: true;
+  })[] = [
     {
-      name: "auto-merge",
+      name: "auto-merge on another head",
+      tag: "PR_HEAD_MOVED",
       answers: waitingOnChecks(),
       call: (own, at) =>
         own.call(prToolsService.enablePullRequestAutoMerge, { ...at, head: ELSEWHERE_HEAD }),
     },
     {
-      name: "merge",
+      name: "merge on another head",
+      tag: "PR_HEAD_MOVED",
       answers: { [`PUT ${API}/pulls/15001/merge`]: { body: "{}" } },
       permission: "git",
       call: (own, at) =>
@@ -777,54 +690,78 @@ describe("The two kinds' input shapes", () => {
         }),
     },
     {
-      name: "delete branch",
+      name: "delete branch on another head",
+      tag: "PR_HEAD_MOVED",
       answers: closedWithBranch(),
       state: "closed",
       call: (own, at) =>
         own.call(prToolsService.deletePullRequestBranch, { ...at, head: ELSEWHERE_HEAD }),
     },
     {
-      name: "approve workflows",
+      name: "approve workflows on another head",
+      tag: "PR_HEAD_MOVED",
       answers: forkRunWaiting(),
       call: (own, at) =>
         own.call(prToolsService.approvePullRequestWorkflows, { ...at, head: ELSEWHERE_HEAD }),
     },
-  ];
-  for (const shape of MOVED)
-    it.effect(`leave ${shape.name} on another head refused before any card`, () =>
-      Effect.gen(function* () {
-        const { quark, at, sent, own } = yield* started(
-          shape.answers,
-          shape.state,
-          shape.permission,
-        );
-        const written = writes(sent).length;
-        const asked = quark.asked.length;
-        const moved = yield* Effect.exit(shape.call(own, at));
-        assert.strictEqual(failureOf(moved)._tag, "PR_HEAD_MOVED");
-        assert.strictEqual(quark.asked.length, asked);
-        assert.lengthOf(writes(sent), written);
-      }),
-    );
-
-  it.effect("leave marks their card can't show whole refused before any request", () =>
-    Effect.gen(function* () {
-      const { quark, at, sent, own } = yield* started(undefined);
-      const requests = sent.length;
-      const asked = quark.asked.length;
-      const large = yield* Effect.exit(
+    {
+      name: "marks on another head",
+      tag: "PR_HEAD_MOVED",
+      call: (own, at) =>
+        own.call(prToolsService.markPullRequestFilesViewed, {
+          ...at,
+          head: ELSEWHERE_HEAD,
+          files: ["src/a.ts"],
+          viewed: true,
+        }),
+    },
+    {
+      name: "marks their card can't show whole",
+      tag: "PR_MARKS_TOO_LARGE",
+      silent: true,
+      call: (own, at) =>
         own.call(prToolsService.markPullRequestFilesViewed, {
           ...at,
           head: PR_HEAD,
           files: ["a", "b", "c"].map((name) => `${name}/${"x".repeat(3000)}`),
           viewed: true,
         }),
-      );
-      assert.strictEqual(failureOf(large)._tag, "PR_MARKS_TOO_LARGE");
-      assert.strictEqual(quark.asked.length, asked);
-      assert.lengthOf(sent, requests);
-    }),
-  );
+    },
+    {
+      name: "an edit that names nothing",
+      tag: "PR_EDIT_EMPTY",
+      call: (own, at) => own.call(prToolsService.editPullRequest, at),
+    },
+    {
+      name: "a request for changes that says nothing",
+      tag: "PR_REVIEW_EMPTY",
+      silent: true,
+      answers: anothers(),
+      call: (own, at) =>
+        own.call(prToolsService.reviewPullRequest, {
+          ...at,
+          head: PR_HEAD,
+          verdict: "request-changes",
+        }),
+    },
+  ];
+  for (const shape of REFUSED)
+    it.effect(`leave ${shape.name} refused before any ${shape.silent ? "request" : "card"}`, () =>
+      Effect.gen(function* () {
+        const { quark, at, sent, own } = yield* started(
+          shape.answers,
+          shape.state,
+          shape.permission,
+        );
+        const reached = () => (shape.silent ? sent : writes(sent)).length;
+        const before = reached();
+        const asked = quark.asked.length;
+        const refused = yield* Effect.exit(shape.call(own, at));
+        assert.strictEqual(failureOf(refused)._tag, shape.tag);
+        assert.strictEqual(quark.asked.length, asked);
+        assert.strictEqual(reached(), before);
+      }),
+    );
 });
 
 /** Code with one repository, agents allowed what these tools need, gh signed
@@ -851,22 +788,6 @@ const elsewhere = () =>
   });
 type Elsewhere = Effect.Success<ReturnType<typeof elsewhere>>;
 
-/** A thread whose agent wrote `a.txt` in two turns, each a point. */
-const twoTurns = (code: Elsewhere) =>
-  Effect.gen(function* () {
-    const { id, membership } = yield* startedThread(code.quark, code.repository.id);
-    const { agentKey } = yield* threadOf(code.quark, id);
-    const folder = folderOf(code.quark, id, membership);
-    for (let n = 1; n <= 2; n++) {
-      yield* code.turn(agentKey, true);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
-      writeFileSync(join(folder, "a.txt"), `turn ${n}\n`);
-      yield* code.turn(agentKey, false);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
-    }
-    return { id, folder, agentKey };
-  });
-
 /** One call of a tool outside pull requests, and what its act would change. */
 interface Ready {
   readonly call: Effect.Effect<unknown, unknown>;
@@ -879,7 +800,6 @@ interface Ready {
  * Code is made ready for one call of it. */
 interface Other {
   readonly tool: string;
-  readonly asks: true | undefined;
   readonly ready: (code: Elsewhere) => Effect.Effect<Ready, unknown, Scope.Scope>;
 }
 
@@ -890,7 +810,6 @@ const connectionsNow = (code: Elsewhere) => code.quark.read(connectionsService.c
 const ELSEWHERE: readonly Other[] = [
   {
     tool: "add",
-    asks: repositoriesService.add.spec.tool?.asks,
     ready: (code) =>
       Effect.map(originRepo({ "b.txt": "b\n" }), (source) => ({
         call: code.quark.agent.call(repositoriesService.add, { sources: [source] }),
@@ -905,7 +824,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "cloneRepositoryAgain",
-    asks: repositoriesService.cloneRepositoryAgain.spec.tool?.asks,
     ready: (code) =>
       Effect.sync(() => {
         const only = join(code.quark.dataDir, "c", code.repository.id, "only.txt");
@@ -932,7 +850,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "removeRepository",
-    asks: repositoriesService.removeRepository.spec.tool?.asks,
     ready: (code) =>
       Effect.succeed({
         call: code.quark.agent.call(repositoriesService.removeRepository, {
@@ -953,7 +870,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "connectHost",
-    asks: connectionsService.connectHost.spec.tool?.asks,
     ready: (code) =>
       Effect.succeed({
         call: code.quark.agent.call(connectionsService.connectHost, { way: "bitbucket-token" }),
@@ -973,7 +889,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "disconnectHost",
-    asks: connectionsService.disconnectHost.spec.tool?.asks,
     ready: (code) =>
       Effect.gen(function* () {
         const { id } = connected(
@@ -998,13 +913,12 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "deleteThread",
-    asks: threadListService.deleteThread.spec.tool?.asks,
     ready: (code) =>
       Effect.map(startedThread(code.quark, code.repository.id), ({ id, membership }) => ({
         call: code.quark.agent.call(threadListService.deleteThread, { threadId: id }),
         state: Effect.all([
           Effect.map(threadOf(code.quark, id), (thread) => thread.id),
-          Effect.sync(() => [...code.deleted]),
+          Effect.sync(() => [...code.quark.agents.deleted]),
           Effect.sync(() => existsSync(folderOf(code.quark, id, membership))),
         ]),
         card: {
@@ -1019,7 +933,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "addToThread",
-    asks: threadsService.addToThread.spec.tool?.asks,
     ready: (code) =>
       Effect.gen(function* () {
         const source = yield* originRepo({ "b.txt": "b\n" });
@@ -1048,7 +961,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "deleteWorktree",
-    asks: threadsService.deleteWorktree.spec.tool?.asks,
     ready: (code) =>
       Effect.gen(function* () {
         const { id, membership } = yield* startedThread(code.quark, code.repository.id);
@@ -1079,7 +991,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "cleanUpWorktrees",
-    asks: threadsService.cleanUpWorktrees.spec.tool?.asks,
     ready: (code) =>
       Effect.gen(function* () {
         const { id, membership } = yield* startedThread(code.quark, code.repository.id);
@@ -1108,7 +1019,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "markReviewed",
-    asks: reviewAgentService.markReviewed.spec.tool?.asks,
     ready: (code) =>
       Effect.map(startedThread(code.quark, code.repository.id), ({ id }) => ({
         call: code.quark.agent.call(reviewAgentService.markReviewed, {
@@ -1122,10 +1032,10 @@ const ELSEWHERE: readonly Other[] = [
         state: code.quark.call(reviewService.viewed, { threadId: id }),
         card: {
           title: "Mark 1 file viewed as yours?",
-          rows: [{ label: code.repository.title, value: "a.txt" }],
+          rows: [{ label: code.repository.title, value: '"a.txt"' }],
           details: {
             label: "Every file, by the pair of sides it is marked for",
-            items: [{ title: code.repository.title, body: "a:1>b:2  a.txt", code: true }],
+            items: [{ title: code.repository.title, body: '"a:1>b:2"  "a.txt"', code: true }],
           },
           confirmLabel: "Mark viewed",
         },
@@ -1133,7 +1043,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "restoreFiles",
-    asks: reviewAgentService.restoreFiles.spec.tool?.asks,
     ready: (code) =>
       Effect.map(twoTurns(code), ({ id, folder }) => ({
         call: code.quark.agent.call(reviewAgentService.restoreFiles, {
@@ -1156,7 +1065,6 @@ const ELSEWHERE: readonly Other[] = [
   },
   {
     tool: "continueAfterTurn",
-    asks: reviewAgentService.continueAfterTurn.spec.tool?.asks,
     ready: (code) =>
       Effect.map(twoTurns(code), ({ id }) => ({
         call: code.quark.agent.call(reviewAgentService.continueAfterTurn, {
@@ -1166,7 +1074,7 @@ const ELSEWHERE: readonly Other[] = [
         }),
         state: Effect.all([
           Effect.map(threadOf(code.quark, id), (thread) => thread.agentKey),
-          Effect.sync(() => code.forks.length),
+          Effect.sync(() => forksOf(code.quark).length),
         ]),
         card: {
           title: "Continue Go after Turn 2?",
@@ -1187,7 +1095,6 @@ describe("Code's other tools that declare asks", () => {
   for (const shape of ELSEWHERE)
     it.effect(`${shape.tool}: a card first, nothing done on a no`, () =>
       Effect.gen(function* () {
-        assert.isTrue(shape.asks);
         const code = yield* elsewhere();
         const { call, state, card } = yield* shape.ready(code);
         const before = yield* state;
@@ -1198,6 +1105,64 @@ describe("Code's other tools that declare asks", () => {
         assert.strictEqual(code.quark.asked.length, asked + 1);
         assert.deepStrictEqual(yield* state, before);
         assert.deepStrictEqual(code.quark.asked.at(-1)?.input, card);
+      }),
+    );
+});
+
+/** GitHub's answers with 15001 changed: `pull` over its own, `viewer` over the
+ * same pull request beside the viewer's standing, `repository` over its repository. */
+const changedTo =
+  (pull: object, viewer: object, repository: object = {}) =>
+  (all: Record<string, unknown>) => {
+    const at = { pull: `${API}/pulls/15001`, viewer: `${GRAPHQL}#ViewerPermissions` };
+    const parsed = (answer: unknown) =>
+      JSON.parse(typeof answer === "string" ? fixture(answer) : (answer as { body: string }).body);
+    const [own, standing] = [parsed(all[at.pull]), parsed(all[at.viewer])];
+    const { head, base } = { head: {}, base: {}, ...pull };
+    Object.assign(own, pull, {
+      head: { ...own.head, ...head },
+      base: { ...own.base, ...base },
+    });
+    Object.assign(standing.data.repository, repository);
+    Object.assign(standing.data.repository.pullRequest, viewer);
+    all[at.pull] = { body: JSON.stringify(own) };
+    all[at.viewer] = { body: JSON.stringify(standing) };
+  };
+
+describe("A fact a pull request's card shows, changed while the card waits", () => {
+  const merge = (own: Own, at: Code["at"]) =>
+    own.call(gitToolsService.mergePullRequest, { ...at, head: PR_HEAD, method: "merge" });
+  const autoMerge = (own: Own, at: Code["at"]) =>
+    own.call(prToolsService.enablePullRequestAutoMerge, { ...at, head: PR_HEAD });
+  const pushed = "f".repeat(40);
+  const checks = {
+    [`${API}/commits/${pushed}/check-runs?per_page=100`]: "github/checkruns-15001.json",
+    [`${API}/commits/${pushed}/status?per_page=100`]: "github/status-15001.json",
+  };
+  const changed = (fact: string) => ({ _tag: "PR_CHANGED", fact });
+  const other = { viewerPermission: "ADMIN", nameWithOwner: "sam/other" };
+  // biome-ignore format: one fact a row
+  const FACTS = [
+    { fact: "head", call: merge, answers: checks, git: true, change: changedTo({ head: { sha: pushed } }, { headRefOid: pushed }), refused: { _tag: "PR_HEAD_MOVED" } },
+    { fact: "base", call: merge, git: true, change: changedTo({ base: { ref: "staging" } }, { baseRefName: "staging" }), refused: { _tag: "PR_BASE_MOVED" } },
+    { fact: "state", call: merge, git: true, change: changedTo({ state: "closed", closed_at: "2026-11-10T18:00:00Z" }, { state: "CLOSED" }), refused: changed("state") },
+    { fact: "queue", call: merge, git: true, change: changedTo({}, { isMergeQueueEnabled: true }), refused: changed("merge queue") },
+    { fact: "method", call: autoMerge, answers: waitingOnChecks(), change: changedTo({}, {}, { mergeCommitAllowed: false }), refused: changed("merge method") },
+    { fact: "fork", answers: fromOwnFork(false), change: changedTo({}, { headRepository: other }), refused: changed("fork"),
+      call: (own: Own, at: Code["at"]) => own.call(prToolsService.setPullRequestMaintainerEdits, { ...at, allowed: true }) },
+    { fact: "branch", answers: closedWithBranch(), state: "closed", change: changedTo({ head: { ref: "code/other" } }, { headRefName: "code/other" }), refused: changed("branch"),
+      call: (own: Own, at: Code["at"]) => own.call(prToolsService.deletePullRequestBranch, { ...at, head: PR_HEAD }) },
+  ];
+  for (const { fact, call, answers = {}, state, git: byGit, change, refused } of FACTS)
+    it.effect(`its ${fact}: refused after the yes, nothing written`, () =>
+      Effect.gen(function* () {
+        const code = yield* started(answers, state, byGit ? "git" : undefined, change);
+        const written = writes(code.sent).length;
+        const asked = code.quark.asked.length;
+        const after = yield* Effect.exit<unknown, unknown, never>(call(code.own, code.at));
+        assert.strictEqual(code.quark.asked.length, asked + 1);
+        assert.deepInclude(failureOf(after), refused);
+        assert.lengthOf(writes(code.sent), written);
       }),
     );
 });
