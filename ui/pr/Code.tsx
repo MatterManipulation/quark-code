@@ -1092,7 +1092,11 @@ function CodeScope({
     );
     const seen = Math.max(top, file?.getBoundingClientRect().top ?? top);
     flushSync(() => foldAll("folded"));
-    if (view && file) view.scrollTop += file.getBoundingClientRect().top - seen;
+    if (!view || !file) return;
+    // From the start: at the end of a list with files still to load the browser
+    // would hold the place it had, and go back to it once there is room.
+    view.scrollTop = 0;
+    view.scrollTop = file.getBoundingClientRect().top - seen;
   };
 
   const showFile = (path: string) => {
