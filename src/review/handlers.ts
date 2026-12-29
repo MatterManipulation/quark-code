@@ -10,7 +10,7 @@ import { describedPath } from "../described-path.ts";
 import type { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
 import type { Restores } from "../domain/checkpoints/restore.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
-import type { Comparison } from "../domain/diffs/shapes.ts";
+import { type Comparison, lineCut, linesCut } from "../domain/diffs/shapes.ts";
 import type { Git } from "../domain/git/git.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
 import { cursorOf, digestOf, fitting, startOf } from "../list/pages.ts";
@@ -210,7 +210,11 @@ export const reviewHandlers = Effect.gen(function* () {
         const shown = yield* lineThreadsShown(yield* threads.find(threadId)).pipe(
           Effect.provide(own),
         );
-        return shown.map(({ at: _at, threadId: _thread, ...line }) => line);
+        // Its quote cut as the diff's lines are: a changed file's line is found by its text.
+        return shown.map(({ at: _at, threadId: _thread, ...line }) => ({
+          ...line,
+          quoted: line.quoted.split("\n").map(lineCut).join("\n"),
+        }));
       }),
       replyLine: Effect.fn(function* ({ threadId, lineThread, id, text }) {
         yield* replySent(yield* threads.find(threadId), lineThread, { id, text }).pipe(
@@ -233,21 +237,19 @@ export const reviewHandlers = Effect.gen(function* () {
         );
       }),
       file: Effect.fn(function* ({ threadId, comparison, file, whitespace }) {
-        return yield* diffs.file(
-          yield* worktreeOf(threadId, comparison),
-          comparison,
-          file,
-          whitespace,
+        return linesCut(
+          yield* diffs.file(yield* worktreeOf(threadId, comparison), comparison, file, whitespace),
         );
       }),
       lines: Effect.fn(function* ({ threadId, comparison, path, from, to }) {
-        return yield* diffs.lines(
+        const lines = yield* diffs.lines(
           yield* worktreeOf(threadId, comparison),
           comparison,
           { side: "new", path },
           from,
           to,
         );
+        return lines.map(lineCut);
       }),
     }),
     implement(

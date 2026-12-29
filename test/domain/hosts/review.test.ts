@@ -84,6 +84,18 @@ describe("GitHub's diff of a pull request", () => {
     }).pipe(Effect.provide(host.layer));
   });
 
+  it.effect("shows less of a long line in a withheld file, often a bundle of them", () => {
+    const patch = `diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1 @@\n+${"x".repeat(3000)}\n`;
+    const host = replay({ [`${API}/pulls/12`]: { body: patch } });
+    return Effect.gen(function* () {
+      const { lines } = yield* GitHub.diffFileOf(github, pr, null, "a.js");
+      assert.strictEqual(
+        lines.kind === "text" ? lines.hunks[0]?.lines[0]?.text : null,
+        `${"x".repeat(1000)} … 2,000 more characters`,
+      );
+    }).pipe(Effect.provide(host.layer));
+  });
+
   it.effect("cuts one withheld file from the whole diff, refusing a path not in it", () => {
     const host = replay({ [`${API}/pulls/12`]: "github/diff-12.diff" });
     return Effect.gen(function* () {

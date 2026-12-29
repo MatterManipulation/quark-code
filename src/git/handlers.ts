@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { asIs } from "../allowed.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
-import { Comparison } from "../domain/diffs/shapes.ts";
+import { Comparison, linesCut } from "../domain/diffs/shapes.ts";
 import { PrLane } from "../domain/prs/lane.ts";
 import { type PrRef, prPage } from "../domain/prs/model.ts";
 import { failureAt } from "../failure.ts";
@@ -187,7 +187,7 @@ export const gitHandlers = Effect.gen(function* () {
         from: input.from,
         to: input.to,
       });
-      return yield* diffs.file(worktree, comparison, input.file, "shown");
+      return linesCut(yield* diffs.file(worktree, comparison, input.file, "shown"));
     }),
     draftCommit: acts.commitDraft,
     commit: (input) => acts.commit(input, false),
