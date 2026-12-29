@@ -65,8 +65,6 @@ const FIRST_BACKOFF_MS = 5 * 60_000;
 const LONGEST_BACKOFF_MS = 6 * 60 * 60_000;
 /** A fetch this recent is fresh: a thread starts from it and Refresh makes no other. */
 const FRESH_MS = 60_000;
-/** One asked ahead goes again at this age, before it stops being fresh. */
-const AHEAD_MS = 45_000;
 
 /** Where the records are kept: Matter's stored state (`State.stored`), each
  * update durable or failed. */
@@ -650,25 +648,25 @@ export class RepoSync extends Context.Service<
           Effect.withSpan("RepoSync.fetchLater"),
         );
 
-      /** How long ago it was fetched; none when a fetch failed since. */
-      const ageOf = (id: string) =>
+      /** Whether a start would fetch it: its last fetch isn't fresh, or it
+       * failed, for which `failed` answers. */
+      const stale = (id: string, failed: boolean) =>
         Effect.map(Effect.all([store.get, now]), ([all, at]) =>
-          all[id]?.failure == null ? at - (all[id]?.fetchedAt ?? -Infinity) : null,
+          all[id]?.failure == null ? at - (all[id]?.fetchedAt ?? -Infinity) >= FRESH_MS : failed,
         );
 
+      // Both look in their turn: another start may have fetched it meanwhile.
       const recent = Effect.fn("RepoSync.recent")(function* (repository: Synced) {
         yield* used(repository.id);
-        const stale = Effect.map(ageOf(repository.id), (age) => age === null || age >= FRESH_MS);
-        if (!(yield* stale)) return;
-        // Looked at again in its turn: another start may have fetched it meanwhile.
-        const work = Effect.when(synced(repository, current), stale);
+        const wanted = stale(repository.id, true);
+        if (!(yield* wanted)) return;
+        const work = Effect.when(synced(repository, current), wanted);
         yield* work.pipe(lane.turn("waited", repository.id));
       });
 
       const ahead = Effect.fn("RepoSync.ahead")(function* (repository: Synced) {
         if (!repository.cloned || (yield* lane.waitingNow).includes(repository.id)) return;
-        const aging = Effect.map(ageOf(repository.id), (age) => age !== null && age >= AHEAD_MS);
-        const work = Effect.when(synced(repository, current), aging);
+        const work = Effect.when(synced(repository, current), stale(repository.id, false));
         yield* work.pipe(lane.turn("queued", repository.id));
       });
 

@@ -317,33 +317,41 @@ describe("Synced sync", () => {
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
   );
 
-  it.effect("asked ahead again and again, it stays fresh on a fetch each 45 seconds", () =>
+  it.effect("asked ahead again and again, it fetches only what a start would", () =>
     Effect.gen(function* () {
-      const { app, ran, release, layer } = yield* slow;
+      const { app, ran, release, stored, layer } = yield* slow;
       yield* Deferred.succeed(release, undefined);
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
-        // Three minutes of writing, asked every five seconds.
-        for (let asked = 0; asked < 36; asked += 1) {
-          yield* sync.ahead(app);
-          const before = ran.length;
-          yield* sync.recent(app);
-          assert.strictEqual(ran.length, before);
-          yield* TestClock.adjust(5_000);
-        }
-        assert.strictEqual(ran.length, 4);
+        yield* sync.ahead(app);
+        yield* TestClock.adjust(60_000 - 1);
+        // Origin can't be reached any more: what a start would take as it is stays so.
+        yield* Effect.promise(() => rm(app.source, { recursive: true }));
+        yield* sync.ahead(app);
+        assert.isNull(stored.records.app?.failure);
+        yield* sync.recent(app);
+        assert.deepStrictEqual(ran, ["app"]);
+        yield* TestClock.adjust(1);
+        assert.isTrue((yield* Effect.flip(sync.ahead(app))) instanceof GitRepoNotFound);
+        assert.deepStrictEqual(ran, ["app", "app"]);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.scoped, Effect.provide(gitLayer)),
   );
 
   it.effect("asked ahead, one failing or not cloned yet is left to the start", () =>
     Effect.gen(function* () {
-      const { app, web, ran, release, stored, layer } = yield* slow;
-      yield* Deferred.succeed(release, undefined);
+      const { app, web, ran, fetching, release, stored, lined, layer } = yield* slow;
       yield* Effect.promise(() => rm(app.source, { recursive: true }));
       yield* Effect.gen(function* () {
         const sync = yield* RepoSync;
-        assert.isTrue((yield* Effect.flip(sync.ahead(app))) instanceof GitRepoNotFound);
+        const fails = yield* Effect.forkChild(Effect.flip(sync.ahead(app)));
+        yield* Deferred.await(fetching);
+        // Asked again while the one that will fail runs: not tried a second time.
+        const again = yield* Effect.forkChild(sync.ahead(app));
+        yield* lined(sync, 1);
+        yield* Deferred.succeed(release, undefined);
+        assert.isTrue((yield* Fiber.join(fails)) instanceof GitRepoNotFound);
+        yield* Fiber.join(again);
         yield* TestClock.adjust("10 minutes");
         yield* sync.ahead(app);
         yield* sync.ahead({ ...web, cloned: false });
