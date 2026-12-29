@@ -246,7 +246,8 @@ export interface Stretch<R> {
 
 /** Each run's rows in stretches of `size` at most, by where a line is in the
  * diff (its two numbers), not by how many rows are above it: a line stays in
- * its stretch, with what is typed on it, as rows above it come and go. */
+ * its stretch, with what is typed on it, as rows above it come and go. With
+ * no end to `size`, a run is one stretch. */
 export function stretchesOf<R extends Row | SplitRow>(
   runs: readonly HunkRun<R>[],
   size: number,

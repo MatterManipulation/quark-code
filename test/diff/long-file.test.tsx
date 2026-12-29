@@ -176,6 +176,31 @@ test("what is typed on the last line drawn stays, however many rows come above i
   }
 });
 
+test("what is typed in a file that opened with 500 rows or fewer stays, however many come", async () => {
+  const removed = Array.from(
+    { length: 60 },
+    (_, at): DiffLine => ({ kind: "del", text: "before", old: at + 1, new: null }),
+  );
+  const under = (count: number): Hunk[] => {
+    const added = Array.from(
+      { length: count },
+      (_, at): DiffLine => ({ kind: "add", text: "after", old: null, new: at + 1 }),
+    );
+    return [{ id: "all", folded: 0, lines: [...added, ...removed] }];
+  };
+  const threads = new Map([["old:50", <Draft key="draft" />]]);
+  const commenting = { picked: null, pick: () => {}, box: null, threads };
+  await draw({ commenting, hunks: under(1) });
+  const field = host.querySelector("input");
+  await act(async () => host.querySelector<HTMLElement>(".code-line-threads button")?.click());
+  for (const count of [80, 300, 900, 2]) {
+    await draw({ commenting, hunks: under(count) });
+    expect(host.querySelector("input")).toBe(field);
+    expect(field?.value).toBe("typed");
+    expect(drawn()).toBe(count + 60);
+  }
+});
+
 test("a file read again as it is drawn goes on from where it was", async () => {
   await draw();
   const cleared = vi.spyOn(globalThis, "clearTimeout");
@@ -213,6 +238,10 @@ test("a line to reach is drawn at once, with those above it, and stays", async (
   await draw({ hunks: replacedIn(hunksOf(200), 100), reach: { side: "old", line: 1_500 } });
   expect(host.querySelector('[data-old-line="1500"]')).not.toBeNull();
   expect(rest()).not.toBeNull();
+  // Past the file's last line: to its end.
+  await draw({ reach: { side: "new", line: 40_000 } });
+  expect(line(6_000)).not.toBeNull();
+  expect(rest()).toBeNull();
 });
 
 test("what is copied is drawn whole first, where it reaches lines to come", async () => {
@@ -275,6 +304,7 @@ test("a long file come to from above is drawn in steps; from below at once, unti
     await act(async () => near(false));
     expect(drawn()).toBe(0);
     await act(async () => near(true));
+    top.mockReturnValue(new DOMRect(0, 120, 900, 900));
   };
   await drawFile();
   await comeTo(120);

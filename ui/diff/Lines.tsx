@@ -75,7 +75,7 @@ const NOTHING_UNFOLDED: Unfolding["unfolded"] = {};
 /** Rows drawn at once: a file of more is drawn from its top in steps of as
  * many, so the window never stands still while it opens. */
 const STEP = 500;
-/** Rows in a stretch at most: small, so a step is nearly full. */
+/** Rows in a stretch of such a file at most: small, so a step is nearly full. */
 const STRETCH = 100;
 const LINE_HEIGHT = 20;
 
@@ -121,17 +121,25 @@ export const Lines = memo(function Lines({
   const rows = useMemo(() => diffRows(hunks, unfolded), [hunks, unfolded]);
   const split = useMemo(() => (layout === "split" ? splitRows(rows) : null), [layout, rows]);
   const runs = useMemo(() => hunkRuns<Row | SplitRow>(split ?? rows), [split, rows]);
-  const runStretches = useMemo(() => stretchesOf(runs, STRETCH), [runs]);
+  // Set as the file opens: cut later, as it grew, it would lose what is typed in it.
+  const [size] = useState(() =>
+    (split ?? rows).length > STEP ? STRETCH : Number.POSITIVE_INFINITY,
+  );
+  const runStretches = useMemo(() => stretchesOf(runs, size), [runs, size]);
   const stretches = useMemo(() => runStretches.flat(), [runStretches]);
   // The place drawn to so far, which only grows: nothing drawn is taken away.
   const [last, setLast] = useState(() =>
     whole ? Number.POSITIVE_INFINITY : placeAfter(-1, stretches),
   );
+  // Past the file's last line, to its end.
   const reached = useMemo(
     () =>
       reach &&
-      stretches.find(({ rows }) => rows.some((row) => (lineOn(row, reach.side) ?? 0) >= reach.line))
-        ?.place,
+      (
+        stretches.find(({ rows }) =>
+          rows.some((row) => (lineOn(row, reach.side) ?? 0) >= reach.line),
+        ) ?? stretches.at(-1)
+      )?.place,
     [stretches, reach],
   );
   if (reached !== undefined && reached > last) setLast(reached);
@@ -153,10 +161,10 @@ export const Lines = memo(function Lines({
       document.removeEventListener("copy", copied);
     };
   }, [last]);
-  const toCome = stretches.reduce(
-    (sum, { place, rows }) => (place > last ? sum + rows.length : sum),
-    0,
-  );
+  const toCome =
+    last === Number.POSITIVE_INFINITY
+      ? 0
+      : stretches.reduce((sum, { place, rows }) => (place > last ? sum + rows.length : sum), 0);
   const drawnHere = useMemo(() => drawnAts(rows), [rows]);
   const language = languageOf(path);
   const threads = commenting?.threads;
