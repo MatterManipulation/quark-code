@@ -9,7 +9,7 @@ import { atKey } from "../diff/diff-rows.ts";
 export const fileThreads = (
   threads: readonly LineThreadShown[],
   repository: string,
-  file: DiffFile,
+  file: Pick<DiffFile, "path" | "from">,
 ) =>
   threads.filter(
     (thread) =>
@@ -46,7 +46,7 @@ export function endOf(hunks: readonly Hunk[], side: "old" | "new", quoted: strin
  */
 export function threadPlaces(
   threads: readonly LineThreadShown[],
-  file: DiffFile,
+  file: Pick<DiffFile, "pair">,
   hunks: readonly Hunk[],
 ): ReadonlyMap<string, readonly LineThreadShown[]> {
   const places = new Map<string, LineThreadShown[]>();
