@@ -153,7 +153,7 @@ describe("Watch PR", () => {
         // Paused, a new comment wakes no one.
         said.push([20, "sam-example", "While paused"]);
         Object.assign(answers, { [ISSUE_COMMENTS]: comments(...said) });
-        yield* readAgain(quark);
+        yield* quark.call(gitService.refreshPr, at);
         assert.lengthOf(wakes(quark), 3);
         yield* quark.call(gitService.resume, { threadId: at.threadId });
         assert.deepStrictEqual(yield* quark.read(gitService.watches), { [at.threadId]: "on" });

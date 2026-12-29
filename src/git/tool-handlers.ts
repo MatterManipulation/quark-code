@@ -300,14 +300,18 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
                   ),
                 )
               : null;
-          // Fresh: read now on the lane, unless it was within its pace.
-          if (given.fresh && at !== null)
+          // Fresh, or only a light read since its status: read now on the
+          // lane, unless it was within its pace.
+          const fresh =
+            at !== null &&
+            (given.fresh === true || (yield* statuses.state.get)[key]?.brief !== undefined);
+          if (fresh)
             yield* prLane.refresh(named.ref, "paced").pipe(
               Effect.catchTag("PR_REFRESH_WAIT", () => Effect.void),
               Effect.ignore,
             );
           // The lane's read itself: the windows' snapshot hears of it a step later.
-          const read = given.fresh && at !== null ? yield* laneRead(key) : Option.none();
+          const read = fresh ? yield* laneRead(key) : Option.none();
           const snapshot =
             direct ??
             (Option.isSome(read) ? liveOf(read.value) : ((yield* statuses.state.get)[key] ?? null));
@@ -346,7 +350,7 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
               ? Option.getOrNull(
                   Option.flatMap(yield* laneRead(prKey(named.ref)), (read) => read.status),
                 )
-              : (yield* acts.kept(at)).status;
+              : (yield* acts.keptWhole(at)).status;
           const activity = yield* prLane.kept(
             "activity",
             prKey(named.ref),

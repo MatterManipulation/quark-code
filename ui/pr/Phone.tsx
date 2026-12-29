@@ -24,7 +24,7 @@ import {
   type PrStatus,
   prKey,
 } from "../../src/domain/prs/model.ts";
-import { gitService } from "../../src/git/service.ts";
+import { gitService, lastSaidOf } from "../../src/git/service.ts";
 import { handOffKey } from "../../src/prs/findings.ts";
 import { prService } from "../../src/prs/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -344,7 +344,7 @@ function useWatchActs(thread: Thread | undefined) {
           return (
             pr !== undefined &&
             pr.mergedAt === null &&
-            statuses[prKey(pr.ref)]?.status?.state !== "closed"
+            lastSaidOf(statuses[prKey(pr.ref)])?.state !== "closed"
           );
         }).length,
   );

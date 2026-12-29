@@ -5,7 +5,7 @@
 // and pull request lines, and where a drag puts a thread and how the other
 // rows make room. Nothing here is stored.
 import { prKey } from "../../src/domain/prs/model.ts";
-import type { PrLive } from "../../src/git/service.ts";
+import { lastSaidOf, type PrLive } from "../../src/git/service.ts";
 import type { TurnLive } from "../../src/list/status.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import type { KeptPr } from "../../src/stored/prs.ts";
@@ -231,7 +231,7 @@ export const prItemsOf = (
     const pr = shown.kept;
     if (pr === undefined) return [];
     const key = prKey(pr.ref);
-    const status = shown.live?.status ?? null;
+    const status = lastSaidOf(shown.live);
     return [
       {
         key,

@@ -3,8 +3,11 @@
 // and repeated at its pace while held; every window and agent shares one read
 // of each key, and a read in flight is joined, never sent twice.
 //
-// - Background status, for the thread list and Watch: one summary read a
-//   minute across every held pull request, the one asked longest ago first.
+// - Background status, for the thread list and Watch, once a minute for each
+//   host. On GitHub one light request asks of every held pull request at once
+//   (`PrBrief`), and one summary is read of those Watch follows; on Bitbucket,
+//   and while the light request fails, one summary across them all. The one
+//   asked longest ago goes first.
 // - A pull request a window shows: its summary every minute, and its checks
 //   every 15 s (`CHECKS_GAP`), on a pace of their own.
 // - Asked for: an agent's read inside its pace answers the held read; the
@@ -35,18 +38,21 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused, PrReadExpired, RateLimited } from "../hosts/failures.ts";
+import { BRIEFS_PER_REQUEST } from "../hosts/github-list.ts";
 import { Hosts } from "../hosts/hosts.ts";
 import { fallbackCooldownMs, Interactive } from "../hosts/policy.ts";
 import type { Host } from "../hosts/repo.ts";
 
 import type { PrActivity, PrBreakdown, PrDetail } from "./detail.ts";
-import type { Check, PrRef, PrStatus } from "./model.ts";
-import { prKey } from "./model.ts";
+import type { Check, PrBrief, PrRef, PrStatus } from "./model.ts";
+import { isGitHub, prKey } from "./model.ts";
 import { emptyPrReadCache, type PrReadCache, revisionOf } from "./read-cache.ts";
 
-/** A summary's pace, T3's `DETAIL_CACHE_TTL`; and the background's, one
- * summary read a minute across every pull request. */
+/** A summary's pace, T3's `DETAIL_CACHE_TTL`; and the background's. */
 export const READ_GAP = Duration.minutes(1);
+/** A summary this new says more than a light read would: a shown pull
+ * request's, read every minute, always is. */
+const SUMMARY_MS = Duration.toMillis(READ_GAP) * 2;
 /** A merged pull request's held reads, T3's `MERGED_DETAIL_CACHE_TTL`. */
 export const MERGED_GAP = Duration.minutes(10);
 /** A shown pull request's checks, T3's `CHECKS_CACHE_TTL`. */
@@ -99,6 +105,11 @@ export interface PrRead {
   readonly readAt: number | null;
   /** When its checks were read on their own, after `readAt`. */
   readonly checksAt?: number;
+  /** What a light read has said since `status`, and when one last asked. */
+  readonly brief?: PrBrief;
+  readonly briefAt?: number;
+  /** The light read got no answer for it: its summary is read, and says why. */
+  readonly unsaid?: true;
   /** Why the last read failed, if it did: `status` is then an older one's. */
   readonly failure: Option.Option<HostFailure>;
   /** When the lane last asked, however it went, or null before it has: never asked goes first, then the stalest. */
@@ -112,6 +123,10 @@ export interface PrRead {
   readonly expectedHead?: string;
   readonly supersededHead?: string;
 }
+
+/** What the host last said a pull request is, by whichever read. */
+export const lastSaid = (read: PrRead): PrBrief | PrStatus | undefined =>
+  read.brief ?? Option.getOrUndefined(read.status);
 
 /** One of a shown pull request's other reads as last read: what the last
  * that worked found, and why the latest failed, if it did. */
@@ -213,17 +228,24 @@ const isLive = (read: PrRead): boolean =>
 const WATCH_BOOST_MS = Duration.toMillis(READ_GAP) * 2;
 const UNASKED_BOOST_MS = Duration.toMillis(READ_GAP) * 4;
 
-const readPriority = (read: PrRead, now: number, isWatched: boolean): number => {
+const readPriority = (read: PrRead, now: number, watched: boolean): number => {
   const base =
     read.askedAt === null
       ? Math.max(0, now - (read.heldAt ?? 0)) + UNASKED_BOOST_MS
       : Math.max(0, now - read.askedAt);
-  return isWatched ? base + WATCH_BOOST_MS : base;
+  return watched ? base + WATCH_BOOST_MS : base;
 };
+
+const isWatched = (state: LaneState, key: string) => (state.watched?.get(key) ?? 0) > 0;
 
 /** The held pull request to read now: live, past its own and its host's
  * wait, Watch-held prioritized, asked longest ago first. */
-export const nextRead = (state: LaneState, now: number, host?: Host): Option.Option<PrRead> => {
+export const nextRead = (
+  state: LaneState,
+  now: number,
+  host?: Host,
+  only?: "watched" | "unsaid",
+): Option.Option<PrRead> => {
   let next: PrRead | undefined;
   let best = Number.NEGATIVE_INFINITY;
   for (const [key, count] of state.holders) {
@@ -231,13 +253,63 @@ export const nextRead = (state: LaneState, now: number, host?: Host): Option.Opt
     if (count <= 0 || read === undefined || !isLive(read) || read.retryAt > now) continue;
     if (host !== undefined && read.ref.repo.host !== host) continue;
     if ((state.hosts.get(read.ref.repo.host)?.until ?? 0) > now) continue;
-    const priority = readPriority(read, now, (state.watched?.get(key) ?? 0) > 0);
+    const watched = isWatched(state, key);
+    if (only === "watched" && !watched) continue;
+    if (only === "unsaid" && (watched || !read.unsaid)) continue;
+    const priority = readPriority(read, now, watched);
     if (next === undefined || priority > best) {
       next = read;
       best = priority;
     }
   }
   return Option.fromNullishOr(next);
+};
+
+/** The held pull requests one light read asks of now, asked longest ago
+ * first. A watched one only until it has a badge: Watch reads its summary. */
+export const nextBriefs = (state: LaneState, now: number): readonly PrRead[] => {
+  if ((state.hosts.get("github.com")?.until ?? 0) > now) return [];
+  const askedAt = (read: PrRead) => Math.max(read.askedAt ?? 0, read.briefAt ?? 0);
+  return [...state.holders.keys()]
+    .flatMap((key) => {
+      const read = state.reads.get(key);
+      if (read === undefined || !isGitHub(read.ref) || read.unsaid || read.retryAt > now) return [];
+      if (read.askedAt !== null && now - read.askedAt < SUMMARY_MS) return [];
+      const said = lastSaid(read);
+      return said !== undefined && (isSettled(said.state) || isWatched(state, key)) ? [] : [read];
+    })
+    .sort((one, other) => askedAt(one) - askedAt(other))
+    .slice(0, BRIEFS_PER_REQUEST);
+};
+
+/** The lane's state after a light read of `asked` said `briefs` at `now`. */
+export const afterBriefs = (
+  state: LaneState,
+  asked: readonly PrRead[],
+  briefs: readonly (PrBrief | undefined)[],
+  now: number,
+): LaneState => {
+  const reads = new Map(state.reads);
+  const hosts = new Map(state.hosts);
+  hosts.delete("github.com");
+  asked.forEach((read, at) => {
+    const key = prKey(read.ref);
+    // Read, pushed to or signed in anew meanwhile: this answer is older.
+    if (reads.get(key) !== read) return;
+    const brief = briefs[at];
+    const superseded = read.expectedHead !== undefined && brief?.head === read.supersededHead;
+    if (brief === undefined) reads.set(key, { ...read, unsaid: true });
+    // Watch hears that one ended from its summary, with the last news in it.
+    else if (superseded || (isSettled(brief.state) && isWatched(state, key)))
+      reads.set(key, { ...read, briefAt: now });
+    else {
+      // The same words stay the same object: the windows hear nothing.
+      const same = JSON.stringify(read.brief) === JSON.stringify(brief);
+      const said = same && read.brief !== undefined ? read.brief : brief;
+      reads.set(key, { ...read, brief: said, briefAt: now, failure: Option.none() });
+    }
+  });
+  return { ...state, reads, hosts };
 };
 
 const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
@@ -289,6 +361,8 @@ export const afterRead = (
       expectedHead: _expected,
       supersededHead: _superseded,
       checksAt: _checks,
+      brief: _brief,
+      unsaid: _unsaid,
       ...kept
     } = before;
     reads.set(key, {
@@ -559,8 +633,8 @@ export class PrLane extends Context.Service<
               return [0, { ...current, reads }] as const;
             });
             if (capacity > 0) return yield* new PrRefreshWait({ retryAt: capacity });
-            const isWatched = ((yield* SubscriptionRef.get(state)).watched?.get(key) ?? 0) > 0;
-            const exit = yield* Effect.exit(hosts.read(ref, { standing: isWatched }));
+            const standing = isWatched(yield* SubscriptionRef.get(state), key);
+            const exit = yield* Effect.exit(hosts.read(ref, { standing }));
             if (exit._tag === "Failure" && Option.isNone(exitFailure(exit.cause)))
               return yield* Effect.failCause(exit.cause).pipe(Effect.orDie);
             const outcome =
@@ -595,39 +669,52 @@ export class PrLane extends Context.Service<
             ),
           );
 
-        /** One background read per due host: GitHub and Bitbucket poll independently. */
+        /** One background turn per due host: GitHub and Bitbucket poll independently. */
         const lastReadByHost = yield* Ref.make<ReadonlyMap<Host, number>>(new Map());
+        const turnOf = (host: Host) =>
+          Effect.gen(function* () {
+            const ended = Effect.flatMap(now, (at) =>
+              Ref.update(lastReadByHost, (all) => new Map(all).set(host, at)),
+            );
+            const asked =
+              host === "github.com"
+                ? nextBriefs(yield* SubscriptionRef.get(state), yield* now)
+                : undefined;
+            const briefs = asked?.length
+              ? yield* hosts.prBriefs(asked.map((read) => read.ref)).pipe(
+                  Effect.tapError((failure) =>
+                    Effect.logInfo("GitHub didn't answer for its badges", failure),
+                  ),
+                  Effect.option,
+                  Effect.ensuring(ended),
+                )
+              : Option.some([]);
+            const at = yield* now;
+            const current = yield* SubscriptionRef.updateAndGet(state, (each) =>
+              asked?.length && Option.isSome(briefs)
+                ? afterBriefs(each, asked, briefs.value, at)
+                : each,
+            );
+            // Answered, summaries are Watch's, and those it got no answer for;
+            // failed, the turn is one summary's across them all.
+            const picked =
+              asked !== undefined && Option.isSome(briefs)
+                ? (["watched", "unsaid"] as const).map((only) => nextRead(current, at, host, only))
+                : [nextRead(current, at, host)];
+            return yield* Effect.forEach(
+              picked.flatMap((each) => Option.toArray(each)),
+              ({ ref }) => statusRead(ref, false, true).pipe(Effect.ensuring(ended)),
+            );
+          });
         const check = Effect.gen(function* () {
           const at = yield* now;
-          const [lastReads, currentState] = yield* Effect.all([
-            Ref.get(lastReadByHost),
-            SubscriptionRef.get(state),
-          ]);
-          const due: PrRead[] = [];
-          for (const host of ALL_HOSTS) {
-            if (
-              at - (lastReads.get(host) ?? Number.NEGATIVE_INFINITY) <
-              Duration.toMillis(READ_GAP)
-            )
-              continue;
-            const picked = nextRead(currentState, at, host);
-            if (Option.isSome(picked)) due.push(picked.value);
-          }
-          if (due.length === 0) return [] as readonly PrRead[];
-          return yield* Effect.forEach(
-            due,
-            (picked) =>
-              statusRead(picked.ref, false, true).pipe(
-                Effect.ensuring(
-                  Effect.flatMap(now, (ended) =>
-                    Ref.update(lastReadByHost, (all) =>
-                      new Map(all).set(picked.ref.repo.host, ended),
-                    ),
-                  ),
-                ),
-              ),
-            { concurrency: due.length },
+          const lastReads = yield* Ref.get(lastReadByHost);
+          const due = ALL_HOSTS.filter(
+            (host) =>
+              at - (lastReads.get(host) ?? Number.NEGATIVE_INFINITY) >= Duration.toMillis(READ_GAP),
           );
+          const turns = yield* Effect.forEach(due, turnOf, { concurrency: ALL_HOSTS.length });
+          return turns.flat();
         });
 
         // The background runs on one pace at a time. While a thread watches,
@@ -1210,10 +1297,13 @@ export class PrLane extends Context.Service<
               bump([`status:${key}`]);
               const clear = (read: PrRead): PrRead => {
                 const supersededHead =
-                  read.expectedHead ??
-                  Option.getOrUndefined(read.status)?.head ??
-                  read.supersededHead;
-                const { expectedHead: _expected, supersededHead: _superseded, ...kept } = read;
+                  read.expectedHead ?? lastSaid(read)?.head ?? read.supersededHead;
+                const {
+                  expectedHead: _expected,
+                  supersededHead: _superseded,
+                  brief: _brief,
+                  ...kept
+                } = read;
                 return {
                   ...kept,
                   status: Option.none(),

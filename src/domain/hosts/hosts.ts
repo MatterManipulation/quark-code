@@ -45,6 +45,7 @@ import type {
   CheckReport,
   GitHubPrRef,
   MergeMethod,
+  PrBrief,
   PrDraft,
   PrRef,
   PrStatus,
@@ -254,6 +255,10 @@ export class Hosts extends Context.Service<
     readonly prStats: (
       refs: readonly PrRef[],
     ) => Effect.Effect<readonly GitHubList.ListStat[], HostFailure>;
+    /** What one request to GitHub says of each (`briefsOf`). */
+    readonly prBriefs: (
+      refs: readonly PrRef[],
+    ) => Effect.Effect<readonly (PrBrief | undefined)[], HostFailure>;
     // The Code tab's reads, and the review's writes.
     /** A page of its diff, or one commit's: GitHub pages a large one by its
      * files (`page`, from 1); Bitbucket gives the whole at once. */
@@ -734,6 +739,7 @@ export class Hosts extends Context.Service<
         listRepoPrs: (input) =>
           signedIn("bitbucket.org", (each) => BitbucketList.listPrs(each, input)),
         prStats: (refs) => signedIn("github.com", (each) => GitHubList.statsOf(each, refs)),
+        prBriefs: (refs) => signedIn("github.com", (each) => GitHubList.briefsOf(each, refs)),
         diff: (ref, scope) =>
           signedIn(ref.repo.host, (each) =>
             ref.repo.host === "github.com"

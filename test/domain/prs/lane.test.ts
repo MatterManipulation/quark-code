@@ -13,7 +13,12 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
-import { type HostFailure, NotOnHost, RateLimited } from "../../../src/domain/hosts/failures.ts";
+import {
+  type HostFailure,
+  HostRefused,
+  NotOnHost,
+  RateLimited,
+} from "../../../src/domain/hosts/failures.ts";
 import { Hosts } from "../../../src/domain/hosts/hosts.ts";
 import type { HostRepo } from "../../../src/domain/hosts/repo.ts";
 import {
@@ -23,6 +28,7 @@ import {
 } from "../../../src/domain/prs/detail.ts";
 
 import {
+  afterBriefs,
   afterChecks,
   afterRead,
   backoff,
@@ -33,6 +39,7 @@ import {
 } from "../../../src/domain/prs/lane.ts";
 import {
   type Check,
+  type PrBrief,
   type PrRef,
   type PrState,
   type PrStatus,
@@ -56,6 +63,16 @@ const statusOf = (pr: PrRef, state: PrState = "open"): PrStatus => ({
   merge: { can: null },
 });
 
+const briefOf = (state: PrState = "open", head = "abc1234"): PrBrief => ({
+  title: "",
+  state,
+  head: ReadHead.make(head),
+  base: "main",
+  checks: "passing",
+  verdict: null,
+  canMerge: true,
+});
+
 /** The acts on a pull request's words and people, which no lane test makes. */
 const noActs = {
   breakdown: () => Effect.die("unused"),
@@ -73,6 +90,8 @@ const noActs = {
   searchPrs: () => Effect.die("unused"),
   listRepoPrs: () => Effect.die("unused"),
   prStats: () => Effect.die("unused"),
+  prBriefs: (): ReturnType<typeof Hosts.Service.prBriefs> =>
+    Effect.fail(new HostRefused({ host: "github.com", status: 502, said: "" })),
   diff: () => Effect.die("unused"),
   diffFile: () => Effect.die("unused"),
   fileText: () => Effect.die("unused"),
@@ -91,7 +110,7 @@ const hostsOf = (
   tell: (read: PrRead) => Effect.Effect<void> = () => Effect.void,
   checks: (pr: PrRef, head: string) => Effect.Effect<readonly Check[], HostFailure> = () =>
     Effect.succeed([]),
-  detailReads?: Pick<typeof Hosts.Service, "detail" | "activity" | "breakdown">,
+  others?: Partial<typeof Hosts.Service>,
 ) => {
   const asked: string[] = [];
   const checked: string[] = [];
@@ -121,7 +140,7 @@ const hostsOf = (
     act: () => Effect.die("unused"),
     revert: () => Effect.die("unused"),
     merge: () => Effect.die("unused"),
-    ...detailReads,
+    ...others,
   });
   const layer = Layer.effect(
     PrLane,
@@ -349,6 +368,69 @@ describe("The pull request lane", () => {
         host.asked.map((key) => key.slice(-1)),
         ["1", "2", "3", "1", "2"],
       );
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect("asks of every held pull request at once, and reads whole only Watch's", () => {
+    const together: number[][] = [];
+    const told: number[] = [];
+    const host = hostsOf(
+      (pr) => Effect.succeed(statusOf(pr)),
+      (read) => Effect.sync(() => told.push(read.ref.number)),
+      undefined,
+      {
+        prBriefs: (refs) => {
+          together.push(refs.map((each) => each.number));
+          return Effect.succeed(refs.map(() => briefOf()));
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const kept = Array.from({ length: 49 }, (_, at) => at + 2);
+      for (const number of kept) yield* lane.hold(ref(number), "kept");
+      yield* lane.hold(ref(1), "watch");
+      yield* lane.hold(ref(60, bb), "kept");
+      for (let tick = 0; tick < 4; tick += 1) yield* minutes(1);
+      const reads = Option.getOrThrow(yield* Stream.runHead(lane.reads));
+      for (const number of kept)
+        assert.strictEqual(reads.get(prKey(ref(number)))?.brief?.state, "open", `#${number}`);
+      // One request a minute for the rest, and the watched one read every minute.
+      assert.isAtMost(together.length, 5);
+      assert.deepStrictEqual(together.at(-1), kept);
+      const whole = host.asked.filter((key) => key.startsWith("github.com/"));
+      assert.deepStrictEqual(new Set(whole), new Set([prKey(ref(1))]));
+      assert.isAtLeast(whole.length, 4);
+      // Bitbucket keeps its own turn, a whole read a minute.
+      assert.isAtLeast(host.asked.length - whole.length, 4);
+      // Watch hears whole reads alone.
+      assert.notInclude(told, 2);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect("reads one whole that the request got no answer for, which says why", () => {
+    const together: number[][] = [];
+    const host = hostsOf(
+      () => Effect.fail(new NotOnHost({ host: "github.com" })),
+      undefined,
+      undefined,
+      {
+        prBriefs: (refs) => {
+          together.push(refs.map((each) => each.number));
+          return Effect.succeed(refs.map((each) => (each.number === 7 ? undefined : briefOf())));
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      for (const number of [6, 7, 8]) yield* lane.hold(ref(number), "kept");
+      for (let tick = 0; tick < 2; tick += 1) yield* minutes(1);
+      const reads = Option.getOrThrow(yield* Stream.runHead(lane.reads));
+      const gone = reads.get(prKey(ref(7)));
+      assert.strictEqual(Option.getOrThrow(gone?.failure ?? Option.none())._tag, "NOT_ON_HOST");
+      assert.strictEqual(reads.get(prKey(ref(8)))?.brief?.state, "open");
+      assert.deepStrictEqual(together.at(-1), [6, 8]);
+      assert.deepStrictEqual(new Set(host.asked), new Set([prKey(ref(7))]));
     }).pipe(Effect.scoped, Effect.provide(host.layer));
   });
 
@@ -905,6 +987,39 @@ it("rejects the superseded head after a push, but accepts another writer’s new
     Option.getOrThrow(advanced.reads.get(key)?.status ?? Option.none()).head,
     "another-writer",
   );
+});
+
+it("a light read never says what is older than a push, nor that a watched one ended", () => {
+  const key = prKey(ref(1));
+  const read: PrRead = {
+    ref: ref(1),
+    status: Option.none(),
+    readAt: null,
+    failure: Option.none(),
+    askedAt: null,
+    failures: 0,
+    retryAt: 0,
+    expectedHead: "pushed",
+    supersededHead: "old",
+  };
+  const state = {
+    reads: new Map([[key, read]]),
+    holders: new Map([[key, 1]]),
+    watches: 0,
+    readers: 0,
+    hosts: new Map(),
+  };
+  const said = (brief: PrBrief, now = state, asked = read) =>
+    afterBriefs(now, [asked], [brief], 1).reads.get(key)?.brief;
+  assert.isUndefined(said(briefOf("open", "old")));
+  assert.strictEqual(said(briefOf("open", "pushed"))?.head, "pushed");
+  assert.strictEqual(said(briefOf("merged", "pushed"))?.state, "merged");
+  // Read again or pushed to while the request was out: its answer is older.
+  assert.isUndefined(said(briefOf("open", "pushed"), state, { ...read }));
+  // Watch ends on its own whole read, with the last news in it.
+  const watched = { ...state, watched: new Map([[key, 1]]) };
+  assert.isUndefined(said(briefOf("merged", "pushed"), watched));
+  assert.strictEqual(said(briefOf("open", "pushed"), watched)?.state, "open");
 });
 
 it("does not let active Watches starve a newly kept pull request's first read", () => {

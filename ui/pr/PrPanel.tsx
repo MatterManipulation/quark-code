@@ -12,8 +12,7 @@ import { useLive, useRead } from "@matter/sdk/window";
 import { ListState, relativeTime, Tooltip, useNow } from "@matter/ui";
 import { useRef } from "react";
 import { prKey } from "../../src/domain/prs/model.ts";
-import type { PrLive } from "../../src/git/service.ts";
-import { gitService } from "../../src/git/service.ts";
+import { gitService, lastSaidOf, type PrLive } from "../../src/git/service.ts";
 import { prService } from "../../src/prs/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { KeptPr } from "../../src/stored/prs.ts";
@@ -186,7 +185,7 @@ function PrList({ thread, pick }: { thread: Thread; pick: (membership: Membershi
   const watching = useLive(gitService.watches, (all) => all[thread.id] !== undefined);
   const now = useNow();
   const open = prs.filter(({ kept }) => {
-    const state = statuses[prKey(kept.ref)]?.status?.state;
+    const state = lastSaidOf(statuses[prKey(kept.ref)])?.state;
     return kept.mergedAt === null && state !== "merged" && state !== "closed";
   }).length;
   // Synced as of the stalest row: one never read says nothing of when.

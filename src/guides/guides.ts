@@ -40,7 +40,7 @@ import type { HostFailure } from "../domain/hosts/failures.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
 import { repoSlug } from "../domain/hosts/repo.ts";
 import type { PrActivity, PrDetail } from "../domain/prs/detail.ts";
-import { MERGED_GAP, PrLane, type PrRefreshWait, READ_GAP } from "../domain/prs/lane.ts";
+import { lastSaid, MERGED_GAP, PrLane, type PrRefreshWait, READ_GAP } from "../domain/prs/lane.ts";
 import { type PrRef, prKey } from "../domain/prs/model.ts";
 import { RepoSync } from "../domain/sync/sync.ts";
 import { addDetached, clearDetached, removeDetached } from "../domain/worktrees/detached.ts";
@@ -564,10 +564,9 @@ export class Guides extends Context.Service<
             const first = yield* headNow(located.ref).pipe(Effect.orElseSucceed(() => null));
             return prLane.reads.pipe(
               Stream.map((all) => {
-                const status = all.get(key)?.status;
-                return status !== undefined && Option.isSome(status)
-                  ? status.value.head || null
-                  : first;
+                const read = all.get(key);
+                const said = read && lastSaid(read);
+                return said === undefined ? first : said.head || null;
               }),
               Stream.changes,
             );

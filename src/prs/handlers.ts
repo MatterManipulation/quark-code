@@ -746,7 +746,7 @@ export const prHandlers = (acts: GitActs) =>
           );
           return { outcome };
         }
-        const { pr, status } = yield* acts.kept(at);
+        const { pr, status } = yield* acts.keptWhole(at);
         const { ref, head, base } = yield* acts.mergeable(pr, status, input.head);
         const done = yield* acts.merge(
           {
@@ -963,7 +963,7 @@ export const prHandlers = (acts: GitActs) =>
             },
           )
         : Effect.gen(function* () {
-            const { status } = yield* acts.kept(at);
+            const { status } = yield* acts.keptWhole(at);
             const { ref, head: read } = yield* acts.mergeable(pr, status, shown.head);
             const done = yield* acts.merge(
               {

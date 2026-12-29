@@ -1,6 +1,6 @@
 // What each kept pull request says now, as its host last answered: one
 // shared snapshot every window reads, from the one lane every pull request
-// read goes through (`domain/prs/lane.ts`: one read a minute from Code,
+// read goes through (`domain/prs/lane.ts`: once a minute from Code,
 // backing off 30 s doubling to 15 min, paused while none of Code's windows is on screen).
 // Every kept pull request that hasn't merged is held on the lane; one that
 // merged is written so (`merged_at`), and a thread whose every pull request
@@ -12,7 +12,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { PrLane, type PrRead } from "../domain/prs/lane.ts";
+import { lastSaid, PrLane, type PrRead } from "../domain/prs/lane.ts";
 import { type PrRef, prKey } from "../domain/prs/model.ts";
 import { failureAt } from "../failure.ts";
 import { gitService, type PrLive } from "../git/service.ts";
@@ -28,6 +28,7 @@ export const liveOf = (read: PrRead): PrLive => ({
   status: Option.getOrNull(read.status),
   readAt: read.readAt,
   retryAt: read.retryAt,
+  ...(read.brief === undefined ? {} : { brief: read.brief }),
   failure: Option.match(read.failure, {
     onNone: () => null,
     onSome: (failure) => failureAt(failure, read.askedAt ?? 0),
@@ -40,6 +41,7 @@ const sameRead = (one: PrRead, other: PrRead): boolean =>
   (one.readAt === other.readAt &&
     one.checksAt === other.checksAt &&
     one.retryAt === other.retryAt &&
+    one.brief === other.brief &&
     one.askedAt === other.askedAt &&
     Option.getOrUndefined(one.status) === Option.getOrUndefined(other.status) &&
     Option.getOrUndefined(one.failure) === Option.getOrUndefined(other.failure));
@@ -156,8 +158,10 @@ export class PrStatuses extends Context.Service<
           let reopened = false;
           for (const [key, read] of reads) {
             const memberships = byKey.get(key) ?? [];
-            if (Option.isSome(read.status)) {
-              const { title, base, head, state: prState } = read.status.value;
+            const said = lastSaid(read);
+            if (said !== undefined) {
+              const { title, base, head, state: prState } = said;
+              const saidAt = (read.brief === undefined ? read.readAt : read.briefAt) ?? 0;
               for (const membership of memberships) {
                 if (
                   kept[membership]?.summary?.title !== title ||
@@ -169,7 +173,7 @@ export class PrStatuses extends Context.Service<
               if (prState === "merged") {
                 for (const membership of memberships)
                   if (kept[membership]?.mergedAt === null)
-                    yield* merged(membership, read.ref, read.readAt ?? 0).pipe(
+                    yield* merged(membership, read.ref, saidAt).pipe(
                       Effect.catchCause((cause) =>
                         Effect.logError("A merged pull request wasn't kept", cause),
                       ),

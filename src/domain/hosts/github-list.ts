@@ -21,7 +21,7 @@ import {
   type ListFilters,
   type ReviewDecision,
 } from "../prs/list.ts";
-import type { PrRef } from "../prs/model.ts";
+import { type PrBrief, type PrRef, ReadHead } from "../prs/model.ts";
 import { type Answer, type Credential, refusedIn, send } from "./api.ts";
 import type { HostFailure } from "./failures.ts";
 import type { Http } from "./http.ts";
@@ -165,7 +165,7 @@ const reviewOf = (row: Row): ReviewDecision | null => {
 
 /** T3's rollup of the head's `statusCheckRollup` (`toCheckStatus`,
  * `rollupCheckStatuses`). */
-const checksOf = (row: Row): ChecksState | null => {
+const checksOf = (row: Pick<Row, "commits">): ChecksState | null => {
   const statuses = nodesOf(row.commits).flatMap((node) => {
     const state = node.commit.statusCheckRollup?.state.trim().toUpperCase();
     if (state === undefined) return [];
@@ -374,26 +374,58 @@ export const searchPrs = (
     };
   }).pipe(Effect.withSpan("GitHub.searchPrs"));
 
-/** T3's `STAT_ALIASES_PER_REQUEST`: so many pull requests' stats in one request. */
-export const STATS_PER_REQUEST = 25;
-
-const StatsAnswer = Schema.Struct({
+/** Asks `fields` of each pull request in one request, each under an alias of
+ * its own (`p0`, `p1`…), its names as variables. Answers each at its place in
+ * `refs`, undecoded: null for one GitHub can't find, which answers so beside
+ * an error; only a request that answers nothing fails. */
+const aliased = (
+  credential: Credential,
+  name: string,
+  refs: readonly PrRef[],
+  fields: string,
+  where = "",
+): Effect.Effect<readonly unknown[], HostFailure, Http> =>
+  Effect.gen(function* () {
+    const params = refs.map((_, at) => `$o${at}:String!,$n${at}:String!,$k${at}:Int!`).join(",");
+    const pulls = refs
+      .map(
+        (_, at) =>
+          `p${at}:repository(owner:$o${at},name:$n${at}${where}){pullRequest(number:$k${at}){${fields}}}`,
+      )
+      .join(" ");
+    const variables = Object.fromEntries(
+      refs.flatMap((ref, at) => [
+        [`o${at}`, ref.repo.owner],
+        [`n${at}`, ref.repo.name],
+        [`k${at}`, ref.number],
+      ]),
+    );
+    const { body } = yield* send(credential, "POST", "/graphql", Aliased, {
+      query: `query ${name}(${params}){${pulls}}`,
+      variables,
+    });
+    const { data, errors } = body;
+    if (data == null)
+      return yield* refusedIn(
+        credential,
+        errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
+      );
+    return refs.map((_, at) => data[`p${at}`]?.pullRequest);
+  });
+const Aliased = Schema.Struct({
   data: Schema.optionalKey(
     Schema.NullOr(
-      Schema.Record(
-        Schema.String,
-        Schema.NullOr(
-          Schema.Struct({
-            pullRequest: Schema.NullOr(
-              Schema.Struct({ additions: Schema.Int, deletions: Schema.Int }),
-            ),
-          }),
-        ),
-      ),
+      Schema.Record(Schema.String, Schema.NullOr(Schema.Struct({ pullRequest: Schema.Unknown }))),
     ),
   ),
   errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
 });
+
+/** T3's `STAT_ALIASES_PER_REQUEST`: so many pull requests' stats in one request. */
+export const STATS_PER_REQUEST = 25;
+const decodeStat = Schema.decodeUnknownExit(
+  Schema.Struct({ additions: Schema.Int, deletions: Schema.Int }),
+);
 
 /** A pull request's lines added and removed. */
 export interface ListStat {
@@ -411,33 +443,62 @@ export const statsOf = (
 ): Effect.Effect<readonly ListStat[], HostFailure, Http> =>
   Effect.gen(function* () {
     if (refs.length === 0) return [];
-    const params = refs.map((_, at) => `$o${at}:String!,$n${at}:String!,$k${at}:Int!`).join(",");
-    const fields = refs
-      .map(
-        (_, at) =>
-          `p${at}:repository(owner:$o${at},name:$n${at}){pullRequest(number:$k${at}){additions deletions}}`,
-      )
-      .join(" ");
-    const variables = Object.fromEntries(
-      refs.flatMap((ref, at) => [
-        [`o${at}`, ref.repo.owner],
-        [`n${at}`, ref.repo.name],
-        [`k${at}`, ref.number],
-      ]),
-    );
-    const { body } = yield* send(credential, "POST", "/graphql", StatsAnswer, {
-      query: `query PullRequestStats(${params}){${fields}}`,
-      variables,
-    });
-    // A pull request GitHub can't find answers null beside an error: only it is left out.
-    if (body.data == null)
-      return yield* refusedIn(
-        credential,
-        body.errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
-      );
-    const data = body.data;
+    const pulls = yield* aliased(credential, "PullRequestStats", refs, "additions deletions");
     return refs.flatMap((ref, at) => {
-      const pull = data[`p${at}`]?.pullRequest;
-      return pull == null ? [] : [{ ref, additions: pull.additions, deletions: pull.deletions }];
+      const stat = decodeStat(pulls[at]);
+      return Exit.isSuccess(stat) ? [{ ref, ...stat.value }] : [];
     });
   }).pipe(Effect.withSpan("GitHub.statsOf"));
+
+/** So many pull requests' briefs in one request: a search page's rows. */
+export const BRIEFS_PER_REQUEST = SEARCH_MAX_ROWS;
+const BRIEF =
+  "title state isDraft headRefOid baseRefName mergeable mergeStateStatus latestOpinionatedReviews(first:50){nodes{state}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
+const decodeBrief = Schema.decodeUnknownExit(
+  Schema.Struct({
+    title: Schema.String,
+    state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+    isDraft: Schema.Boolean,
+    headRefOid: ReadHead,
+    baseRefName: Schema.String,
+    mergeable: Schema.String,
+    mergeStateStatus: Schema.String,
+    latestOpinionatedReviews: Nodes(Schema.Struct({ state: Schema.String })),
+    commits: Row.fields.commits,
+  }),
+);
+const STATES = { OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const;
+
+/** What GitHub says of up to `BRIEFS_PER_REQUEST` pull requests in one
+ * request, each at its place in `refs`: undefined for one it doesn't answer
+ * for (gone, private, or its repository renamed, which REST refuses too). */
+export const briefsOf = (
+  credential: Credential,
+  refs: readonly PrRef[],
+): Effect.Effect<readonly (PrBrief | undefined)[], HostFailure, Http> =>
+  aliased(credential, "PullRequestBriefs", refs, BRIEF, ",followRenames:false").pipe(
+    Effect.map((pulls) =>
+      pulls.map((each): PrBrief | undefined => {
+        const decoded = decodeBrief(each);
+        if (!Exit.isSuccess(decoded)) return undefined;
+        const pull = decoded.value;
+        const said = nodesOf(pull.latestOpinionatedReviews).map((review) => review.state);
+        const approved = said.includes("APPROVED") ? "approved" : null;
+        const state = pull.state === "OPEN" && pull.isDraft ? "draft" : STATES[pull.state];
+        return {
+          title: pull.title,
+          state,
+          head: pull.headRefOid,
+          base: pull.baseRefName,
+          checks: checksOf(pull),
+          verdict: said.includes("CHANGES_REQUESTED") ? "changes_requested" : approved,
+          // As `mergeOf` (`github.ts`) reads the same words from REST.
+          canMerge:
+            state === "open" &&
+            pull.mergeable === "MERGEABLE" &&
+            ["CLEAN", "HAS_HOOKS", "UNSTABLE"].includes(pull.mergeStateStatus),
+        };
+      }),
+    ),
+    Effect.withSpan("GitHub.briefsOf"),
+  );

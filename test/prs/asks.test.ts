@@ -531,10 +531,11 @@ describe("A pull request tool that declares asks", () => {
         );
         const written = writes(sent).length;
         const asked = quark.asked.length;
-        // When the lane read it, as a card says it.
-        const readAt = (yield* quark.read(gitService.prStatuses))[KEY]?.readAt ?? 0;
         decision.now = "cancelled";
         const declined = yield* Effect.exit(shape.call(own, at));
+        // When the lane read it, as a card says it: for the card, where only
+        // the background's light read had been since.
+        const readAt = (yield* quark.read(gitService.prStatuses))[KEY]?.readAt ?? 0;
         assert.strictEqual(failureOf(declined)._tag, "DECLINED");
         assert.strictEqual(quark.asked.length, asked + 1);
         assert.lengthOf(writes(sent), written);

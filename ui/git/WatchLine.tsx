@@ -4,7 +4,7 @@
 import { useCall, useLive } from "@matter/sdk/window";
 import { Button, Icon, ProblemNotice, Tooltip } from "@matter/ui";
 import { prKey } from "../../src/domain/prs/model.ts";
-import { gitService } from "../../src/git/service.ts";
+import { gitService, lastSaidOf } from "../../src/git/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { watchLineOf } from "./button.ts";
 
@@ -19,7 +19,7 @@ export function WatchLine({ thread }: { thread: Thread }) {
         return (
           pr !== undefined &&
           pr.mergedAt === null &&
-          statuses[prKey(pr.ref)]?.status?.state !== "closed"
+          lastSaidOf(statuses[prKey(pr.ref)])?.state !== "closed"
         );
       }).length,
   );

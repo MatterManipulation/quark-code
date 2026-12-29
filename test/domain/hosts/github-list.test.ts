@@ -7,7 +7,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import type { Credential } from "../../../src/domain/hosts/api.ts";
-import { searchPrs, searchQuery, statsOf } from "../../../src/domain/hosts/github-list.ts";
+import {
+  briefsOf,
+  searchPrs,
+  searchQuery,
+  statsOf,
+} from "../../../src/domain/hosts/github-list.ts";
 import { Http } from "../../../src/domain/hosts/http.ts";
 import type { ListAsk } from "../../../src/domain/prs/list.ts";
 import { fixture } from "../testing.ts";
@@ -223,6 +228,69 @@ describe("GitHub's diff stats for listed rows", () => {
           [2, 1, 0],
         ],
       );
+    }),
+  );
+
+  it.effect("reads many pull requests' badges in one request, a missing one alone left out", () =>
+    Effect.gen(function* () {
+      const pull = (change: object) => ({
+        pullRequest: {
+          title: "One",
+          state: "OPEN",
+          isDraft: false,
+          headRefOid: "abc1234",
+          baseRefName: "main",
+          mergeable: "MERGEABLE",
+          mergeStateStatus: "CLEAN",
+          latestOpinionatedReviews: { nodes: [{ state: "APPROVED" }] },
+          commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+          ...change,
+        },
+      });
+      const bodies: { query: string; variables: Record<string, unknown> }[] = [];
+      let text = JSON.stringify({
+        data: {
+          p0: pull({}),
+          p1: null,
+          p2: pull({ state: "MERGED" }),
+          p3: pull({
+            mergeStateStatus: "BLOCKED",
+            isDraft: true,
+            latestOpinionatedReviews: {
+              nodes: [{ state: "APPROVED" }, { state: "CHANGES_REQUESTED" }],
+            },
+            commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+          }),
+        },
+        errors: [{ type: "NOT_FOUND", path: ["p1"], message: "Could not resolve" }],
+      });
+      const layer = Layer.succeed(Http, {
+        send: (request) =>
+          Effect.sync(() => {
+            bodies.push(JSON.parse(request.body ?? "{}"));
+            return { status: 200, headers: {}, text };
+          }),
+      });
+      const odd = { host: "github.com", owner: 'a"b', name: "x){y}" } as const;
+      const refs = [1, 2, 3, 4].map((number) => ({ repo: odd, number }));
+      const briefs = yield* briefsOf(credential, refs).pipe(Effect.provide(layer));
+      assert.lengthOf(bodies, 1);
+      // Names go as variables, never into the query.
+      assert.notInclude(bodies[0]?.query, odd.name);
+      assert.strictEqual(bodies[0]?.variables.n3, odd.name);
+      assert.deepStrictEqual(
+        briefs.map((each) => each && [each.state, each.checks, each.verdict, each.canMerge]),
+        [
+          ["open", "passing", "approved", true],
+          undefined,
+          ["merged", "passing", "approved", false],
+          ["draft", null, "changes_requested", false],
+        ],
+      );
+      // Nothing answered at all is the request's failure, not four missing ones.
+      text = JSON.stringify({ data: null, errors: [{ message: "Something went wrong" }] });
+      const failed = yield* Effect.flip(briefsOf(credential, refs).pipe(Effect.provide(layer)));
+      assert.strictEqual(failed._tag, "HOST_REFUSED");
     }),
   );
 });

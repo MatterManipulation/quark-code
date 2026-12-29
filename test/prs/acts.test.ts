@@ -15,7 +15,7 @@ import { connectionsService } from "../../src/repositories/service.ts";
 import { failureOf, fixture, type Recorded } from "../domain/testing.ts";
 import { API, BITBUCKET_PULLS, PR_HEAD, prAnswers, withBitbucket } from "../git/git-testing.ts";
 import { threadOf } from "../threads-testing.ts";
-import { readAgain, readUntil, withPr } from "./prs-testing.ts";
+import { readUntil, withPr } from "./prs-testing.ts";
 
 const GRAPHQL = "POST https://api.github.com/graphql";
 const NONE_ALLOWED = {
@@ -782,14 +782,14 @@ describe("The acts on the pull request itself", () => {
         sent.filter((each) =>
           String(JSON.stringify(each.body)).includes("DisablePullRequestAutoMerge"),
         );
-      yield* readAgain(quark);
+      yield* quark.call(gitService.refreshPr, at);
       assert.lengthOf(off(), 0);
       // A push GitHub keeps auto-merge on through.
       const pull = JSON.parse(fixture("github/pull-15001.json"));
       pull.head.sha = MOVED;
       answers[`${API}/pulls/15001`] = { body: JSON.stringify(pull) };
-      yield* readAgain(quark);
-      yield* readAgain(quark);
+      yield* quark.call(gitService.refreshPr, at);
+      yield* quark.call(gitService.refreshPr, at);
       assert.lengthOf(off(), 0);
     }),
   );

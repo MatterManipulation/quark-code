@@ -77,6 +77,7 @@ import { draftCommit, draftPr } from "./drafts.ts";
 import { mergeOrigin } from "./merge-origin.ts";
 import {
   gitService,
+  lastSaidOf,
   NoPr,
   NoWorktree,
   PrMethodNotAllowed,
@@ -183,7 +184,15 @@ export const gitActs = Effect.gen(function* () {
     const pr = onBranch(yield* pulls.of(input.membershipId), branch);
     if (pr === null) return yield* new NoPr();
     const live = (yield* statuses.state.get)[prKey(pr.ref)];
-    return { thread, pr, status: live?.status ?? null };
+    return { thread, pr, status: live?.status ?? null, brief: live?.brief };
+  });
+
+  /** The same with its status read whole where a light read has been since. */
+  const keptWhole = Effect.fn("Git.keptWhole")(function* (input: At) {
+    const found = yield* kept(input);
+    if (found.brief === undefined) return found;
+    const read = yield* Effect.option(prLane.refresh(found.pr.ref, "paced"));
+    return Option.isNone(read) ? found : { ...found, status: read.value };
   });
 
   /** Refuses while the thread's agent runs a turn (`AGENT_WORKING`), unless
@@ -654,7 +663,7 @@ export const gitActs = Effect.gen(function* () {
 
   /** Marks the membership's draft pull request ready, where the host lets Code. */
   const markReady = Effect.fn(function* (input: At, guard: Guard) {
-    const { pr, status } = yield* kept(input);
+    const { pr, status } = yield* keptWhole(input);
     if (!capabilitiesOf(pr.ref.repo.host).actions.includes("ready"))
       return yield* new ReadyOnHost();
     if (status?.state !== "draft") return yield* new PrNotOpen();
@@ -800,7 +809,7 @@ export const gitActs = Effect.gen(function* () {
           if (
             now !== null &&
             now.branch === worktree.branch &&
-            live[prKey(now.ref)]?.status?.state !== "closed"
+            lastSaidOf(live[prKey(now.ref)])?.state !== "closed"
           )
             return [];
           const open = yield* Effect.exit(
@@ -829,6 +838,7 @@ export const gitActs = Effect.gen(function* () {
     draftByDefault,
     at,
     kept,
+    keptWhole,
     resting,
     readAndKeep,
     look,

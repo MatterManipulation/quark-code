@@ -13,10 +13,12 @@ import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { prService } from "../../src/prs/service.ts";
+import { threadsService } from "../../src/threads/service.ts";
 import { fixture, offScreen, write } from "../domain/testing.ts";
 import {
   API,
   acted,
+  briefs,
   looked,
   openPulls,
   PR_HEAD,
@@ -193,6 +195,44 @@ describe("Pull request tools", () => {
     }),
   );
 
+  it.effect("read one whole that only the background's light read has seen since", () =>
+    Effect.gen(function* () {
+      const answers = prAnswers();
+      const { quark, at, sent } = yield* withPr(answers);
+      yield* readUntil(quark, (state) => state === "open");
+      Object.assign(answers, briefs({ title: "Renamed there", isDraft: true }));
+      yield* TestClock.adjust("1 minute");
+      yield* readUntil(quark, (state) => state === "draft");
+      const statusReads = () => sent.filter((each) => each.url.includes("/check-runs?")).length;
+      const before = statusReads();
+      const own = quark.ownAgent((yield* threadOf(quark, at.threadId)).agentKey);
+      const read = yield* own.call(gitToolsService.readPullRequest, at);
+      assert.strictEqual(statusReads(), before + 1);
+      assert.isAbove(read.untrusted.checks.length, 0);
+    }),
+  );
+
+  it.effect("keep a merge the background's light read finds, and settle its thread", () =>
+    Effect.gen(function* () {
+      const answers = prAnswers();
+      const { quark, at, sent } = yield* withPr(answers);
+      yield* readUntil(quark, (state) => state === "open");
+      Object.assign(answers, briefs({ state: "MERGED" }));
+      const pulls = () => sent.filter((each) => each.url === `${PULLS}/15001`).length;
+      const before = pulls();
+      yield* TestClock.adjust("2 minutes");
+      yield* quark.until(gitService.pullRequests, (all) => all[at.membershipId]?.mergedAt != null);
+      yield* quark.until(threadsService.threads, (all) =>
+        all.some((each) => each.id === at.threadId && each.place._tag === "settled"),
+      );
+      assert.strictEqual(pulls(), before);
+      // Merged, nothing holds it: no light read asks of it again.
+      const asked = sent.length;
+      yield* TestClock.adjust("5 minutes");
+      assert.strictEqual(sent.length, asked);
+    }),
+  );
+
   it.effect("reads its activity on the lane, once a minute however often asked", () =>
     Effect.gen(function* () {
       const answers = {
@@ -362,6 +402,8 @@ describe("Pull request tools", () => {
         answers[`${PULLS}/15001`] = {
           body: JSON.stringify({ ...JSON.parse(fixture("github/pull-15001.json")), draft: true }),
         };
+        Object.assign(answers, briefs({ isDraft: true }));
+        yield* TestClock.adjust("1 minute");
         yield* readUntil(quark, (state) => state === "draft");
         const asked = quark.asked.length;
         const draft = yield* Effect.flip(
