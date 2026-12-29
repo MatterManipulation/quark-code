@@ -14,7 +14,6 @@
 import { useCall, useRead } from "@matter/sdk/window";
 import { Button, type MenuGroups, Segmented, TextField, Tooltip, useCompact } from "@matter/ui";
 import {
-  createContext,
   type ReactNode,
   type UIEvent,
   useCallback,
@@ -68,13 +67,12 @@ import {
   EditButton,
   InTabContext,
   MetaLine,
-  stateTone,
   useOpen,
   When,
 } from "./parts.tsx";
 import { answered, usePrShown } from "./reading.ts";
 import { ActivityUnavailable, Summary } from "./Summary.tsx";
-import { PrScopeContext } from "./scope.ts";
+import { PrScopeContext, usePrScope } from "./scope.ts";
 import { Timeline, TimelineGhost } from "./Timeline.tsx";
 
 const repositoryPage = (ref: KeptPr["ref"]) =>
@@ -125,7 +123,7 @@ function Crumbs({
       <button
         type="button"
         className="code-pr-number"
-        data-tone={state === null ? undefined : stateTone(state)}
+        data-tone={state ?? undefined}
         aria-label={`Open pull request #${kept.ref.number} on ${hostName(kept.ref.repo.host)}`}
         onClick={() => open(page)}
         onAuxClick={(event) => {
@@ -181,7 +179,7 @@ function TitleEditor({
    * the page names it already (`titled` false, a thread) only the editor shows. */
   phone?: { readonly titled: boolean; readonly asked: number } | undefined;
 }) {
-  const at = useAtOf();
+  const { at } = usePrScope();
   const save = useCall(prService.edit);
   const [draft, setDraft] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ title: string; since: number | null } | null>(null);
@@ -262,25 +260,16 @@ function TitleEditor({
   );
 }
 
-const AtContext = createContext<PrAt | null>(null);
-const useAtOf = () => {
-  const at = useContext(AtContext);
-  if (at === null) throw new Error("A pull request's part is drawn outside its tab.");
-  return at;
-};
-
 /** The base branch, warning where it moved on past the head (GitHub): its
  * card, T3's hover popover, floats over the window (`ui/floating.ts`). */
 function BaseBranch({
   base,
   freshness,
-  mergeable,
   update,
 }: {
   base: string;
+  /** How far it is behind, said only while its changes merge cleanly. */
   freshness: string | null;
-  /** The host says its changes merge cleanly. */
-  mergeable: boolean;
   update: ReactNode;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
@@ -316,7 +305,7 @@ function BaseBranch({
           aria-label={`Base branch ${base}`}
         >
           <span>{freshness}</span>
-          {mergeable && <span className="code-pr-muted">Changes can be cleanly merged.</span>}
+          <span className="code-pr-muted">Changes can be cleanly merged.</span>
           {update}
         </span>
       )}
@@ -503,12 +492,10 @@ function PrHeader({
   current,
   kept,
   repository,
-  detail,
   detailReadAt,
   breakdown,
   thread,
   live,
-  acts,
   again,
   refreshing,
   writeGuide,
@@ -521,7 +508,6 @@ function PrHeader({
   checks,
   checksState,
   checksStale,
-  activity,
   activityFailure,
   commentCount,
   approvals,
@@ -533,7 +519,6 @@ function PrHeader({
   current: Tab;
   kept: KeptPr;
   repository: string;
-  detail: Detail;
   detailReadAt: number | null;
   breakdown: Parameters<typeof BreakdownStat>[0]["breakdown"];
   thread: Thread | undefined;
@@ -541,7 +526,6 @@ function PrHeader({
     readonly status: Parameters<typeof HeaderActs>[0]["status"];
     readonly readAt: number | null;
   } | null;
-  acts: ReturnType<typeof usePrActs>;
   again: () => void;
   refreshing: boolean;
   writeGuide: () => void;
@@ -554,7 +538,6 @@ function PrHeader({
   checks: Parameters<typeof checksSummary>[0] | null;
   checksState: ReturnType<typeof checksStateOf> | null;
   checksStale: boolean;
-  activity: { readonly commits: readonly unknown[] } | null;
   activityFailure: unknown;
   commentCount: number | null;
   approvals: number;
@@ -565,6 +548,7 @@ function PrHeader({
     | { readonly titled: boolean; readonly titleAsked: number; readonly openSheet: () => void }
     | undefined;
 }) {
+  const { acts, activity, detail } = usePrScope();
   const isCondensed = useSyncExternalStore(headerScroll.subscribe, () => headerScroll.get(current));
   useLayoutEffect(() => {
     const wanted = headerScroll.compensation.current;
@@ -748,7 +732,6 @@ function PrHeader({
               <BaseBranch
                 base={detail.base}
                 freshness={freshness}
-                mergeable={detail.mergeability === "mergeable"}
                 update={<UpdateButtons detail={detail} acts={acts} />}
               />
               <span aria-label="receives changes from" role="img" className="code-pr-arrow">
@@ -868,7 +851,6 @@ export function PrDetail({
       ? status
       : undefined,
     undefined,
-    true,
     prService.live.member,
   );
   const live = shownPr.kind === "failed" ? null : (lastLive ?? null);
@@ -933,7 +915,7 @@ export function PrDetail({
     const link = diffLinkOf(url, kept.ref);
     if (link === null) return false;
     toCodeEvent(link.commit ?? undefined);
-    setReveal({ link, asked: Date.now() });
+    setReveal({ link });
     return true;
   });
   const inTab = useCallback((url: string) => inTabEvent(url), []);
@@ -947,7 +929,6 @@ export function PrDetail({
           digest,
           range: line === null ? null : { start: line, end: line, side: "right" },
         },
-        asked: Date.now(),
       });
     });
   });
@@ -1086,131 +1067,126 @@ export function PrDetail({
           : [],
       ];
   return (
-    <AtContext.Provider value={at}>
-      <InTabContext.Provider value={inTab}>
-        <PrScopeContext.Provider value={scope}>
-          <div className="code-pr-detail">
-            <PrHeader
-              headerScroll={headerScroll}
-              current={current}
-              kept={kept}
-              repository={repository}
-              detail={detail}
-              detailReadAt={value?.detail?.readAt ?? null}
-              breakdown={value?.breakdown?.value}
-              thread={thread}
-              live={live}
-              acts={acts}
-              again={again}
+    <InTabContext.Provider value={inTab}>
+      <PrScopeContext.Provider value={scope}>
+        <div className="code-pr-detail">
+          <PrHeader
+            headerScroll={headerScroll}
+            current={current}
+            kept={kept}
+            repository={repository}
+            detailReadAt={value?.detail?.readAt ?? null}
+            breakdown={value?.breakdown?.value}
+            thread={thread}
+            live={live}
+            again={again}
+            refreshing={refresh.busy}
+            writeGuide={guideWrite.start}
+            back={back}
+            showScopeRecovery={showScopeRecovery}
+            readFailure={readFailure}
+            detailScopeRefused={detailScopeRefused}
+            setTab={setTab}
+            showsApprove={showsApprove}
+            checks={checks}
+            checksState={checksState}
+            checksStale={checksStale}
+            activityFailure={activityFailure}
+            commentCount={commentCount}
+            approvals={approvals}
+            order={order}
+            setOrder={setOrder}
+            phone={
+              phone
+                ? { titled: page !== undefined, titleAsked, openSheet: () => setSheet(true) }
+                : undefined
+            }
+          />
+          <div
+            className="code-pr-bodies"
+            onScrollCapture={(event) => headerScroll.onScroll(current, event)}
+          >
+            {mounted.has("summary") && (
+              <div className="code-pr-body-tab" hidden={current !== "summary"}>
+                <Summary
+                  checks={checks}
+                  checksStale={checksStale}
+                  activityFailure={activityScopeRefused ? null : activityFailure}
+                  refresh={again}
+                  scroller={scrollers.summary}
+                  phone={phone ? { describe: describeAsked } : undefined}
+                />
+              </div>
+            )}
+            {mounted.has("guide") && (
+              <div className="code-pr-body-tab" hidden={current !== "guide"}>
+                <GuideTab
+                  active={current === "guide"}
+                  write={guideWrite}
+                  onOpenFile={openFile}
+                  onFinishReview={canReview ? openReview : null}
+                />
+              </div>
+            )}
+            {mounted.has("code") && (
+              <div className="code-pr-body-tab" hidden={current !== "code"}>
+                <CodeTab
+                  active={current === "code"}
+                  reveal={reveal}
+                  revealed={clearReveal}
+                  openReview={openReview}
+                  scroller={scrollers.code}
+                  commit={prCommit ?? null}
+                  pickCommit={pickCommit}
+                  treeFirst={page?.whole === true}
+                />
+              </div>
+            )}
+            {mounted.has("timeline") && (
+              <div className="code-pr-body-tab" hidden={current !== "timeline"}>
+                {activity === null ? (
+                  activityFailure !== null ? (
+                    <ActivityUnavailable failure={activityFailure} retry={again} />
+                  ) : (
+                    <TimelineGhost />
+                  )
+                ) : (
+                  <Timeline order={order} scroller={scrollers.timeline} />
+                )}
+              </div>
+            )}
+          </div>
+          {phone ? (
+            <PhoneActs
+              status={live?.status ?? null}
+              checksState={checksState}
+              refresh={again}
               refreshing={refresh.busy}
               writeGuide={guideWrite.start}
-              back={back}
-              showScopeRecovery={showScopeRecovery}
-              readFailure={readFailure}
-              detailScopeRefused={detailScopeRefused}
-              setTab={setTab}
-              showsApprove={showsApprove}
+              first={first}
+              thread={thread}
+              reviewAsked={reviewAsked}
+              commentDraft={page?.commentDraft}
+            />
+          ) : (
+            <Composer
+              reviewAsked={reviewAsked}
+              {...(page?.commentDraft === undefined ? {} : { commentDraft: page.commentDraft })}
+            />
+          )}
+          {sheet && (
+            <DetailsSheet
               checks={checks}
               checksState={checksState}
               checksStale={checksStale}
-              activity={activity}
-              activityFailure={activityFailure}
-              commentCount={commentCount}
-              approvals={approvals}
-              order={order}
-              setOrder={setOrder}
-              phone={
-                phone
-                  ? { titled: page !== undefined, titleAsked, openSheet: () => setSheet(true) }
-                  : undefined
-              }
+              showsApprove={showsApprove}
+              breakdown={value?.breakdown?.value}
+              refresh={again}
+              close={() => setSheet(false)}
             />
-            <div
-              className="code-pr-bodies"
-              onScrollCapture={(event) => headerScroll.onScroll(current, event)}
-            >
-              {mounted.has("summary") && (
-                <div className="code-pr-body-tab" hidden={current !== "summary"}>
-                  <Summary
-                    checks={checks}
-                    checksStale={checksStale}
-                    activityFailure={activityScopeRefused ? null : activityFailure}
-                    refresh={again}
-                    scroller={scrollers.summary}
-                    phone={phone ? { describe: describeAsked } : undefined}
-                  />
-                </div>
-              )}
-              {mounted.has("guide") && (
-                <div className="code-pr-body-tab" hidden={current !== "guide"}>
-                  <GuideTab
-                    active={current === "guide"}
-                    write={guideWrite}
-                    onOpenFile={openFile}
-                    onFinishReview={canReview ? openReview : null}
-                  />
-                </div>
-              )}
-              {mounted.has("code") && (
-                <div className="code-pr-body-tab" hidden={current !== "code"}>
-                  <CodeTab
-                    active={current === "code"}
-                    reveal={reveal}
-                    revealed={clearReveal}
-                    openReview={openReview}
-                    scroller={scrollers.code}
-                    commit={prCommit ?? null}
-                    pickCommit={pickCommit}
-                    treeFirst={page?.whole === true}
-                  />
-                </div>
-              )}
-              {mounted.has("timeline") && (
-                <div className="code-pr-body-tab" hidden={current !== "timeline"}>
-                  {activity === null ? (
-                    activityFailure !== null ? (
-                      <ActivityUnavailable failure={activityFailure} retry={again} />
-                    ) : (
-                      <TimelineGhost />
-                    )
-                  ) : (
-                    <Timeline order={order} scroller={scrollers.timeline} />
-                  )}
-                </div>
-              )}
-            </div>
-            {phone ? (
-              <PhoneActs
-                status={live?.status ?? null}
-                checksState={checksState}
-                refresh={again}
-                refreshing={refresh.busy}
-                writeGuide={guideWrite.start}
-                first={first}
-                thread={thread}
-                reviewAsked={reviewAsked}
-                commentDraft={page?.commentDraft}
-              />
-            ) : (
-              <Composer
-                reviewAsked={reviewAsked}
-                {...(page?.commentDraft === undefined ? {} : { commentDraft: page.commentDraft })}
-              />
-            )}
-            {sheet && (
-              <DetailsSheet
-                checks={checks}
-                checksState={checksState}
-                checksStale={checksStale}
-                showsApprove={showsApprove}
-                breakdown={value?.breakdown?.value}
-                refresh={again}
-                close={() => setSheet(false)}
-              />
-            )}
-          </div>
-        </PrScopeContext.Provider>
-      </InTabContext.Provider>
-    </AtContext.Provider>
+          )}
+        </div>
+      </PrScopeContext.Provider>
+    </InTabContext.Provider>
   );
 }

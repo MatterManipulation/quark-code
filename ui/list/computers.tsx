@@ -16,7 +16,7 @@ import {
   useNavigate,
   useUnreached,
 } from "@matter/sdk/window";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { gitService, type PrLive } from "../../src/git/service.ts";
 import { threadListService } from "../../src/list/service.ts";
 import type { TurnLive } from "../../src/list/status.ts";
@@ -67,33 +67,52 @@ const readOf = <A,>(entries: readonly Everywhere<A>[]) =>
 export function useComputers(opened: Thread | undefined): readonly Computer[] {
   const threads = useEverywhere(threadsService.threads);
   const unreached = useUnreached();
-  const agents = readOf(useEverywhere(threadsService.agents));
-  const settingUp = readOf(useEverywhere(threadsService.settingUp));
-  const turns = readOf(useEverywhere(threadListService.turns));
-  const repositories = readOf(useEverywhere(repositoriesService.repositories));
-  const kept = readOf(useEverywhere(gitService.pullRequests));
-  const live = readOf(useEverywhere(gitService.prStatuses));
-  return threads.map(({ on, name, icon, own, read }) => {
-    const listed = read.state === "ready" ? read.value : [];
-    return {
-      on,
-      name,
-      icon,
-      own,
-      away: unreached.some((each) => each.on === on),
-      read,
-      threads:
-        own && opened && !listed.some((thread) => thread.id === opened.id)
-          ? [...listed, opened]
-          : listed,
-      agents: (agents.get(on) ?? NOTHING) as Computer["agents"],
-      settingUp: (settingUp.get(on) ?? NOTHING) as Computer["settingUp"],
-      turns: (turns.get(on) ?? NOTHING) as Computer["turns"],
-      repositories: (repositories.get(on) ?? NONE) as Computer["repositories"],
-      kept: (kept.get(on) ?? NOTHING) as Computer["kept"],
-      live: (live.get(on) ?? NOTHING) as Computer["live"],
-    };
-  });
+  const everyAgents = useEverywhere(threadsService.agents);
+  const everySettingUp = useEverywhere(threadsService.settingUp);
+  const everyTurns = useEverywhere(threadListService.turns);
+  const everyRepositories = useEverywhere(repositoriesService.repositories);
+  const everyKept = useEverywhere(gitService.pullRequests);
+  const everyLive = useEverywhere(gitService.prStatuses);
+  // The same list until one of its reads moves: the page sorts and groups by it.
+  return useMemo(() => {
+    const agents = readOf(everyAgents);
+    const settingUp = readOf(everySettingUp);
+    const turns = readOf(everyTurns);
+    const repositories = readOf(everyRepositories);
+    const kept = readOf(everyKept);
+    const live = readOf(everyLive);
+    return threads.map(({ on, name, icon, own, read }) => {
+      const listed = read.state === "ready" ? read.value : [];
+      return {
+        on,
+        name,
+        icon,
+        own,
+        away: unreached.some((each) => each.on === on),
+        read,
+        threads:
+          own && opened && !listed.some((thread) => thread.id === opened.id)
+            ? [...listed, opened]
+            : listed,
+        agents: (agents.get(on) ?? NOTHING) as Computer["agents"],
+        settingUp: (settingUp.get(on) ?? NOTHING) as Computer["settingUp"],
+        turns: (turns.get(on) ?? NOTHING) as Computer["turns"],
+        repositories: (repositories.get(on) ?? NONE) as Computer["repositories"],
+        kept: (kept.get(on) ?? NOTHING) as Computer["kept"],
+        live: (live.get(on) ?? NOTHING) as Computer["live"],
+      };
+    });
+  }, [
+    threads,
+    unreached,
+    everyAgents,
+    everySettingUp,
+    everyTurns,
+    everyRepositories,
+    everyKept,
+    everyLive,
+    opened,
+  ]);
 }
 
 /** A call's outcome, as the list reads it. */
@@ -105,8 +124,8 @@ export type Outcome = {
 type Run<I> = (input: I) => Promise<Outcome>;
 
 /** The calls the list makes itself on one computer's run: placing, moves
- * and their Undo, the acts on several picked threads, seeing a thread, and
- * opening one there (the kit's navigate for that computer). */
+ * and their Undo, the acts on several picked threads, and opening one there
+ * (the kit's navigate for that computer). */
 export interface Calls {
   readonly place: Run<{
     threadId: ThreadId;
@@ -118,7 +137,6 @@ export interface Calls {
   readonly unsettle: Run<{ threadId: ThreadId }>;
   readonly remove: Run<{ threadIds: readonly ThreadId[] }>;
   readonly markUnread: Run<{ threadIds: readonly ThreadId[] }>;
-  readonly seen: Run<{ threadId: ThreadId }>;
   readonly open: Navigate<typeof views>;
 }
 
@@ -132,7 +150,6 @@ function CallsOfRun({ on, calls }: { on: OnKey; calls: CallsBy }) {
   const unsettle = useCall(threadListService.unsettle);
   const remove = useCall(threadListService.delete);
   const markUnread = useCall(threadListService.markUnread);
-  const seen = useCall(threadListService.seen);
   const open = useNavigate<typeof views>();
   useLayoutEffect(() => {
     calls.set(on, {
@@ -142,7 +159,6 @@ function CallsOfRun({ on, calls }: { on: OnKey; calls: CallsBy }) {
       unsettle: unsettle.run,
       remove: remove.run,
       markUnread: markUnread.run,
-      seen: seen.run,
       open,
     } as Calls);
     return () => {
@@ -196,7 +212,6 @@ export const notReachedCalls = (name: string): Calls => {
     unsettle: refused,
     remove: refused,
     markUnread: refused,
-    seen: refused,
     // Nothing opens on a computer not reached.
     open: () => {},
   };

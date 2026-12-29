@@ -15,7 +15,7 @@ import type { Whitespace } from "../domain/diffs/shapes.ts";
 import type { HostFailure } from "../domain/hosts/failures.ts";
 import type { HostDiff } from "../domain/hosts/github.ts";
 import type { Hosts } from "../domain/hosts/hosts.ts";
-import type { PrActivity, PrDetail, PrVerdict } from "../domain/prs/detail.ts";
+import type { PrActivity, PrDetail, PrStanding, PrVerdict } from "../domain/prs/detail.ts";
 import { capabilitiesOf, type PrAct } from "../domain/prs/detail.ts";
 import {
   anchorOf,
@@ -33,7 +33,7 @@ import {
   githubOnly,
   PrHeadMoved,
   type PrHostCannot,
-  type PrNotAllowed,
+  PrNotAllowed,
   PrReviewCut,
 } from "../domain/prs/failures.ts";
 import {
@@ -41,6 +41,7 @@ import {
   type Part,
   type PrLane,
   READ_GAP,
+  type ShownRead,
   samePart,
   shownName,
 } from "../domain/prs/lane.ts";
@@ -58,7 +59,7 @@ import type { ViewedMarkStore } from "./viewed-marks.ts";
 import { viewedOf } from "./viewed-marks.ts";
 
 /** A commit's diff never changes: T3's `COMMIT_DIFF_CACHE_TTL`. */
-export const COMMIT_DIFF_GAP = MERGED_GAP;
+const COMMIT_DIFF_GAP = MERGED_GAP;
 /** Viewed marks: T3's `FILES_VIEWED_CACHE_TTL`. */
 export const VIEWED_GAP = Duration.seconds(15);
 /** Files a page of the window's diff holds at most. */
@@ -77,6 +78,10 @@ export const cursorOf = (cursor: string | null): { page: number | null; offset: 
   const page = Number(match[1]);
   return { page: page === 0 ? null : page, offset: Number(match[2]) };
 };
+
+/** The cursor `cursorOf` reads, for what follows file `at` of the host's page. */
+const nextOf = (diff: HostDiff, hostPage: number | null, at: number): string | null =>
+  at < diff.files.length ? `${hostPage ?? 0}:${at}` : diff.next === null ? null : `${diff.next}:0`;
 
 const charactersOf = (file: PrDiffFile) =>
   file.lines.kind === "text"
@@ -122,20 +127,11 @@ export const pageOf = (
   }
   return {
     files,
-    next:
-      at < diff.files.length
-        ? `${hostPage ?? 0}:${at}`
-        : diff.next === null
-          ? null
-          : `${diff.next}:0`,
+    next: nextOf(diff, hostPage, at),
     withheldPart: files.some((file) => file.withheld || file.kind === "binary"),
     withheldReadable: diff.withheldReadable,
   };
 };
-
-/** Whether `line` on `side` is a line of a file's hunks: where a comment can go. */
-export const onDiff = (file: PrDiffFile, line: number, side: "left" | "right"): boolean =>
-  hunkOf(file.lines, line, side) !== null;
 
 /** The lane's key for a read of the host's diff: the head the tab shows, so
  * a push reads a new one. */
@@ -143,7 +139,7 @@ const diffKey = (ref: PrRef, head: string, commit: string | null, page: number |
   `${prKey(ref)}|${head}|${commit ?? ""}|${page ?? ""}`;
 
 /** A part as the window has it. */
-const shownPart = <A, B>(part: Part<A> | undefined, map: (value: A) => B) => ({
+export const shownPart = <A, B>(part: Part<A> | undefined, map: (value: A) => B) => ({
   value: part?.held == null ? null : map(part.held.value),
   readAt: part?.held?.readAt ?? null,
   failure: part?.failure == null ? null : failureAt(part.failure.failure, part.failure.at),
@@ -176,23 +172,23 @@ export const codeActs = (deps: CodeDeps) => {
   const { hosts, prLane, marks, runScope } = deps;
 
   /** One read of the host's diff, kept for its pace. */
-  const hostDiff = (
+  const diffRead = (
     ref: PrRef,
     head: string,
     commit: string | null,
     page: number | null,
     asked: "paced" | "now" = "paced",
   ) =>
-    prLane
-      .kept(
-        "diff",
-        diffKey(ref, head, commit, page),
-        ref.repo.host,
-        hosts.diff(ref, { commit, page }),
-        asked,
-        () => (commit === null ? READ_GAP : COMMIT_DIFF_GAP),
-      )
-      .pipe(Effect.map(({ value }) => value));
+    prLane.kept(
+      "diff",
+      diffKey(ref, head, commit, page),
+      ref.repo.host,
+      hosts.diff(ref, { commit, page }),
+      asked,
+      () => (commit === null ? READ_GAP : COMMIT_DIFF_GAP),
+    );
+  const hostDiff = (...asked: Parameters<typeof diffRead>) =>
+    Effect.map(diffRead(...asked), ({ value }) => value);
 
   /** A changed file by its path, page after page of the host's diff until found. */
   const fileInDiff = Effect.fn("PullRequests.fileInDiff")(function* (
@@ -225,6 +221,22 @@ export const codeActs = (deps: CodeDeps) => {
     return files;
   });
 
+  /** A read the window shows, held on the lane while it does. */
+  const shownRead = <A, B>(shown: ShownRead<A>, map: (value: A) => B) => {
+    const name = shownName(shown);
+    return Stream.unwrap(
+      Effect.as(
+        prLane.showRead(shown),
+        prLane.shownReads.pipe(
+          Stream.map((all) => all.get(name)),
+          Stream.filter((part) => part !== undefined),
+          Stream.changesWith(samePart),
+          Stream.map((part) => shownPart(part as Part<A>, map)),
+        ),
+      ),
+    );
+  };
+
   /** The window's page of the diff while it shows it, held on the lane. */
   const diffShown = (input: {
     readonly ref: PrRef;
@@ -241,22 +253,7 @@ export const codeActs = (deps: CodeDeps) => {
       read: hosts.diff(input.ref, { commit: input.commit, page }),
       pace: () => (input.commit === null ? READ_GAP : COMMIT_DIFF_GAP),
     };
-    const name = shownName(shown);
-    return Stream.unwrap(
-      Effect.as(
-        prLane.showRead(shown),
-        prLane.shownReads.pipe(
-          Stream.map((all) => all.get(name)),
-          Stream.filter((part) => part !== undefined),
-          Stream.changesWith(samePart),
-          Stream.map((part) =>
-            shownPart(part as Part<HostDiff>, (diff) =>
-              pageOf(diff, page, offset, input.whitespace),
-            ),
-          ),
-        ),
-      ),
-    );
+    return shownRead(shown, (diff) => pageOf(diff, page, offset, input.whitespace));
   };
 
   /** The viewer's viewed marks: the host's on GitHub, Code's on Bitbucket,
@@ -291,18 +288,7 @@ export const codeActs = (deps: CodeDeps) => {
       read: viewedRead(ref),
       pace: () => VIEWED_GAP,
     };
-    const name = shownName(shown);
-    return Stream.unwrap(
-      Effect.as(
-        prLane.showRead(shown),
-        prLane.shownReads.pipe(
-          Stream.map((all) => all.get(name)),
-          Stream.filter((part) => part !== undefined),
-          Stream.changesWith(samePart),
-          Stream.map((part) => shownPart(part as Part<PrFilesViewed>, (value) => value)),
-        ),
-      ),
-    );
+    return shownRead(shown, (viewed) => viewed);
   };
 
   /** Ticks or unticks files: GitHub's own marks, or Code's with the revision
@@ -387,13 +373,23 @@ export const codeActs = (deps: CodeDeps) => {
     return lines.slice(input.from - 1, Math.max(input.from - 1, input.to));
   });
 
-  /** Refused unless the host takes `verdict` and the viewer may give it, as
-   * the host says now: before a card asks the person for a yes to it. */
-  const mayGive = Effect.fn("PullRequests.mayGive")(function* (ref: PrRef, verdict: PrVerdict) {
-    const { detail } = yield* deps.checked(ref, "review", () => true);
+  /** Refused unless the host takes the verdict and these line comments, and
+   * the viewer, standing as read, may give them. */
+  const mayReview = Effect.fn("PullRequests.mayReview")(function* (
+    ref: PrRef,
+    standing: PrStanding,
+    verdict: PrVerdict,
+    comments: readonly PrReviewComment[],
+  ) {
+    if (comments.length > 0) {
+      yield* deps.support(ref, "line-comment");
+      if (comments.some((comment) => comment.start !== undefined))
+        yield* deps.support(ref, "range-comment");
+      if (!standing.permissions.comment) return yield* new PrNotAllowed({ action: "review" });
+    }
     if (
-      !detail.capabilities.review.verdicts.includes(verdict) ||
-      !detail.viewer.permissions.verdicts.includes(verdict)
+      !capabilitiesOf(ref.repo.host).review.verdicts.includes(verdict) ||
+      !standing.permissions.verdicts.includes(verdict)
     )
       return yield* new PrVerdictNotAllowed({ verdict });
   });
@@ -416,22 +412,9 @@ export const codeActs = (deps: CodeDeps) => {
   ) {
     if (input.verdict !== "approve" && input.body.trim() === "" && input.comments.length === 0)
       return yield* new PrReviewEmpty();
-    if (input.comments.length > 0) {
-      yield* deps.support(input.ref, "line-comment");
-      if (input.comments.some((comment) => comment.start !== undefined))
-        yield* deps.support(input.ref, "range-comment");
-    }
     if (checkedAt === undefined) {
-      const { detail } = yield* deps.checked(
-        input.ref,
-        "review",
-        (detail) => detail.viewer.permissions.comment || input.comments.length === 0,
-      );
-      if (
-        !detail.capabilities.review.verdicts.includes(input.verdict) ||
-        !detail.viewer.permissions.verdicts.includes(input.verdict)
-      )
-        return yield* new PrVerdictNotAllowed({ verdict: input.verdict });
+      const { detail } = yield* deps.checked(input.ref, "review", () => true);
+      yield* mayReview(input.ref, detail.viewer, input.verdict, input.comments);
     }
     // The head reviewed is the head now, as the host says: GitHub binds the
     // review to it, and Bitbucket asks again before each of its requests.
@@ -582,7 +565,7 @@ export const codeActs = (deps: CodeDeps) => {
     });
 
   return {
-    hostDiff,
+    diffRead,
     allFiles,
     diffShown,
     viewedShown,
@@ -591,9 +574,9 @@ export const codeActs = (deps: CodeDeps) => {
     diffFile,
     unfold,
     review,
+    mayReview,
     postedComments,
     onLines,
-    mayGive,
     reply,
     threadOf,
     threadComments,
@@ -675,11 +658,6 @@ export const agentPage = (
   }
   return {
     files,
-    next:
-      at < diff.files.length
-        ? `${hostPage ?? 0}:${at}`
-        : diff.next === null
-          ? null
-          : `${diff.next}:0`,
+    next: nextOf(diff, hostPage, at),
   };
 };

@@ -112,7 +112,7 @@ export function Sections({
             title: titleOf(membership),
             own: splitName(titleOf(membership), prefix).own,
             branch: membership.worktree._tag === "planned" ? null : membership.worktree.branch,
-            comparison: section.shown._tag === "compared" ? section.shown.comparison : undefined,
+            comparison: section.shown.comparison,
           },
         ]
       : [],
@@ -245,7 +245,7 @@ export function Sections({
                   />
                 ) : (
                   <header className="code-section-head">
-                    <h3 className="code-section-name" title={title}>
+                    <h3 className="code-section-name code-truncate" title={title}>
                       {splitName(title, prefix).own}
                     </h3>
                   </header>
@@ -315,7 +315,6 @@ function SectionBody({
   name: string | undefined;
   active: boolean;
 }) {
-  const restore = useCall(threadsService.runSetup);
   const state = (() => {
     switch (shown._tag) {
       case "compared":
@@ -340,19 +339,7 @@ function SectionBody({
       case "absent":
         return <ListState>It joined the thread after this turn.</ListState>;
       case "removed":
-        return (
-          <div className="code-review-state">
-            <p className="code-hint">This worktree was removed.</p>
-            <ProblemNotice problem={restore.problem} />
-            <Button
-              size="sm"
-              busy={restore.busy}
-              onClick={() => void restore.run({ membershipId: membership.id })}
-            >
-              Restore
-            </Button>
-          </div>
-        );
+        return null;
       case "failed":
         return (
           <Failed
@@ -394,7 +381,7 @@ function Failed({
   return (
     <div className="code-review-state">
       <ProblemNotice problem={problemOf(failure)} />
-      {/* Code checks the thread again: the header reads with the panels. */}
+      {/* Code checks the thread again: the details card reads with the panels. */}
       <Button
         size="sm"
         onClick={() => {

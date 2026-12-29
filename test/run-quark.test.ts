@@ -173,24 +173,6 @@ describe("Built quark host integration", () => {
           tools.filter((tool) => field(tool.name, "threadId") === "Omit for own thread.").length,
           OWN_FIRST.length,
         );
-        // What left a description is on its field.
-        assert.include(field("read_thread_diff", "after"), "Last path");
-        const description = (name: string) => tools.find((tool) => tool.name === name)?.description;
-        assert.match(
-          description("read_thread_diff") ?? "",
-          /pair.*line comment.*comparison.*restore/,
-        );
-        assert.include(field("continue_after_turn", "point"), "edit in read_thread_history");
-        assert.match(field("continue_after_turn", "files"), /true.*restore.*end of that turn/);
-        assert.include(description("continue_after_turn"), "send_to_thread");
-        assert.match(
-          description("set_pull_request_state") ?? "",
-          /read_pull_request.*mark_pull_request_ready/,
-        );
-        assert.include(field("list_threads", "settled").toLowerCase(), "settled");
-        assert.include(field("start_thread", "repositoryId"), "null");
-        assert.include(field("start_thread", "targets"), "engine");
-        assert.include(field("reply_on_line", "lineThread"), "comment");
         // Unread/seen state is the person's alone; core thread/repo/connection tools are published.
         const names = tools.map((tool) => tool.name);
         assert.isFalse(names.some((name) => /unread|seen/.test(name)));

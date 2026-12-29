@@ -78,6 +78,11 @@ it.effect("mixed intervals skip older repositories not due yet, then take the st
   }),
 );
 
+// Its record's write can fail after the clone.
+it("a cloned repository with no record is due", () => {
+  assert.isTrue(Option.isSome(dueRepo([repository("lost")], {}, null, SYNC_MS)));
+});
+
 it("253 quiet repositories share about one fetch a minute, with the original minimum gap", () => {
   const repos = Array.from({ length: 253 }, (_, at) => repository(String(at)));
   assert.strictEqual(spacingFor(repos, {}), SYNC_TICK_MS);

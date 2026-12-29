@@ -24,7 +24,7 @@ import { asksTrust, pickedAfter, shownPaths } from "./button.ts";
 import { DialogFile } from "./DialogFile.tsx";
 import { Running } from "./Running.tsx";
 
-const STILL_WAITING =
+export const STILL_WAITING =
   "Still waiting on Git. A signing or hook prompt may be open in another window.";
 
 type Committed = {
@@ -300,6 +300,7 @@ export function CommitDialog({
             )}
           </div>
         )}
+        <ProblemNotice problem={trust.problem?.code === "DECLINED" ? undefined : trust.problem} />
         {committing && look !== null && one !== undefined && (
           <Running
             method={gitService.commit}
@@ -339,7 +340,6 @@ export function CommitDialog({
             </Button>
           )}
           <Button onClick={committing ? () => setCommitting(false) : close}>Cancel</Button>
-          <ProblemNotice problem={push.problem} />
           <Button
             type="submit"
             variant={look?.remote ? undefined : "primary"}
@@ -356,7 +356,7 @@ export function CommitDialog({
             <Button
               variant="primary"
               disabled={!ready}
-              busy={committing || push.busy || trust.busy}
+              busy={committing || trust.busy}
               onClick={() => void commit(true)}
             >
               Commit and push

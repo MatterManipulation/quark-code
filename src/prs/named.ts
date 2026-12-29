@@ -1,6 +1,7 @@
 // The pull request an agent's call names (`name.ts`): a pull request no
 // thread holds is acted on and read all the same, by its address.
 import * as Effect from "effect/Effect";
+import { sameRepo } from "../domain/hosts/repo.ts";
 import { type PrRef, prKey } from "../domain/prs/model.ts";
 import { type GitActs, hostRepo } from "../git/acts.ts";
 import { Repositories } from "../repositories/repositories.ts";
@@ -11,23 +12,12 @@ import { toolThread } from "../threads/tool-thread.ts";
 import { type PrNamed, PrNotInCode, PrNotNamed, prOfUrl } from "./name.ts";
 import { PullRequests } from "./prs.ts";
 
-/** `ref`, if it is a pull request of a repository Code has: one by its
- * page's address, an agent's, or the Pull requests page's. */
-export const ofCode = (repositories: (typeof Repositories)["Service"], ref: PrRef) =>
-  Effect.as(repositoryOf(repositories, ref), ref);
-
 /** The one of Code's repositories `ref` is in. */
 export const repositoryOf = (repositories: (typeof Repositories)["Service"], ref: PrRef) =>
   Effect.gen(function* () {
-    const same = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
     const found = (yield* repositories.state.get).find((repository) => {
       const repo = hostRepo(repository);
-      return (
-        repo !== null &&
-        repo.host === ref.repo.host &&
-        same(repo.owner, ref.repo.owner) &&
-        same(repo.name, ref.repo.name)
-      );
+      return repo !== null && sameRepo(repo, ref.repo);
     });
     if (found === undefined) return yield* new PrNotInCode();
     return found;
@@ -57,9 +47,12 @@ export const prNamer = (acts: GitActs) =>
       readonly url?: string;
     }) {
       if (given.url !== undefined && given.membershipId === undefined) {
-        const ref = prOfUrl(given.url);
-        if (ref === null) return yield* new PrNotInCode();
-        yield* ofCode(repositories, ref);
+        const asked = prOfUrl(given.url);
+        if (asked === null) return yield* new PrNotInCode();
+        // As the clone's own address writes it, which threads hold theirs by:
+        // a host takes any capitals, `prKey` doesn't.
+        const repo = hostRepo(yield* repositoryOf(repositories, asked)) ?? asked.repo;
+        const ref = { repo, number: asked.number };
         const held = yield* heldBy(ref);
         if (held !== undefined) return held satisfies PrNamed;
         return { at: null, pr: { ref, branch: "", mergedAt: null } } satisfies PrNamed;

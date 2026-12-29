@@ -5,13 +5,12 @@ import type { QuarkState } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import type { ChosenRepositories, ChosenRow } from "../stored/chosen.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
 import { published, type Reading, Store } from "../stored/store.ts";
 import { MembershipNotFound } from "../threads/service.ts";
-import { Threads } from "../threads/threads.ts";
+import { syncedOnDelete, Threads } from "../threads/threads.ts";
 import { gitService } from "./service.ts";
 
 export class Chosen extends Context.Service<
@@ -43,12 +42,7 @@ export class Chosen extends Context.Service<
       const rows = (db: Reading): ChosenRepositories =>
         Object.fromEntries(db.all(all).map((row) => [row.thread_id, row.thread_repository_id]));
       const { state, change, sync } = yield* published(gitService.chosen, rows);
-      // A thread gone takes its row (the cascade): the copy follows.
-      yield* threads.deleted.changes.pipe(
-        Stream.drop(1),
-        Stream.runForEach(() => sync.pipe(Effect.ignore)),
-        Effect.forkScoped,
-      );
+      yield* syncedOnDelete(threads, sync);
       return Chosen.of({
         state,
         of: (thread) =>
