@@ -8,7 +8,7 @@
 // of their own, so a value that stays away holds back only the part that draws it.
 import type { SettingRef, StateRef } from "@matter/sdk";
 import { useLive, useSetting } from "@matter/sdk/window";
-import { type ReactNode, Suspense } from "react";
+import { Component, type ReactNode, Suspense } from "react";
 import { drawerService } from "../../src/around/drawer-service.ts";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
@@ -113,11 +113,25 @@ function Ask({ of }: { of: Asked[number] }) {
   return null;
 }
 
+/** Draws nothing once what it asks for has failed: what reads that state
+ * itself is what fails for it, and says so. */
+class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
 /** Asks for all of `of` in one trip, and draws nothing: `useLive` after
  * `useLive` asks for each only once the one before has come. */
 export const Asks = ({ of }: { of: Asked }) =>
   of.map((each) => (
-    <Part key={each.kind === "setting" ? each.key : each.member}>
-      <Ask of={each} />
-    </Part>
+    <Quiet key={`${each.kind} ${each.kind === "setting" ? each.key : each.member}`}>
+      <Part>
+        <Ask of={each} />
+      </Part>
+    </Quiet>
   ));

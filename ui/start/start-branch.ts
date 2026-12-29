@@ -20,12 +20,15 @@ export function useStartBranch(repository: RepositoryId | undefined) {
   );
   const fetchedAt = repository === undefined ? null : (records[repository]?.fetchedAt ?? null);
   const { again } = branches;
-  // The fetch this read began after: only one since is read again.
-  const readAt = useRef(fetchedAt);
+  // The repository read and the fetch its read began after: only a fetch
+  // since is read again, as another repository picked is read anew.
+  const read = useRef({ repository, fetchedAt });
   useEffect(() => {
-    if (fetchedAt !== null && fetchedAt !== readAt.current) again();
-    readAt.current = fetchedAt;
-  }, [fetchedAt, again]);
+    const { current } = read;
+    read.current = { repository, fetchedAt };
+    if (current.repository === repository && fetchedAt !== null && fetchedAt !== current.fetchedAt)
+      again();
+  }, [repository, fetchedAt, again]);
   const listed =
     branches.kind === "ready"
       ? branches.value
