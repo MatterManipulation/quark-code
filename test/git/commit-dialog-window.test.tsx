@@ -178,6 +178,47 @@ test("commit and push keeps the successful commit and retries only its exact hea
   ]);
 });
 
+test("a push after the commit that takes long says so, and can be cancelled", async () => {
+  const made = {
+    commit: "c".repeat(40),
+    branch: LOOK.branch,
+    handed: LOOK.tree,
+    hookChanged: [],
+  };
+  const code = backend((member) =>
+    member === "push"
+      ? new Promise(() => {})
+      : {
+          ok: true,
+          value:
+            member === "look"
+              ? { ...LOOK, remote: true }
+              : member === "draftCommit"
+                ? "Fix login"
+                : member === "commit"
+                  ? made
+                  : null,
+        },
+  );
+  await state(code);
+  const closed: unknown[] = [];
+  await drawn(code.port, () => (
+    <CommitDialog
+      at={at}
+      repository={{ id: "r1" as never, title: "app" }}
+      onClose={(committed) => closed.push(committed)}
+    />
+  ));
+  await act(async () => button(document.body, "Commit and push")?.click());
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  expect(dialog?.textContent).toContain("Pushing the committed changes");
+  expect(dialog?.textContent).not.toContain("Still waiting on Git");
+  await code.set("stillWaiting", [at.membershipId]);
+  expect(dialog?.textContent).toContain("Still waiting on Git");
+  await act(async () => button(document.body, "Cancel")?.click());
+  expect(closed).toEqual([made]);
+});
+
 test("a repository that can't be trusted says why, and nothing is committed", async () => {
   const code = backend((member) =>
     member === "trust"

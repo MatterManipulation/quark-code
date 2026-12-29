@@ -285,6 +285,10 @@ export const atFailures = [
   ...gitFailures,
 ];
 
+/** How long the person's own commit, push and merge may take: Git gives their
+ * hooks, signing and the network ten minutes, with checks on either side. */
+export const OWN_GIT_WAITS = "15 minutes";
+
 export const gitService = defineService("git", {
   /** The memberships whose commit or push Git has been on for over ten
    * seconds: a hook or a signing prompt may be waiting in another window. */
@@ -372,8 +376,7 @@ export const gitService = defineService("git", {
   /** Commits exactly what was shown, as the person's Git does: their hooks
    * and signing; refused if any of it moved. Answers what a hook changed. */
   commit: {
-    // Git gives hooks and signing ten minutes, with capture and checks on either side.
-    timeout: "15 minutes",
+    timeout: OWN_GIT_WAITS,
     input: {
       ...at,
       shown: Shown,
@@ -410,6 +413,7 @@ export const gitService = defineService("git", {
   /** Merges origin's branch into the worktree at the two commits the
    * divergence read showed (`merge-origin.ts`); refused if either moved. */
   mergeOrigin: {
+    timeout: OWN_GIT_WAITS,
     input: { ...at, head: ObjectId, remote: ObjectId, branch: Schema.String },
     errors: [
       ...atFailures,
@@ -425,6 +429,7 @@ export const gitService = defineService("git", {
   /** Pushes `head`, the commit the button showed, to the worktree's branch
    * on origin, as the person's Git does; never forced. */
   push: {
+    timeout: OWN_GIT_WAITS,
     input: { ...at, head: ObjectId },
     output: Schema.Struct({ commit: ObjectId, branch: Schema.String }),
     errors: [

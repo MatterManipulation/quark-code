@@ -170,6 +170,7 @@ export function CommitDialog({
         >
           <h2 id={heading}>Committed</h2>
           {push.busy && <ListState tone="loading">Pushing the committed changes…</ListState>}
+          {push.busy && waiting && <p className="code-hint">{STILL_WAITING}</p>}
           <ProblemNotice problem={push.problem} />
           {push.problem && (
             <Button
@@ -195,8 +196,9 @@ export function CommitDialog({
             ))}
           </div>
           <div className="code-actions code-git-footer">
-            <Button variant="primary" onClick={close} disabled={push.busy}>
-              Done
+            {/* Closing ends the push, as leaving a component ends its call. */}
+            <Button variant={push.busy ? undefined : "primary"} onClick={close}>
+              {push.busy ? "Cancel" : "Done"}
             </Button>
           </div>
         </ModalPanel>

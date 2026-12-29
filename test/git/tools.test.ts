@@ -3,7 +3,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
@@ -11,6 +14,61 @@ import { threadsService } from "../../src/threads/service.ts";
 import { hook, tempDir, write } from "../domain/testing.ts";
 import { git, named, threadOf, withRepository } from "../threads-testing.ts";
 import { acted, looked, theirs, threadIn, withGitHub } from "./git-testing.ts";
+
+describe("A hook that takes five minutes", () => {
+  it.effect("ends neither a push nor an update from origin, from the window or an agent", () =>
+    Effect.gen(function* () {
+      let slow: Deferred.Deferred<void> | undefined;
+      const { quark, repository, origin } = yield* withGitHub(
+        {
+          gitWaits: (args) =>
+            slow !== undefined && ["push", "merge"].includes(args[0] ?? "")
+              ? Effect.andThen(Deferred.succeed(slow, undefined), Effect.sleep("5 minutes"))
+              : undefined,
+        },
+        { permissions: { git: true } },
+      );
+      const { at, worktree } = yield* threadIn(quark, repository.id);
+      const head = () => git(worktree, "rev-parse", "HEAD");
+      const branch = git(worktree, "symbolic-ref", "--short", "HEAD");
+      git(worktree, "commit", "--quiet", "--allow-empty", "-m", "Mine");
+      yield* quark.call(gitService.push, { ...at, head: head() });
+      const held = <A, E, R>(act: Effect.Effect<A, E, R>) =>
+        Effect.gen(function* () {
+          slow = yield* Deferred.make<void>();
+          const running = yield* Effect.forkScoped(act);
+          yield* Deferred.await(slow);
+          yield* TestClock.adjust("5 minutes");
+          yield* Fiber.join(running);
+          slow = undefined;
+        });
+      for (const by of ["window", "agent"] as const) {
+        theirs(origin, branch, `${by}.txt`);
+        const ref = `refs/remotes/origin/${branch}`;
+        git(worktree, "fetch", "--quiet", origin, `refs/heads/${branch}:${ref}`);
+        const to = {
+          ...at,
+          head: head(),
+          remote: git(worktree, "rev-parse", `origin/${branch}`),
+          branch,
+        };
+        yield* held(
+          by === "window"
+            ? quark.call(gitService.mergeOrigin, to)
+            : acted(quark.agent.call(gitToolsService.updateFromOrigin, to)),
+        );
+        git(worktree, "commit", "--quiet", "--allow-empty", "-m", by);
+        const pushed = { ...at, head: head() };
+        yield* held(
+          by === "window"
+            ? quark.call(gitService.push, pushed)
+            : acted(quark.agent.call(gitToolsService.push, pushed)),
+        );
+        assert.strictEqual(git(origin, "rev-parse", `refs/heads/${branch}`), head());
+      }
+    }),
+  );
+});
 
 describe("Git's tools", () => {
   it.effect("use an explicit id exactly, and wait for another thread's agent to rest", () =>
