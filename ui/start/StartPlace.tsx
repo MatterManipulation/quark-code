@@ -20,7 +20,7 @@ import {
   Tooltip,
   useCompact,
 } from "@matter/ui";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { threadListService } from "../../src/list/service.ts";
 import { statusOf } from "../../src/list/status.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
@@ -256,10 +256,13 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
   }));
   const pickedIds = repositoryId == null ? [] : [repositoryId, ...also];
   // Asked as they write, and as they choose another after: Send waits for no fetch.
-  const fetchAhead = useCall(repositoriesService.fetchAhead);
+  const fetchAhead = useCall(repositoriesService.fetchAhead, { latest: true });
   const askAhead = useEffectEvent(() => void fetchAhead.run({ ids: pickedIds }));
   const [wrote, setWrote] = useState(0);
-  const onWrite = () => setWrote(Math.floor(Date.now() / ASK_MS));
+  const onWrite = ({ target }: FormEvent) => {
+    // The box has a search for models too.
+    if (target instanceof HTMLTextAreaElement) setWrote(Math.floor(Date.now() / ASK_MS));
+  };
   const chosen = pickedIds.join();
   useEffect(() => {
     if (wrote > 0 && chosen !== "") askAhead();

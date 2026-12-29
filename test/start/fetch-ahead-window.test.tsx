@@ -11,7 +11,12 @@ import { type Answer, backend, button, drawn, PAGE_STATES } from "../thread/wind
 // Matter's box needs a quark's window around it: a field in its place.
 vi.mock("@matter/ui", async (original) => ({
   ...(await original<typeof import("@matter/ui")>()),
-  NewConversation: () => <textarea aria-label="The first message" />,
+  NewConversation: () => (
+    <>
+      <input type="search" aria-label="Search models" />
+      <textarea aria-label="The first message" />
+    </>
+  ),
 }));
 
 let gone: (() => Promise<void>) | undefined;
@@ -35,7 +40,7 @@ const harbor = repository("rharbor00000", "harbor");
 const web = repository("rweb00000000", "harbor-web");
 const fetched = { fetchedAt: 1, failure: null };
 
-async function page(params = {}, answer: Answer = { ok: true }) {
+async function page(params = {}, answer: Answer | Promise<Answer> = { ok: true }) {
   const code = backend((member) => (member === "fetchAhead" ? answer : { ok: true, value: [] }));
   for (const [member, value] of Object.entries({
     ...PAGE_STATES,
@@ -54,10 +59,10 @@ async function page(params = {}, answer: Answer = { ok: true }) {
   return {
     code,
     element,
-    write: (after = 0) =>
+    write: (after = 0, field = "textarea") =>
       act(async () => {
         vi.setSystemTime(Date.now() + after);
-        element.querySelector("textarea")?.dispatchEvent(new Event("input", { bubbles: true }));
+        element.querySelector(field)?.dispatchEvent(new Event("input", { bubbles: true }));
       }),
     asked: () =>
       code.calls.flatMap(([member, input]) =>
@@ -87,6 +92,19 @@ test("choosing asks only once they have written, for all that are chosen", async
   await press("No repository");
   await write(5_000);
   expect(asked()).toEqual([[harbor.id], [harbor.id, web.id]]);
+});
+
+test("choosing another asks for it though the ask before is still on its way", async () => {
+  const { element, write, asked } = await page({ repository: harbor.id }, new Promise(() => {}));
+  await write();
+  await act(async () => button(element, "Add harbor-web")?.click());
+  expect(asked()).toEqual([[harbor.id], [harbor.id, web.id]]);
+});
+
+test("searching for a model in the box is not writing", async () => {
+  const { write, asked } = await page({ repository: harbor.id });
+  await write(0, '[aria-label="Search models"]');
+  expect(asked()).toEqual([]);
 });
 
 test("a fetch asked ahead changes nothing on the page, running or refused", async () => {
