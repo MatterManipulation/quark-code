@@ -76,7 +76,7 @@ describe("Every host request", () => {
     );
   });
 
-  it.effect("pauses on GraphQL's own word that it limited Code, until the quota resets", () => {
+  it.effect("holds GraphQL alone back once its quota is spent, until it resets", () => {
     // GitHub's GraphQL answers a spent quota as HTTP 200 with a typed error.
     const host = replay({
       "POST https://api.github.com/graphql": {
@@ -100,12 +100,16 @@ describe("Every host request", () => {
           retryAt: 1_800_000,
           maybeDone: true,
         });
-        // Paused for that account: a background request isn't sent.
-        assert.deepInclude(yield* Effect.flip(read()), { _tag: "RATE_LIMITED" });
+        // Neither the background's nor the person's: none is left.
+        assert.deepInclude(yield* Effect.flip(ask), { _tag: "RATE_LIMITED" });
+        assert.deepInclude(yield* Effect.flip(asked(ask)), { _tag: "RATE_LIMITED" });
         assert.lengthOf(host.sent, 1);
-        // The person's own goes out, where a quota is left.
-        assert.strictEqual((yield* asked(read())).body.number, 1);
+        // REST has a quota of its own: Watch's reads go on.
+        assert.strictEqual((yield* read()).body.number, 1);
         assert.lengthOf(host.sent, 2);
+        yield* TestClock.adjust("30 minutes");
+        yield* Effect.flip(ask);
+        assert.lengthOf(host.sent, 3);
       }),
       host.layer,
     );

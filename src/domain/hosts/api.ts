@@ -289,7 +289,14 @@ const exchanged = (
               retryAt: retryAtOf(response.headers, now) ?? now + UNSAID_WAIT_MS,
               maybeDone: true,
             });
-        if (failure._tag === "RATE_LIMITED" && policy !== undefined) {
+        // GraphQL's quota is its own: spent, `admit` holds back GraphQL alone
+        // until it resets, and REST, which Watch reads with, goes on.
+        const spent =
+          !refused &&
+          response.headers["x-ratelimit-resource"] === "graphql" &&
+          response.headers["x-ratelimit-remaining"] === "0" &&
+          response.headers["retry-after"] === undefined;
+        if (failure._tag === "RATE_LIMITED" && policy !== undefined && !spent) {
           const paused = yield* policy.limited(scope, host, retryAtOf(response.headers, now));
           return yield* refused
             ? paused
