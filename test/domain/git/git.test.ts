@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { classify } from "../../../src/domain/git/failures.ts";
 import { Git, type GitCall, reasonOf, SUBCOMMANDS } from "../../../src/domain/git/git.ts";
@@ -187,6 +188,48 @@ describe("Git", () => {
       // Joining returns only once the sleep, Git's child, has ended too.
       const failure = failureOf(yield* Fiber.join(fiber));
       assert.strictEqual(failure._tag, "GIT_TIMEOUT");
+    }),
+  );
+
+  it.effect("runs all of many commands asked for at once, though Matter takes 32", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tempDir;
+      let running = 0;
+      // Each takes 40 s: one that waits for two others would pass its deadline, had it begun.
+      const slow = Layer.succeed(
+        Programs,
+        Programs.of({
+          command: () =>
+            Effect.gen(function* () {
+              if (running === 32)
+                return yield* Effect.fail({ _tag: "COMMAND_BUSY", message: "Too many commands" });
+              yield* Effect.acquireRelease(
+                Effect.sync(() => (running += 1)),
+                () => Effect.sync(() => (running -= 1)),
+              );
+              const exited = Effect.as(Effect.sleep("40 seconds"), {
+                kind: "exited",
+                code: 0,
+              } as const);
+              return { stdout: Stream.empty, stderr: Stream.empty, exited };
+            }),
+        }),
+      );
+      const all = Effect.gen(function* () {
+        const git = yield* Git;
+        const one = git.run(["--version"], { cwd, repository: null });
+        return yield* Effect.all(
+          Array.from({ length: 40 }, () => one),
+          { concurrency: "unbounded" },
+        );
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(Git.layer).pipe(Layer.provide(untrusted), Layer.provideMerge(slow)),
+        ),
+      );
+      const fiber = yield* Effect.forkScoped(all);
+      yield* TestClock.adjust("5 minutes");
+      assert.lengthOf(yield* Fiber.join(fiber), 40);
     }),
   );
 
