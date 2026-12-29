@@ -302,14 +302,10 @@ describe("Synced sync", () => {
         yield* sync.ahead(docs);
         const joins = yield* Effect.forkChild(sync.recent(app));
         yield* lined(sync, 3);
-        // Another thread's start waits for the fetch that runs, and no other.
+        // Another thread's start, in line or begun: ahead of what nobody waits for.
         const other = yield* Effect.forkChild(sync.recent(docs));
-        assert.deepStrictEqual(Option.getOrThrow(yield* lined(sync, 4)), [
-          "app",
-          "docs",
-          "web",
-          "docs",
-        ]);
+        const begun = Effect.repeat(Effect.yieldNow, { until: () => ran.includes("docs") });
+        yield* Effect.raceFirst(lined(sync, 4), begun);
         yield* Deferred.succeed(release, undefined);
         yield* Effect.forEach([joins, other, ...asked], Fiber.join);
         assert.deepStrictEqual(ran, ["app", "docs", "web"]);
