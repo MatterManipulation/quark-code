@@ -20,7 +20,7 @@ import {
   Tooltip,
   useCompact,
 } from "@matter/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { threadListService } from "../../src/list/service.ts";
 import { statusOf } from "../../src/list/status.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
@@ -50,6 +50,9 @@ import {
 
 /** The name the box's draft is kept under: the one place Code starts from. */
 const DRAFT = "start";
+
+/** How often writing asks for a fetch, which the backend makes when one is due. */
+const ASK_MS = 5_000;
 
 /** The start, in Code's frame. Its page is drawn inside the frame's main
  * area, which Matter draws anew for another computer's run: the repository
@@ -252,6 +255,15 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
       : cloneWords(stateOf(row, records[row.id], progress)),
   }));
   const pickedIds = repositoryId == null ? [] : [repositoryId, ...also];
+  // Asked as they write, and as they choose another after: Send waits for no fetch.
+  const fetchAhead = useCall(repositoriesService.fetchAhead);
+  const askAhead = useEffectEvent(() => void fetchAhead.run({ ids: pickedIds }));
+  const [wrote, setWrote] = useState(0);
+  const onWrite = () => setWrote(Math.floor(Date.now() / ASK_MS));
+  const chosen = pickedIds.join();
+  useEffect(() => {
+    if (wrote > 0 && chosen !== "") askAhead();
+  }, [wrote, chosen]);
   const pick = (next: RepositoryId[]) => {
     const [first, ...rest] = next;
     setPicked(first ?? SCRATCH);
@@ -362,7 +374,7 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
   // Matter's box, and under it where the thread starts from and other models.
   const boxAndMore = (
     <>
-      <div className="code-start-box">
+      <div className="code-start-box" onInput={onWrite}>
         <NewConversation
           ref={box}
           draft={DRAFT}

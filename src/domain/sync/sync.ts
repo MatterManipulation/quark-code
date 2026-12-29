@@ -65,6 +65,8 @@ const FIRST_BACKOFF_MS = 5 * 60_000;
 const LONGEST_BACKOFF_MS = 6 * 60 * 60_000;
 /** A fetch this recent is fresh: a thread starts from it and Refresh makes no other. */
 const FRESH_MS = 60_000;
+/** One asked ahead goes again at this age, before it stops being fresh. */
+const AHEAD_MS = 45_000;
 
 /** Where the records are kept: Matter's stored state (`State.stored`), each
  * update durable or failed. */
@@ -244,6 +246,11 @@ export class RepoSync extends Context.Service<
     /** A thread's worktree: the clone as last fetched when that was under a
      * minute ago, so it waits for no other repository's turn; else fetchNow. */
     readonly recent: (
+      repository: Synced,
+    ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
+    /** For a thread that may start soon, so `recent` finds it fetched: a queued
+     * turn. One failing or not cloned yet is left to the start itself. */
+    readonly ahead: (
       repository: Synced,
     ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
     /** When it was last fetched or tried, if under a minute ago: an agent's
@@ -643,15 +650,26 @@ export class RepoSync extends Context.Service<
           Effect.withSpan("RepoSync.fetchLater"),
         );
 
+      /** How long ago it was fetched; none when a fetch failed since. */
+      const ageOf = (id: string) =>
+        Effect.map(Effect.all([store.get, now]), ([all, at]) =>
+          all[id]?.failure == null ? at - (all[id]?.fetchedAt ?? -Infinity) : null,
+        );
+
       const recent = Effect.fn("RepoSync.recent")(function* (repository: Synced) {
         yield* used(repository.id);
-        const [record, at] = yield* Effect.all([
-          Effect.map(store.get, (all) => all[repository.id]),
-          now,
-        ]);
-        const fetchedAt = record?.fetchedAt;
-        if (fetchedAt != null && record?.failure == null && at - fetchedAt < FRESH_MS) return;
-        return yield* fetchNow(repository);
+        const stale = Effect.map(ageOf(repository.id), (age) => age === null || age >= FRESH_MS);
+        if (!(yield* stale)) return;
+        // Looked at again in its turn: another start may have fetched it meanwhile.
+        const work = Effect.when(synced(repository, current), stale);
+        yield* work.pipe(lane.turn("waited", repository.id));
+      });
+
+      const ahead = Effect.fn("RepoSync.ahead")(function* (repository: Synced) {
+        if (!repository.cloned || (yield* lane.waitingNow).includes(repository.id)) return;
+        const aging = Effect.map(ageOf(repository.id), (age) => age !== null && age >= AHEAD_MS);
+        const work = Effect.when(synced(repository, current), aging);
+        yield* work.pipe(lane.turn("queued", repository.id));
       });
 
       const triedAt = (id: string) =>
@@ -669,6 +687,7 @@ export class RepoSync extends Context.Service<
         fetchLater,
         awaited: lane.awaited,
         recent,
+        ahead,
         triedAt,
         used,
         cloneAgain: <E extends CodedFailure = never>(
