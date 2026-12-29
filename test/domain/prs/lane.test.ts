@@ -75,7 +75,9 @@ const hostsOf = (
   tell: (read: PrRead) => Effect.Effect<void> = () => Effect.void,
   checks: (pr: PrRef, head: string) => Effect.Effect<readonly Check[], HostFailure> = () =>
     Effect.succeed([]),
-  detailReads?: Pick<typeof Hosts.Service, "detail" | "activity" | "breakdown">,
+  detailReads?: Partial<
+    Pick<typeof Hosts.Service, "detail" | "activity" | "breakdown" | "prBadges">
+  >,
 ) => {
   const asked: string[] = [];
   const checked: string[] = [];
@@ -91,6 +93,7 @@ const hostsOf = (
         return checks(pr, head);
       }),
     clearAccess: () => Effect.void,
+    prBadges: (refs) => Effect.succeed(refs.map(() => null)),
     ...detailReads,
   });
   const layer = Layer.effect(
@@ -311,6 +314,117 @@ describe("The pull request lane", () => {
       );
     }).pipe(Effect.scoped, Effect.provide(host.layer));
   });
+
+  it.effect("asks GitHub of the rest in one light read, and reads one that moved at once", () => {
+    const asks: number[][] = [];
+    const states = new Map<number, PrStatus["state"]>();
+    const stateOf = (pr: PrRef) => states.get(pr.number) ?? "open";
+    const told: string[] = [];
+    const host = hostsOf(
+      (pr) => Effect.sync(() => ({ ...statusOf(pr), state: stateOf(pr) })),
+      (read) => Effect.sync(() => void told.push(prKey(read.ref).slice(-1))),
+      undefined,
+      {
+        prBadges: (refs) =>
+          Effect.sync(() => {
+            asks.push(refs.map((pr) => pr.number));
+            return refs.map((pr) => ({ title: `Badge ${pr.number}`, state: stateOf(pr) }));
+          }),
+      },
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const readNow = Effect.map(Stream.runHead(lane.reads), Option.getOrThrow);
+      for (const number of [1, 2, 3, 4]) yield* lane.hold(ref(number), "watch");
+      yield* lane.hold(ref(9, bb), "watch");
+      yield* minutes(1);
+      // Bitbucket's is never asked of, nor one a summary was just read of.
+      assert.deepStrictEqual(asks.at(-1), [1, 3, 4]);
+      const reads = yield* readNow;
+      assert.deepStrictEqual(reads.get(prKey(ref(4)))?.badge, { title: "Badge 4", state: "open" });
+      assert.isTrue(Option.isNone(reads.get(prKey(ref(4)))?.status ?? Option.none()));
+      host.asked.length = 0;
+      told.length = 0;
+      // The last in turn merges: read beside the turn's own, and told to Watch.
+      states.set(1, "merged");
+      yield* minutes(1);
+      const github = host.asked.filter((key) => key.startsWith("github"));
+      assert.deepStrictEqual(github, [prKey(ref(3)), prKey(ref(1))]);
+      assert.includeMembers(told, ["3", "1"]);
+      const merged = (yield* readNow).get(prKey(ref(1)));
+      assert.strictEqual(Option.getOrThrow(merged?.status ?? Option.none()).state, "merged");
+      assert.isUndefined(merged?.badge);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect(
+    "goes on as without the light read while it fails, and asks it again after a while or a sign-in",
+    () =>
+      Effect.gen(function* () {
+        const refused = new RateLimited({ host: "github.com", retryAt: 60 * 60_000 });
+        for (const failing of [Effect.fail(refused), Effect.die("a bug")]) {
+          let lights = 0;
+          const told: string[] = [];
+          const host = hostsOf(
+            (pr) => Effect.succeed(statusOf(pr)),
+            (read) => Effect.sync(() => void told.push(prKey(read.ref))),
+            undefined,
+            {
+              prBadges: () =>
+                Effect.suspend(() => {
+                  lights += 1;
+                  return failing;
+                }),
+            },
+          );
+          yield* Effect.gen(function* () {
+            const lane = yield* PrLane;
+            for (const number of [1, 2, 3]) yield* lane.hold(ref(number), "watch");
+            for (let tick = 0; tick < 14; tick += 1) yield* minutes(1);
+            // A summary a minute, each told to Watch, whatever became of the light read.
+            assert.isAtLeast(host.asked.length, 14);
+            assert.strictEqual(told.length, host.asked.length);
+            assert.strictEqual(lights, 1);
+            for (let tick = 0; tick < 3; tick += 1) yield* minutes(1);
+            assert.strictEqual(lights, 2);
+            yield* lane.accessChanged("github.com");
+            yield* minutes(1);
+            assert.strictEqual(lights, 3);
+          }).pipe(Effect.scoped, Effect.provide(host.layer));
+        }
+      }),
+  );
+
+  it.effect("asks nothing more of GitHub in a turn whose read failed, or for one alone", () =>
+    Effect.gen(function* () {
+      let lights = 0;
+      const prBadges = (refs: readonly PrRef[]) =>
+        Effect.sync(() => {
+          lights += 1;
+          return refs.map(() => null);
+        });
+      const failing = hostsOf(
+        (pr) => Effect.fail(new NotOnHost({ host: pr.repo.host })),
+        undefined,
+        undefined,
+        { prBadges },
+      );
+      const alone = hostsOf((pr) => Effect.succeed(statusOf(pr)), undefined, undefined, {
+        prBadges,
+      });
+      yield* Effect.gen(function* () {
+        const lane = yield* PrLane;
+        for (const number of [1, 2, 3]) yield* lane.hold(ref(number), "kept");
+        for (let tick = 0; tick < 5; tick += 1) yield* minutes(1);
+      }).pipe(Effect.scoped, Effect.provide(failing.layer));
+      yield* Effect.gen(function* () {
+        yield* (yield* PrLane).hold(ref(1), "kept");
+        for (let tick = 0; tick < 5; tick += 1) yield* minutes(1);
+        assert.isAtLeast(alone.asked.length, 5);
+      }).pipe(Effect.scoped, Effect.provide(alone.layer));
+      assert.strictEqual(lights, 0);
+    }),
+  );
 
   it.effect("keeps a minute after a read ends, whatever pace comes after it", () => {
     // Each read takes two minutes at the host.
@@ -848,6 +962,88 @@ it.effect("an invalidated PR cannot publish a read that was already in flight", 
     }).pipe(Effect.scoped, Effect.provide(host.layer));
   }),
 );
+
+it.effect("a push or a new sign-in drops a badge, and a light answer from before either", () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  let holding = false;
+  const host = hostsOf(
+    (pr) =>
+      pr.number === 3
+        ? Effect.fail(new NotOnHost({ host: "github.com" }))
+        : Effect.succeed(statusOf(pr)),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.gen(function* () {
+          if (holding) {
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(release);
+          }
+          return refs.map(() => ({ title: "Before", state: "open" as const }));
+        }),
+    },
+  );
+  return Effect.gen(function* () {
+    const lane = yield* PrLane;
+    const badge = Effect.map(
+      Stream.runHead(lane.reads),
+      (all) => Option.getOrThrow(all).get(prKey(ref(3)))?.badge,
+    );
+    for (const number of [1, 2, 3]) yield* lane.hold(ref(number), "kept");
+    yield* minutes(1);
+    assert.isDefined(yield* badge);
+    yield* lane.invalidate(ref(3));
+    assert.isUndefined(yield* badge);
+    yield* minutes(2);
+    assert.isDefined(yield* badge);
+    yield* lane.accessChanged("github.com");
+    assert.isUndefined(yield* badge);
+    // Asked before the next sign-in, answered after it.
+    holding = true;
+    const turn = yield* Effect.forkChild(minutes(1));
+    yield* Deferred.await(entered);
+    yield* lane.accessChanged("github.com");
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(turn);
+    assert.isUndefined(yield* badge);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("reads one pushed to after it merged in its turn, not each minute for its badge", () => {
+  const merged = new Set([21]);
+  const stateOf = (pr: PrRef): PrState => (merged.has(pr.number) ? "merged" : "open");
+  const host = hostsOf(
+    // GitHub keeps the head it merged at, whatever its branch gets after.
+    (pr) => Effect.sync(() => statusOf(pr, stateOf(pr))),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.sync(() => refs.map((pr) => ({ title: "Light", state: stateOf(pr) }))),
+    },
+  );
+  return Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (let number = 1; number <= 20; number += 1) yield* lane.hold(ref(number), "kept");
+    yield* lane.refresh(ref(1), "now");
+    merged.add(1);
+    yield* lane.invalidate(ref(1), "pushed");
+    // The push asks for its head a few times itself, a minute apart.
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    host.asked.length = 0;
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    const read = Option.getOrThrow(yield* Stream.runHead(lane.reads)).get(prKey(ref(1)));
+    assert.strictEqual(read?.badge?.state, "merged");
+    assert.lengthOf(host.asked, 10);
+    assert.isAtMost(host.asked.filter((key) => key === prKey(ref(1))).length, 1);
+    // One never read, merged while Code was closed, still is read at once.
+    yield* lane.hold(ref(21), "kept");
+    yield* minutes(1);
+    assert.include(host.asked, prKey(ref(21)));
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
 
 it("rejects the superseded head after a push, but accepts another writer’s newer head", () => {
   const pr = ref(1);

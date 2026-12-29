@@ -21,7 +21,7 @@ import {
   type ListFilters,
   type ReviewDecision,
 } from "../prs/list.ts";
-import type { PrRef } from "../prs/model.ts";
+import type { PrBadge, PrRef } from "../prs/model.ts";
 import { type Answer, type Credential, graphqlRefused, send } from "./api.ts";
 import type { HostFailure } from "./failures.ts";
 import { searchPhrase } from "./github.ts";
@@ -370,24 +370,6 @@ export const searchPrs = (
 /** T3's `STAT_ALIASES_PER_REQUEST`: so many pull requests' stats in one request. */
 export const STATS_PER_REQUEST = 25;
 
-const StatsAnswer = Schema.Struct({
-  data: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Record(
-        Schema.String,
-        Schema.NullOr(
-          Schema.Struct({
-            pullRequest: Schema.NullOr(
-              Schema.Struct({ additions: Schema.Int, deletions: Schema.Int }),
-            ),
-          }),
-        ),
-      ),
-    ),
-  ),
-  errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
-});
-
 /** A pull request's lines added and removed. */
 export interface ListStat {
   readonly ref: PrRef;
@@ -395,20 +377,23 @@ export interface ListStat {
   readonly deletions: number;
 }
 
-/** The diff stats of up to `STATS_PER_REQUEST` pull requests in one
- * request, T3's aliased `PullRequestStats`; one GitHub can't find is left
- * out. */
-export const statsOf = (
+/** Asks `fields` of each pull request in one request, T3's aliased
+ * `PullRequestStats`. Answers each at its place in `refs`: null for one GitHub
+ * can't find, which answers so beside an error. */
+const aliased = <A>(
   credential: Credential,
+  name: string,
   refs: readonly PrRef[],
-): Effect.Effect<readonly ListStat[], HostFailure, Http> =>
+  fields: string,
+  pull: Schema.Codec<A, unknown>,
+): Effect.Effect<readonly (A | null)[], HostFailure, Http> =>
   Effect.gen(function* () {
     if (refs.length === 0) return [];
     const params = refs.map((_, at) => `$o${at}:String!,$n${at}:String!,$k${at}:Int!`).join(",");
-    const fields = refs
+    const pulls = refs
       .map(
         (_, at) =>
-          `p${at}:repository(owner:$o${at},name:$n${at}){pullRequest(number:$k${at}){additions deletions}}`,
+          `p${at}:repository(owner:$o${at},name:$n${at}){pullRequest(number:$k${at}){${fields}}}`,
       )
       .join(" ");
     const variables = Object.fromEntries(
@@ -418,15 +403,71 @@ export const statsOf = (
         [`k${at}`, ref.number],
       ]),
     );
-    const { body } = yield* send(credential, "POST", "/graphql", StatsAnswer, {
-      query: `query PullRequestStats(${params}){${fields}}`,
+    const Pulls = Schema.Record(
+      Schema.String,
+      Schema.NullOr(Schema.Struct({ pullRequest: Schema.NullOr(pull) })),
+    );
+    const answer = Schema.Struct({
+      data: Schema.optionalKey(Schema.NullOr(Pulls)),
+      errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
+    });
+    const { body } = yield* send(credential, "POST", "/graphql", answer, {
+      query: `query ${name}(${params}){${pulls}}`,
       variables,
     });
-    // A pull request GitHub can't find answers null beside an error: only it is left out.
     if (body.data == null) return yield* graphqlRefused(credential, body.errors);
     const data = body.data;
-    return refs.flatMap((ref, at) => {
-      const pull = data[`p${at}`]?.pullRequest;
-      return pull == null ? [] : [{ ref, additions: pull.additions, deletions: pull.deletions }];
-    });
-  }).pipe(Effect.withSpan("GitHub.statsOf"));
+    return refs.map((_, at) => data[`p${at}`]?.pullRequest ?? null);
+  });
+
+/** The diff stats of up to `STATS_PER_REQUEST` pull requests in one
+ * request; one GitHub can't find is left out. */
+export const statsOf = (
+  credential: Credential,
+  refs: readonly PrRef[],
+): Effect.Effect<readonly ListStat[], HostFailure, Http> =>
+  aliased(
+    credential,
+    "PullRequestStats",
+    refs,
+    "additions deletions",
+    Schema.Struct({ additions: Schema.Int, deletions: Schema.Int }),
+  ).pipe(
+    Effect.map((pulls) =>
+      refs.flatMap((ref, at) => {
+        const pull = pulls[at];
+        return pull == null ? [] : [{ ref, ...pull }];
+      }),
+    ),
+    Effect.withSpan("GitHub.statsOf"),
+  );
+
+/** So many pull requests' badges in one request: a search page's rows. */
+export const BADGES_PER_REQUEST = SEARCH_MAX_ROWS;
+
+/** The badges of up to `BADGES_PER_REQUEST` pull requests in one request,
+ * each at its place in `refs`; null for one GitHub can't find. */
+export const badgesOf = (
+  credential: Credential,
+  refs: readonly PrRef[],
+): Effect.Effect<readonly (PrBadge | null)[], HostFailure, Http> =>
+  aliased(
+    credential,
+    "PullRequestBadges",
+    refs,
+    "title state isDraft",
+    Schema.Struct({
+      title: Schema.String,
+      state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+      isDraft: Schema.Boolean,
+    }),
+  ).pipe(
+    Effect.map((pulls) =>
+      pulls.map((pull): PrBadge | null => {
+        if (pull === null) return null;
+        const state = ({ OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const)[pull.state];
+        return { title: pull.title, state: state === "open" && pull.isDraft ? "draft" : state };
+      }),
+    ),
+    Effect.withSpan("GitHub.badgesOf"),
+  );

@@ -5,6 +5,9 @@
 //
 // - Background status, for the thread list and Watch: one summary read a
 //   minute across every held pull request, the one asked longest ago first.
+//   On GitHub one light request after it asks of the others (`PrBadge`): that
+//   is a badge until a status is read, and picks one pull request whose state
+//   has moved to be read at once, too.
 // - A pull request a window shows: its summary every minute, and its checks
 //   every 15 s (`CHECKS_GAP`), on a pace of their own.
 // - Asked for: an agent's read inside its pace answers the held read; the
@@ -36,14 +39,15 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused, PrReadExpired, RateLimited } from "../hosts/failures.ts";
+import { BADGES_PER_REQUEST } from "../hosts/github-list.ts";
 import { Hosts } from "../hosts/hosts.ts";
 import { fallbackCooldownMs, Interactive } from "../hosts/policy.ts";
 import type { Host } from "../hosts/repo.ts";
 
 import type { PrActivity, PrBreakdown, PrDetail } from "./detail.ts";
 import { sameHead } from "./diff.ts";
-import type { Check, PrRef, PrStatus } from "./model.ts";
-import { prKey } from "./model.ts";
+import type { Check, PrBadge, PrRef, PrStatus } from "./model.ts";
+import { isGitHub, prKey } from "./model.ts";
 import { emptyPrReadCache, type PrReadCache, revisionOf } from "./read-cache.ts";
 
 /** A summary's pace, T3's `DETAIL_CACHE_TTL`; and the background's, one
@@ -101,6 +105,9 @@ export interface PrRead {
   readonly readAt: number | null;
   /** When its checks were read on their own, after `readAt`. */
   readonly checksAt?: number;
+  /** What the last light read said, dropped once a status is read, and when one last asked. */
+  readonly badge?: PrBadge;
+  readonly badgeAt?: number;
   /** Why the last read failed, if it did: `status` is then an older one's. */
   readonly failure: Option.Option<HostFailure>;
   /** When the lane last asked, however it went, or null before it has: never asked goes first, then the stalest. */
@@ -178,6 +185,9 @@ interface LaneState {
   readonly hosts: ReadonlyMap<Host, Hold>;
 }
 
+/** How long a failed light read is left. */
+const BADGES_WAIT_MS = fallbackCooldownMs(Number.POSITIVE_INFINITY);
+
 /** The wait a refusal asks for itself, whatever came before it: a scope the
  * token lacks waits the longest at once, as asking again can't help until the
  * connection is fixed. */
@@ -236,13 +246,18 @@ const readPriority = (read: PrRead, now: number, isWatched: boolean): number => 
 
 /** The held pull request to read now: live, past its own and its host's
  * wait, Watch-held prioritized, asked longest ago first. */
-export const nextRead = (state: LaneState, now: number, host?: Host): Option.Option<PrRead> => {
+export const nextRead = (
+  state: LaneState,
+  now: number,
+  host?: Host,
+  only: (read: PrRead) => boolean = () => true,
+): Option.Option<PrRead> => {
   let next: PrRead | undefined;
   let best = Number.NEGATIVE_INFINITY;
   for (const [key, count] of state.holders) {
     const read = state.reads.get(key);
     if (count <= 0 || read === undefined || !isLive(read) || read.retryAt > now) continue;
-    if (host !== undefined && read.ref.repo.host !== host) continue;
+    if ((host !== undefined && read.ref.repo.host !== host) || !only(read)) continue;
     if ((state.hosts.get(read.ref.repo.host)?.until ?? 0) > now) continue;
     const priority = readPriority(read, now, (state.watched?.get(key) ?? 0) > 0);
     if (next === undefined || priority > best) {
@@ -251,6 +266,49 @@ export const nextRead = (state: LaneState, now: number, host?: Host): Option.Opt
     }
   }
   return Option.fromNullishOr(next);
+};
+
+/** Whether a light read says its state is no longer the one Code goes by:
+ * its status's, or with none read, whether it is still open. One waiting for a
+ * pushed head is left to its turn: merged before the push, it never gets it. */
+export const hasMoved = ({ badge, status, supersededHead }: PrRead): boolean =>
+  badge !== undefined &&
+  Option.match(status, {
+    onNone: () => supersededHead === undefined && isSettled(badge.state),
+    onSome: ({ state }) => state !== badge.state,
+  });
+
+/** The held pull requests one light read asks of now, asked longest ago
+ * first: those not read this minute. */
+export const nextBadges = (state: LaneState, now: number): readonly PrRead[] =>
+  [...state.holders.keys()]
+    .flatMap((key) => state.reads.get(key) ?? [])
+    .filter(
+      (read) =>
+        isGitHub(read.ref) &&
+        isLive(read) &&
+        (read.askedAt === null || now - read.askedAt >= Duration.toMillis(READ_GAP)),
+    )
+    .sort((one, other) => (one.badgeAt ?? 0) - (other.badgeAt ?? 0))
+    .slice(0, BADGES_PER_REQUEST);
+
+/** The lane's state after a light read of `asked` said `badges` at `now`. */
+export const afterBadges = (
+  state: LaneState,
+  asked: readonly PrRead[],
+  badges: readonly (PrBadge | null)[],
+  now: number,
+): LaneState => {
+  const reads = new Map(state.reads);
+  asked.forEach((read, at) => {
+    const key = prKey(read.ref);
+    // Read, pushed to or signed in anew meanwhile: this answer may be older.
+    if (reads.get(key) !== read) return;
+    const { badge: _badge, ...kept } = read;
+    const badge = badges[at] ?? undefined;
+    reads.set(key, { ...kept, ...(badge === undefined ? {} : { badge }), badgeAt: now });
+  });
+  return { ...state, reads };
 };
 
 const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
@@ -301,6 +359,7 @@ export const afterRead = (
       expectedHead: _expected,
       supersededHead: _superseded,
       checksAt: _checks,
+      badge: _badge,
       ...kept
     } = before;
     reads.set(key, {
@@ -611,6 +670,29 @@ export class PrLane extends Context.Service<
             ),
           );
 
+        /** The light read after GitHub's background read, and the summary of one
+         * it says has moved. It never fails the turn: failed, it changes nothing
+         * and is left for a while. */
+        const badgesUntil = yield* Ref.make(0);
+        const lightRead = Effect.gen(function* () {
+          const at = yield* now;
+          const asked = nextBadges(yield* SubscriptionRef.get(state), at);
+          if (asked.length === 0 || (yield* Ref.get(badgesUntil)) > at) return [];
+          const said = yield* Effect.exit(hosts.prBadges(asked.map((read) => read.ref)));
+          const ended = yield* now;
+          if (Exit.isFailure(said)) {
+            yield* Effect.logInfo("GitHub's light read waits", said.cause);
+            yield* Ref.set(badgesUntil, ended + BADGES_WAIT_MS);
+            return [];
+          }
+          const after = yield* SubscriptionRef.updateAndGet(state, (current) =>
+            afterBadges(current, asked, said.value, ended),
+          );
+          const moved = nextRead(after, ended, "github.com", hasMoved);
+          if (Option.isNone(moved)) return [];
+          return Option.toArray(yield* Effect.option(statusRead(moved.value.ref, false, true)));
+        });
+
         /** One background read per due host: GitHub and Bitbucket poll independently. */
         const lastReadByHost = yield* Ref.make<ReadonlyMap<Host, number>>(new Map());
         const check = Effect.gen(function* () {
@@ -630,7 +712,7 @@ export class PrLane extends Context.Service<
             if (Option.isSome(picked)) due.push(picked.value);
           }
           if (due.length === 0) return [] as readonly PrRead[];
-          return yield* Effect.forEach(
+          const read = yield* Effect.forEach(
             due,
             (picked) =>
               statusRead(picked.ref, false, true).pipe(
@@ -644,6 +726,9 @@ export class PrLane extends Context.Service<
               ),
             { concurrency: due.length },
           );
+          // Only after a read that worked: where GitHub fails, nothing more is asked.
+          const works = read.some((each) => isGitHub(each.ref) && Option.isNone(each.failure));
+          return works ? [...read, ...(yield* lightRead)] : read;
         });
 
         // The background runs on one pace at a time. While a thread watches,
@@ -1116,6 +1201,7 @@ export class PrLane extends Context.Service<
           Effect.gen(function* () {
             yield* hosts.clearAccess?.(host) ?? Effect.void;
             revisions = { ...emptyPrReadCache, scope: access() + 1 };
+            yield* Ref.set(badgesUntil, 0);
             const expired = (failure: HostFailure) =>
               failure.host === host && permissionFailure(failure);
             const forget = (read: PrRead) => ({
@@ -1224,7 +1310,12 @@ export class PrLane extends Context.Service<
                   read.expectedHead ??
                   Option.getOrUndefined(read.status)?.head ??
                   read.supersededHead;
-                const { expectedHead: _expected, supersededHead: _superseded, ...kept } = read;
+                const {
+                  expectedHead: _expected,
+                  supersededHead: _superseded,
+                  badge: _badge,
+                  ...kept
+                } = read;
                 return {
                   ...kept,
                   status: Option.none(),

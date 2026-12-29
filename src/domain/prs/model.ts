@@ -126,6 +126,11 @@ export const PrStatus = Schema.Struct({
 });
 export type PrStatus = typeof PrStatus.Type;
 
+/** A pull request's badge in the thread list, all the light background read
+ * says: shown while no status is read, and nothing acts on it. */
+export const PrBadge = Schema.Struct({ title: Schema.String, state: PrState });
+export type PrBadge = typeof PrBadge.Type;
+
 /** A pull request on GitHub. */
 export type GitHubPrRef = PrRef & { readonly repo: { readonly host: "github.com" } };
 

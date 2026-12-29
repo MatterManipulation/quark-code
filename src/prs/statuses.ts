@@ -29,6 +29,7 @@ export const liveOf = (read: PrRead): PrLive => ({
   status: Option.getOrNull(read.status),
   readAt: read.readAt,
   retryAt: read.retryAt,
+  ...(Option.isNone(read.status) && read.badge !== undefined ? { badge: read.badge } : {}),
   failure: Option.match(read.failure, {
     onNone: () => null,
     onSome: (failure) => failureAt(failure, read.askedAt ?? 0),
