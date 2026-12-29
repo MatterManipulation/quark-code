@@ -36,7 +36,7 @@ export const liveOf = (read: PrRead): PrLive => ({
 });
 
 /** Whether two reads produce identical `PrLive` snapshots. */
-const sameRead = (one: PrRead, other: PrRead): boolean =>
+export const sameRead = (one: PrRead, other: PrRead): boolean =>
   one === other ||
   (one.readAt === other.readAt &&
     one.checksAt === other.checksAt &&

@@ -189,7 +189,7 @@ const Body = Schema.String.check(Schema.isMaxCodePoints(65_536));
 const Head = HeadCommit;
 
 /** How a hand-off to the thread's agent is refused: reading what it hands, or its agent. */
-const handOffFailures = [...prWriteFailures, PrFromFork, ThreadNotStarted];
+const handOffFailures = [...prWriteFailures, PrRefreshWait, PrFromFork, ThreadNotStarted];
 /** Where a hand-off went: the window's thread, or from the page the thread
  * on the pull request's branch, `started` for it. */
 export const HandedTo = Schema.Struct({ threadId: ThreadId, started: Schema.Boolean });

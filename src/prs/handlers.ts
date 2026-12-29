@@ -101,7 +101,7 @@ import {
   PrVerdictNotAllowed,
   prService,
 } from "./service.ts";
-import { liveOf, PrStatuses } from "./statuses.ts";
+import { liveOf, sameRead } from "./statuses.ts";
 import {
   CARD_COMMENTS,
   CARD_TEXT,
@@ -177,7 +177,6 @@ export const prHandlers = (acts: GitActs) =>
     const threads = yield* Threads;
     const pulls = yield* PullRequests;
     const prLane = yield* PrLane;
-    const statuses = yield* PrStatuses;
     const repositories = yield* Repositories;
     const hosts = yield* Hosts;
     const quark = yield* Quark;
@@ -501,13 +500,8 @@ export const prHandlers = (acts: GitActs) =>
     const ours = (ref: PrRef) => Effect.map(ofCode(repositories, ref), (each) => ({ ref: each }));
     const on = Effect.fn(function* (input: PrAt) {
       const at = yield* locate(input);
-      if (at._tag === "page") {
-        const { ref } = yield* ours(at.ref);
-        const live = (yield* statuses.state.get)[prKey(ref)];
-        return { ref, status: live?.status ?? null };
-      }
-      const { pr, status } = yield* acts.kept(at);
-      return { ref: pr.ref, status };
+      if (at._tag === "page") return yield* ours(at.ref);
+      return { ref: (yield* acts.kept(at)).pr.ref };
     });
 
     /** The pull request at a window's location, including replacements while shown. */
@@ -648,16 +642,7 @@ export const prHandlers = (acts: GitActs) =>
                   Stream.map((all) => all.get(key) ?? null),
                   Stream.changesWith(
                     (one, other) =>
-                      one === other ||
-                      (one !== null &&
-                        other !== null &&
-                        one.readAt === other.readAt &&
-                        one.checksAt === other.checksAt &&
-                        one.retryAt === other.retryAt &&
-                        one.askedAt === other.askedAt &&
-                        Option.getOrUndefined(one.status) === Option.getOrUndefined(other.status) &&
-                        Option.getOrUndefined(one.failure) ===
-                          Option.getOrUndefined(other.failure)),
+                      one === other || (one !== null && other !== null && sameRead(one, other)),
                   ),
                   Stream.map((read) => (read === null ? null : liveOf(read))),
                 ),
@@ -746,7 +731,8 @@ export const prHandlers = (acts: GitActs) =>
           );
           return { outcome };
         }
-        const { pr, status } = yield* acts.keptWhole(at);
+        const { pr } = yield* acts.kept(at);
+        const status = yield* acts.statusOf(pr.ref, "now");
         const { ref, head, base } = yield* acts.mergeable(pr, status, input.head);
         const done = yield* acts.merge(
           {
@@ -787,7 +773,8 @@ export const prHandlers = (acts: GitActs) =>
       revert: (input) => Effect.flatMap(on(input), ({ ref }) => acting.revert(ref, asIs)),
       handedOff: handedOff,
       fixFindings: Effect.fn(function* (input) {
-        const { ref, status } = yield* on(input);
+        const { ref } = yield* on(input);
+        const status = yield* acts.statusOf(ref, "now");
         const detail = yield* detailOf(ref);
         yield* unforked(input, detail);
         const activity = yield* activityOf(ref, "paced");
@@ -808,7 +795,8 @@ export const prHandlers = (acts: GitActs) =>
         );
       }),
       fixFinding: Effect.fn(function* (input) {
-        const { ref, status } = yield* on(input);
+        const { ref } = yield* on(input);
+        const status = yield* acts.statusOf(ref, "now");
         const detail = yield* detailOf(ref);
         yield* unforked(input, detail);
         const finding = yield* findingOf(ref, status?.checks ?? [], input.finding);
@@ -963,8 +951,7 @@ export const prHandlers = (acts: GitActs) =>
             },
           )
         : Effect.gen(function* () {
-            const { status } = yield* acts.keptWhole(at);
-            const { ref, head: read } = yield* acts.mergeable(pr, status, shown.head);
+            const { ref, head: read } = yield* acts.mergeable(pr, now.narrow.pull, shown.head);
             const done = yield* acts.merge(
               {
                 ...at,

@@ -76,6 +76,33 @@ describe("Every host request", () => {
     );
   });
 
+  it.effect("pauses the host where a spent GraphQL quota names no reset ahead", () => {
+    const spent = (reset: Record<string, string>) =>
+      replay({
+        "POST https://api.github.com/graphql": {
+          headers: {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "0",
+            ...reset,
+          },
+          body: JSON.stringify({ errors: [{ type: "RATE_LIMITED", message: "" }] }),
+        },
+        [PULL]: { body: '{"number":1}' },
+      });
+    // None said, or one already past by this computer's clock.
+    return Effect.forEach([spent({}), spent({ "x-ratelimit-reset": "0" })], (host) =>
+      withPolicy(
+        Effect.gen(function* () {
+          yield* Effect.flip(send(github, "POST", "/graphql", Schema.Unknown, {}));
+          assert.deepInclude(yield* Effect.flip(read()), { _tag: "RATE_LIMITED" });
+          assert.lengthOf(host.sent, 1);
+        }),
+        host.layer,
+      ),
+    );
+  });
+
   it.effect("holds GraphQL alone back once its quota is spent, until it resets", () => {
     // GitHub's GraphQL answers a spent quota as HTTP 200 with a typed error.
     const host = replay({

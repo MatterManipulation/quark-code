@@ -176,7 +176,7 @@ export const gitHandlers = Effect.gen(function* () {
     choose: ({ threadId, membershipId }) => chosen.choose(threadId, membershipId),
     watch: ({ threadId, on }) => watches.turn(threadId, on),
     resume: ({ threadId }) => watches.resume(threadId),
-    markReady: (input) => acts.markReady(input, asIs),
+    markReady: (input) => acts.markReady(input, asIs, "now"),
     refreshPr: Effect.fn(function* (input) {
       const { pr } = yield* acts.kept(input);
       yield* prLane.refresh(pr.ref, "now");

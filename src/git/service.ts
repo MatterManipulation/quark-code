@@ -475,6 +475,7 @@ export const gitService = defineService("git", {
       StoreFailed,
       NoPr,
       PrNotOpen,
+      PrRefreshWait,
       ReadyOnHost,
       ...prWriteChecks,
       PrHeadMoved,

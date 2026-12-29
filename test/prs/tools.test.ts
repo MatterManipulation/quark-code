@@ -212,6 +212,43 @@ describe("Pull request tools", () => {
     }),
   );
 
+  it.effect("tell and merge by no status older than a light read that found it closed", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = merges();
+      const { quark, at, sent } = yield* withPr(answers as ReturnType<typeof merges>);
+      yield* readUntil(quark, (state) => state === "open");
+      const own = quark.ownAgent((yield* threadOf(quark, at.threadId)).agentKey);
+      Object.assign(answers, briefs({ state: "CLOSED" }));
+      answers[`${PULLS}/15001`] = { status: 502, body: "{}" };
+      yield* TestClock.adjust("1 minute");
+      yield* readUntil(quark, (state) => state === "closed");
+      // Its last whole read still says open, and GitHub's REST answers no more.
+      const merge = quark.call(prService.merge, {
+        ...at,
+        head: PR_HEAD,
+        method: "squash",
+        auto: false,
+      });
+      const refused = yield* Effect.flip(merge);
+      assert.strictEqual(refused._tag, "HOST_REFUSED");
+      const failed = yield* own.call(gitToolsService.readPullRequest, at);
+      assert.isNotNull(failed.failure);
+      assert.notStrictEqual(failed.status?.state, "open");
+      assert.isEmpty(failed.untrusted.checks);
+      // It answers again: the read itself is told, though nothing holds it now.
+      answers[`${PULLS}/15001`] = {
+        body: JSON.stringify({ ...JSON.parse(fixture("github/pull-15001.json")), state: "closed" }),
+      };
+      yield* TestClock.adjust("20 minutes");
+      const read = yield* own.call(gitToolsService.readPullRequest, at);
+      assert.isNull(read.failure);
+      assert.strictEqual(read.status?.state, "closed");
+      assert.isAbove(read.untrusted.checks.length, 0);
+      assert.strictEqual((yield* Effect.flip(merge))._tag, "PR_NOT_OPEN");
+      assert.isFalse(sent.some((each) => each.method === "PUT"));
+    }),
+  );
+
   it.effect("keep a merge the background's light read finds, and settle its thread", () =>
     Effect.gen(function* () {
       const answers = prAnswers();

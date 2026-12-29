@@ -23,7 +23,7 @@ import {
   SignedOut,
 } from "./failures.ts";
 import { Http, type HttpAnswer } from "./http.ts";
-import { HostPolicy, retryAtFromHeader } from "./policy.ts";
+import { HostPolicy, Interactive, retryAtFromHeader } from "./policy.ts";
 import type { Host } from "./repo.ts";
 
 /** Each host's API: the only origin its credentials go to. */
@@ -289,13 +289,12 @@ const exchanged = (
               retryAt: retryAtOf(response.headers, now) ?? now + UNSAID_WAIT_MS,
               maybeDone: true,
             });
-        // GraphQL's quota is its own: spent, `admit` holds back GraphQL alone
-        // until it resets, and REST, which Watch reads with, goes on.
+        // GraphQL's quota is its own: where the policy holds it back until it
+        // resets, even from the person, REST, which Watch reads with, goes on.
         const spent =
           !refused &&
-          response.headers["x-ratelimit-resource"] === "graphql" &&
-          response.headers["x-ratelimit-remaining"] === "0" &&
-          response.headers["retry-after"] === undefined;
+          response.headers["retry-after"] === undefined &&
+          (yield* Effect.exit(Effect.provideService(admit, Interactive, true)))._tag === "Failure";
         if (failure._tag === "RATE_LIMITED" && policy !== undefined && !spent) {
           const paused = yield* policy.limited(scope, host, retryAtOf(response.headers, now));
           return yield* refused

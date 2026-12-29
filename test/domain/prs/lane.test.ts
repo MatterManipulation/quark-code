@@ -434,6 +434,47 @@ describe("The pull request lane", () => {
     }).pipe(Effect.scoped, Effect.provide(host.layer));
   });
 
+  it.effect(
+    "goes on by whole reads for one only REST answers for, asking no light read again",
+    () => {
+      const together: number[][] = [];
+      const host = hostsOf((pr) => Effect.succeed(statusOf(pr)), undefined, undefined, {
+        prBriefs: (refs) => {
+          together.push(refs.map((each) => each.number));
+          return Effect.succeed(refs.map(() => undefined));
+        },
+      });
+      return Effect.gen(function* () {
+        const lane = yield* PrLane;
+        yield* lane.hold(ref(7), "kept");
+        yield* lane.hold(ref(8), "kept");
+        for (let tick = 0; tick < 8; tick += 1) yield* minutes(1);
+        assert.lengthOf(together.flat(), 2);
+        for (const number of [7, 8])
+          assert.isAtLeast(host.asked.filter((key) => key === prKey(ref(number))).length, 3);
+      }).pipe(Effect.scoped, Effect.provide(host.layer));
+    },
+  );
+
+  it.effect(
+    "while the light request fails, reads Watch's every minute and the rest in turn",
+    () => {
+      const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));
+      return Effect.gen(function* () {
+        const lane = yield* PrLane;
+        for (let number = 2; number <= 20; number += 1) yield* lane.hold(ref(number), "kept");
+        yield* lane.hold(ref(1), "watch");
+        const before = host.asked.length;
+        for (let tick = 0; tick < 6; tick += 1) yield* minutes(1);
+        const asked = host.asked.slice(before);
+        assert.isAtLeast(asked.filter((key) => key === prKey(ref(1))).length, 6);
+        const rest = asked.filter((key) => key !== prKey(ref(1)));
+        assert.isAtLeast(rest.length, 6);
+        assert.strictEqual(new Set(rest).size, rest.length);
+      }).pipe(Effect.scoped, Effect.provide(host.layer));
+    },
+  );
+
   it.effect("keeps a minute after a read ends, whatever pace comes after it", () => {
     // Each read takes two minutes at the host.
     const host = hostsOf((pr) => Effect.as(Effect.sleep("2 minutes"), statusOf(pr)));
@@ -1011,6 +1052,10 @@ it("a light read never says what is older than a push, nor that a watched one en
   };
   const said = (brief: PrBrief, now = state, asked = read) =>
     afterBriefs(now, [asked], [brief], 1).reads.get(key)?.brief;
+  // Nor anything of REST, whose backoff goes on.
+  const failure = new HostRefused({ host: "github.com", status: 502, said: "" });
+  const hosts = new Map([["github.com" as const, { failures: 3, until: 0, failure }]]);
+  assert.strictEqual(afterBriefs({ ...state, hosts }, [read], [briefOf()], 1).hosts, hosts);
   assert.isUndefined(said(briefOf("open", "old")));
   assert.strictEqual(said(briefOf("open", "pushed"))?.head, "pushed");
   assert.strictEqual(said(briefOf("merged", "pushed"))?.state, "merged");

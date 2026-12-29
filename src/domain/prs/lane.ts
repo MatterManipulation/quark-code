@@ -5,9 +5,9 @@
 //
 // - Background status, for the thread list and Watch, once a minute for each
 //   host. On GitHub one light request asks of every held pull request at once
-//   (`PrBrief`), and one summary is read of those Watch follows; on Bitbucket,
-//   and while the light request fails, one summary across them all. The one
-//   asked longest ago goes first.
+//   (`PrBrief`), then one summary is read of those Watch follows, and one of
+//   the rest it got no answer for. On Bitbucket, one summary across them all.
+//   The one asked longest ago goes first.
 // - A pull request a window shows: its summary every minute, and its checks
 //   every 15 s (`CHECKS_GAP`), on a pace of their own.
 // - Asked for: an agent's read inside its pace answers the held read; the
@@ -108,7 +108,7 @@ export interface PrRead {
   /** What a light read has said since `status`, and when one last asked. */
   readonly brief?: PrBrief;
   readonly briefAt?: number;
-  /** The light read got no answer for it: its summary is read, and says why. */
+  /** A light read got no answer for it: its summary is read in turn instead. */
   readonly unsaid?: true;
   /** Why the last read failed, if it did: `status` is then an older one's. */
   readonly failure: Option.Option<HostFailure>;
@@ -244,7 +244,7 @@ export const nextRead = (
   state: LaneState,
   now: number,
   host?: Host,
-  only?: "watched" | "unsaid",
+  takes: (read: PrRead, watched: boolean) => boolean = () => true,
 ): Option.Option<PrRead> => {
   let next: PrRead | undefined;
   let best = Number.NEGATIVE_INFINITY;
@@ -254,8 +254,7 @@ export const nextRead = (
     if (host !== undefined && read.ref.repo.host !== host) continue;
     if ((state.hosts.get(read.ref.repo.host)?.until ?? 0) > now) continue;
     const watched = isWatched(state, key);
-    if (only === "watched" && !watched) continue;
-    if (only === "unsaid" && (watched || !read.unsaid)) continue;
+    if (!takes(read, watched)) continue;
     const priority = readPriority(read, now, watched);
     if (next === undefined || priority > best) {
       next = read;
@@ -290,8 +289,6 @@ export const afterBriefs = (
   now: number,
 ): LaneState => {
   const reads = new Map(state.reads);
-  const hosts = new Map(state.hosts);
-  hosts.delete("github.com");
   asked.forEach((read, at) => {
     const key = prKey(read.ref);
     // Read, pushed to or signed in anew meanwhile: this answer is older.
@@ -309,7 +306,7 @@ export const afterBriefs = (
       reads.set(key, { ...read, brief: said, briefAt: now, failure: Option.none() });
     }
   });
-  return { ...state, reads, hosts };
+  return { ...state, reads };
 };
 
 const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
@@ -362,7 +359,6 @@ export const afterRead = (
       supersededHead: _superseded,
       checksAt: _checks,
       brief: _brief,
-      unsaid: _unsaid,
       ...kept
     } = before;
     reads.set(key, {
@@ -695,12 +691,20 @@ export class PrLane extends Context.Service<
                 ? afterBriefs(each, asked, briefs.value, at)
                 : each,
             );
-            // Answered, summaries are Watch's, and those it got no answer for;
-            // failed, the turn is one summary's across them all.
+            // On GitHub a watched one's summary first, then one the light read
+            // got no answer for: any, where the request failed.
             const picked =
-              asked !== undefined && Option.isSome(briefs)
-                ? (["watched", "unsaid"] as const).map((only) => nextRead(current, at, host, only))
-                : [nextRead(current, at, host)];
+              asked === undefined
+                ? [nextRead(current, at, host)]
+                : [
+                    nextRead(current, at, host, (_, watched) => watched),
+                    nextRead(
+                      current,
+                      at,
+                      host,
+                      (read, watched) => !watched && (Option.isNone(briefs) || !!read.unsaid),
+                    ),
+                  ];
             return yield* Effect.forEach(
               picked.flatMap((each) => Option.toArray(each)),
               ({ ref }) => statusRead(ref, false, true).pipe(Effect.ensuring(ended)),
