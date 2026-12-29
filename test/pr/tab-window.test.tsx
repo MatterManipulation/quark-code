@@ -998,6 +998,34 @@ test("one commit's scope ticks on GitHub, as T3, and only shows Bitbucket's mark
   expect(box(bitbucket)?.disabled).toBe(true);
 });
 
+test.each([
+  ["at the top when its lines ran past it", -500, 0],
+  ["where it was when that was in view", 9, 9],
+])("Collapse all keeps the header of the file in view %s", async (_where, was, stays) => {
+  const code = await setup(codeStates, thread, () => null, { prTab: "code" });
+  const view = code.element.querySelector<HTMLElement>(".code-pr-code-scroll");
+  const [before, seen] = code.element.querySelectorAll<HTMLElement>(".code-file");
+  if (!view || !before || !seen) throw new Error("Code isn't drawn");
+  // jsdom lays nothing out: the scroller starts 100 px down the window, and
+  // folding the file before, 12 px above, takes 2,000 px from above the one in view.
+  const place = (element: HTMLElement, top: () => number, height: number) => {
+    element.getBoundingClientRect = () =>
+      ({ top: 100 + top(), bottom: 100 + top() + height }) as DOMRect;
+  };
+  view.scrollTop = 3_000;
+  const seenTop = () => was + (seen.dataset.folded ? -2_000 : 0) - (view.scrollTop - 3_000);
+  place(view, () => 0, 800);
+  place(before, () => seenTop() - 2_000, 1_988);
+  place(seen, seenTop, 900);
+  await act(async () => button(code.element, "Collapse all files")?.click());
+  expect(seen.dataset.folded).toBe("true");
+  expect(seenTop()).toBe(stays);
+  // Expand all leaves the place to the browser.
+  const left = view.scrollTop;
+  await act(async () => button(code.element, "Expand all files")?.click());
+  expect(view.scrollTop).toBe(left);
+});
+
 test("a line comment written before a push waits to be placed again, and no review sends it", async () => {
   const key = prKey(ref);
   reviewStore.add(key, {
