@@ -93,6 +93,11 @@ export const isLong = (diff: FileLines | undefined): boolean =>
   typeof IntersectionObserver === "function" &&
   "scrollMargin" in IntersectionObserver.prototype;
 
+/** Whether something can be typed on its lines, picked or talked on: only then
+ * is a file drawn again as it was last, long or not and in the same stretches. */
+export const isTypedOn = (commenting: Commenting | undefined): boolean =>
+  commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
+
 export const Lines = memo(function Lines({
   path,
   hunks,
@@ -115,16 +120,15 @@ export const Lines = memo(function Lines({
   const unfolded = unfolding?.unfolded ?? NOTHING_UNFOLDED;
   const rows = useMemo(() => diffRows(hunks, unfolded), [hunks, unfolded]);
   const split = useMemo(() => (layout === "split" ? splitRows(rows) : null), [layout, rows]);
-  // Said once: a file read again longer or shorter keeps what is typed on it.
-  const [long] = useState(() => isLong({ kind: "text", hunks }));
+  const typedOn = isTypedOn(commenting);
   const drawnLast = useRef<{ layout: Layout; stretches: RowStretch<Row | SplitRow>[] | null }>(
     null,
   );
   const stretches = useMemo(() => {
-    const last = drawnLast.current;
-    const before = last?.layout === layout ? last.stretches : null;
-    return long ? stretchesOf<Row | SplitRow>(split ?? rows, STRETCH, before) : null;
-  }, [long, layout, split, rows]);
+    const last = typedOn && drawnLast.current?.layout === layout ? drawnLast.current : null;
+    if (last ? last.stretches === null : !isLong({ kind: "text", hunks })) return null;
+    return stretchesOf<Row | SplitRow>(split ?? rows, STRETCH, last?.stretches ?? null);
+  }, [typedOn, hunks, layout, split, rows]);
   useEffect(() => {
     drawnLast.current = { layout, stretches };
   }, [layout, stretches]);

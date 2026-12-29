@@ -9,6 +9,7 @@ import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useS
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
 import {
   type Commenting,
+  isTypedOn,
   type Layout,
   Lines,
   type Shown,
@@ -139,7 +140,6 @@ export function FileDiff({
       ? estimateHeight(diff.value)
       : null,
   );
-  const keepsDrawn = commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
   useNear(
     section,
     onNear &&
@@ -155,7 +155,7 @@ export function FileDiff({
       }),
     !folded,
   );
-  const undrawn = away !== null && !keepsDrawn && !kept;
+  const undrawn = away !== null && !isTypedOn(commenting) && !kept;
   return (
     <section
       ref={section}

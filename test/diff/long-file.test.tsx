@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DiffLine, Hunk } from "../../src/domain/diffs/shapes.ts";
 import type { Picked } from "../../ui/diff/diff-rows.ts";
-import { type Layout, Lines, LinkedLines, type Unfolding } from "../../ui/diff/Lines.tsx";
+import { FileDiff } from "../../ui/diff/FileDiff.tsx";
+import { isLong, type Layout, Lines, LinkedLines, type Unfolding } from "../../ui/diff/Lines.tsx";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -23,7 +24,9 @@ beforeEach(() => {
     observe(target: Element) {
       seen.set(target, (isIntersecting) =>
         this.say(
-          [{ target, isIntersecting }] as unknown as IntersectionObserverEntry[],
+          [
+            { target, isIntersecting, boundingClientRect: target.getBoundingClientRect() },
+          ] as unknown as IntersectionObserverEntry[],
           this as never,
         ),
       );
@@ -197,6 +200,74 @@ test("what is typed stays as a file grows past 400 lines and back", async () => 
   await typedThrough([25, 600], short, [long, short]);
   await act(async () => root.render(null));
   await typedThrough([25, 600], long, [short, long]);
+});
+
+test("what is typed on picked lines stays as lines come in the stretch before", async () => {
+  const commenting = {
+    picked: { side: "new", from: 900, to: 900 } as Picked,
+    pick: () => {},
+    box: <Draft />,
+  };
+  // Drawn, then picked: the stretches it had are the ones held.
+  await draw({ commenting: { ...commenting, picked: null } });
+  await draw({ commenting });
+  const field = host.querySelector("input");
+  await act(async () => host.querySelector<HTMLElement>(".code-comment-box button")?.click());
+  await draw({ commenting, hunks: removedIn(hunksOf(100), 12, 1) });
+  expect(host.querySelector("input")).toBe(field);
+  expect(field?.value).toBe("typed");
+});
+
+test("with nothing typed, a file is drawn in stretches once it grows long, and leaves the page once short", async () => {
+  const drawFile = (count: number) => {
+    const value = { kind: "text", hunks: hunksOf(count) } as const;
+    return act(async () =>
+      root.render(
+        <FileDiff
+          file={{
+            path: "package-lock.json",
+            from: null,
+            status: "modified",
+            kind: "text",
+            additions: count * 10,
+            deletions: 0,
+            pair: "",
+            test: false,
+          }}
+          diff={{ kind: "ready", value } as Parameters<typeof FileDiff>[0]["diff"]}
+          again={() => {}}
+          layout="stacked"
+          wrap
+          onNear={() => {}}
+          commenting={{ picked: null, pick: () => {}, box: null, threads: new Map() }}
+          kept={isLong(value)}
+        />,
+      ),
+    );
+  };
+  const file = () => host.querySelector(".code-file") as Element;
+  await drawFile(5);
+  await act(async () => seen.get(file())?.(true));
+  expect(drawn()).toBe(50);
+  await drawFile(2_000);
+  // The file itself, and its stretches.
+  expect(seen.size).toBe(1 + 200);
+  expect(drawn()).toBe(0);
+  await drawFile(5);
+  expect(seen.size).toBe(1);
+  expect(drawn()).toBe(50);
+  file().getBoundingClientRect = () => ({ height: 1_100 }) as DOMRect;
+  await act(async () => seen.get(file())?.(false));
+  expect(drawn()).toBe(0);
+});
+
+test("with nothing typed, no stretch outgrows a hundred lines however often lines are added", async () => {
+  for (let edit = 0; edit <= 200; edit += 1)
+    await draw({ hunks: removedIn(hunksOf(100), 50, edit * 25) });
+  for (const say of [...seen.values()]) await act(async () => say(true));
+  expect(drawn()).toBe(6_000);
+  const sizes = [...seen.keys()].map((each) => each.querySelectorAll(".code-line").length);
+  expect(sizes).toEqual(Array(60).fill(100));
 });
 
 test("a long file is drawn whole where a browser can't say what nears the view inside a scroller", async () => {
