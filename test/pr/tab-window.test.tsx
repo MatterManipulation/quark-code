@@ -1150,8 +1150,11 @@ test("from Guide on a picked commit, opening a file goes to Code on every commit
     { prTab: "guide", prCommit: "abcdef1" },
   );
   const before = code.places.length;
+  const turn = () => act(async () => await new Promise((done) => setTimeout(done, 0)));
   await act(async () => button(code.element, "Open in Code")?.click());
-  await act(async () => await new Promise((done) => setTimeout(done, 0)));
+  // It moves once the file's path is digested, on another thread; then a turn for any second move.
+  while (code.places.length === before) await turn();
+  await turn();
   // One change of the place, both at once: a second would start from the first's.
   expect(code.places.slice(before)).toEqual([{ prTab: "code", prCommit: undefined }]);
 });

@@ -432,8 +432,11 @@ describe("Removing a repository", () => {
         const folder = join(quark.dataDir, "c", repository.id);
         // Old enough for the background to fetch it, which nobody asked for.
         background = true;
-        yield* TestClock.adjust(SYNC_MS);
-        yield* Deferred.await(fetching.reached);
+        // Again until it does: a clock moved while its pace is busy wakes nothing.
+        while (!(yield* Deferred.isDone(fetching.reached))) {
+          yield* TestClock.adjust(SYNC_MS);
+          yield* Effect.promise(() => new Promise((done) => setTimeout(done, 50)));
+        }
         const removing = yield* Effect.forkChild(
           quark.call(repositoriesService.remove, { id: repository.id }),
         );
