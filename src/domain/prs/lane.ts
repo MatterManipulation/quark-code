@@ -10,9 +10,10 @@
 // - Asked for: an agent's read inside its pace answers the held read; the
 //   person's Refresh, and a write's own checks, read now.
 //
-// A failed read waits out T3's backoff, 30 s doubling to 15 min: a limit, an
-// outage or a refused sign-in holds the whole host's background reads, a pull
-// request the host can't find or refuses holds only itself. The person's own
+// A failed read waits out T3's backoff, 30 s doubling to 15 min, reads that
+// fail together counting once: a limit, an outage or a refused sign-in holds
+// the whole host's background reads, a pull request the host can't find or
+// refuses holds only itself. The person's own
 // reads still go out. Requests run as `hosts/policy.ts` lets them: up to 8 at
 // once to GitHub and 4 to Bitbucket.
 //
@@ -180,13 +181,13 @@ interface LaneState {
 /** The wait after `failures` failures in a row: T3's, 30 s doubling to 15 min. */
 export const backoff = (failures: number): number => fallbackCooldownMs(failures);
 
-/** How long a failed read waits before the lane asks again: a refusal for a
- * scope the token lacks waits the longest at once, as asking again can't
- * help until the connection is fixed. */
-const waitAfter = (failure: HostFailure, failures: number): number =>
+/** The wait a refusal asks for itself, whatever came before it: a scope the
+ * token lacks waits the longest at once, as asking again can't help until the
+ * connection is fixed. */
+const leastWait = (failure: HostFailure): number =>
   failure instanceof HostRefused && failure.required !== undefined
     ? fallbackCooldownMs(Number.POSITIVE_INFINITY)
-    : backoff(failures);
+    : 0;
 
 /** Whether a failure is the host's as a whole rather than this pull request's. */
 export const hostWide = (failure: HostFailure): boolean =>
@@ -200,6 +201,21 @@ const permissionFailure = (failure: HostFailure) =>
   failure._tag === "SIGNED_OUT" ||
   failure._tag === "TOKEN_UNREADABLE" ||
   (failure instanceof HostRefused && failure.required !== undefined);
+
+/** Failures in a row, and until when, after `failure` at `now`. Reads in
+ * flight together fail together: one that lands while a wait runs is the same
+ * incident's, and neither counts nor lengthens it. A refused sign-in or scope
+ * always counts: no wait mends it. */
+export const failedAgain = (
+  before: { readonly failures: number; readonly until: number } | undefined,
+  failure: HostFailure,
+  now: number,
+): { readonly failures: number; readonly until: number } => {
+  const { failures, until } = before ?? { failures: 0, until: 0 };
+  return failures > 0 && until > now && !permissionFailure(failure)
+    ? { failures, until }
+    : { failures: failures + 1, until: now + backoff(failures + 1) };
+};
 
 /** Whether the lane reads it again: a merged or closed pull request stays as last read. */
 const isLive = (read: PrRead): boolean =>
@@ -253,12 +269,11 @@ const fresh = (ref: PrRef, heldAt = 0): PrRead => ({
 
 /** The host's hold after a host-wide failure at `now`. */
 const heldAfter = (state: LaneState, host: Host, failure: HostFailure, now: number): Hold => {
-  const failures = (state.hosts.get(host)?.failures ?? 0) + 1;
-  const waited = now + backoff(failures);
+  const { failures, until } = failedAgain(state.hosts.get(host), failure, now);
   return {
     failures,
     // The policy has already said when a host that limited Code takes requests again.
-    until: failure instanceof RateLimited ? failure.retryAt : waited,
+    until: failure instanceof RateLimited ? failure.retryAt : until,
     failure,
   };
 };
@@ -308,13 +323,17 @@ export const afterRead = (
     hosts.set(host, heldAfter(state, host, failure, now));
     reads.set(key, { ...before, failure: Option.some(failure), askedAt: now });
   } else {
-    const failures = before.failures + 1;
+    const { failures, until } = failedAgain(
+      { failures: before.failures, until: before.retryAt },
+      failure,
+      now,
+    );
     reads.set(key, {
       ...before,
       failure: Option.some(failure),
       askedAt: now,
       failures,
-      retryAt: now + waitAfter(failure, failures),
+      retryAt: Math.max(until, now + leastWait(failure)),
     });
   }
   return { ...state, reads, hosts };
@@ -876,12 +895,17 @@ export class PrLane extends Context.Service<
                 yield* updatePart(name, (slot) => {
                   if (version !== versionOf(name) || (slot.shown === undefined && kind !== "list"))
                     return slot;
-                  const failures = (slot.failures ?? 0) + 1;
+                  const { failures, until } = failedAgain(
+                    { failures: slot.failures ?? 0, until: slot.retryAt ?? 0 },
+                    failure.value,
+                    ended,
+                  );
                   return {
                     ...slot,
                     failures,
                     retryAt: Math.max(
-                      ended + waitAfter(failure.value, failures),
+                      until,
+                      ended + leastWait(failure.value),
                       failure.value instanceof HostRefused ? (failure.value.retryAt ?? 0) : 0,
                     ),
                     failure: { failure: failure.value, at: ended },
