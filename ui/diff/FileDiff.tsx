@@ -201,7 +201,7 @@ export function FileDiff({
   );
 }
 
-export const hasRealObserver = () =>
+const hasRealObserver = () =>
   typeof IntersectionObserver === "function" &&
   typeof IntersectionObserver.prototype?.unobserve === "function";
 

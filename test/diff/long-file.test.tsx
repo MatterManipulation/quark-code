@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { DiffLine, Hunk } from "../../src/domain/diffs/shapes.ts";
 import type { Picked } from "../../ui/diff/diff-rows.ts";
 import { type Layout, Lines, LinkedLines, type Unfolding } from "../../ui/diff/Lines.tsx";
@@ -16,6 +16,9 @@ let host: HTMLElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   globalThis.IntersectionObserver = class {
+    get scrollMargin() {
+      return "";
+    }
     constructor(private readonly say: IntersectionObserverCallback) {}
     observe(target: Element) {
       seen.set(target, (isIntersecting) =>
@@ -106,7 +109,7 @@ test("a file of 400 lines is drawn whole, as its rows alone", async () => {
 });
 
 test("what is typed on a line stays, away from the view and as lines above it are unfolded", async () => {
-  const picked: Picked = { side: "new", from: 1_521, to: 1_521 };
+  const picked: Picked = { side: "new", from: 1_551, to: 1_551 };
   const commenting = { picked, pick: () => {}, box: <Draft /> };
   await draw({ commenting });
   expect(drawn()).toBe(100);
@@ -115,14 +118,97 @@ test("what is typed on a line stays, away from the view and as lines above it ar
   expect(field?.value).toBe("typed");
   await near(5, false);
   const unfolding: Unfolding = {
-    unfolded: { 1501: Array(20).fill("unfolded"), 1: Array(20).fill("unfolded") },
+    unfolded: { 1531: Array(20).fill("unfolded"), 1: Array(20).fill("unfolded") },
     problem: undefined,
     unfold: async () => {},
   };
   await draw({ commenting, unfolding });
-  expect(line(1_501)).not.toBeNull();
+  expect(line(1_531)).not.toBeNull();
   expect(host.querySelector("input")).toBe(field);
   expect(field?.value).toBe("typed");
+});
+
+/** The same lines, with `count` removed ones more at the start of a hunk. */
+const removedIn = (hunks: Hunk[], hunk: number, count: number): Hunk[] =>
+  hunks.map((each, index) =>
+    index !== hunk
+      ? each
+      : {
+          ...each,
+          lines: [
+            ...Array.from(
+              { length: count },
+              (_, at): DiffLine => ({ kind: "del", text: "removed", old: 5_000 + at, new: null }),
+            ),
+            ...each.lines,
+          ],
+        },
+  );
+
+/** Types on the lines, draws the file as each of `then`, and says what is still typed. */
+async function typedThrough(lines: readonly number[], first: Hunk[], then: readonly Hunk[][]) {
+  const threads = new Map(lines.map((each) => [`new:${each}`, <Draft key="draft" />]));
+  const commenting = { picked: null, pick: () => {}, box: null, threads };
+  await draw({ hunks: first, commenting });
+  const fields = [...host.querySelectorAll("input")];
+  expect(fields).toHaveLength(lines.length);
+  for (const button of host.querySelectorAll<HTMLElement>(".code-line-threads button"))
+    await act(async () => button.click());
+  for (const hunks of then) {
+    await draw({ hunks, commenting });
+    expect([...host.querySelectorAll("input")]).toEqual(fields);
+    expect(fields.map((field) => field.value)).toEqual(lines.map(() => "typed"));
+  }
+}
+
+test.each([
+  ["in the stretch before", 12],
+  ["just before the edge", 19],
+  ["at the edge", 20],
+  ["inside the stretch", 22],
+])("what is typed beside a stretch's edge stays as lines come and go %s", async (_, hunk) => {
+  // Stretches end at lines 600 and 900, and start at 621.
+  const hunks = hunksOf(100);
+  const without = hunks.map((each, index) =>
+    index === hunk ? { ...each, lines: each.lines.slice(2) } : each,
+  );
+  await typedThrough([600, 625, 715, 900], hunks, [
+    removedIn(hunks, hunk, 1),
+    hunks,
+    removedIn(hunks, hunk, 150),
+    without,
+    hunks,
+  ]);
+});
+
+test("what is typed stays as the end of a hunk that starts its stretch goes", async () => {
+  const hunks = removedIn(hunksOf(100), 12, 5);
+  const without = hunks.map((each, index) =>
+    index === 19 ? { ...each, lines: each.lines.slice(0, 5) } : each,
+  );
+  await typedThrough([625], hunks, [without, hunks]);
+});
+
+test("what is typed stays as a file grows past 400 lines and back", async () => {
+  const short = hunksOf(40).map((each, index) =>
+    index === 39 ? { ...each, lines: each.lines.slice(1) } : each,
+  );
+  const long = removedIn(short, 3, 6);
+  await typedThrough([25, 600], short, [long, short]);
+  await act(async () => root.render(null));
+  await typedThrough([25, 600], long, [short, long]);
+});
+
+test("a long file is drawn whole where a browser can't say what nears the view inside a scroller", async () => {
+  const { prototype } = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof IntersectionObserver;
+  expect("scrollMargin" in prototype).toBe(true);
+  await draw({});
+  expect(drawn()).toBe(1_000);
 });
 
 function Draft() {
@@ -148,6 +234,29 @@ test("the lines a link names are drawn, and those above them that would move the
   expect(line(1_221)).not.toBeNull();
   expect(drawn()).toBe(200);
 });
+
+test.each([{ layout: "split" }, { wrap: false }] as const)(
+  "the line at the top of the view stays there, drawn, as the file is drawn anew: %o",
+  async (props) => {
+    const inView = (lines: ReactNode) => <div className="code-review-body">{lines}</div>;
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    spy.mockImplementation(function (this: HTMLElement) {
+      const number = Number(this.dataset.newLine);
+      const isAnew = this.closest('[data-layout="stacked"][data-wrap]') === null;
+      const top = isAnew ? 640 : 40;
+      if (this.className === "code-lines") return new DOMRect(0, -9_000, 900, 90_000);
+      return number ? new DOMRect(0, top + (number - 1_521) * 20, 900, 20) : new DOMRect();
+    });
+    await draw({}, inView);
+    await near(5);
+    await draw(props, inView);
+    spy.mockRestore();
+    expect(host.querySelector(".code-review-body")?.scrollTop).toBe(600);
+    // With those around it, so none in view is seen empty.
+    for (const each of [1_221, 1_521, 1_821]) expect(line(each)).not.toBeNull();
+    expect(line(2_121)).toBeNull();
+  },
+);
 
 test("selected text is drawn whole to be copied, and only then", async () => {
   await draw({});

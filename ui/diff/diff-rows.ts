@@ -233,18 +233,33 @@ export function hunkRuns<R extends Row | SplitRow>(rows: readonly R[]): HunkRun<
   return runs;
 }
 
-/** The rows in stretches of `size` of the diff's own. Unfolded lines aren't
- * counted: they move no other row to another stretch, where what is typed on
- * it would be lost. */
-export function stretchesOf<R extends Row | SplitRow>(rows: readonly R[], size: number): R[][] {
-  const stretches: R[][] = [[]];
+/** A run of rows drawn as one, and which of its file's it is. */
+export interface RowStretch<R> {
+  readonly at: number;
+  readonly rows: R[];
+}
+
+/** The rows in stretches of `size` of the diff's own. Drawn again, a row stays
+ * in the stretch it was in `before` and a new one joins the row above it,
+ * however long that makes it: moved, a row would lose what is typed on it. */
+export function stretchesOf<R extends Row | SplitRow>(
+  rows: readonly R[],
+  size: number,
+  before: readonly RowStretch<R>[] | null,
+): RowStretch<R>[] {
+  const keyOf = (row: Row | SplitRow) => (row.kind === "line" ? rowKey(row) : splitKey(row));
+  const was = new Map(before?.flatMap(({ at, rows }) => rows.map((row) => [keyOf(row), at])));
+  const stretches: RowStretch<R>[] = [];
   let count = 0;
   for (const row of rows) {
-    if (count === size) {
-      stretches.push([]);
+    const last = stretches.at(-1);
+    const at = last?.at ?? 0;
+    const next = before ? Math.max(at, was.get(keyOf(row)) ?? at) : at + Number(count === size);
+    if (last?.at === next) last.rows.push(row);
+    else {
+      stretches.push({ at: next, rows: [row] });
       count = 0;
     }
-    stretches.at(-1)?.push(row);
     if (hunkOf(row) !== undefined) count += 1;
   }
   return stretches;

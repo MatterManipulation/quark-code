@@ -29,6 +29,7 @@ import {
   linesOf,
   type Picked,
   type Row,
+  type RowStretch,
   rowKey,
   type Span,
   type SplitRow,
@@ -36,7 +37,7 @@ import {
   splitRows,
   stretchesOf,
 } from "./diff-rows.ts";
-import { hasRealObserver, stretchPools, useNear } from "./FileDiff.tsx";
+import { stretchPools, useNear } from "./FileDiff.tsx";
 import { highlight, languageOf, type Token } from "./highlight.ts";
 
 export type Layout = "stacked" | "split";
@@ -81,12 +82,16 @@ const NOTHING_UNFOLDED: Unfolding["unfolded"] = {};
 
 const STRETCH = 100;
 const LINE_HEIGHT = 20;
+/** A file's header, which stays over its lines. */
+const HEADER = 36;
 /** Whether a file is drawn in stretches, each as it nears the view: far from it
- * the file is a few empty boxes, so it can stay. */
+ * the file is a few empty boxes, so it can stay. Not where a browser can't say
+ * what nears the view inside a scroller (older Safari): it would show them. */
 export const isLong = (diff: FileLines | undefined): boolean =>
   diff?.kind === "text" &&
   diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0) > 4 * STRETCH &&
-  hasRealObserver();
+  typeof IntersectionObserver === "function" &&
+  "scrollMargin" in IntersectionObserver.prototype;
 
 export const Lines = memo(function Lines({
   path,
@@ -110,11 +115,27 @@ export const Lines = memo(function Lines({
   const unfolded = unfolding?.unfolded ?? NOTHING_UNFOLDED;
   const rows = useMemo(() => diffRows(hunks, unfolded), [hunks, unfolded]);
   const split = useMemo(() => (layout === "split" ? splitRows(rows) : null), [layout, rows]);
-  const stretches = useMemo(
-    () =>
-      isLong({ kind: "text", hunks }) ? stretchesOf<Row | SplitRow>(split ?? rows, STRETCH) : null,
-    [hunks, split, rows],
+  // Said once: a file read again longer or shorter keeps what is typed on it.
+  const [long] = useState(() => isLong({ kind: "text", hunks }));
+  const drawnLast = useRef<{ layout: Layout; stretches: RowStretch<Row | SplitRow>[] | null }>(
+    null,
   );
+  const stretches = useMemo(() => {
+    const last = drawnLast.current;
+    const before = last?.layout === layout ? last.stretches : null;
+    return long ? stretchesOf<Row | SplitRow>(split ?? rows, STRETCH, before) : null;
+  }, [long, layout, split, rows]);
+  useEffect(() => {
+    drawnLast.current = { layout, stretches };
+  }, [layout, stretches]);
+  const own = useRef<HTMLDivElement>(null);
+  // The line at the top of the view while the last layout is still drawn: lines
+  // not drawn are a guess at their height, so it is put back where it was seen.
+  const seen = useMemo(() => lineInView(own.current), [layout, wrap]);
+  useLayoutEffect(() => {
+    const row = seen && own.current?.querySelector(`[data-${seen.side}-line="${seen.line}"]`);
+    if (row) seen.view.scrollTop += row.getBoundingClientRect().top - seen.top;
+  }, [seen]);
   const linked = useContext(LinkedLines);
   const drawnHere = useMemo(() => drawnAts(rows), [rows]);
   const language = languageOf(path);
@@ -191,7 +212,7 @@ export const Lines = memo(function Lines({
     );
   };
   const drawnRows = (some: readonly (Row | SplitRow)[]) =>
-    hunkRuns(some).map((run, index, runs) => {
+    hunkRuns(some).flatMap((run, index, runs) => {
       if (run.hunk === undefined || undoHunk === undefined)
         return run.rows.map((row) =>
           row.kind === "fold" && !plain ? (
@@ -219,12 +240,16 @@ export const Lines = memo(function Lines({
       );
     });
   // Lines picked or talked on keep what is typed there. A link's are there to be
-  // shown, as is the stretch above them, which would move them once drawn.
+  // shown, as is the stretch above them, which would move them once drawn; so is
+  // the line put back in view, with the stretch below it too, in view as well.
   const isLinked = (row: Row | SplitRow) =>
     linked?.path === path &&
     linesOf(row).some((line) => isPicked(linked, lineAt(line, linked.side)));
+  const isSeen = (row: Row | SplitRow) =>
+    seen !== null && linesOf(row).some((line) => line[seen.side] === seen.line);
   const isKept = (row: Row | SplitRow) =>
     isLinked(row) ||
+    isSeen(row) ||
     linesOf(row).some((line) => {
       const at = lineAt(line);
       return isPicked(picked, at) || (at !== null && threads?.has(atKey(at)) === true);
@@ -247,6 +272,7 @@ export const Lines = memo(function Lines({
         </div>
       )}
       <div
+        ref={own}
         className="code-lines"
         data-layout={layout}
         data-wrap={wrap || undefined}
@@ -257,12 +283,16 @@ export const Lines = memo(function Lines({
         ) : (
           <>
             {!wrap && <Widest rows={rows} layout={layout} />}
-            {Array.from(stretches.entries(), ([at, stretch]) => (
+            {stretches.map(({ at, rows }, index) => (
               <Stretch
                 key={`${layout}:${at}`}
-                rows={stretch.length}
-                kept={stretch.some(isKept) || stretches[at + 1]?.some(isLinked) === true}
-                draw={() => drawnRows(stretch)}
+                rows={rows.length}
+                kept={
+                  rows.some(isKept) ||
+                  stretches[index + 1]?.rows.some((row) => isLinked(row) || isSeen(row)) === true ||
+                  stretches[index - 1]?.rows.some(isSeen) === true
+                }
+                draw={() => drawnRows(rows)}
               />
             ))}
           </>
@@ -271,6 +301,22 @@ export const Lines = memo(function Lines({
     </>
   );
 });
+
+/** The first line of these at the top of the view they scroll in, if they are there. */
+function lineInView(lines: HTMLElement | null) {
+  const view = lines?.closest<HTMLElement>(".code-pr-code-scroll, .code-review-body");
+  if (!lines || !view) return null;
+  const edge = view.getBoundingClientRect().top + HEADER;
+  const { top, bottom } = lines.getBoundingClientRect();
+  if (top > edge || bottom <= edge) return null;
+  for (const row of lines.querySelectorAll<HTMLElement>("[data-new-line], [data-old-line]")) {
+    const at = row.getBoundingClientRect();
+    if (at.bottom <= edge) continue;
+    const side = row.dataset.newLine === undefined ? "old" : "new";
+    return { view, side, line: Number(row.dataset[`${side}Line`]), top: at.top } as const;
+  }
+  return null;
+}
 
 /** Whether the focus, the caret or selected text is in it. */
 const isHeld = (element: HTMLElement) =>
