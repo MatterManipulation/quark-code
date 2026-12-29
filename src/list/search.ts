@@ -26,7 +26,7 @@ import { Turns } from "./turns.ts";
 /** Entries Matter gives a journal page. */
 const PAGE = 100;
 /** Pages one pass reads at most, from where the last stopped: past them the
- * rest waits for the next search or turn's end. */
+ * rest waits for the next turn's end. */
 const PAGES_AT_MOST = 50;
 /** Threads a search answers with, by name and by what was said, each. */
 const FOUND = 20;
@@ -136,10 +136,8 @@ export class Search extends Context.Service<
                   db.run(insert, thread.id, thread.agentKey, line.id, line.at, line.text);
             });
           }
-          // A pass that read its most may not have reached the turn's end.
-          const through = entries.all.length < PAGES_AT_MOST * PAGE ? ended : -1;
           yield* Ref.update(read, (before) =>
-            new Map(before).set(thread.agentKey, { entries: entries.through, through }),
+            new Map(before).set(thread.agentKey, { entries: entries.through, through: ended }),
           );
         });
 
