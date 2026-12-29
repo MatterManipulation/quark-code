@@ -20,19 +20,29 @@ import { repositoriesService } from "../../src/repositories/service.ts";
 import { ClientContext } from "../client.ts";
 import { Frame, Framed } from "../Frame.tsx";
 import { PrDetail } from "../pr/PrDetail.tsx";
-import type { Asked } from "../thread/arrived.tsx";
+import { type Asked, DIFF_ASKS } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { commentDrafts, keptList } from "./kept.ts";
 import { codeAt, opening } from "./logic.ts";
 import "../pr/pr.css";
 import "./pulls.css";
 
-const ASKS: Asked = [prService.handedOff, gitService.watches];
+const ASKS: Asked = [
+  prService.handedOff,
+  gitService.watches,
+  gitService.prStatuses,
+  gitService.pullRequests,
+];
+const CODE_ASKS: Asked = [...ASKS, ...DIFF_ASKS];
 
 export function PullPlace(props: PlaceProps<typeof views, "pull">) {
   const navigate = useNavigate<typeof views>();
   return (
-    <Framed at={{ place: "pulls" }} navigate={navigate} asks={ASKS}>
+    <Framed
+      at={{ place: "pulls" }}
+      navigate={navigate}
+      asks={props.params.tab === "code" ? CODE_ASKS : ASKS}
+    >
       <PullPage {...props} />
     </Framed>
   );

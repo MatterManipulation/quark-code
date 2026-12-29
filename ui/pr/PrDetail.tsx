@@ -12,7 +12,15 @@
 // or meta rows; what holds it up in one line, its facts in a sheet, its acts
 // in the dock and the window title's menu.
 import { useCall, useRead } from "@matter/sdk/window";
-import { Button, type MenuGroups, Segmented, TextField, Tooltip, useCompact } from "@matter/ui";
+import {
+  Button,
+  ListState,
+  type MenuGroups,
+  Segmented,
+  TextField,
+  Tooltip,
+  useCompact,
+} from "@matter/ui";
 import {
   type ReactNode,
   type UIEvent,
@@ -48,6 +56,7 @@ import {
   useKeptValue,
   usePrReadCache,
 } from "../kept-reads.ts";
+import { Part, useChangesArrived } from "../thread/arrived.tsx";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ActSaidLine, ApproveWorkflows, HeaderActs, UpdateButtons, usePrActs } from "./Acts.tsx";
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "./BitbucketScopeRecovery.tsx";
@@ -834,8 +843,9 @@ export function PrDetail({
     () => (pr === undefined ? { threadId, membershipId } : { pr }),
     [pr, threadId, membershipId],
   );
-  const { read: shown, value } = usePrShown(at, kept.ref);
+  // Before the reads: its wait for a state would let them go and begin them again.
   const acts = usePrActs(at, kept.ref, page?.openThread);
+  const { read: shown, value } = usePrShown(at, kept.ref);
   const cache = usePrReadCache();
   const key = prKey(kept.ref);
   const revision = followRevision(cache, `status:${key}`);
@@ -1130,16 +1140,22 @@ export function PrDetail({
             )}
             {mounted.has("code") && (
               <div className="code-pr-body-tab" hidden={current !== "code"}>
-                <CodeTab
-                  active={current === "code"}
-                  reveal={reveal}
-                  revealed={clearReveal}
-                  openReview={openReview}
-                  scroller={scrollers.code}
-                  commit={prCommit ?? null}
-                  pickCommit={pickCommit}
-                  treeFirst={page?.whole === true}
-                />
+                {/* What it waits for holds back the tab alone: the page's reads go on. */}
+                <Part
+                  waits={useChangesArrived}
+                  fallback={<ListState tone="loading">Loading pull request diff…</ListState>}
+                >
+                  <CodeTab
+                    active={current === "code"}
+                    reveal={reveal}
+                    revealed={clearReveal}
+                    openReview={openReview}
+                    scroller={scrollers.code}
+                    commit={prCommit ?? null}
+                    pickCommit={pickCommit}
+                    treeFirst={page?.whole === true}
+                  />
+                </Part>
               </div>
             )}
             {mounted.has("timeline") && (
@@ -1157,17 +1173,19 @@ export function PrDetail({
             )}
           </div>
           {phone ? (
-            <PhoneActs
-              status={live?.status ?? null}
-              checksState={checksState}
-              refresh={again}
-              refreshing={refresh.busy}
-              writeGuide={guideWrite.start}
-              first={first}
-              thread={thread}
-              reviewAsked={reviewAsked}
-              commentDraft={page?.commentDraft}
-            />
+            <Part>
+              <PhoneActs
+                status={live?.status ?? null}
+                checksState={checksState}
+                refresh={again}
+                refreshing={refresh.busy}
+                writeGuide={guideWrite.start}
+                first={first}
+                thread={thread}
+                reviewAsked={reviewAsked}
+                commentDraft={page?.commentDraft}
+              />
+            </Part>
           ) : (
             <Composer
               reviewAsked={reviewAsked}

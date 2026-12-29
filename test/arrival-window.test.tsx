@@ -7,6 +7,8 @@ import { testClient, testFrame, testPeers, testWindowPort } from "@matter/testin
 import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
+import { capabilitiesOf, gitHubViewerPermissions } from "../src/domain/prs/detail.ts";
+import { prPage, ReadHead } from "../src/domain/prs/model.ts";
 import { prService } from "../src/prs/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
 import { settings } from "../src/service.ts";
@@ -70,6 +72,33 @@ afterEach(() => {
   gone = undefined;
 });
 
+/** Draws `view` with what `port` has, until the test ends. */
+function draw(
+  port: ReturnType<typeof testWindowPort>,
+  view: string,
+  params: object,
+  compact = false,
+) {
+  // React's own scheduler, as in Matter: `act` would hide what waits.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  onAllMethods(port, (member) => (member === "branches" ? ["main"] : []));
+  const element = document.createElement("div");
+  document.body.append(element);
+  const root = createRoot(element);
+  gone = () => {
+    root.unmount();
+    element.remove();
+    vi.unstubAllGlobals();
+  };
+  const frame = compact ? testFrame({ compact, endPanel: true }) : testFrame();
+  const window = testPeers([{ name: "here", port, here: true }]).window(
+    frame.wrap(<Suspense>{ui.View && <ui.View client={testClient()} />}</Suspense>),
+    { at: { view, params } },
+  );
+  root.render(window.element);
+  return { element, window };
+}
+
 /** Draws `view` with nothing answered yet, then answers a trip at a time all
  * that was asked, `never` apart, until the calls `until` names are made: the
  * states each trip asked for first. */
@@ -80,27 +109,12 @@ async function arrive(
   never: readonly string[] = [],
   values = STATES,
 ) {
-  // React's own scheduler, as in Matter: `act` would hide what waits.
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
   const port = testWindowPort();
-  onAllMethods(port, (member) => (member === "branches" ? ["main"] : []));
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
-  gone = () => {
-    root.unmount();
-    element.remove();
-    vi.unstubAllGlobals();
-  };
-  const window = testPeers([{ name: "here", port, here: true }]).window(
-    testFrame().wrap(<Suspense>{ui.View && <ui.View client={testClient()} />}</Suspense>),
-    { at: { view, params } },
-  );
+  const { element, window } = draw(port, view, params);
   const trips: string[][] = [];
   const known = new Set<string>();
   const asked = () => port.follows.filter((each) => !known.has(each.member));
   const made = () => until.every((member) => port.calls.some((each) => each.member === member));
-  root.render(window.element);
   do {
     await vi.waitFor(() => expect(asked().length > 0 || made()).toBe(true), 10_000);
     // All of one trip: React has drawn what it can without an answer.
@@ -149,6 +163,129 @@ test.each(["connections", "repositories"])(
     // Time enough for a draw to begin it, wait, let it go and begin it again.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(port.follows.filter((each) => each.member === "list")).toEqual([]);
+  },
+);
+
+const PR = { repo: { host: "github.com", owner: "acme", name: "app" }, number: 7 } as const;
+const PAGE = prPage(PR);
+const HEAD = ReadHead.make("a".repeat(40));
+const AT = "2026-01-01T00:00:00Z";
+const LIVE = {
+  status: {
+    ref: PR,
+    title: "Fix login",
+    state: "open",
+    head: HEAD,
+    base: "main",
+    checks: [],
+    review: "none",
+    comments: [],
+    unresolved: null,
+    merge: { can: true },
+  },
+  readAt: 1,
+  failure: null,
+};
+const DETAIL = {
+  ref: PR,
+  title: "Fix login",
+  body: "",
+  author: { id: "1", name: "octocat" },
+  state: "open",
+  head: HEAD,
+  headBranch: "code/x",
+  base: "main",
+  createdAt: AT,
+  updatedAt: AT,
+  mergedAt: null,
+  closedAt: null,
+  additions: 1,
+  deletions: 1,
+  changedFiles: 1,
+  reviewers: [],
+  labels: [],
+  mergeability: "mergeable",
+  behindBy: 0,
+  autoMerge: { _tag: "off" },
+  mergeQueue: false,
+  fork: null,
+  workflowApprovals: 0,
+  capabilities: capabilitiesOf("github.com"),
+  viewer: {
+    permissions: gitHubViewerPermissions({
+      canWrite: true,
+      canTriage: true,
+      canUpdate: true,
+      didAuthor: true,
+      autoMergeAllowed: false,
+    }),
+    mergeMethods: { merge: true, squash: true, rebase: false },
+  },
+  me: { id: "1", name: "octocat" },
+};
+const read = (value: unknown) => ({ value, readAt: 1, failure: null });
+const WITH_PR: typeof STATES = {
+  ...STATES,
+  pullRequests: { m00000000001: { ref: PR, branch: "code/x", mergedAt: null, summary: null } },
+  live: LIVE,
+  shown: {
+    ref: PR,
+    page: PAGE,
+    detail: read(DETAIL),
+    activity: read({ comments: [], threads: [], commits: [], threadsTruncated: false }),
+    breakdown: read(null),
+  },
+};
+const OPENED = { opened: [PAGE], active: PAGE };
+const DIFF = ["diffWhitespace", "diffHideTests", "diffLayout", "diffWrap", "diffColors"];
+const CODE_BESIDE = { id: THREAD, panel: "pr", prTab: "code" };
+const MENU = ["watches", "prStatuses", "pullRequests"];
+
+// A draw that begins a read and then waits, before React has shown it once,
+// lets the read go and begins it again without end. All but the late state is
+// there at once, so the pull request's detail comes that early.
+test.each([
+  ["the list", "pulls", false, OPENED, "acts", ["handedOff"]],
+  ["a phone's page", "pull", true, { page: PAGE }, "acts", ["handedOff"]],
+  ["a phone's page widened", "pull", false, { page: PAGE }, "acts", ["handedOff"]],
+  ["a thread", "thread", false, { id: THREAD, panel: "pr" }, "acts", ["handedOff"]],
+  ["the list, on Code", "pulls", false, { ...OPENED, tab: "code" }, "diff settings", DIFF],
+  ["a phone's page, on Code", "pull", true, { page: PAGE, tab: "code" }, "diff settings", DIFF],
+  ["a thread, on Code", "thread", false, CODE_BESIDE, "diff settings", DIFF],
+  ["a phone's page", "pull", true, { page: PAGE }, "menu", MENU],
+] as const)(
+  "a pull request in %s is read once while a state comes late (%s, phone %s, %j, %s)",
+  async (...each) => {
+    const [, view, compact, params, , late] = each;
+    const lates: readonly string[] = late;
+    const port = testWindowPort();
+    const { element } = draw(port, view, params, compact);
+    for (const [member, value] of Object.entries(WITH_PR))
+      if (!lates.includes(member)) setLive(port, member, value);
+    const begun = (member: string) => port.follows.filter((one) => one.member === member).length;
+    // Past the 300 ms React may hold back what it draws.
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 500));
+    await settled();
+    expect(begun("shown")).toBeLessThanOrEqual(2);
+    expect(begun("live")).toBeLessThanOrEqual(2);
+    for (const state of lates) setLive(port, state, WITH_PR[state]);
+    await vi.waitFor(() => expect(element.textContent).toContain("Fix login"));
+    await settled();
+    expect(begun("shown")).toBeGreaterThan(0);
+    expect(begun("shown")).toBeLessThanOrEqual(2);
+    expect(begun("live")).toBeLessThanOrEqual(2);
+  },
+);
+
+test.each([
+  ["the list", "pulls", { ...OPENED, tab: "code" }, ["handedOff", ...DIFF]],
+  ["a page of its own", "pull", { page: PAGE, tab: "code" }, ["handedOff", ...MENU, ...DIFF]],
+])(
+  "a pull request in %s, on Code, asks for what it waits for in its first trip",
+  async (...each) => {
+    const [, view, params, waited] = each;
+    const { trips } = await arrive(view, params, [], [], WITH_PR);
+    expect(trips[0]).toEqual(expect.arrayContaining(waited));
   },
 );
 

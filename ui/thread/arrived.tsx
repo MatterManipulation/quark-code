@@ -41,16 +41,21 @@ const SHELL: readonly StateRef<unknown>[] = [
   drawerService.drawers,
 ];
 
-/** What the thread's page asks for (`Asks`): the shell's, then its parts'. */
-export const THREAD_ASKS: Asked = [
-  ...SHELL,
-  threadsService.scriptRuns,
-  settings.editor,
+/** What Changes, and a pull request's Code tab, draw with (`useChangesArrived`). */
+export const DIFF_ASKS: Asked = [
   settings.diffWhitespace,
   settings.diffHideTests,
   settings.diffLayout,
   settings.diffWrap,
   settings.diffColors,
+];
+
+/** What the thread's page asks for (`Asks`): the shell's, then its parts'. */
+export const THREAD_ASKS: Asked = [
+  ...SHELL,
+  threadsService.scriptRuns,
+  settings.editor,
+  ...DIFF_ASKS,
 ];
 
 /** Waits for the shell's. */

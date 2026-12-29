@@ -64,6 +64,7 @@ import {
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "../pr/BitbucketScopeRecovery.tsx";
 import { Glyph } from "../pr/glyphs.tsx";
 import { PrDetail } from "../pr/PrDetail.tsx";
+import { DIFF_ASKS } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
 import { commentDrafts, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
@@ -1041,6 +1042,7 @@ export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
       asks={[
         connectionsService.connections,
         ...(props.params.active === undefined ? [] : [prService.handedOff]),
+        ...(props.params.active !== undefined && props.params.tab === "code" ? DIFF_ASKS : []),
       ]}
     >
       <PullsPage {...props} />
