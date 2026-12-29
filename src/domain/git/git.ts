@@ -431,8 +431,17 @@ export class Git extends Context.Service<
     readonly read: (args: readonly string[], call: GitCall) => Effect.Effect<string, GitFailure>;
     /** Runs `work` once no other work of Code's holds the repository whose
      * Git directory is `gitDir`: its worktrees share it, so Code changes one
-     * repository one step at a time. Holds never nest. */
+     * repository one step at a time, but for the person's own commands
+     * (`serialAsPerson`). Holds never nest. */
     readonly serial: (
+      gitDir: string,
+    ) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+    /** Runs `work`, the person's own commit, push or merge in a worktree, once
+     * no other of those runs in that repository: their hooks may share what is
+     * in it (lint-staged keeps a backup in its stash). A turn apart from
+     * `serial`'s: a hook or the network can take minutes, and a new worktree
+     * or a fetch doesn't wait for it; a worktree's setup does, before it runs. */
+    readonly serialAsPerson: (
       gitDir: string,
     ) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
     /** Runs `work`, one look that asks Git many times, with each folder's
@@ -698,6 +707,8 @@ export class Git extends Context.Service<
         run(args, call).pipe(Effect.map((ran) => text(ran.stdout)));
 
       const serial = (gitDir: string) => inLane(lanes, gitDir);
+      const personLanes = yield* makeLanes<string>();
+      const serialAsPerson = (gitDir: string) => inLane(personLanes, gitDir);
 
       const version = yield* Effect.cached(
         Effect.gen(function* () {
@@ -732,6 +743,7 @@ export class Git extends Context.Service<
         run,
         read,
         serial,
+        serialAsPerson,
         version,
         listingOnce: look,
         inLook: (work) =>

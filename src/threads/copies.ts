@@ -362,6 +362,8 @@ export class Copies extends Context.Service<
         /** Taken and kept by no row yet. */
         const taken = yield* Ref.make<readonly Planned[]>([]);
         const planned = yield* Effect.gen(function* () {
+          // An act of its thread under way ends first: it starts from that commit.
+          yield* threads.lane(thread.id)(Effect.void);
           for (const source of sources) {
             const took = yield* worktrees.take(source.worktree, wish, (branch) =>
               Ref.update(taken, (all) => [...all, { source, taken: branch }]),

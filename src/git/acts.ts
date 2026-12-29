@@ -493,7 +493,9 @@ export const gitActs = Effect.gen(function* () {
           Effect.flatMap(
             setups.alone(
               input.membershipId,
-              git.serial(worktree.clone)(mergeOrigin(worktree, input).pipe(Effect.provide(domain))),
+              git.serialAsPerson(worktree.clone)(
+                mergeOrigin(worktree, input).pipe(Effect.provide(domain)),
+              ),
             ),
             (ran) => (Option.isSome(ran) ? Effect.void : Effect.fail(new WorktreeBusy())),
           ),

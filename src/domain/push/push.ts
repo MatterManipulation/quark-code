@@ -193,7 +193,7 @@ export class Pushes extends Context.Service<
       const push = (worktree: Worktree, shown: { readonly head: string }, address: string | null) =>
         Stream.callback<PushEvent, PushFailure>((queue) =>
           git
-            .serial(worktree.clone)(
+            .serialAsPerson(worktree.clone)(
               run(worktree, shown, address, (event) =>
                 Queue.offer(queue, event).pipe(Effect.asVoid),
               ),
