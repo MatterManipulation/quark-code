@@ -501,6 +501,7 @@ describe("A pull request named by its page", () => {
       "https://github.com/acme/app/issues/7",
       "https://bitbucket.org/team/app/pull/12",
       "https://github.com/acme/app/pull/0",
+      "https://github.com/%zz/app/pull/12",
     ])
       assert.isNull(prOfUrl(address), address);
   });
@@ -667,7 +668,9 @@ describe("The acts on the pull request itself", () => {
       );
       assert.strictEqual(none._tag, "PR_NO_WORKFLOWS_WAITING");
       assert.strictEqual(quark.asked.length, asked);
-      // The window's write keeps the same rule.
+      // The window's writes keep the same rule.
+      const kept = yield* Effect.flip(quark.call(prService.deleteBranch, { ...at, head: PR_HEAD }));
+      assert.strictEqual(kept._tag, "PR_NOT_NOW");
       const sent = yield* Effect.flip(
         quark.call(prService.approveWorkflows, { ...at, head: PR_HEAD }),
       );

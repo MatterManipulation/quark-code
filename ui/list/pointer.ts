@@ -50,10 +50,6 @@ export class PointerGesture {
     this.document.addEventListener("contextmenu", this.contextMenu);
   }
 
-  get dragging() {
-    return this.phase === "dragging";
-  }
-
   private preventDefault = (event: Event) => event.preventDefault();
   /** A finger held opened a menu: it drags nothing under it. */
   private contextMenu = (event: Event) => {

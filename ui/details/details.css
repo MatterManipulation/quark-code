@@ -231,14 +231,6 @@
   border-radius: var(--matter-radius-small);
   background: color-mix(in srgb, var(--matter-text) 3%, transparent);
 }
-.code-details-short-name {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: start;
-}
 .code-details-short-branch {
   font-family: var(--matter-font-mono);
   font-size: 0.78rem;
@@ -298,10 +290,6 @@
 }
 .code-details-said:empty {
   display: none;
-}
-.code-script-output {
-  max-height: 12rem;
-  overflow: auto;
 }
 .code-details-row:has(> .code-details-said:not(:empty)),
 .code-details-row:has(> .code-details-problem) {

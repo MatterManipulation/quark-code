@@ -44,10 +44,21 @@ beforeEach(() => {
 // jsdom has no layout; the header's sizing rule is tested separately.
 globalThis.ResizeObserver ??= class {
   observe() {}
+  unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+// Nothing is laid out, so a file's lines are near at once; nothing else is.
 globalThis.IntersectionObserver ??= class {
-  observe() {}
+  constructor(private readonly hear: IntersectionObserverCallback) {}
+  observe(target: Element) {
+    if (!target.matches(".code-file")) return;
+    const boundingClientRect = target.getBoundingClientRect();
+    this.hear(
+      [{ target, isIntersecting: true, boundingClientRect } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+  unobserve() {}
   disconnect() {}
 } as unknown as typeof IntersectionObserver;
 

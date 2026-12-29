@@ -104,17 +104,15 @@ async function setup(
     watches: {},
   }))
     await code.set(member, value);
-  const opened: string[] = [];
-  const client = { openExternal: (url: string) => opened.push(url) };
   let setThread: (next: Thread) => void = () => {};
   const window = await drawn(code.port, () => {
     const [now, set] = useState(shownThread);
     setThread = set;
-    return <GitButton thread={now} client={client as never} />;
+    return <GitButton thread={now} />;
   });
   /** Code's copy of the thread changes, as a read of Git keeps a branch. */
   const move = (next: Thread) => act(async () => setThread(next));
-  return { ...code, ...window, opened, move };
+  return { ...code, ...window, move };
 }
 /** What the host last said of every pull request, and of the one the card shows. */
 const shown = async (

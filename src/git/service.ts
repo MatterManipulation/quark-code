@@ -303,7 +303,7 @@ export const gitService = defineService("git", {
   },
   /** Watches again after a pause, waking the agent for what waits. */
   resume: { input: { threadId: ThreadId }, errors: [ThreadNotFound, StoreFailed] },
-  /** Where the worktree's branch stands now. */
+  /** A count that moves when the thread's worktrees may have changed: a window reads its Git again. */
   localChanges: {
     input: { threadId: ThreadId },
     state: Schema.Finite,

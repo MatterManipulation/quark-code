@@ -16,6 +16,7 @@ import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import definition from "../../src/index.ts";
 import { threadListService } from "../../src/list/service.ts";
+import { prService } from "../../src/prs/service.ts";
 import { CARD_COMMENTS, CARD_TEXT, prToolsService } from "../../src/prs/tools-service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
@@ -640,6 +641,28 @@ describe("The two kinds' input shapes", () => {
     }),
   );
 
+  it.effect(
+    "leave a verdict the viewer may not give refused before any card, and the window's",
+    () =>
+      Effect.gen(function* () {
+        // Their own pull request: GitHub takes no approval of it.
+        const { quark, at, sent, own } = yield* started(undefined);
+        const asked = quark.asked.length;
+        const approve = { ...at, head: PR_HEAD, verdict: "approve" } as const;
+        const refused = [
+          yield* Effect.exit(Effect.asVoid(own.call(prToolsService.reviewPullRequest, approve))),
+          yield* Effect.exit(quark.call(prService.review, { ...approve, body: "", comments: [] })),
+        ];
+        for (const exit of refused)
+          assert.deepInclude(failureOf(exit), {
+            _tag: "PR_VERDICT_NOT_ALLOWED",
+            verdict: "approve",
+          });
+        assert.strictEqual(quark.asked.length, asked);
+        assert.lengthOf(sent.filter(reviews), 0);
+      }),
+  );
+
   const ELSEWHERE_HEAD = "0".repeat(40);
   /** Calls refused before any card, each with its failure. */
   const REFUSED: readonly (Omit<Shape, "sends" | "tool" | "card"> & {
@@ -1009,10 +1032,10 @@ const ELSEWHERE: readonly Other[] = [
         state: code.quark.call(reviewService.viewed, { threadId: id }),
         card: {
           title: "Mark 1 file viewed as yours?",
-          rows: [{ label: code.repository.title, value: "a.txt" }],
+          rows: [{ label: code.repository.title, value: '"a.txt"' }],
           details: {
             label: "Every file, by the pair of sides it is marked for",
-            items: [{ title: code.repository.title, body: "a:1>b:2  a.txt", code: true }],
+            items: [{ title: code.repository.title, body: '"a:1>b:2"  "a.txt"', code: true }],
           },
           confirmLabel: "Mark viewed",
         },

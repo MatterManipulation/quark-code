@@ -308,17 +308,18 @@ describe("An agent reviewing a Code thread", () => {
       // Each path whole, after the pair of sides its mark is kept for.
       assert.deepStrictEqual(
         named,
-        files.map((file) => `${file.pair}  ${file.path}`),
+        files.map((file) => `${JSON.stringify(file.pair)}  ${JSON.stringify(file.path)}`),
       );
       assert.lengthOf(yield* quark.call(reviewService.viewed, { threadId: id }), 200);
     }),
   );
 
-  // Fails if a long path is shortened on the card while the mark keeps it whole.
-  it.effect("a mark's card shows a long path whole", () =>
+  // Fails if a long path is shortened on the card while the mark keeps it
+  // whole, or if a line break in one reads as two files.
+  it.effect("a mark's card shows a long path whole, a line break in it as written", () =>
     Effect.gen(function* () {
       const { quark, id, repository } = yield* changed({ answer: () => "confirmed" });
-      const path = `src/${"deep/".repeat(80)}a.ts`;
+      const path = `src/${"deep/".repeat(80)}a\nb.ts`;
       yield* quark.agent.call(reviewAgentService.markReviewed, {
         threadId: id,
         mark: {
@@ -328,10 +329,10 @@ describe("An agent reviewing a Code thread", () => {
         },
       });
       const card = quark.asked.at(-1)?.input;
-      assert.strictEqual(card?.rows?.[0]?.value, path);
+      assert.strictEqual(card?.rows?.[0]?.value, JSON.stringify(path));
       assert.deepStrictEqual(
         (card?.details?.items ?? []).map((item) => item.body),
-        [`a:1>b:2  ${path}`],
+        [`"a:1>b:2"  ${JSON.stringify(path)}`],
       );
     }),
   );

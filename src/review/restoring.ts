@@ -181,6 +181,10 @@ export const atRest = (thread: Thread) =>
     }),
   );
 
+/** The worktrees there, as the card was shown them. */
+export const worktreesOf = (shown: Reviewed) =>
+  shown.worktrees.flatMap(({ looked }) => (looked === null ? [] : [looked.worktree]));
+
 /** Plans the restore, asks the person on Matter's card, and restores what
  * the card showed, as one confirmed act (`Acts.confirmed`): refused while
  * the agent works (unless it is the thread's own agent asking, in its turn),
@@ -201,8 +205,6 @@ export const restoreAsked = Effect.fn("restoreAsked")(function* (
     ownAgent === shown.agentKey
       ? Effect.void
       : atRest(shown).pipe(Effect.provideService(ThreadAgents, agents));
-  const worktreesOf = (shown: Reviewed) =>
-    shown.worktrees.flatMap(({ looked }) => (looked === null ? [] : [looked.worktree]));
   return yield* acts
     .confirmed(
       thread,

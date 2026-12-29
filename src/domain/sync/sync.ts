@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import type * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Caught, isCodedFailure } from "../coded.ts";
+import { Caught, isCodedFailure, tried } from "../coded.ts";
 import { type GitFailure, gitWords, isGitFailure } from "../git/failures.ts";
 import { Git, RAW_HISTORY, text } from "../git/git.ts";
 import { localFolderOf } from "../local-source.ts";
@@ -129,6 +129,10 @@ export class OldCloneStranded extends Error {
   }
 }
 
+/** Deletes a folder whole; what can't go is left. */
+export const removed = (folder: string) =>
+  tried(() => rm(folder, { recursive: true, force: true })).pipe(Effect.catch(() => Effect.void));
+
 /** Puts the clone at `fresh` in `dir`'s place, moving the old one to `old`
  * (inside the same scratch folder) and back if the move fails; when that
  * fails too it fails with `Caught` carrying `OldCloneStranded`. `move` wraps
@@ -138,7 +142,7 @@ export const swap = Effect.fn(function* (
   fresh: string,
   old: string,
   move: (from: string, to: string) => Effect.Effect<void, Caught> = (from, to) =>
-    Effect.tryPromise({ try: () => rename(from, to), catch: (cause) => new Caught({ cause }) }),
+    tried(() => rename(from, to)),
 ) {
   const hadOld = yield* move(dir, old).pipe(
     Effect.as(true),
@@ -192,9 +196,6 @@ export const dueRepo = (
   }
   return stalest === undefined ? Option.none() : Option.some(stalest.repo);
 };
-
-/** What a fetch or clone can end in that the repository's record keeps. */
-export type SyncFailed = GitFailure | RepositoryInUse | CloneNotReplaced;
 
 /** A repository's record after a fetch or clone ended at `now`. */
 export const afterSync = (
@@ -447,11 +448,7 @@ export class RepoSync extends Context.Service<
                 }),
               ),
             ),
-          (scratch) =>
-            Effect.tryPromise({
-              try: () => rm(scratch, { recursive: true, force: true }),
-              catch: (cause) => new Caught({ cause }),
-            }).pipe(Effect.catch(() => Effect.void)),
+          (scratch) => removed(scratch),
         );
 
       /** The commit the clone's default branch was at when Code last saw it
@@ -625,12 +622,7 @@ export class RepoSync extends Context.Service<
                 Cause.findErrorOption(exit.cause),
                 (error) => error instanceof CloneNotReplaced && error.kept !== null,
               );
-            return stranded
-              ? Effect.void
-              : Effect.tryPromise({
-                  try: () => rm(scratch, { recursive: true, force: true }),
-                  catch: (cause) => new Caught({ cause }),
-                }).pipe(Effect.catch(() => Effect.void));
+            return stranded ? Effect.void : removed(scratch);
           },
         );
 

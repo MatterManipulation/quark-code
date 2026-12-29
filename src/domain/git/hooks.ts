@@ -11,7 +11,7 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import * as Effect from "effect/Effect";
-import { Caught } from "../coded.ts";
+import { type Caught, tried } from "../coded.ts";
 import { GitHooksTooMany, GitHooksUnreadable } from "./failures.ts";
 import { type OwnSetting, textOf } from "./settings.ts";
 
@@ -106,10 +106,7 @@ const listed = Effect.fn(function* (folder: Buffer) {
     below: Buffer | null,
   ): Effect.fn.Return<void, Caught> {
     const entries = yield* orAbsent(
-      Effect.tryPromise({
-        try: () => readdir(at, { withFileTypes: true, encoding: "buffer" }),
-        catch: (cause) => new Caught({ cause }),
-      }),
+      tried(() => readdir(at, { withFileTypes: true, encoding: "buffer" })),
       [],
     );
     for (const entry of entries.sort((a, b) => Buffer.compare(a.name, b.name))) {
@@ -156,20 +153,14 @@ const digested = Effect.fn(function* (files: readonly Found[]) {
     files,
     Effect.fn(function* ({ path, name }): Effect.fn.Return<OwnHook | null, Caught> {
       const stat = yield* orAbsent(
-        Effect.tryPromise({ try: () => lstat(path), catch: (cause) => new Caught({ cause }) }),
+        tried(() => lstat(path)),
         null,
       );
       if (stat === null) return null;
       const link = stat.isSymbolicLink()
-        ? yield* Effect.tryPromise({
-            try: () => readlink(path, { encoding: "buffer" }),
-            catch: (cause) => new Caught({ cause }),
-          })
+        ? yield* tried(() => readlink(path, { encoding: "buffer" }))
         : null;
-      const bytes = yield* Effect.tryPromise({
-        try: () => readFile(path),
-        catch: (cause) => new Caught({ cause }),
-      }).pipe(
+      const bytes = yield* tried(() => readFile(path)).pipe(
         Effect.catchIf(
           ({ cause }) =>
             link !== null && (ABSENT.has(codeOf(cause) ?? "") || codeOf(cause) === "EISDIR"),

@@ -15,13 +15,13 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { type HostFailure, NotOnHost, RateLimited } from "../../../src/domain/hosts/failures.ts";
 import { Hosts } from "../../../src/domain/hosts/hosts.ts";
+import { fallbackCooldownMs } from "../../../src/domain/hosts/policy.ts";
 import type { HostRepo } from "../../../src/domain/hosts/repo.ts";
 import type { PrDetail } from "../../../src/domain/prs/detail.ts";
 
 import {
   afterChecks,
   afterRead,
-  backoff,
   CHECKS_GAP,
   nextRead,
   PrLane,
@@ -679,14 +679,6 @@ describe("The lane's rules", () => {
     reads: new Map(prs.map((pr) => [prKey(pr), readOf(pr)])),
   });
 
-  it("waits 30 s after a failure, doubling with each in a row up to 15 min", () => {
-    assert.deepStrictEqual(
-      [1, 2, 3].map((n) => backoff(n)),
-      [30_000, 60_000, 120_000],
-    );
-    assert.strictEqual(backoff(20), 15 * 60_000);
-  });
-
   it("puts a shown pull request's checks into its status only for the head they are of", () => {
     const failing: Check = { name: "test", state: "failed", url: null };
     const state = afterRead(held(ref(1)), ref(1), { status: statusOf(ref(1)) }, 0);
@@ -716,7 +708,7 @@ describe("The lane's rules", () => {
     );
     const later = afterRead(state, ref(2), { status: statusOf(ref(2)) }, now);
     assert.deepStrictEqual(
-      Option.map(nextRead(later, now + backoff(1)), (read) => read.ref.number),
+      Option.map(nextRead(later, now + fallbackCooldownMs(1)), (read) => read.ref.number),
       Option.some(1),
     );
   });

@@ -939,7 +939,11 @@ describe("A GitHub pull request's detail and activity", () => {
       [`${GRAPHQL}#ReviewThreads`]: "github/review-threads-15001-hand-built.json",
     });
     return Effect.gen(function* () {
-      const activity = yield* GitHub.activityOf(credential, { repo, number: 15001 }, ME);
+      const activity = yield* GitHub.activityWith(
+        credential,
+        { repo, number: 15001 },
+        Effect.succeed(ME),
+      );
       assert.deepStrictEqual(
         activity.comments.map((each) => [each.kind, each.author?.name, each.verdict]),
         [

@@ -100,7 +100,7 @@ export function RepositoryRow({
       threads.filter((thread) => thread.repositories.some((each) => each.repositoryId === row.id))
         .length,
   );
-  const state = stateOf(row, record, progress);
+  const state = stateOf(row, record, progress === undefined ? [] : [progress]);
   const busy = isBusy(state);
   const [problem, setProblem] = useState<Problem>();
   const [act] = useState(() => lastOutcome<Problem>(setProblem));
@@ -179,7 +179,7 @@ export function RepositoryRow({
             <StateMark state={state} />
           </div>
           {/* Where it comes from, in a word; the whole address is its tooltip. */}
-          <p className="code-row-source" title={sourceOf(row)}>
+          <p className="code-row-source code-truncate" title={sourceOf(row)}>
             {hostLabelOf(row)}
           </p>
         </div>

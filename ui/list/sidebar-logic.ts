@@ -125,14 +125,6 @@ export const recedes = (top: TopStatus | null, open: boolean, picked: boolean): 
 /** What a drop says it does to the dragged row (T3's `resolveSidebarDropVerb`). */
 export type DropVerb = "pin" | "unpin" | "settle" | "unsettle" | "wake";
 
-export const DROP_WORDS: Readonly<Record<DropVerb, string>> = {
-  pin: "Pin",
-  unpin: "Unpin",
-  settle: "Settle",
-  unsettle: "Un-settle",
-  wake: "Wake",
-};
-
 export const dropVerbOf = (from: Section, to: Section | null): DropVerb | null => {
   if (to === null || to === from || to === "working" || to === "snoozed") return null;
   if (to === "pinned") return "pin";
@@ -174,13 +166,6 @@ export const relativeLabel = (at: number, now: number): string => {
   return `${Math.floor(ago / (365 * DAY))}y`;
 };
 
-/** When a relative label next changes after `now`. */
-export const relativeTick = (at: number, now: number): number => {
-  const ago = Math.max(0, now - at);
-  const step = ago < HOUR ? MINUTE : ago < DAY ? HOUR : DAY;
-  return at + (Math.floor(ago / step) + 1) * step;
-};
-
 /** How long a turn has stood so: "51s", "4m 12s", "1h 4m". */
 export const durationLabel = (ms: number): string => {
   const shown = Math.max(0, ms);
@@ -190,7 +175,7 @@ export const durationLabel = (ms: number): string => {
   return `${Math.floor(shown / HOUR)}h ${Math.floor((shown % HOUR) / MINUTE)}m`;
 };
 
-/** A thread's branches as its header says them (`ui/git/switcher.ts`): the
+/** A thread's branches as its card says them (`ui/git/switcher.ts`): the
  * one every repository is on, or how many, with each once; none before a
  * worktree is made. */
 export const branchesOf = (thread: Thread) =>
@@ -219,7 +204,7 @@ const TONE_WORDS: Readonly<Record<Exclude<PrTone, "pending">, string>> = {
 };
 
 /** A thread's pull requests, one per repository that has one shown, in the
- * thread's order: as the switcher reads each (`prOf`), a kept one only
+ * thread's order: as the details card reads each (`prOf`), a kept one only
  * while its worktree is on its branch. */
 export const prItemsOf = (
   thread: Thread,

@@ -7,10 +7,10 @@
 import * as Effect from "effect/Effect";
 import type { PrFilesViewed } from "../domain/prs/diff.ts";
 import type { PrRef } from "../domain/prs/model.ts";
-import { hostRepo } from "../git/acts.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import type { StoreFailed } from "../stored/failures.ts";
 import { Store } from "../stored/store.ts";
+import { repositoryOf } from "./named.ts";
 
 /** A press as it is kept: its revision, or none where nothing named one. */
 export interface MarkPress {
@@ -66,32 +66,22 @@ export const viewedMarkStore = Effect.gen(function* () {
   const untick = store.prepare<[string, number, string, string]>(
     "DELETE FROM pr_viewed WHERE repository_id = ? AND number = ? AND viewer = ? AND path = ?",
   );
-  /** The repository Code has that the pull request is of: a named pull
-   * request is always of one. */
-  const repositoryOf = (ref: PrRef) =>
-    Effect.map(repositories.state.get, (all) => {
-      const same = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
-      return (
-        all.find((repository) => {
-          const repo = hostRepo(repository);
-          return (
-            repo !== null &&
-            repo.host === ref.repo.host &&
-            same(repo.owner, ref.repo.owner) &&
-            same(repo.name, ref.repo.name)
-          );
-        })?.id ?? null
-      );
-    });
+  /** The repository Code has that the pull request is of: none where it left
+   * Code since the pull request was named. */
+  const idOf = (ref: PrRef) =>
+    repositoryOf(repositories, ref).pipe(
+      Effect.map(({ id }) => id),
+      Effect.catchTag("PR_NOT_IN_CODE", () => Effect.succeed(null)),
+    );
   return {
     read: (ref, viewer) =>
-      Effect.flatMap(repositoryOf(ref), (id) =>
+      Effect.flatMap(idOf(ref), (id) =>
         id === null
           ? Effect.succeed([])
           : store.read((db) => db.all(select, id, ref.number, viewer)),
       ),
     press: (ref, viewer, presses) =>
-      Effect.flatMap(repositoryOf(ref), (id) =>
+      Effect.flatMap(idOf(ref), (id) =>
         id === null
           ? Effect.void
           : store.write((db) => {

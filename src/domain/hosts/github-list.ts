@@ -22,8 +22,9 @@ import {
   type ReviewDecision,
 } from "../prs/list.ts";
 import type { PrRef } from "../prs/model.ts";
-import { type Answer, type Credential, refusedIn, send } from "./api.ts";
+import { type Answer, type Credential, graphqlRefused, send } from "./api.ts";
 import type { HostFailure } from "./failures.ts";
+import { searchPhrase } from "./github.ts";
 import type { Http } from "./http.ts";
 import type { HostRepo } from "./repo.ts";
 
@@ -235,10 +236,6 @@ const REVIEW_QUALIFIERS = {
  * adds a qualifier of its own. */
 const qualifierValue = (value: string) => `"${value.replaceAll('"', "").trim()}"`;
 
-/** T3's `searchPhrase`: the words searched for, as one quoted phrase. */
-const searchPhrase = (query: string) =>
-  `"${query.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-
 const filterQualifiers = (filters: ListFilters, viewer: string): readonly string[] => [
   // Commas within a qualifier mean OR to GitHub.
   ...(filters.labels ?? []).flatMap((group) =>
@@ -344,11 +341,7 @@ export const searchPrs = (
       );
       const { body } = answer;
       requests += 1;
-      if (body.data == null)
-        return yield* refusedIn(
-          credential,
-          body.errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
-        );
+      if (body.data == null) return yield* graphqlRefused(credential, body.errors);
       const { pageInfo, nodes } = body.data.search;
       for (const node of nodes ?? []) {
         if (entries.length >= input.limit) {
@@ -430,11 +423,7 @@ export const statsOf = (
       variables,
     });
     // A pull request GitHub can't find answers null beside an error: only it is left out.
-    if (body.data == null)
-      return yield* refusedIn(
-        credential,
-        body.errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
-      );
+    if (body.data == null) return yield* graphqlRefused(credential, body.errors);
     const data = body.data;
     return refs.flatMap((ref, at) => {
       const pull = data[`p${at}`]?.pullRequest;

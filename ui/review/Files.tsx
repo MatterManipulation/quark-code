@@ -2,8 +2,7 @@
 // themselves in pages, each read as it nears the view. The tree covers every
 // page shown, and picking a file in it takes the view to that file. On a
 // desktop the tree is in the bar's file chooser; on a phone, in the options.
-import { problemOf } from "@matter/sdk";
-import { useCall, useHere, useRead } from "@matter/sdk/window";
+import { useCall, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
 import {
   createContext,
@@ -16,17 +15,16 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { openInService } from "../../src/around/service.ts";
 import type { RestoreTarget } from "../../src/domain/checkpoints/targets.ts";
 import { viewedKey } from "../../src/domain/diffs/review.ts";
 import type { Comparison, DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { QUOTED_LINES, reviewService } from "../../src/review/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../../src/stored/ids.ts";
-import { useRemoteFile } from "../around/remote.tsx";
+import { useOpenFile } from "../around/open-file.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
-import { ClientContext } from "../client.ts";
 import { diffRows, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
+import { ReadFailed } from "../ReadFailed.tsx";
 import { useThreadLocation } from "../thread/location.tsx";
 import { CountFiles } from "./ChangesDock.tsx";
 import { CommentBox } from "./CommentBox.tsx";
@@ -268,15 +266,7 @@ function FilePage({
     if (listedFiles !== undefined) listing(cursor, listedFiles);
   }, [listing, cursor, listedFiles]);
   useEffect(() => () => listing(cursor, null), [listing, cursor]);
-  if (read.kind === "failed")
-    return (
-      <div className="code-review-state">
-        <ProblemNotice problem={read.problem} />
-        <Button size="sm" onClick={read.again}>
-          Try again
-        </Button>
-      </div>
-    );
+  if (read.kind === "failed") return <ReadFailed problem={read.problem} again={read.again} />;
   if (page === undefined)
     return (
       <p className="code-hint" aria-busy="true">
@@ -415,35 +405,8 @@ function ChangedFile({
       (row) => row.kind === "line" && row.line.new === params.line,
     );
   const restore = useCall(reviewService.restore);
-  const client = useContext(ClientContext);
-  const opening = useCall(openInService.openFile);
-  const here = useHere();
-  const remote = useRemoteFile();
-  const [openProblem, setOpenProblem] = useState<{
-    readonly message: string;
-    readonly guidance?: string;
-  }>();
-  /** Opens the file as it is in the worktree now, at its first changed line:
-   * in the editor chosen in Code's settings, else in the system's app. Away
-   * from the thread's computer, in an editor on the person's own, over SSH,
-   * at the file's start (`remote.tsx`). */
-  const openFile = (line: number | undefined) => {
-    setOpenProblem(undefined);
-    if (remote !== undefined) {
-      void remote(file.path, membershipId).catch((error: unknown) =>
-        setOpenProblem(problemOf(error)),
-      );
-      return;
-    }
-    void opening
-      .run({ threadId, membershipId, path: file.path, ...(line === undefined ? {} : { line }) })
-      .then((ran) => {
-        if (ran.ok && !ran.value.opened)
-          client
-            ?.openPath(ran.value.path)
-            .catch((error: unknown) => setOpenProblem(problemOf(error)));
-      });
-  };
+  // It opens as it is in the worktree now, at its first changed line.
+  const opening = useOpenFile(threadId, membershipId, file.path);
   const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
   const [chosen, setPicked] = useState<Picked | null>(null);
   const conversations = useLineThreads();
@@ -522,7 +485,7 @@ function ChangedFile({
       notice={
         <>
           <ProblemNotice problem={shownProblem(restore.problem)} />
-          <ProblemNotice problem={opening.problem ?? openProblem} />
+          <ProblemNotice problem={opening.problem} />
           {missingLine && (
             <p className="code-hint">Line {params.line} is not on this comparison's new side.</p>
           )}
@@ -530,7 +493,7 @@ function ChangedFile({
       }
       // A file the change deleted isn't there to open; away from the
       // thread's computer, it opens only by a link to an editor here.
-      openFile={file.status === "deleted" || (!here && remote === undefined) ? undefined : openFile}
+      openFile={file.status === "deleted" ? undefined : opening.open}
       actions={
         <>
           <ViewedBox

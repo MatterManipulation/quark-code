@@ -6,18 +6,20 @@
 // (`chosen.ts`), and on that one alone. What it did
 // stays as a plain line until its next action; what refused it stays in its
 // place with the failure's words and its one next step.
-import type { QuarkClient } from "@matter/sdk/window";
 import { useCall, useCommand, useComputer, useLive, useRead } from "@matter/sdk/window";
 import {
   Button,
   Icon,
   ProblemNotice,
   Tooltip,
+  useAgentConversation,
   useCompact,
   useSidebar,
   type WindowLead,
 } from "@matter/ui";
 import {
+  type ComponentProps,
+  type ReactNode,
   useCallback,
   useContext,
   useEffect,
@@ -37,9 +39,10 @@ import type { MembershipId } from "../../src/stored/ids.ts";
 import type { Failure as KeptFailure } from "../../src/stored/repositories.ts";
 import type { Membership, Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { type GitFailure, gitAct, gitFailures } from "../acts/head.ts";
+import { gitAct } from "../acts/head.ts";
 import { isWorking } from "../acts/place.ts";
 import { DetailsOver, useDetailsReveal } from "../details/reveal.ts";
+import { problemOf } from "../failure.ts";
 import { followRevision, usePrReadCache } from "../kept-reads.ts";
 import { isMerged } from "../list/thread-list-state.ts";
 import { middleCut } from "../middle.tsx";
@@ -48,13 +51,20 @@ import { useReadAgainAt, useThreadMoves } from "../review/reading.ts";
 import { useThreadLocation } from "../thread/location.tsx";
 import { useRefusedForTrust } from "../thread/trust-wait.ts";
 import { ActLink, useActLink } from "./act-link.ts";
-import { asksTrust, faceOf, lookupWords, prOnBranchNow, prWordsOf, withKeptPr } from "./button.ts";
-import { CommitDialog } from "./CommitDialog.tsx";
+import {
+  asksTrust,
+  faceOf,
+  lookupWords,
+  prOnBranchNow,
+  prWordsOf,
+  signInWords,
+  withKeptPr,
+} from "./button.ts";
+import { CommitDialog, STILL_WAITING } from "./CommitDialog.tsx";
 import { useChosen } from "./chosen.ts";
 import { GitCommand } from "./GitCommand.tsx";
 import { Dot } from "./Mark.tsx";
 import { Merged } from "./Merged.tsx";
-import { useConversationOf } from "./owner.ts";
 import { PrDialog } from "./PrDialog.tsx";
 import { Running } from "./Running.tsx";
 import { Said } from "./said.tsx";
@@ -68,13 +78,6 @@ const DOCK_LETTERS = 18;
 /** A focus and a page shown again within this long are one return to the window. */
 const RETURN_MS = 1000;
 
-/** A kept failure's next step, where it said one. */
-const guided = (failure: KeptFailure) =>
-  failure.guidance === undefined ? {} : { guidance: failure.guidance };
-
-const STILL_WAITING =
-  "Still waiting on Git. A signing or hook prompt may be open in another window.";
-
 type Failure = {
   readonly _tag: string;
   readonly message: string;
@@ -84,24 +87,18 @@ type Failure = {
   readonly command?: string | null;
 };
 
-/** What a try at the act ended in, and its one way on. */
+/** What went wrong around the act, and its one way on. */
 function Failed({
-  failure: { problem, output, command, again },
-  owner,
+  problem,
+  children,
 }: {
-  failure: GitFailure;
-  owner: ReturnType<typeof useConversationOf>;
+  problem: ComponentProps<typeof ProblemNotice>["problem"];
+  children: ReactNode;
 }) {
   return (
     <div className="code-git-line">
       <ProblemNotice problem={problem} />
-      {output !== undefined && <pre className="code-git-output">{output}</pre>}
-      {command !== undefined && <GitCommand command={command} owner={owner} />}
-      {again !== undefined && (
-        <Button size="sm" busy={again.busy} disabled={again.off} onClick={again.press}>
-          {again.label}
-        </Button>
-      )}
+      {children}
     </div>
   );
 }
@@ -162,7 +159,7 @@ function OnRepository({
   shown: boolean;
 }) {
   const at = { threadId: thread.id, membershipId: membership.id };
-  const owner = useConversationOf(thread);
+  const owner = useAgentConversation(thread.agentKey).address;
   const covered = useActLink("slot") !== null;
   const [dialog, setDialog] = useState<
     { readonly kind: "commit" } | { readonly kind: "pr"; readonly head: string } | null
@@ -186,7 +183,7 @@ function OnRepository({
   // over the window saying why.
   const unreached = useComputer()?.reached === false;
   // Every repository of the thread looked for on its host, through the lane
-  // at its pace, with no Git: one read, shared with the header's switcher.
+  // at its pace, with no Git: one read, shared with the details card.
   const discovery = useRead(gitService.discoverPrs, active ? { threadId: thread.id } : undefined);
   const lookAgain = useCall(gitService.discoverPrs);
   const title = useLive(
@@ -296,7 +293,7 @@ function OnRepository({
     setLooks((before) => before + 1);
   }, [standing.kind]);
   // Any of the thread's repositories now on another branch, as a read of Git
-  // keeps it (this one's, or the switcher's of all): look again.
+  // keeps it (this one's, or the details card's of all): look again.
   const branches = thread.repositories
     .map((each) => (each.worktree._tag === "planned" ? "" : each.worktree.branch))
     .join("\n");
@@ -319,7 +316,7 @@ function OnRepository({
       ? lookupWords(lookAgain.problem)
       : notFound === undefined
         ? null
-        : lookupWords({ _tag: notFound.code, message: notFound.reason, ...guided(notFound) });
+        : lookupWords({ _tag: notFound.code, ...problemOf(notFound) });
   useEffect(() => {
     if (!active) return;
     const visible = () => {
@@ -395,45 +392,12 @@ function OnRepository({
   const shownHead =
     now?._tag === "pushed" ? now.head : now?._tag === "changes" ? (now.pushed?.head ?? null) : null;
 
-  const failures = gitFailures({
-    away: unreached,
-    title,
-    signsInWithGh,
-    look:
-      lookup === null
-        ? null
-        : {
-            problem: lookup,
-            busy: lookAgain.busy,
-            again: () =>
-              void lookAgain
-                .run({ threadId: thread.id, membershipId: membership.id, again: true })
-                .then((ran) => {
-                  if (ran.ok) setTried({ failure: ran.value[membership.id] });
-                }),
-          },
-    read:
-      standing.kind !== "failed" || (readRefused && !bannerCovered)
-        ? null
-        : {
-            problem: standing.problem,
-            // Code checks the thread again: the header and the panels read alike.
-            again: () => {
-              again();
-              void readAgain.run({ threadId: thread.id });
-            },
-          },
-    act: actRefused && !bannerCovered ? null : failure,
-    trust: {
-      busy: trust.busy,
-      press: () =>
-        void trust.run({ id: membership.repositoryId }).then((ran) => {
-          if (ran.ok) acted(null, null);
-          else if (ran.problem !== undefined && ran.problem.code !== "DECLINED")
-            acted(null, ran.problem);
-        }),
-    },
-  });
+  const trustRepository = () =>
+    void trust.run({ id: membership.repositoryId }).then((ran) => {
+      if (ran.ok) acted(null, null);
+      else if (ran.problem !== undefined && ran.problem.code !== "DECLINED")
+        acted(null, ran.problem);
+    });
   const act = gitAct({
     face,
     away: unreached,
@@ -478,10 +442,6 @@ function OnRepository({
   useEffect(() => {
     hold(membership.id, holds);
   }, [hold, membership.id, holds]);
-  const saidOf = (at: "look" | "read" | "act") =>
-    failures
-      .filter((each) => each.at === at)
-      .map((each) => <Failed key={at} failure={each} owner={owner} />);
 
   return (
     <div className="code-git">
@@ -514,14 +474,64 @@ function OnRepository({
               </Button>
             </div>
           )}
-          {saidOf("look")}
-          {saidOf("read")}
+          {lookup !== null && (
+            <Failed problem={lookup}>
+              <Button
+                size="sm"
+                busy={lookAgain.busy}
+                disabled={unreached}
+                onClick={() =>
+                  void lookAgain
+                    .run({ threadId: thread.id, membershipId: membership.id, again: true })
+                    .then((ran) => {
+                      if (ran.ok) setTried({ failure: ran.value[membership.id] });
+                    })
+                }
+              >
+                Try again
+              </Button>
+            </Failed>
+          )}
+          {standing.kind === "failed" && (!readRefused || bannerCovered) && (
+            <Failed problem={standing.problem}>
+              <Button
+                size="sm"
+                disabled={unreached}
+                onClick={() => {
+                  // Code checks the thread again: the card and the panels read alike.
+                  again();
+                  void readAgain.run({ threadId: thread.id });
+                }}
+              >
+                Read again
+              </Button>
+            </Failed>
+          )}
           {outcome !== null && (
             <p className="code-git-line" role="status">
               {outcome}
             </p>
           )}
-          {saidOf("act")}
+          {/* What the act ended in, unless the banner that says it is over Changes. */}
+          {failure !== null && (!actRefused || bannerCovered) && (
+            <Failed
+              problem={{
+                message: failure.message,
+                guidance: signInWords(failure._tag, signsInWithGh) ?? failure.guidance,
+              }}
+            >
+              {failure.output && <pre className="code-git-output">{failure.output}</pre>}
+              {failure.command != null && <GitCommand command={failure.command} owner={owner} />}
+              {asksTrust(failure._tag) && (
+                <Button
+                  size="sm"
+                  busy={trust.busy}
+                  disabled={unreached}
+                  onClick={trustRepository}
+                >{`Trust ${title}…`}</Button>
+              )}
+            </Failed>
+          )}
           {pushing !== null && waiting && (
             <div className="code-git-line">
               <p>{STILL_WAITING}</p>
@@ -578,14 +588,7 @@ function OnRepository({
   );
 }
 
-export function GitButton({
-  thread,
-  shown = true,
-}: {
-  thread: Thread;
-  client: QuarkClient;
-  shown?: boolean;
-}) {
+export function GitButton({ thread, shown = true }: { thread: Thread; shown?: boolean }) {
   const { membership: chosen, present } = useChosen(thread);
   const compact = useCompact();
   const sheet = useContext(DetailsOver);

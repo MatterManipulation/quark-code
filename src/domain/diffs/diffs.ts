@@ -1,7 +1,6 @@
 // What the diff panel reads: one turn, the whole thread, or one commit, each
 // a comparison of two trees per repository, which never change, so what is
-// read of them holds for as long as the person looks. Ported from
-// `code/src/comparisons.ts` and `code/src/snapshot.ts`.
+// read of them holds for as long as the person looks.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,13 +9,13 @@ import { capture } from "../checkpoints/capture.ts";
 import type { OperationUnfinished, WorktreeMoved } from "../checkpoints/failures.ts";
 import { CodedError } from "../coded.ts";
 import type { GitFailure } from "../git/failures.ts";
-import { Git } from "../git/git.ts";
+import { Git, text } from "../git/git.ts";
+import { isTestPath } from "../prs/file-kind.ts";
 import { GitInputInvalid, objectId, type Worktree } from "../thread.ts";
 import { startRef } from "../worktrees/start.ts";
 import { authoredPaths, brought } from "./authored.ts";
 import {
   hunksOf,
-  isTestPath,
   kindOf,
   parseNumstat,
   parseRaw,
@@ -33,8 +32,6 @@ import {
   SHOWN_BYTES,
   type Whitespace,
 } from "./shapes.ts";
-
-const decoder = new TextDecoder();
 
 /** Immutable tree comparisons need an object database, even after a worktree goes. */
 type DiffFolder = Pick<Worktree, "repositoryId" | "path">;
@@ -150,6 +147,12 @@ export class Diffs extends Context.Service<
       worktree: Worktree,
       commit: string,
     ) => Effect.Effect<Comparison, GitFailure | GitInputInvalid>;
+    /** Every file of the comparison, in path order. */
+    readonly all: (
+      worktree: DiffFolder,
+      comparison: Comparison,
+      whitespace: Whitespace,
+    ) => Effect.Effect<readonly DiffFile[], GitFailure | GitInputInvalid>;
     /** A page of the comparison's files in path order; `after` continues one. */
     readonly files: (
       worktree: DiffFolder,
@@ -290,7 +293,7 @@ export class Diffs extends Context.Service<
       const sizeOf = (cwd: string, repository: string, side: string, path: string) =>
         git
           .run(["cat-file", "-s", `${side}:${path}`], { cwd, repository, ok: [128] })
-          .pipe(Effect.map((ran) => (ran.code === 0 ? Number(decoder.decode(ran.stdout)) : 0)));
+          .pipe(Effect.map((ran) => (ran.code === 0 ? Number(text(ran.stdout)) : 0)));
 
       const file = Effect.fn("Diffs.file")(function* (
         worktree: Worktree,
@@ -365,7 +368,7 @@ export class Diffs extends Context.Service<
               ok: [1],
             });
             if (ran.code === 1) return yield* new NoMergeBase({ branch: worktree.branch });
-            return decoder.decode(ran.stdout).trim();
+            return text(ran.stdout).trim();
           }),
         );
       }, Effect.provide(context));
@@ -434,7 +437,7 @@ export class Diffs extends Context.Service<
               repository: worktree.repositoryId,
               from:
                 parent.code === 0
-                  ? decoder.decode(parent.stdout).trim()
+                  ? text(parent.stdout).trim()
                   : EMPTY_TREE[sha.length === 64 ? "sha256" : "sha1"],
               to: verified.trim(),
             } satisfies Comparison;
@@ -442,7 +445,7 @@ export class Diffs extends Context.Service<
         );
       });
 
-      return Diffs.of({ thread, commits, commit, files, file, lines });
+      return Diffs.of({ thread, commits, commit, all, files, file, lines });
     }),
   );
 }

@@ -8,7 +8,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { Caught } from "../coded.ts";
+import { type Caught, tried } from "../coded.ts";
 import { TemplateUnreadable } from "./failures.ts";
 
 const PLACES = [".github", "", "docs"] as const;
@@ -36,20 +36,14 @@ const attempt = <A>(path: string, io: Effect.Effect<A, Caught>, missing: A) =>
 const entries = (folder: string) =>
   attempt(
     folder,
-    Effect.tryPromise({
-      try: () => readdir(folder, { withFileTypes: true }),
-      catch: (cause) => new Caught({ cause }),
-    }),
+    tried(() => readdir(folder, { withFileTypes: true })),
     [],
   ).pipe(Effect.map((found) => new Map(found.map((entry) => [entry.name.toLowerCase(), entry]))));
 
 const read = (path: string) =>
   attempt<string>(
     path,
-    Effect.tryPromise({
-      try: () => readFile(path, "utf8"),
-      catch: (cause) => new Caught({ cause }),
-    }),
+    tried(() => readFile(path, "utf8")),
     "",
   ).pipe(
     Effect.map((text) =>

@@ -5,19 +5,19 @@ import { join } from "node:path";
 import { callLine, implement, Person, Quark } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { whenAllowed } from "../allowed.ts";
-import { Caught } from "../domain/coded.ts";
+import { tried } from "../domain/coded.ts";
 import { Git } from "../domain/git/git.ts";
 import { localFolderOf } from "../domain/local-source.ts";
 import { PrLane } from "../domain/prs/lane.ts";
-import { RepoSync, RepositoryInUse } from "../domain/sync/sync.ts";
+import { RepoSync, RepositoryInUse, removed } from "../domain/sync/sync.ts";
 import { NoRemote } from "../domain/thread.ts";
 import { Trust } from "../domain/trust.ts";
 import { COMMANDS_PATH, readCommands, trustRows } from "../domain/worktrees/commands.ts";
 import { originBranches } from "../domain/worktrees/start.ts";
 import { logged } from "../jobs.ts";
+import { fitting } from "../list/pages.ts";
 import { newRepositoryId, type RepositoryId } from "../stored/ids.ts";
 import { exists, Paths } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
@@ -34,7 +34,7 @@ import {
   RepositoryBusy,
   RepositoryChanged,
   RepositoryExists,
-  RepositoryListed,
+  type RepositoryListed,
   RepositoryNotFound,
   RepositoryNotMade,
   RepositoryNotRemoved,
@@ -124,17 +124,12 @@ export const repositoriesHandlers = Effect.gen(function* () {
   // other handlers' startup). Only folders a removal itself renamed: a clone
   // with no row is never Code's to judge, since rows can be lost where a
   // person's commits are not.
-  const remnants = yield* Effect.tryPromise({
-    try: () => readdir(paths.clones),
-    catch: (cause) => new Caught({ cause }),
-  }).pipe(Effect.catch(() => Effect.succeed([] as string[])));
+  const remnants = yield* tried(() => readdir(paths.clones)).pipe(
+    Effect.catch(() => Effect.succeed([] as string[])),
+  );
   yield* Effect.forEach(
     remnants.filter((each) => each.startsWith(REMOVED)),
-    (name) =>
-      Effect.tryPromise({
-        try: () => rm(join(paths.clones, name), { recursive: true, force: true }),
-        catch: (cause) => new Caught({ cause }),
-      }).pipe(Effect.catch(() => Effect.void)),
+    (name) => removed(join(paths.clones, name)),
     { concurrency: 4, discard: true },
   );
 
@@ -422,11 +417,8 @@ export const repositoriesHandlers = Effect.gen(function* () {
       if ((yield* whenAllowed(quark, "repositories", agent)(repositories.remove(id))) === "inUse")
         return yield* yield* inUse(asked);
       yield* lane.accessChanged();
-      yield* Effect.tryPromise({
-        // Renamed first: from here on what is left of it is marked to go.
-        try: () => rename(folder, going),
-        catch: (cause) => new Caught({ cause }),
-      }).pipe(
+      // Renamed first: from here on what is left of it is marked to go.
+      yield* tried(() => rename(folder, going)).pipe(
         // Never cloned: there is nothing to delete.
         Effect.catchIf(
           ({ cause }) => (cause as NodeJS.ErrnoException).code === "ENOENT",
@@ -501,8 +493,6 @@ export const repositoriesHandlers = Effect.gen(function* () {
         if (at < 0) return yield* new RepositoryNotFound();
         const [records, progress] = yield* Effect.all([syncing.records.get, syncing.progress.get]);
         const rows: RepositoryListed[] = [];
-        let used = 0;
-        let next: RepositoryId | null = null;
         for (const repository of all.slice(at)) {
           const record = records[repository.id];
           const live = progress.find((each) => each.repositoryId === repository.id);
@@ -510,7 +500,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
           const cloned = yield* exists(folder);
           // Where the files stand is the sync record's, as the window draws it.
           const files = cloned ? record?.files : undefined;
-          const row: RepositoryListed = {
+          rows.push({
             defaultBranch: files?.defaultBranch ?? null,
             commit: files?.commit ?? null,
             files: files?.files ?? null,
@@ -535,20 +525,10 @@ export const repositoriesHandlers = Effect.gen(function* () {
                   : cloned
                     ? { _tag: "fetching", progress: live.stage }
                     : { _tag: "cloning", progress: live.stage },
-          };
-          const size = Buffer.byteLength(
-            yield* Schema.encodeEffect(Schema.fromJsonString(RepositoryListed))(row).pipe(
-              Effect.orDie,
-            ),
-          );
-          if (rows.length > 0 && used + size > 12 * 1024) {
-            next = repository.id;
-            break;
-          }
-          rows.push(row);
-          used += size;
+          });
         }
-        return { repositories: rows, next };
+        const end = fitting(rows, 0, 12 * 1024);
+        return { repositories: rows.slice(0, end), next: rows[end]?.id ?? null };
       }),
       create: (input) => create(input),
       createRepository: (input) => create(input, true),
@@ -601,10 +581,3 @@ export const repositoriesHandlers = Effect.gen(function* () {
 
 /** What a clone's folder is renamed to as its removal begins. */
 const REMOVED = ".removed-";
-
-/** Takes away a folder Code just made and made nothing of. */
-const removed = (folder: string) =>
-  Effect.tryPromise({
-    try: () => rm(folder, { recursive: true, force: true }),
-    catch: (cause) => new Caught({ cause }),
-  }).pipe(Effect.catch(() => Effect.void));
