@@ -132,6 +132,16 @@ describe("Settling a thread whose subagents have copies", () => {
       const link = join(copyFolder(quark, foreign.copy), ".git");
       writeFileSync(link, readFileSync(join(copyFolder(quark, dirty.copy), ".git"), "utf8"));
       const clean = yield* copyIn(quark, id, "Clean");
+      const listed = yield* quark.call(threadsService.worktrees);
+      const why = ({ copy }: typeof clean) => {
+        const facts = listed.find((row) => row.membershipId === rowOf(quark, copy).id)?.facts;
+        return facts?._tag === "unread" ? facts.failure.code : facts?._tag;
+      };
+      assert.deepStrictEqual([rebasing, foreign, clean].map(why), [
+        "GIT_OPERATION_UNFINISHED",
+        "FOLDER_TAKEN",
+        "read",
+      ]);
       yield* settledWorktrees(quark, id);
       yield* eventually(() => rowOf(quark, clean.copy).worktree === "removed");
       assert.isTrue(existsSync(join(folder, "README.md")));

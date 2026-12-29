@@ -37,7 +37,8 @@ const rowOf = (quark: Code, membership: MembershipId) =>
   );
 
 const revisionOf = (row: WorktreeRow | undefined) => {
-  if (row?.facts._tag !== "read") throw new Error("no facts read");
+  if (row?.facts._tag !== "read" || row.facts.revision === undefined)
+    throw new Error("no revision read");
   return row.facts.revision;
 };
 
@@ -106,14 +107,14 @@ describe("The Worktrees list", () => {
       Effect.gen(function* () {
         let counting = false;
         let listings = 0;
-        let commands = 0;
+        const commands: string[] = [];
         const { quark, repository } = yield* withRepository(
           {},
           { answer: () => "confirmed" },
           {
             gitWaits: (args) => {
               if (counting && args[0] === "config" && args.includes("--list")) listings++;
-              else if (counting) commands++;
+              else if (counting) commands.push(args[0] ?? "");
               return undefined;
             },
           },
@@ -123,7 +124,8 @@ describe("The Worktrees list", () => {
         const first = yield* rowOf(quark, membership.id);
         counting = false;
         assert.strictEqual(first?.facts._tag, "read");
-        assert.isAbove(commands, 1);
+        // No snapshot: only a row Delete now is for needs one.
+        assert.sameMembers(commands, ["status", "rev-list"]);
         assert.strictEqual(listings, 1);
         // A setting added since is seen at the next look: no listing outlives one.
         git(folderOf(quark, id, membership), "config", "core.fsmonitor", "./watch");
@@ -152,19 +154,34 @@ describe("The Worktrees list", () => {
 });
 
 describe("Delete now", () => {
-  it.effect("is only for a settled thread's worktree", () =>
+  it.effect("is only for a settled thread's worktree, and only its row has a revision", () =>
     Effect.gen(function* () {
       const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
       const { id, membership } = yield* startedThread(quark, repository.id);
       const refused = yield* Effect.flip(
         quark.call(threadsService.removeKeptWorktree, {
           membershipId: membership.id,
-          revision: revisionOf(yield* rowOf(quark, membership.id)),
+          revision: "any",
         }),
       );
       assert.strictEqual(refused._tag, "WORKTREE_NOT_KEPT");
       assert.isTrue(existsSync(folderOf(quark, id, membership)));
       assert.strictEqual((yield* membershipOf(quark, id)).worktree._tag, "present");
+      yield* write(folderOf(quark, id, membership), { "notes.txt": "mine\n" });
+      const active = yield* rowOf(quark, membership.id);
+      assert.isFalse(active?.kept);
+      assert.notProperty(active?.facts, "revision");
+      // Kept while the list showed it active: only a row read since can delete it.
+      yield* settledWorktrees(quark, id);
+      const unseen = yield* Effect.flip(
+        quark.call(threadsService.removeKeptWorktree, {
+          membershipId: membership.id,
+          revision: "any",
+        }),
+      );
+      assert.strictEqual(unseen._tag, "WORKTREE_CHANGED");
+      const [listed] = (yield* quark.agent.call(threadsService.listWorktrees, {})).worktrees;
+      assert.strictEqual(revisionOf(listed), revisionOf(yield* rowOf(quark, membership.id)));
     }),
   );
 

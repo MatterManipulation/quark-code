@@ -3,37 +3,19 @@
 // for unborn or ambiguous states), then HEAD against origin's branch by its
 // name. Nothing here asks a host. The branch it reads is what the thread's
 // row keeps (the handler writes it).
-import { lstatSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import * as Effect from "effect/Effect";
-import { type Captured, capture, unfinishedAt } from "../domain/checkpoints/capture.ts";
+import {
+  type Captured,
+  capture,
+  localGitDir,
+  unfinishedAt,
+} from "../domain/checkpoints/capture.ts";
 import { OperationUnfinished } from "../domain/checkpoints/failures.ts";
 import { commandLine, shellOf } from "../domain/command-line.ts";
 import { changedCount } from "../domain/diffs/diffs.ts";
 import { Git, text } from "../domain/git/git.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { startRef } from "../domain/worktrees/start.ts";
-
-/** Fast local `.git` directory lookup for a worktree root; returns `null` when
- * `GIT_DIR` is overridden or `.git` isn't a plain dir / `gitdir:` file so the
- * caller falls back to `git rev-parse --absolute-git-dir`. */
-const localGitDir = (path: string): string | null => {
-  if (process.env.GIT_DIR !== undefined) return null;
-  try {
-    const dotGit = join(path, ".git");
-    const stat = lstatSync(dotGit);
-    if (stat.isDirectory()) return dotGit;
-    if (!stat.isFile() || stat.size > 4096) return null;
-    const line = readFileSync(dotGit, "utf8").split(/\r?\n/, 1)[0] ?? "";
-    if (!line.startsWith("gitdir:")) return null;
-    const target = line.slice("gitdir:".length).trim();
-    if (target.length === 0) return null;
-    const resolved = resolve(path, target);
-    return lstatSync(resolved).isDirectory() ? resolved : null;
-  } catch {
-    return null;
-  }
-};
 
 /** Where HEAD stands against origin's branch of its name: nothing ahead of
  * the branch the worktree started from, ahead of origin's branch (or none

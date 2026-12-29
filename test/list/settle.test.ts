@@ -148,7 +148,7 @@ it.effect("a restored worktree with fresh edits cannot be deleted as kept after 
     const refused = yield* Effect.flip(
       quark.call(threadsService.removeKeptWorktree, {
         membershipId: membership.id,
-        revision: row.facts.revision,
+        revision: "any",
       }),
     );
     assert.strictEqual(refused._tag, "WORKTREE_NOT_KEPT");

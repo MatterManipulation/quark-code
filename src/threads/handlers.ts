@@ -98,7 +98,7 @@ export const threadsHandlers = Effect.gen(function* () {
   const rowOf = (item: Present, rules: StorageRules, now: number) => {
     const { thread, membership, worktree, copy } = item;
     const settledAt = thread.place._tag === "settled" ? thread.place.at : null;
-    return listed.factsOf(item).pipe(
+    return listed.shownOf(item).pipe(
       Effect.map(({ changed, untracked, loose, ignored, settling, revision }) => ({
         _tag: "read" as const,
         changed,
@@ -106,7 +106,7 @@ export const threadsHandlers = Effect.gen(function* () {
         loose,
         ignored,
         settling,
-        revision,
+        ...(revision === undefined ? {} : { revision }),
       })),
       Effect.catch((failure) =>
         Effect.map(Clock.currentTimeMillis, (at) => ({

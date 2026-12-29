@@ -267,8 +267,8 @@ export const WorktreeRow = Schema.Struct({
       loose: Schema.Int,
       ignored: Schema.Int,
       settling: Schema.Literals(["removes", "keeps"]),
-      /** What Delete now is bound to. */
-      revision: Schema.String,
+      /** What Delete now is bound to, on a row it can delete (`kept`). */
+      revision: Schema.optionalKey(Schema.String),
     }),
     Schema.TaggedStruct("unread", { failure: Failure }),
   ]),
@@ -604,7 +604,8 @@ export const threadsService = defineService("threads", {
     errors: [StoreFailed, PageStale],
     tool: {
       title: "List Code's worktrees",
-      description: "Lists worktrees, size and changes. Use the revision with delete_worktree.",
+      description:
+        "Lists worktrees, size and changes. A kept one has the revision delete_worktree takes.",
       read: true,
     },
   },

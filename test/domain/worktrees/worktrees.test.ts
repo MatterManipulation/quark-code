@@ -32,6 +32,7 @@ import {
   type BranchOn,
   type Claim,
   type SetupEvent,
+  statusCounts,
   Worktrees,
 } from "../../../src/domain/worktrees/worktrees.ts";
 import {
@@ -1178,6 +1179,66 @@ describe("Worktrees.settle, work nothing else holds", () => {
       assert.deepInclude(settled, { kind: "kept", why: "changes" });
       assert.strictEqual((yield* sh(worktree.path, "log", "-1", "--format=%s")).trim(), "late");
     }).pipe(Effect.provide(layerWith(true))),
+  );
+});
+
+describe("Worktrees.counts", () => {
+  it.effect("says what the facts say, whatever the worktree holds", () =>
+    Effect.gen(function* () {
+      const { repository, folder } = yield* fixture();
+      const { worktree } = yield* create(folder, repository);
+      const worktrees = yield* Worktrees;
+      const at = worktree.path;
+      const same = Effect.fnUntraced(function* (expected: object) {
+        const facts = yield* worktrees.facts(worktree);
+        assert.deepInclude(facts, expected);
+        const counts = yield* worktrees.counts(worktree);
+        assert.sameMembers(
+          Object.keys(counts),
+          Object.keys(statusCounts("")).concat("loose", "settling"),
+        );
+        assert.deepInclude(facts, counts);
+      });
+      yield* same({ changed: 0, untracked: 0, ignored: 1, settling: "removes" });
+      yield* write(at, { "README.md": "staged\n" });
+      yield* sh(at, "add", "README.md");
+      yield* write(at, { "README.md": "edited\n", "a/new.txt": "new\n", "a/b.txt": "b\n" });
+      yield* same({ changed: 1, untracked: 2, settling: "keeps" });
+      yield* sh(at, "add", "--all");
+      yield* sh(at, "commit", "--quiet", "-m", "unpushed");
+      yield* same({ changed: 0, untracked: 0, loose: 0, settling: "removes" });
+      yield* sh(at, "switch", "--quiet", "--detach");
+      yield* committed(at);
+      yield* same({ branch: null, loose: 1, settling: "keeps" });
+      yield* sh(at, "switch", "--quiet", "--orphan", "unborn");
+      yield* same({ branch: "unborn", loose: 0 });
+    }).pipe(Effect.provide(layerWith(false))),
+  );
+
+  it.effect("fails as the facts do: a merge under way, and a folder that went", () =>
+    Effect.gen(function* () {
+      const { repository, folder } = yield* fixture();
+      const { worktree } = yield* create(folder, repository);
+      const worktrees = yield* Worktrees;
+      const both = Effect.fnUntraced(function* (tag: string) {
+        for (const read of [worktrees.facts, worktrees.counts])
+          assert.strictEqual(failureOf(yield* Effect.exit(read(worktree)))._tag, tag);
+      });
+      const at = worktree.path;
+      yield* sh(at, "switch", "--quiet", "-c", "other");
+      yield* write(at, { "README.md": "other\n" });
+      yield* sh(at, "commit", "--quiet", "-am", "other");
+      yield* sh(at, "switch", "--quiet", worktree.branch);
+      yield* write(at, { "README.md": "mine\n" });
+      yield* sh(at, "commit", "--quiet", "-am", "mine");
+      for (const operation of ["merge", "rebase", "cherry-pick"]) {
+        yield* Effect.exit(sh(at, operation, "other"));
+        yield* both("GIT_OPERATION_UNFINISHED");
+        yield* sh(at, operation, "--abort");
+      }
+      rmSync(at, { recursive: true, force: true });
+      yield* both("FOLDER_MISSING");
+    }).pipe(Effect.provide(layerWith(false))),
   );
 });
 
