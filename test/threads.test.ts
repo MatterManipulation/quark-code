@@ -433,21 +433,63 @@ describe("A thread's name", () => {
     }),
   );
 
-  it.effect("waits six seconds for a model, then is the message's own words", () =>
+  // Fails if the send waits for the model: the test's clock never moves.
+  it.effect("the first message goes while no model has answered, on its own words", () =>
     Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository({}, { generate: () => Effect.never });
-      const id = yield* start(quark, repository.id, "Add dark mode to settings");
-      const membership = yield* membershipOf(quark, id);
-      // The branch waits for the name: nothing is made yet.
-      yield* TestClock.adjust("5 seconds");
-      assert.strictEqual((yield* membershipOf(quark, id)).worktree._tag, "planned");
-      yield* TestClock.adjust("1 second");
-      const made = yield* setupEnded(quark, id, membership.id);
+      const { quark, repository, sentTimes } = yield* withRepository(
+        {},
+        { generate: () => Effect.never },
+      );
+      const { id, membership } = yield* startedThread(
+        quark,
+        repository.id,
+        "Add dark mode to settings",
+      );
+      yield* sentTimes(1);
       assert.strictEqual(
-        made.worktree._tag === "present" && made.worktree.branch,
+        membership.worktree._tag === "present" && membership.worktree.branch,
         "code/add-dark-mode-to",
       );
       assert.strictEqual((yield* threadOf(quark, id)).title, "Add dark mode to settings");
+    }),
+  );
+
+  // Fails if the branch's name is settled before the fetch ends.
+  it.effect("a name that comes during a slow fetch is the branch's, in every repository", () =>
+    Effect.gen(function* () {
+      const [fetching, fetched] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const { quark, repository } = yield* withRepository(
+        {},
+        { generate: () => Effect.as(Effect.sleep("2 seconds"), { name: "Dark mode" }) },
+        {
+          gitWaits: (args) =>
+            args[0] === "fetch"
+              ? Effect.andThen(Deferred.succeed(fetching, undefined), Deferred.await(fetched))
+              : undefined,
+        },
+      );
+      const other = yield* cloned(quark, yield* originRepo({ "api.txt": "api\n" }));
+      // Past the minute a fetch stays fresh, so the start fetches again.
+      yield* TestClock.adjust("61 seconds");
+      const [id] = startedIn(
+        yield* quark.call(threadsService.begin, {
+          repositoryId: repository.id,
+          message: { id: crypto.randomUUID(), text: "Add dark mode to settings" },
+          targets: [{ engine: "claude" }],
+          more: [other.id],
+        }),
+      );
+      if (id === undefined) throw new Error("the thread didn't start");
+      yield* Deferred.await(fetching);
+      yield* TestClock.adjust("2 seconds");
+      yield* quark.until(threadsService.threads, (all) =>
+        all.some((each) => each.id === id && each.title === "Dark mode"),
+      );
+      yield* Deferred.succeed(fetched, undefined);
+      for (const { id: membership } of (yield* threadOf(quark, id)).repositories) {
+        const { worktree } = yield* setupEnded(quark, id, membership);
+        assert.strictEqual(worktree._tag === "present" && worktree.branch, "code/dark-mode");
+      }
     }),
   );
 
@@ -462,8 +504,8 @@ describe("A thread's name", () => {
       ),
     );
 
-  // Fails if a name past six seconds is dropped (the first message stays the
-  // title for good) or reaches the branch, which can't wait for it.
+  // Fails if a late name is dropped (the first message stays the title for
+  // good) or reaches the branch, which is never renamed.
   it.effect("a name that comes late lands on the title, never on the branch", () =>
     Effect.gen(function* () {
       const asked = { interrupted: false };
@@ -473,10 +515,9 @@ describe("A thread's name", () => {
       );
       const id = yield* start(quark, repository.id, "Add dark mode to settings");
       const membership = yield* membershipOf(quark, id);
-      yield* TestClock.adjust("6 seconds");
       const made = yield* setupEnded(quark, id, membership.id);
       assert.strictEqual((yield* threadOf(quark, id)).title, "Add dark mode to settings");
-      yield* TestClock.adjust("14 seconds");
+      yield* TestClock.adjust("20 seconds");
       yield* quark.until(threadsService.threads, (all) =>
         all.some((each) => each.id === id && each.title === "Dark mode in settings"),
       );
@@ -487,6 +528,10 @@ describe("A thread's name", () => {
       );
       assert.strictEqual(
         made.worktree._tag === "present" && made.worktree.branch,
+        "code/add-dark-mode-to",
+      );
+      assert.strictEqual(
+        git(folderOf(quark, id, now), "branch", "--show-current"),
         "code/add-dark-mode-to",
       );
     }),

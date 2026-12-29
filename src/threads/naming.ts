@@ -2,18 +2,15 @@
 // one rule (`Generate.nameFor`), from its first message as it starts and
 // from where it stands when the person asks again, and the plain fallback
 // from the message's own first words until a model answers. Never a blocked
-// send. The branch can't wait: it is the model's words within `NAMING`, else
-// the fallback's. The title can: it takes the model's name when it comes.
+// send. The branch can't wait: it is the model's words if they are there when
+// it is made, else the fallback's, and is never renamed. The title can: it
+// takes the model's name when it comes.
 import type { AgentEntry } from "@matter/sdk";
 import { NAME_MAX } from "@matter/sdk";
 import { Generate } from "@matter/sdk/backend";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { cutTo } from "./text.ts";
 
-/** How long a send's worktree waits for a model's name before its branch
- * takes the fallback's words. */
-export const NAMING = Duration.seconds(6);
 const BRANCH_WORDS = 4;
 /** What a thread is to the model. */
 const KIND = "coding task";

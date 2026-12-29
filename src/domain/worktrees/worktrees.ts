@@ -122,8 +122,8 @@ export interface NewWorktree<E> extends Claim<E> {
   readonly path: string;
   /** A clone, fetched first, or a repository made here, which has no remote. */
   readonly repository: Synced | MadeHere;
-  /** The branch it wants, such as `code/fix-login`, worked out while the
-   * clone fetches; taken already, it gets `-2`, `-3`… Or a branch there
+  /** The branch it wants, such as `code/fix-login`, asked for once the clone
+   * is fetched; taken already, it gets `-2`, `-3`… Or a branch there
    * already (`BranchOn`), or a new one by that name alone (`BranchNew`). */
   readonly branch: Effect.Effect<BranchWish, E>;
   /** The branch on origin it starts from; none: the default branch. A
@@ -989,10 +989,8 @@ export class Worktrees extends Context.Service<
             const offer = (event: SetupEvent) => Queue.offer(queue, event).pipe(Effect.asVoid);
             yield* offer({ kind: "running", step: "fetch" });
             const { repository } = wanted;
-            const [, branch] = yield* Effect.all(
-              [repository.source === null ? Effect.void : sync.recent(repository), wanted.branch],
-              { concurrency: 2 },
-            );
+            if (repository.source !== null) yield* sync.recent(repository);
+            const branch = yield* wanted.branch;
             // Trust is read from the default branch just fetched, before any
             // of the repository's commands runs.
             const commands = yield* readCommands(repository.id, repository.clone);

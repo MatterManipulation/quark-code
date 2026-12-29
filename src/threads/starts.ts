@@ -34,7 +34,7 @@ import type { Repository } from "../stored/repositories.ts";
 import type { FirstMessage, Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "./agents.ts";
 import { FirstMessages } from "./first-message.ts";
-import { fallbackName, generatedName, NAMING, type Name } from "./naming.ts";
+import { fallbackName, generatedName, type Name } from "./naming.ts";
 import {
   CloneCancelled,
   CloneFailed,
@@ -239,9 +239,9 @@ export class Starts extends Context.Service<
       /** What a new thread does once it is made: its title, and its agent's
        * name in Matter, take the name a model gives its message whenever it
        * comes, in the thread's lane, unless someone renamed it meanwhile
-       * (`retitle` holds to the title it had) or it is gone; its worktree's branch waits `NAMING` for that
-       * name, then takes the fallback's; with no repository its message goes
-       * at once. */
+       * (`retitle` holds to the title it had) or it is gone; its branch takes
+       * that name only if it is there once its worktree can be made, else the
+       * fallback's, and keeps it; with no repository its message goes at once. */
       const begin = (
         thread: Thread,
         words: string,
@@ -268,18 +268,14 @@ export class Starts extends Context.Service<
           );
           const [membership, ...others] = thread.repositories;
           if (membership === undefined) return void (yield* messages.deliver(thread.id));
-          const inTime = answered(naming).pipe(
-            Effect.timeoutOption(NAMING),
-            Effect.map((name) => (name._tag === "Some" ? name.value : null)),
-          );
           // One branch name for every repository it starts in; a pull
           // request's head is the first repository's alone.
           const name = yield* Effect.cached(
-            Effect.all([prefix, inTime]).pipe(
-              Effect.map(([under, named]) =>
-                branchName(under, (named ?? fallbackName(words)).branch),
-              ),
-            ),
+            Effect.map(prefix, (under) => {
+              const answer = naming.pollUnsafe();
+              const named = answer?._tag === "Success" ? answer.value : null;
+              return branchName(under, (named ?? fallbackName(words)).branch);
+            }),
           );
           yield* setups.start(thread.id, membership, on === undefined ? name : Effect.succeed(on));
           yield* Effect.forEach(others, (each) => setups.start(thread.id, each, name), {
