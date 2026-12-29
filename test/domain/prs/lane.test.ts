@@ -16,6 +16,7 @@ import { TestClock } from "effect/testing";
 import {
   type HostFailure,
   HostRefused,
+  HostUnreachable,
   NotOnHost,
   RateLimited,
 } from "../../../src/domain/hosts/failures.ts";
@@ -474,6 +475,21 @@ describe("The pull request lane", () => {
       }).pipe(Effect.scoped, Effect.provide(host.layer));
     },
   );
+
+  it.effect("asks a host that just failed for no second summary in the same turn", () => {
+    const host = hostsOf(() =>
+      Effect.fail(new HostUnreachable({ host: "github.com", cause: "offline" })),
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      yield* lane.hold(ref(1), "watch");
+      yield* lane.hold(ref(2), "kept");
+      for (let tick = 0; tick < 4; tick += 1) yield* minutes(1);
+      // Each try once the wait is over is the watched one's alone.
+      assert.deepStrictEqual(new Set(host.asked), new Set([prKey(ref(1))]));
+      assert.isAtLeast(host.asked.length, 2);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
 
   it.effect("keeps a minute after a read ends, whatever pace comes after it", () => {
     // Each read takes two minutes at the host.

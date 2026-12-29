@@ -686,29 +686,32 @@ export class PrLane extends Context.Service<
                 )
               : Option.some([]);
             const at = yield* now;
-            const current = yield* SubscriptionRef.updateAndGet(state, (each) =>
+            yield* SubscriptionRef.update(state, (each) =>
               asked?.length && Option.isSome(briefs)
                 ? afterBriefs(each, asked, briefs.value, at)
                 : each,
             );
             // On GitHub a watched one's summary first, then one the light read
             // got no answer for: any, where the request failed.
-            const picked =
+            const takes: readonly Parameters<typeof nextRead>[3][] =
               asked === undefined
-                ? [nextRead(current, at, host)]
+                ? [undefined]
                 : [
-                    nextRead(current, at, host, (_, watched) => watched),
-                    nextRead(
-                      current,
-                      at,
-                      host,
-                      (read, watched) => !watched && (Option.isNone(briefs) || !!read.unsaid),
-                    ),
+                    (_, watched) => watched,
+                    (read, watched) => !watched && (Option.isNone(briefs) || !!read.unsaid),
                   ];
-            return yield* Effect.forEach(
-              picked.flatMap((each) => Option.toArray(each)),
-              ({ ref }) => statusRead(ref, false, true).pipe(Effect.ensuring(ended)),
+            // Each is picked once the one before has ended: a host that just
+            // failed isn't asked again.
+            const read = yield* Effect.forEach(takes, (each) =>
+              Effect.gen(function* () {
+                const picked = nextRead(yield* SubscriptionRef.get(state), at, host, each);
+                if (Option.isNone(picked)) return [];
+                return [
+                  yield* statusRead(picked.value.ref, false, true).pipe(Effect.ensuring(ended)),
+                ];
+              }),
             );
+            return read.flat();
           });
         const check = Effect.gen(function* () {
           const at = yield* now;
