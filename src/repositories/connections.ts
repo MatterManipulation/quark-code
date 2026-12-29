@@ -47,10 +47,8 @@ export class Connections extends Context.Service<
       id: ConnectionId,
     ) => Effect.Effect<Connection, ConnectionNotFound | StoreFailed>;
     readonly of: (host: Host) => Effect.Effect<Option.Option<Connection>, StoreFailed>;
-    /** Puts `connection` in its host's place: the one before it, if any, is answered. */
-    readonly connect: (
-      connection: Connection,
-    ) => Effect.Effect<Option.Option<Connection>, StoreFailed>;
+    /** Puts `connection` in its host's place, of the one before it if any. */
+    readonly connect: (connection: Connection) => Effect.Effect<void, StoreFailed>;
     readonly setAccount: (id: ConnectionId, account: Account) => Effect.Effect<void, StoreFailed>;
     readonly disconnect: (id: ConnectionId) => Effect.Effect<void, StoreFailed>;
   }
@@ -60,7 +58,7 @@ export class Connections extends Context.Service<
     Effect.gen(function* () {
       const store = yield* Store;
       const every = store.prepare<[], Row>("SELECT * FROM connections ORDER BY host");
-      const onHost = store.prepare<[Host], Row>("SELECT * FROM connections WHERE host = ?");
+      const clear = store.prepare<[Host]>("DELETE FROM connections WHERE host = ?");
       const drop = store.prepare<[ConnectionId]>("DELETE FROM connections WHERE id = ?");
       const insert = store.prepare<[ConnectionId, Host, Row["credential"], string | null, string]>(
         "INSERT INTO connections (id, host, credential, email, account) VALUES (?, ?, ?, ?, ?)",
@@ -72,8 +70,6 @@ export class Connections extends Context.Service<
       const { state, change } = yield* published(connectionsService.connections, (db) =>
         db.all(every).map(connectionOf),
       );
-      const found = (row: Row | undefined) =>
-        row === undefined ? Option.none() : Option.some(connectionOf(row));
 
       return Connections.of({
         state,
@@ -91,8 +87,7 @@ export class Connections extends Context.Service<
         connect: (connection) =>
           change((db) => {
             const host = hostOf(connection);
-            const before = found(db.get(onHost, host));
-            if (Option.isSome(before)) db.run(drop, before.value.id);
+            db.run(clear, host);
             const { authentication } = connection;
             db.run(
               insert,
@@ -102,7 +97,6 @@ export class Connections extends Context.Service<
               authentication._tag === "bitbucket" ? authentication.email : null,
               account.encode(connection.account),
             );
-            return before;
           }),
         setAccount: (id, value) =>
           change((db) => void db.run(setAccount, account.encode(value), id)),

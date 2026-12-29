@@ -14,34 +14,9 @@ import { homedir, userInfo } from "node:os";
 import { delimiter, join, relative } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { Git } from "../../../src/domain/git/git.ts";
 import { folderOf } from "../../../src/domain/git/hooks.ts";
-import { Trust } from "../../../src/domain/trust.ts";
-import { nodePrograms } from "../node-programs.ts";
-import { clone, failureOf, repo, sh, tempDir } from "../testing.ts";
-
-/** Git over a Trust that trusts the repository and exactly `digests` of its own. */
-const trusting = (digests: Set<string>) =>
-  Layer.fresh(Git.layer).pipe(
-    Layer.provide(
-      Layer.succeed(
-        Trust,
-        Trust.of({
-          trusts: () => Effect.succeed(true),
-          madeFrom: () => Effect.succeed(true),
-          settings: () => Effect.succeed(digests),
-        }),
-      ),
-    ),
-    Layer.provideMerge(nodePrograms),
-  );
-
-const hook = (folder: string, name: string, script: string) => {
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, name), `#!/bin/sh\n${script}\n`);
-  chmodSync(join(folder, name), 0o755);
-};
+import { clone, failureOf, gitTrusting, repo, sh, tempDir, trustedGitLayer } from "../testing.ts";
 
 /** A hook at a folder named by raw bytes, as Git reads a name. */
 const hookAt = (folder: Buffer, name: string, script: string) => {
@@ -56,7 +31,7 @@ const hookAt = (folder: Buffer, name: string, script: string) => {
 const trustedThenHooked = (at: string, folder: Buffer, marker: string) =>
   Effect.gen(function* () {
     const digests = new Set<string>();
-    const layer = trusting(digests);
+    const layer = gitTrusting(digests);
     for (const each of yield* Effect.flatMap(Git, (git) => git.settings(at, "app")).pipe(
       Effect.provide(layer),
     ))
@@ -89,17 +64,8 @@ describe("The hooks Code trusts", () => {
         "core.hooksPath",
         `~${userInfo().username}/${relative(homedir(), folder)}`,
       );
-      const digests = new Set<string>();
-      const layer = trusting(digests);
-      // The person trusts what there is now: the setting, and no hook.
-      for (const each of yield* Effect.flatMap(Git, (git) => git.settings(at, "app")).pipe(
-        Effect.provide(layer),
-      ))
-        digests.add(each.digest);
-      // An agent then writes a hook there.
       const marker = join(folder, "..", "ran");
-      hook(folder, "pre-commit", `touch '${marker}'`);
-      const refused = failureOf(yield* Effect.exit(commit(at).pipe(Effect.provide(layer))));
+      const refused = failureOf(yield* trustedThenHooked(at, Buffer.from(folder), marker));
       assert.deepInclude(refused, { _tag: "GIT_SETTINGS_UNTRUSTED", keys: ["hooks/pre-commit"] });
       assert.isFalse(existsSync(marker));
     }),
@@ -163,7 +129,7 @@ describe("The hooks Code trusts", () => {
   const trustAllThenCommit = (at: string) =>
     Effect.gen(function* () {
       const digests = new Set<string>();
-      const layer = trusting(digests);
+      const layer = gitTrusting(digests);
       const listed = yield* Effect.exit(
         Effect.flatMap(Git, (git) => git.settings(at, "app")).pipe(Effect.provide(layer)),
       );
@@ -181,7 +147,7 @@ describe("The hooks Code trusts", () => {
         const at = yield* clone(yield* repo());
         const folder = join(yield* tempDir, "hooks");
         const marker = join(folder, "..", "ran");
-        hook(folder, "pre-commit", `touch '${marker}'`);
+        hookAt(Buffer.from(folder), "pre-commit", `touch '${marker}'`);
         yield* sh(at, "config", "core.hooksPath", folder);
         // Git can go into it and run what it names; no one can list it.
         chmodSync(folder, 0o111);
@@ -221,23 +187,20 @@ describe("The hooks Code trusts", () => {
       const at = yield* clone(yield* repo());
       const folder = join(at, ".git", "hooks");
       for (let n = 0; n <= 1000; n += 1) writeFileSync(join(folder, `helper-${n}`), "x\n");
-      const every = trusting(
-        new (class extends Set<string> {
-          override has() {
-            return true;
-          }
-        })(),
-      );
       const listed = failureOf(
         yield* Effect.exit(
-          Effect.flatMap(Git, (git) => git.settings(at, "app")).pipe(Effect.provide(every)),
+          Effect.flatMap(Git, (git) => git.settings(at, "app")).pipe(
+            Effect.provide(trustedGitLayer),
+          ),
         ),
       );
       assert.strictEqual(listed._tag, "GIT_HOOKS_TOO_MANY");
       // Whatever the person trusted, the commit doesn't start.
       const marker = join(at, "..", "ran");
-      hook(folder, "pre-commit", `touch '${marker}'`);
-      const refused = failureOf(yield* Effect.exit(commit(at).pipe(Effect.provide(every))));
+      hookAt(Buffer.from(folder), "pre-commit", `touch '${marker}'`);
+      const refused = failureOf(
+        yield* Effect.exit(commit(at).pipe(Effect.provide(trustedGitLayer))),
+      );
       assert.strictEqual(refused._tag, "GIT_HOOKS_TOO_MANY");
       assert.isFalse(existsSync(marker));
     }),

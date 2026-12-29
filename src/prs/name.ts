@@ -64,10 +64,15 @@ export const prOfUrl = (address: string): PrRef | null => {
   if (owner === undefined || name === undefined || page !== PAGES[host] || number === undefined)
     return null;
   if (!/^[1-9]\d{0,9}$/.test(number)) return null;
-  return {
-    repo: { host, owner: decodeURIComponent(owner), name: decodeURIComponent(name) },
-    number: Number(number),
-  };
+  try {
+    return {
+      repo: { host, owner: decodeURIComponent(owner), name: decodeURIComponent(name) },
+      number: Number(number),
+    };
+  } catch {
+    // A malformed percent escape names no repository.
+    return null;
+  }
 };
 
 /** A write's timeout: it may wait out its host's limit (`git/limits.ts`). */

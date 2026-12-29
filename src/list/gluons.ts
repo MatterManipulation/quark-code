@@ -3,6 +3,7 @@
 // found by its title, branches and repositories, described by its title and,
 // as its status, where it works and the state its row shows, told again
 // whenever a thread, its turn or a repository's name changes.
+import { GLUON_LIMITS } from "@matter/sdk";
 import { Gluons, implement } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -16,14 +17,11 @@ import { Turns } from "./turns.ts";
 
 export const ThreadGluon = Gluons.of("thread-gluon");
 
-/** The most a gluon's status holds, in code points (Matter's `gluonFields`). */
-const STATUS_MAX = 200;
-
 /** A held thread's status: where it works, then its state. Only where is cut
  * to fit, so the state always stays whole. */
 export const statusLine = (where: string, word: string | null): string => {
   const said = word === null ? "" : ` · ${word}`;
-  const room = STATUS_MAX - [...said].length;
+  const room = GLUON_LIMITS.status - [...said].length;
   const shown = [...where].length > room ? `${[...where].slice(0, room - 1).join("")}…` : where;
   return shown === "" ? (word ?? "") : `${shown}${said}`;
 };
@@ -87,7 +85,7 @@ export const threadGluonHandlers = Effect.gen(function* () {
           .join(", ");
         const line = statusLine(where, word);
         return {
-          title: [...thread.title].slice(0, 200).join(""),
+          title: [...thread.title].slice(0, GLUON_LIMITS.title).join(""),
           ...(line === "" ? {} : { status: line }),
           ...(needsPerson(status) ? { needsYou: true } : {}),
         };

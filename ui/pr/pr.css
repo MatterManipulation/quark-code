@@ -12,11 +12,6 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.code-pr-glyph {
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
 .code-pr-muted {
   color: var(--matter-text-secondary);
 }
@@ -63,7 +58,11 @@
 .code-pr-label:focus-visible,
 .code-pr-preview-line:focus-visible,
 .code-pr-composer-button:focus-visible,
-.code-pr-picker-row:focus-visible {
+.code-pr-picker-row:focus-visible,
+.code-pr-hint-mark:focus-visible,
+.code-pr-resolved-faces:focus-visible,
+.code-pr-conv-toggle:focus-visible,
+.code-pr-commit-open:focus-visible {
   outline: none;
   box-shadow: var(--matter-focus-ring);
 }
@@ -134,6 +133,7 @@
   --code-pr-tone: var(--matter-ok);
 }
 [data-tone="draft"],
+[data-tone="pending"],
 [data-tone="waiting"] {
   --code-pr-tone: var(--matter-text-faint);
 }
@@ -143,7 +143,8 @@
 [data-tone="closed"] {
   --code-pr-tone: var(--matter-danger);
 }
-.code-pr-state[data-tone] {
+.code-pr-state[data-tone],
+.code-pr-completion-state[data-tone] {
   color: var(--code-pr-tone);
 }
 .code-pr-conflict {
@@ -205,15 +206,11 @@
   font-size: 11px;
   font-weight: 500;
 }
-.code-pr-badge .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-badge[data-outcome="approved"] {
   color: var(--matter-ok);
   background: color-mix(in srgb, var(--matter-ok) 14%, transparent);
 }
-.code-pr-badge[data-outcome="changes-requested"] {
+.code-pr-badge[data-outcome="changes_requested"] {
   color: var(--matter-danger);
   background: color-mix(in srgb, var(--matter-danger) 14%, transparent);
 }
@@ -227,7 +224,7 @@
 .code-pr-outcome[data-outcome="approved"] {
   color: var(--matter-ok);
 }
-.code-pr-outcome[data-outcome="changes-requested"] {
+.code-pr-outcome[data-outcome="changes_requested"] {
   color: var(--matter-danger);
 }
 .code-pr-outcome[data-outcome="dismissed"] {
@@ -432,13 +429,6 @@
   display: inline-flex;
   align-items: center;
 }
-.code-pr-blocker {
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--matter-text-secondary);
-}
 .code-pr-state-badge {
   display: inline-flex;
   align-items: center;
@@ -449,10 +439,6 @@
   box-shadow: inset 0 0 0 1px var(--matter-border);
   color: var(--code-pr-tone);
   font-weight: 500;
-}
-.code-pr-state-badge .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-armed {
   gap: 4px;
@@ -619,10 +605,6 @@
   gap: 4px;
   font-variant-numeric: tabular-nums;
 }
-.code-pr-file-count .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 
 /* The last read, and why the latest failed. */
 .code-pr-stale {
@@ -665,10 +647,6 @@
   align-items: center;
   gap: 4px;
   font-variant-numeric: tabular-nums;
-}
-.code-pr-count .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-count[data-outcome="approved"] {
   color: var(--matter-ok);
@@ -742,7 +720,7 @@
     0 0 0 2px var(--matter-raised),
     0 0 0 3.5px var(--matter-ok);
 }
-.code-pr-reviewer[data-outcome="changes-requested"] {
+.code-pr-reviewer[data-outcome="changes_requested"] {
   box-shadow:
     0 0 0 2px var(--matter-raised),
     0 0 0 3.5px var(--matter-danger);
@@ -775,9 +753,6 @@
   background: color-mix(in srgb, var(--label) 22%, transparent);
   color: color-mix(in srgb, var(--label) 15%, var(--matter-text-strong));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--label) 40%, transparent);
-}
-.code-pr-section {
-  border-top: 0;
 }
 .code-pr-section-head {
   position: sticky;
@@ -824,8 +799,6 @@
   outline-offset: -2px;
 }
 .code-pr-section-chevron {
-  width: 14px;
-  height: 14px;
   opacity: 0.6;
   transition: transform var(--matter-motion-quick) var(--matter-ease-move);
 }
@@ -896,14 +869,17 @@
   padding-left: 4px;
   list-style: none;
 }
+/* Its box, and all it holds beside it: its words, then what is under them. */
 .code-md li[data-task] {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+}
+.code-md li[data-task] > :not(input) {
+  grid-column: 2;
 }
 .code-md li[data-task] > input {
-  flex: none;
-  align-self: flex-start;
+  align-self: start;
   margin: 3px 0 0;
 }
 .code-md li[data-task] > input:not(:disabled) {
@@ -987,6 +963,8 @@
 }
 .code-pr-check-row {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: flex-start;
   gap: 8px;
   padding: 8px;
@@ -1098,7 +1076,7 @@
 .code-pr-preview-line {
   display: block;
   width: calc(100% - 24px);
-  margin: 0 12px 10px;
+  margin: 6px 12px 10px;
   padding: 0;
   border: 0;
   background: none;
@@ -1131,8 +1109,6 @@
 .code-pr-clip[data-clipped] {
   max-height: 240px;
   overflow: hidden;
-}
-.code-pr-clip[data-clipped] {
   mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
 }
 .code-pr-body > button {
@@ -1224,8 +1200,6 @@
   background: var(--matter-raised);
   box-shadow: var(--matter-edge-light), var(--matter-shadow-raised);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
-}
-.code-pr-picker-pop {
   width: 288px;
   max-width: calc(100vw - 32px);
   padding: 6px;
@@ -1473,13 +1447,19 @@
 }
 .code-pr-group-chevron {
   margin-left: auto;
-  width: 14px;
-  height: 14px;
 }
 .code-pr-thread-head {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+/* Why a resolve was refused takes a line of its own, under the buttons. */
+:is(.code-pr-conv-tools, .code-pr-thread-head):has(> .code-pr-said) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+:is(.code-pr-conv-tools, .code-pr-thread-head) > .code-pr-said {
+  flex: 1 1 100%;
 }
 .code-pr-thread-toggle {
   flex: 1 1 auto;
@@ -1488,20 +1468,12 @@
 .code-pr-thread-toggle:hover {
   color: var(--matter-text-strong);
 }
-.code-pr-thread-toggle .code-pr-glyph:first-child {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-resolved {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--matter-ok);
   font-weight: 500;
-}
-.code-pr-resolved .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-event-card {
   padding: 4px 8px;
@@ -1529,19 +1501,6 @@
   color: var(--matter-text-strong);
   font-weight: 600;
 }
-.code-pr-path-small {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.code-pr-path-small .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-event-body {
   padding-top: 12px;
 }
@@ -1559,7 +1518,7 @@
 .code-pr-verdict[data-outcome="approved"] {
   color: var(--matter-ok);
 }
-.code-pr-verdict[data-outcome="changes-requested"] {
+.code-pr-verdict[data-outcome="changes_requested"] {
   color: var(--matter-danger);
 }
 .code-pr-verdict[data-outcome="dismissed"],
@@ -1641,7 +1600,8 @@
   flex-direction: column;
   gap: 8px;
   width: 360px;
-  max-width: calc(100vw - 32px);
+  /* Within the tab, whatever its width: full width when narrow. */
+  max-width: calc(100cqw - 32px);
   padding: 10px;
   border: 1px solid var(--matter-glass-edge);
   border-radius: var(--matter-radius-large);
@@ -1710,10 +1670,6 @@
   width: 12px;
   height: 12px;
   color: var(--matter-ok);
-}
-/* Within the tab, whatever its width: full width when narrow. */
-.code-pr-composer .code-pr-composer-pop {
-  max-width: calc(100cqw - 32px);
 }
 @container (max-width: 520px) {
   .code-pr-composer .code-pr-composer-pop {
@@ -1793,10 +1749,6 @@
 }
 .code-pr-row-signal {
   display: inline-flex;
-}
-.code-pr-row-signal .code-pr-glyph {
-  width: 14px;
-  height: 14px;
 }
 .code-pr-row-signal[data-review="approved"] {
   color: var(--matter-ok);
@@ -1885,9 +1837,6 @@
 .code-pr-middle-end {
   flex: none;
 }
-.code-pr-finished .code-pr-preview-line {
-  margin-top: 6px;
-}
 
 .code-pr-fresh-actions {
   display: flex;
@@ -1900,6 +1849,18 @@
 .code-pr-acts .code-pr-glyph {
   width: 14px;
   height: 14px;
+}
+/* A glyph among small words. After the acts' own size, for the badge among them. */
+.code-pr-badge .code-pr-glyph,
+.code-pr-file-count .code-pr-glyph,
+.code-pr-count .code-pr-glyph,
+.code-pr-thread-toggle .code-pr-glyph:first-child,
+.code-pr-resolved .code-pr-glyph,
+.code-pr-fix .code-pr-glyph,
+.code-pr-state-badge .code-pr-glyph,
+.code-pr-outcome .code-pr-glyph {
+  width: 12px;
+  height: 12px;
 }
 /* A label that keeps its longest words' width, so a second click lands. */
 .code-pr-steady {
@@ -1939,10 +1900,6 @@
   color: var(--matter-text-secondary);
   animation: code-pr-arrive var(--matter-motion-quick) var(--matter-ease-out);
 }
-.code-pr-fix .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-act-said > .code-pr-glyph {
   flex: none;
   width: 12px;
@@ -1973,10 +1930,6 @@
   align-items: flex-start;
   gap: 4px;
 }
-.code-pr-check-line > .code-pr-check-row {
-  flex: 1 1 auto;
-  min-width: 0;
-}
 .code-pr-check-line > .code-pr-fix {
   flex: none;
   margin-top: 7px;
@@ -1986,12 +1939,6 @@
   .code-pr-check-line > .code-pr-fix {
     margin-top: -3px;
   }
-}
-
-/* A state badge in the header: its glyph smaller than an act's, after every glyph rule above. */
-.code-pr-acts .code-pr-state-badge .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 
 /* Narrow: the primary control and the auto-merge badge keep their glyph
@@ -2027,26 +1974,14 @@
   padding-top: 4px;
   border-top: 1px solid var(--matter-border-subtle);
 }
-.code-pr-marker[data-icon] .code-pr-glyph {
-  width: 14px;
-  height: 14px;
-}
 .code-pr-copy[data-copied] > code {
   opacity: 0;
 }
 .code-pr-copy[data-copied] > span {
   opacity: 1;
 }
-.code-pr-reviewer > .code-pr-outcome .code-pr-glyph {
-  width: 12px;
-  height: 12px;
-}
 .code-pr-reviewer[data-stale] > .code-pr-outcome {
   opacity: 0.5;
-}
-.code-pr-marker .code-pr-outcome .code-pr-glyph {
-  width: 12px;
-  height: 12px;
 }
 .code-pr-finished[data-open] .code-pr-fold-toggle .code-pr-glyph {
   transform: rotate(180deg);

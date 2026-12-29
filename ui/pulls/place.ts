@@ -43,6 +43,7 @@ export const PullsParams = Schema.Struct({
   maximised: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PullsParams = typeof PullsParams.Type;
+export type Change = (patch: Partial<PullsParams>) => void;
 
 /** A pull request opened on a phone, a page of its own whose parent is the
  * list: its page's address, and its tab and commit as the list's had them. */

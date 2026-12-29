@@ -6,7 +6,7 @@
 import { testFrame } from "@matter/testing";
 import { SidebarLayout } from "@matter/ui";
 import { act, useState } from "react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import type { LineThreadShown } from "../../src/review/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
@@ -35,15 +35,6 @@ vi.mock("../../ui/diff/Lines.tsx", async (original) => {
   });
   return { ...real, Lines };
 });
-
-// Every file is near the view as soon as it is watched.
-globalThis.IntersectionObserver = class {
-  constructor(private readonly seen: IntersectionObserverCallback) {}
-  observe() {
-    this.seen([{ isIntersecting: true } as IntersectionObserverEntry], this as never);
-  }
-  disconnect() {}
-} as unknown as typeof IntersectionObserver;
 
 // jsdom lays nothing out, so there is nowhere to take the view.
 Element.prototype.scrollIntoView = () => {};
@@ -120,13 +111,8 @@ const answers: Record<string, (input: never) => unknown> = {
   restore: () => ({ restored: [] }),
 };
 
-let gone: (() => Promise<void>) | undefined;
 beforeEach(() => {
   now = { from: 1, to: 100, edits: {}, listed: PATHS, conversations: [], viewed: [] };
-});
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
 });
 
 async function open() {
@@ -155,7 +141,6 @@ async function open() {
       </ThreadLocation.Provider>,
     );
   });
-  gone = page.gone;
   const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
   await settle();
   let checks = 0;

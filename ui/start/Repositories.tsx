@@ -76,7 +76,7 @@ export function Repositories<Id extends string>({
       <button
         ref={trigger}
         type="button"
-        className="matter-field matter-menu-button code-repos-button"
+        className="matter-field matter-menu-button"
         data-size="sm"
         aria-label={titles.length > 1 ? `${words}: ${titles.join(", ")}` : `Repository: ${words}`}
         aria-haspopup="menu"
