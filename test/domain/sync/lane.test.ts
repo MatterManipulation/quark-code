@@ -1,5 +1,6 @@
-// The sync lane's order: one turn at a time and never cut, what someone
-// waits on ahead of what nobody does, each class in the order asked.
+// The sync lane's order: one turn at a time in a repository and never cut,
+// what someone waits on beside other repositories' turns and ahead of what
+// nobody waits on, each class in the order asked.
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -7,7 +8,8 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { type Lane, makeLane, type Turn } from "../../../src/domain/sync/lane.ts";
 
-/** A lane held by a turn until `release`, and every turn's name as it runs and ends. */
+/** A lane held until `release` by a turn that names no repository, so none
+ * runs beside it, and every turn's name as it runs and ends. */
 const held = Effect.gen(function* () {
   const lane = yield* makeLane;
   const log: string[] = [];
@@ -15,7 +17,7 @@ const held = Effect.gen(function* () {
   const holding = yield* Effect.forkChild(
     Deferred.await(release).pipe(
       Effect.andThen(Effect.sync(() => log.push("held ends"))),
-      lane.turn("queued", "held"),
+      lane.turn("queued", null),
     ),
   );
   yield* until(lane, (keys) => keys.length === 0);
@@ -96,9 +98,9 @@ describe("The sync lane", () => {
           Deferred.await(free).pipe(lane.turn("waited", "a")),
         );
         const after = yield* Effect.forkChild(
-          Effect.sync(() => log.push("after")).pipe(lane.turn("waited", "b")),
+          Effect.sync(() => log.push("after")).pipe(lane.turn("waited", "a")),
         );
-        yield* until(lane, (keys) => keys.includes("b"));
+        yield* until(lane, (keys) => keys.includes("a"));
         yield* Fiber.interrupt(stopping);
         yield* Fiber.join(after);
         assert.deepStrictEqual(log, ["held ends", "next", "after"]);
@@ -129,6 +131,94 @@ describe("The sync lane", () => {
         yield* Effect.forEach(asked, Fiber.join);
         assert.deepStrictEqual(log, ["held ends", "Try again", "clone-3", "clone-1", "clone-2"]);
       }),
+  );
+
+  /** Turns each held until its `end`, and those running now, in the order they started. */
+  const together = Effect.gen(function* () {
+    const lane = yield* makeLane;
+    const running: string[] = [];
+    const ask = (turn: Turn, name: string, key: string | null = name) =>
+      Effect.gen(function* () {
+        const gate = yield* Deferred.make<void>();
+        const fiber = yield* Effect.forkChild(
+          Effect.sync(() => running.push(name)).pipe(
+            Effect.andThen(Deferred.await(gate)),
+            Effect.ensuring(Effect.sync(() => running.splice(running.indexOf(name), 1))),
+            lane.turn(turn, key),
+          ),
+        );
+        yield* settle;
+        return {
+          end: Effect.andThen(Deferred.succeed(gate, undefined), Fiber.join(fiber)).pipe(
+            Effect.andThen(settle),
+          ),
+        };
+      });
+    return { lane, running, ask };
+  });
+  /** Lets every turn that can start do so. */
+  const settle = Effect.forEach(Array.from({ length: 20 }), () => Effect.yieldNow, {
+    discard: true,
+  });
+
+  it.effect(
+    "waited turns run beside other repositories' turns, four at once; a repository's own go one at a time",
+    () =>
+      Effect.gen(function* () {
+        const { lane, running, ask } = yield* together;
+        const clone = yield* ask("queued", "a clone");
+        const a = yield* ask("waited", "a");
+        const again = yield* ask("waited", "a again", "a");
+        const b = yield* ask("waited", "b");
+        yield* ask("queued", "nobody waits");
+        assert.deepStrictEqual(running, ["a clone", "a", "b"]);
+        yield* ask("waited", "c");
+        yield* ask("waited", "d");
+        assert.deepStrictEqual(running, ["a clone", "a", "b", "c"]);
+        assert.deepStrictEqual(yield* lane.waitingNow, ["a", "d", "nobody waits"]);
+        yield* b.end;
+        assert.deepStrictEqual(running, ["a clone", "a", "c", "d"]);
+        yield* clone.end;
+        assert.deepStrictEqual(running, ["a", "c", "d"]);
+        yield* a.end;
+        assert.deepStrictEqual(running, ["c", "d", "a again"]);
+        yield* again.end;
+        assert.deepStrictEqual(yield* lane.waitingNow, ["nobody waits"]);
+      }),
+  );
+
+  it.effect("queued turns go one at a time, and only once no other runs", () =>
+    Effect.gen(function* () {
+      const { lane, running, ask } = yield* together;
+      const waited = yield* ask("waited", "waited");
+      const first = yield* ask("queued", "first");
+      yield* ask("queued", "second");
+      yield* ask("queued", "third");
+      assert.deepStrictEqual(running, ["waited"]);
+      yield* waited.end;
+      assert.deepStrictEqual(running, ["first"]);
+      // Someone waits on it now: it runs beside the first.
+      yield* lane.awaited("third");
+      yield* settle;
+      assert.deepStrictEqual(running, ["first", "third"]);
+      yield* first.end;
+      assert.deepStrictEqual(running, ["third"]);
+    }),
+  );
+
+  it.effect("none runs beside a turn that hasn't named its repository, nor beside its own", () =>
+    Effect.gen(function* () {
+      const { lane, running, ask } = yield* together;
+      const background = yield* ask("queued", "background", null);
+      yield* ask("waited", "a");
+      yield* ask("waited", "b");
+      assert.deepStrictEqual(running, ["background"]);
+      yield* lane.named("a");
+      yield* settle;
+      assert.deepStrictEqual(running, ["background", "b"]);
+      yield* background.end;
+      assert.deepStrictEqual(running, ["b", "a"]);
+    }),
   );
 
   // `then` acts the moment the line shows `first` handed the lane (taken

@@ -204,7 +204,8 @@ export const RepositoryListed = Schema.Struct({
     Schema.TaggedStruct("fetching", { progress: RepositoryProgress.fields.stage }),
     Schema.TaggedStruct("queued", {
       position: Schema.NullOr(Schema.Int).annotate({
-        description: "1 is the working repository; null: waiting to resume after a restart.",
+        description:
+          "Its place in line, the repositories being worked on first; null: waiting to resume after a restart.",
       }),
     }),
     Schema.TaggedStruct("cloning", { progress: RepositoryProgress.fields.stage }),

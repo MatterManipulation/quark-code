@@ -433,7 +433,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
           }),
         ),
       );
-    }).pipe(git.serial(folder), sync.inLane);
+    }).pipe(git.serial(folder), sync.inLane(id));
   });
 
   return implement(

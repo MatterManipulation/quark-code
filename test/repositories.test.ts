@@ -287,6 +287,60 @@ describe("A repository threads work in", () => {
   );
 });
 
+describe("Several clones at once", () => {
+  it.effect(
+    "four run and show, the fifth waits last; one cancelled makes way; another repository is removed meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const cloning = yield* Deferred.make<void>();
+        let hold = false;
+        const { quark, repository } = yield* withClone(
+          {},
+          { answer: () => "confirmed" },
+          {
+            gitWaits: (args) => (hold && args[0] === "clone" ? Deferred.await(cloning) : undefined),
+          },
+        );
+        hold = true;
+        const added = yield* Effect.forEach(["a", "b", "c", "d", "e"], (name) =>
+          Effect.flatMap(originRepo({ [name]: name }), (source) =>
+            quark.call(repositoriesService.clone, { source }),
+          ),
+        );
+        const ids = added.map(({ id }) => id);
+        /** Waits until these run and those wait, shown in this order. */
+        const shown = (running: readonly RepositoryId[], waiting: readonly RepositoryId[]) =>
+          quark.until(
+            repositoriesService.progress,
+            (all) =>
+              all.map((each) => each.repositoryId).join() === [...running, ...waiting].join() &&
+              all.every(
+                (each) => (each.stage._tag === "waiting") === waiting.includes(each.repositoryId),
+              ),
+          );
+        yield* shown(ids.slice(0, 4), ids.slice(4));
+        yield* quark.call(repositoriesService.cancelClone, { id: added[1]?.id ?? repository.id });
+        const left = ids.filter((_, at) => at !== 1);
+        yield* shown(left, []);
+        // Four run: the removal has its turn once one of them has made way.
+        const removing = yield* Effect.forkChild(
+          quark.call(repositoriesService.remove, { id: repository.id }),
+        );
+        yield* quark.call(repositoriesService.cancelClone, { id: added[2]?.id ?? repository.id });
+        yield* Fiber.join(removing);
+        assert.isFalse(existsSync(join(quark.dataDir, "c", repository.id)));
+        yield* Deferred.succeed(cloning, undefined);
+        yield* idle(quark);
+        const kept = left.filter((id) => id !== added[2]?.id);
+        assert.deepStrictEqual(
+          (yield* quark.read(repositoriesService.repositories)).map(({ id }) => id),
+          kept,
+        );
+        for (const id of kept) assert.isTrue(existsSync(join(quark.dataDir, "c", id, ".git")));
+      }),
+  );
+});
+
 describe("Removing a repository", () => {
   /** A commit only the clone has, on a branch of its own. */
   const onlyInClone = (clone: string, branch: string) => {
