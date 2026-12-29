@@ -6,11 +6,13 @@ import { useCall, useRead } from "@matter/sdk/window";
 import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
 import {
   createContext,
+  memo,
   type ReactNode,
   useCallback,
   useContext,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -22,7 +24,7 @@ import { QUOTED_LINES, reviewService } from "../../src/review/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../../src/stored/ids.ts";
 import { useOpenFile } from "../around/open-file.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
-import { diffRows, type Picked, picked } from "../diff/diff-rows.ts";
+import { diffRows, type LineAt, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
 import { ReadFailed } from "../ReadFailed.tsx";
 import { useThreadLocation } from "../thread/location.tsx";
@@ -322,7 +324,23 @@ function FilePage({
   );
 }
 
-function ChangedFile({
+/** Whether two objects of plain values say the same. */
+const sameFields = <T extends object>(a: T, b: T) =>
+  (Object.keys({ ...a, ...b }) as (keyof T)[]).every((key) => Object.is(a[key], b[key]));
+
+/** Each read of the thread answers the same files and comparison as new
+ * objects: a file is drawn again when what they say moved. */
+const sameFile = <P extends { readonly file: DiffFile; readonly comparison: Comparison }>(
+  before: P,
+  now: P,
+) =>
+  sameFields(before.file, now.file) &&
+  sameFields(before.comparison, now.comparison) &&
+  sameFields({ ...before, file: now.file, comparison: now.comparison }, now);
+
+/** One file of the page. What its lines are given stays the same from one
+ * draw to the next, so an edit elsewhere draws none of them again. */
+const ChangedFile = memo(function ChangedFile({
   anchor,
   viewed,
   reread,
@@ -410,38 +428,52 @@ function ChangedFile({
   const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
   const [chosen, setPicked] = useState<Picked | null>(null);
   const conversations = useLineThreads();
-  const places = threadPlaces(
-    fileThreads(conversations?.all ?? [], comparison.repository, file),
-    file,
-    lines?.kind === "text" ? lines.hunks : [],
-  );
-  const commenting: Commenting = {
-    picked: chosen,
-    pick: (at, extend) => {
-      change?.({
-        file: file.path,
-        repository: comparison.repository as RepositoryId,
-        line: at.line,
-      });
-      setPicked((before) => picked(before, at, extend, QUOTED_LINES));
-    },
-    box: chosen && (
-      <CommentBox
-        threadId={threadId}
-        comparison={comparison}
-        path={chosen.side === "old" ? (file.from ?? file.path) : file.path}
-        pair={file.pair}
-        range={chosen}
-        close={() => setPicked(null)}
-      />
-    ),
-    threads: new Map(
+  const { path, from, pair } = file;
+  const { repository } = comparison;
+  const threads = useMemo(() => {
+    const places = threadPlaces(
+      fileThreads(conversations?.all ?? [], repository, { path, from }),
+      { pair },
+      lines?.kind === "text" ? lines.hunks : [],
+    );
+    return new Map(
       [...places].map(([key, here]) => [
         key,
         here.map((line) => <LineThreadView key={line.id} threadId={threadId} line={line} />),
       ]),
-    ),
-  };
+    );
+  }, [conversations, repository, path, from, pair, lines, threadId]);
+  const pickNow = useEffectEvent((at: LineAt, extend: boolean) => {
+    change?.({ file: path, repository: repository as RepositoryId, line: at.line });
+    setPicked((before) => picked(before, at, extend, QUOTED_LINES));
+  });
+  const pick = useCallback((at: LineAt, extend: boolean) => pickNow(at, extend), []);
+  const box = chosen && (
+    <CommentBox
+      threadId={threadId}
+      comparison={comparison}
+      path={chosen.side === "old" ? (from ?? path) : path}
+      pair={pair}
+      range={chosen}
+      close={() => setPicked(null)}
+    />
+  );
+  const commenting: Commenting = useMemo(
+    () => ({ picked: chosen, pick, box, threads }),
+    [chosen, pick, box, threads],
+  );
+  const undoHunkNow = useEffectEvent((hunk: string) =>
+    undo({
+      kind: "hunk",
+      comparison,
+      path,
+      renamedFrom: from,
+      hunk,
+      // As the lines were read: a hunk is found by its id in that diff alone.
+      whitespace: view.whitespace,
+    }),
+  );
+  const undoHunk = useCallback((hunk: string) => undoHunkNow(hunk), []);
   // A rename's two paths would come back as one: it is undone with its repository.
   const undoFile = file.status !== "renamed" && (
     <Tooltip label="Undo file…">
@@ -510,20 +542,10 @@ function ChangedFile({
       plain={compact}
       after={compact && undoFile}
       commenting={commenting}
-      undoHunk={(hunk) =>
-        undo({
-          kind: "hunk",
-          comparison,
-          path: file.path,
-          renamedFrom: file.from,
-          hunk,
-          // As the lines were read: a hunk is found by its id in that diff alone.
-          whitespace: view.whitespace,
-        })
-      }
+      undoHunk={undoHunk}
     />
   );
-}
+}, sameFile);
 
 /** The file's Viewed box: marks it for the pair of sides shown, or unmarks
  * it, then the marks are read again. */
@@ -576,12 +598,14 @@ const shownProblem = <P extends { readonly code?: string }>(problem: P | undefin
 function useUnfolding(threadId: ThreadId, comparison: Comparison, path: string): Unfolding {
   const lines = useCall(reviewService.lines);
   const [unfolded, setUnfolded] = useState<Unfolding["unfolded"]>({});
-  return {
-    unfolded,
-    problem: lines.problem,
-    unfold: (from, to) =>
-      lines.run({ threadId, comparison, path, from, to }).then((ran) => {
-        if (ran.ok) setUnfolded((before) => ({ ...before, [from]: ran.value }));
-      }),
-  };
+  const unfoldNow = useEffectEvent((from: number, to: number) =>
+    lines.run({ threadId, comparison, path, from, to }).then((ran) => {
+      if (ran.ok) setUnfolded((before) => ({ ...before, [from]: ran.value }));
+    }),
+  );
+  const unfold = useCallback((from: number, to: number) => unfoldNow(from, to), []);
+  return useMemo(
+    () => ({ unfolded, problem: lines.problem, unfold }),
+    [unfolded, lines.problem, unfold],
+  );
 }
