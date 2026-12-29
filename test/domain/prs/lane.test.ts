@@ -398,7 +398,7 @@ describe("The pull request lane", () => {
   });
 
   it.effect(
-    "goes on as without the light read while it fails, and asks it again after a while",
+    "goes on as without the light read while it fails, and asks it again after a while or a sign-in",
     () =>
       Effect.gen(function* () {
         const refused = new RateLimited({ host: "github.com", retryAt: 60 * 60_000 });
@@ -427,6 +427,9 @@ describe("The pull request lane", () => {
             assert.strictEqual(lights, 1);
             for (let tick = 0; tick < 3; tick += 1) yield* minutes(1);
             assert.strictEqual(lights, 2);
+            yield* lane.accessChanged("github.com");
+            yield* minutes(1);
+            assert.strictEqual(lights, 3);
           }).pipe(Effect.scoped, Effect.provide(host.layer));
         }
       }),
@@ -1019,6 +1022,40 @@ it.effect("a push or a new sign-in drops a badge, and a light answer from before
     yield* Deferred.succeed(release, undefined);
     yield* Fiber.join(turn);
     assert.isUndefined(yield* badge);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("reads one pushed to after it merged in its turn, not each minute for its badge", () => {
+  const merged = new Set([21]);
+  const stateOf = (pr: PrRef): PrState => (merged.has(pr.number) ? "merged" : "open");
+  const host = hostsOf(
+    // GitHub keeps the head it merged at, whatever its branch gets after.
+    (pr) => Effect.sync(() => statusOf(pr, stateOf(pr))),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.sync(() => refs.map((pr) => ({ title: "Light", state: stateOf(pr) }))),
+    },
+  );
+  return Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (let number = 1; number <= 20; number += 1) yield* lane.hold(ref(number), "kept");
+    yield* lane.refresh(ref(1), "now");
+    merged.add(1);
+    yield* lane.invalidate(ref(1), "pushed");
+    // The push asks for its head a few times itself, a minute apart.
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    host.asked.length = 0;
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    const read = Option.getOrThrow(yield* Stream.runHead(lane.reads)).get(prKey(ref(1)));
+    assert.strictEqual(read?.badge?.state, "merged");
+    assert.lengthOf(host.asked, 10);
+    assert.isAtMost(host.asked.filter((key) => key === prKey(ref(1))).length, 1);
+    // One never read, merged while Code was closed, still is read at once.
+    yield* lane.hold(ref(21), "kept");
+    yield* minutes(1);
+    assert.include(host.asked, prKey(ref(21)));
   }).pipe(Effect.scoped, Effect.provide(host.layer));
 });
 

@@ -103,7 +103,7 @@ export interface PrRead {
   readonly readAt: number | null;
   /** When its checks were read on their own, after `readAt`. */
   readonly checksAt?: number;
-  /** What a light read said after `status` was read, and when one last asked. */
+  /** What the last light read said, dropped once a status is read, and when one last asked. */
   readonly badge?: PrBadge;
   readonly badgeAt?: number;
   /** Why the last read failed, if it did: `status` is then an older one's. */
@@ -256,11 +256,12 @@ export const nextRead = (
 };
 
 /** Whether a light read says its state is no longer the one Code goes by:
- * its status's, or with none read, whether it is still open. */
-export const hasMoved = ({ badge, status }: PrRead): boolean =>
+ * its status's, or with none read, whether it is still open. One waiting for a
+ * pushed head is left to its turn: merged before the push, it never gets it. */
+export const hasMoved = ({ badge, status, supersededHead }: PrRead): boolean =>
   badge !== undefined &&
   Option.match(status, {
-    onNone: () => isSettled(badge.state),
+    onNone: () => supersededHead === undefined && isSettled(badge.state),
     onSome: ({ state }) => state !== badge.state,
   });
 
@@ -1189,6 +1190,7 @@ export class PrLane extends Context.Service<
           Effect.gen(function* () {
             yield* hosts.clearAccess?.(host) ?? Effect.void;
             revisions = { ...emptyPrReadCache, scope: access() + 1 };
+            yield* Ref.set(badgesUntil, 0);
             const expired = (failure: HostFailure) =>
               failure.host === host && permissionFailure(failure);
             const forget = (read: PrRead) => ({

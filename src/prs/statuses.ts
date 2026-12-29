@@ -36,14 +36,15 @@ export const liveOf = (read: PrRead): PrLive => ({
 });
 
 /** Whether two reads produce identical `PrLive` snapshots. */
-const sameRead = (one: PrRead, other: PrRead): boolean =>
+export const sameRead = (one: PrRead, other: PrRead): boolean =>
   one === other ||
   (one.readAt === other.readAt &&
     one.checksAt === other.checksAt &&
     one.retryAt === other.retryAt &&
     one.askedAt === other.askedAt &&
-    one.badge?.state === other.badge?.state &&
-    one.badge?.title === other.badge?.title &&
+    // Beside a status `liveOf` leaves the badge out.
+    (Option.isSome(one.status) ||
+      (one.badge?.state === other.badge?.state && one.badge?.title === other.badge?.title)) &&
     Option.getOrUndefined(one.status) === Option.getOrUndefined(other.status) &&
     Option.getOrUndefined(one.failure) === Option.getOrUndefined(other.failure));
 
