@@ -13,7 +13,14 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
-import { type HostFailure, NotOnHost, RateLimited } from "../../../src/domain/hosts/failures.ts";
+import {
+  type HostFailure,
+  HostRefused,
+  HostUnreachable,
+  NotOnHost,
+  RateLimited,
+  SignedOut,
+} from "../../../src/domain/hosts/failures.ts";
 import { Hosts } from "../../../src/domain/hosts/hosts.ts";
 import { fallbackCooldownMs } from "../../../src/domain/hosts/policy.ts";
 import type { HostRepo } from "../../../src/domain/hosts/repo.ts";
@@ -518,6 +525,57 @@ describe("The pull request lane", () => {
     }),
   );
 
+  it.effect("asks again 30 s after shown reads fail together, not 15 min", () => {
+    const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      let sent = 0;
+      const down = Effect.suspend(() => {
+        sent += 1;
+        return Effect.fail(new HostUnreachable({ host: "github.com", cause: "offline" }));
+      });
+      const keys = ["a", "b", "c", "d", "e", "f", "g"];
+      const ask = (key: string) =>
+        Effect.exit(lane.kept("list", key, "github.com", down, "paced", () => CHECKS_GAP));
+      const all = Effect.forEach(keys, ask, { concurrency: keys.length });
+      yield* all;
+      const together = sent;
+      assert.isAbove(together, 1);
+      yield* TestClock.adjust("29 seconds");
+      yield* all;
+      assert.strictEqual(sent, together);
+      yield* TestClock.adjust("1 second");
+      yield* all;
+      assert.isAbove(sent, together);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect("waits the host's wait alone: a slow read's own failure adds none", () => {
+    const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));
+    let online = false;
+    const read = (seconds: number) =>
+      Effect.suspend(() =>
+        online
+          ? Effect.succeed("read")
+          : Effect.andThen(
+              Effect.sleep(Duration.seconds(seconds)),
+              Effect.fail(new HostUnreachable({ host: "github.com", cause: "offline" })),
+            ),
+      );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const ask = (key: string, seconds: number) =>
+        lane.kept("list", key, "github.com", read(seconds), "paced", () => Duration.minutes(1));
+      const slow = yield* Effect.forkChild(Effect.exit(ask("slow", 29)));
+      yield* Effect.exit(ask("quick", 0));
+      yield* TestClock.adjust("29 seconds");
+      yield* Fiber.join(slow);
+      online = true;
+      yield* TestClock.adjust("2 seconds");
+      assert.strictEqual((yield* ask("slow", 0)).value, "read");
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
   it.effect("keeps another read for its pace, read now when the person asks", () => {
     let reads = 0;
     const host = hostsOf((pr) => Effect.succeed(statusOf(pr)));
@@ -806,6 +864,53 @@ describe("The lane's rules", () => {
       Option.getOrThrow(fresh.reads.get(prKey(ref(1)))?.status ?? Option.none()).checks,
       [failing],
     );
+  });
+
+  const down = new HostUnreachable({ host: "github.com", cause: "offline" });
+  const failed = (failure: HostFailure, times: readonly number[]) =>
+    times.reduce(
+      (state, now) => afterRead(state, ref(1), { failure }, now),
+      held(ref(1)) as Parameters<typeof afterRead>[0],
+    );
+  const hold = (failure: HostFailure, times: readonly number[]) => {
+    const { failures, until } = failed(failure, times).hosts.get("github.com") ?? {};
+    return [failures, until];
+  };
+
+  it("counts reads that fail together once, the next try after the wait doubling it", () => {
+    const together = [0, 1, 2, 3, 4, 5, 29_999];
+    assert.deepStrictEqual(hold(down, together), [1, 30_000]);
+    assert.deepStrictEqual(hold(down, [...together, 30_000, 30_001]), [2, 90_000]);
+    // The same for a pull request's own failure.
+    const own = new HostRefused({ host: "github.com", status: 500, said: "" });
+    const read = failed(own, [...together, 30_000, 30_001]).reads.get(prKey(ref(1)));
+    assert.deepStrictEqual([read?.failures, read?.retryAt], [2, 90_000]);
+  });
+
+  it("starts again after a success, and backs an hour's outage off to 15 min", () => {
+    const recovered = afterRead(failed(down, [0]), ref(1), { status: statusOf(ref(1)) }, 30_000);
+    const again = afterRead(recovered, ref(1), { failure: down }, 40_000);
+    assert.strictEqual(again.hosts.get("github.com")?.until, 70_000);
+    const tries = [0];
+    for (let next = 0; next < 60 * 60_000; next = Number(hold(down, tries)[1]))
+      if (next > 0) tries.push(next);
+    assert.deepStrictEqual(
+      tries.map((at) => at / 1000),
+      [0, 30, 90, 210, 450, 930, 1830, 2730],
+    );
+  });
+
+  it("keeps the host's own time, and counts each refused sign-in or scope", () => {
+    const limited = new RateLimited({ host: "github.com", retryAt: 600_000 });
+    const state = afterRead(failed(limited, [0]), ref(1), { failure: down }, 1);
+    assert.strictEqual(state.hosts.get("github.com")?.until, 600_000);
+    const named = afterRead(failed(down, [0]), ref(1), { failure: limited }, 1);
+    assert.strictEqual(named.hosts.get("github.com")?.until, 600_000);
+    const signedOut = new SignedOut({ host: "github.com" });
+    assert.deepStrictEqual(hold(signedOut, [0, 1, 2]), [3, 120_002]);
+    const scope = new HostRefused({ host: "github.com", status: 403, said: "", required: "repo" });
+    const read = failed(scope, [0, 1]).reads.get(prKey(ref(1)));
+    assert.deepStrictEqual([read?.failures, read?.retryAt], [2, 15 * 60_000 + 1]);
   });
 
   it("holds only the pull request its host couldn't find", () => {

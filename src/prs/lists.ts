@@ -35,9 +35,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused } from "../domain/hosts/failures.ts";
 import { STATS_PER_REQUEST } from "../domain/hosts/github-list.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
-import { fallbackCooldownMs } from "../domain/hosts/policy.ts";
 import { type Host, type HostRepo, repoSlug } from "../domain/hosts/repo.ts";
-import { failureIn, hostWide, PrLane } from "../domain/prs/lane.ts";
+import { failedAgain, failureIn, hostWide, PrLane } from "../domain/prs/lane.ts";
 import {
   askOf,
   authorFilter,
@@ -140,9 +139,9 @@ const partKey = (part: HostPart, epoch: number, connection: string) =>
   ]);
 
 /** When a failure may be asked again: the host's word, else T3's backoff. */
-const waitUntil = (failure: HostFailure, at: number, failures: number) =>
+const waitUntil = (failure: HostFailure, backoff: number) =>
   Math.max(
-    at + fallbackCooldownMs(failures),
+    backoff,
     failure instanceof HostRefused && failure.retryAt !== undefined ? failure.retryAt : 0,
   );
 
@@ -294,12 +293,12 @@ export class PrLists extends Context.Service<
         { readonly failures: number; readonly until: number } & Failed
       >();
       const waited = (key: string, failed: Failed) => {
-        const failures = (waits.get(key)?.failures ?? 0) + 1;
+        const { failures, until } = failedAgain(waits.get(key), failed.failure, failed.at);
         for (const [name, each] of waits) if (each.until <= failed.at) waits.delete(name);
         waits.set(key, {
           ...failed,
           failures,
-          until: waitUntil(failed.failure, failed.at, failures),
+          until: waitUntil(failed.failure, until),
         });
       };
 
