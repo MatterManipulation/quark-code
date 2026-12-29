@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { afterAll } from "@effect/vitest";
 import { Poller } from "@matter/sdk/backend";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -135,8 +136,13 @@ export const write = (root: string, files: Readonly<Record<string, string>>) =>
     }
   });
 
-const DOMAIN_REPO_TEMPLATES_KEY = Symbol.for("@matter/code/test/domainRepoTemplates");
-const domainRepoTemplates = globalThis as { [DOMAIN_REPO_TEMPLATES_KEY]?: Map<string, string> };
+/** Repositories made once for a test file and copied for each test, removed
+ * after its last: Vitest stops its workers before they could on exit. */
+const domainRepoTemplates = new Map<string, string>();
+afterAll(() => {
+  for (const dir of domainRepoTemplates.values()) rmSync(dir, { recursive: true, force: true });
+  domainRepoTemplates.clear();
+});
 const MAX_DOMAIN_REPO_TEMPLATES = 32;
 
 interface Identified {
@@ -163,20 +169,11 @@ function getDomainRepoTemplate(
   files: Readonly<Record<string, string>>,
   named: boolean,
 ): string | null {
-  let cache = domainRepoTemplates[DOMAIN_REPO_TEMPLATES_KEY];
-  if (cache === undefined) {
-    cache = new Map();
-    domainRepoTemplates[DOMAIN_REPO_TEMPLATES_KEY] = cache;
-    const dirs = cache;
-    process.once("exit", () => {
-      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true });
-    });
-  }
   const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const key = JSON.stringify([named, entries]);
-  const hit = cache.get(key);
+  const hit = domainRepoTemplates.get(key);
   if (hit !== undefined) return hit;
-  if (cache.size >= MAX_DOMAIN_REPO_TEMPLATES) return null;
+  if (domainRepoTemplates.size >= MAX_DOMAIN_REPO_TEMPLATES) return null;
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "code-domain-tpl-")));
   try {
     firstCommit(dir, files, named);
@@ -184,7 +181,7 @@ function getDomainRepoTemplate(
     rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-  cache.set(key, dir);
+  domainRepoTemplates.set(key, dir);
   return dir;
 }
 
