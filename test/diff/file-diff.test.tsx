@@ -288,21 +288,41 @@ async function watched(run: (near: () => Promise<void>) => Promise<void>) {
   }
 }
 
+/** The height kept for lines that aren't drawn, under the header: never the
+ * section's own, which would turn off the browser's scroll anchoring. */
+function roomKept(host: HTMLElement) {
+  expect(host.querySelector("section")?.getAttribute("style")).toBeNull();
+  return host.querySelector<HTMLElement>("section > :last-child")?.style.height;
+}
+
 test("a file that starts folded is its header alone, and unfolds away from the view without its lines", () =>
   watched(async (near) => {
     const { host, redraw } = await draw({ folded: true, onNear: () => {} });
-    const section = host.querySelector<HTMLElement>("section");
-    expect(section?.style.minHeight).toBe("");
+    expect(roomKept(host)).toBe("");
     // jsdom lays nothing out, so it isn't in view: the room its lines take.
     await redraw({ folded: false });
     expect(texts(host)).toEqual([]);
-    expect(section?.style.minHeight).not.toBe("");
+    expect(roomKept(host)).toBe("120px");
     await redraw({ folded: true });
-    expect(section?.style.minHeight).toBe("");
+    expect(roomKept(host)).toBe("");
     await redraw({ folded: false });
     await near();
     expect(texts(host)).toHaveLength(5);
-    expect(section?.style.minHeight).toBe("");
+    expect(roomKept(host)).toBe("");
+  }));
+
+test("a file folded after its lines were drawn, as when ticked Viewed, unfolds away from the view without them", () =>
+  watched(async (near) => {
+    const { host, redraw } = await draw({ folded: false, onNear: () => {} });
+    await near();
+    expect(texts(host)).toHaveLength(5);
+    // The press that folds it leaves the focus in its header.
+    host.querySelector<HTMLElement>("section button")?.focus();
+    await redraw({ folded: true });
+    (document.activeElement as HTMLElement).blur();
+    await redraw({ folded: false });
+    expect(texts(host)).toEqual([]);
+    expect(roomKept(host)).toBe("120px");
   }));
 
 test("a file unfolded in view has its lines at once, before the browser says it is near", () =>
