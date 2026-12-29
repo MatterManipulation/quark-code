@@ -3,6 +3,7 @@
 // The window imports this file: no Node here.
 import {
   AgentEngine,
+  agentStandingSchema,
   CONTEXT_LIMITS,
   CodedError,
   defineService,
@@ -125,17 +126,7 @@ const Place = Schema.Literals(["pinned", "active", "snoozed", "settled"]).annota
     "Placement, separate from status. Settled by Settle, all pull requests merged, or seven quiet days; a finished turn alone never settles it.",
 });
 const StatusWord = Schema.NullOr(
-  Schema.Literals([
-    "failed",
-    "approval",
-    "input",
-    "setup",
-    "working",
-    "connecting",
-    "waiting",
-    "plan",
-    "completed",
-  ]),
+  Schema.Literals([...agentStandingSchema.literals, "completed"]),
 ).annotate({
   description:
     "approval, input, setup: it waits for the person; waiting: on its own subagents or tasks; completed: a turn ended, unread; null: at rest.",

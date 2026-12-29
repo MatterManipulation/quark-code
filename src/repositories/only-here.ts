@@ -1,12 +1,12 @@
 // What only a repository's clone holds, as Remove's and Clone again's cards
 // show it and their yes is bound to: each local branch's commits its remote
 // doesn't have (all of them for a repository made here, which has none), the
-// stashes, commits on no branch that any other ref holds (HEAD, a tag, a ref
-// of the person's own), and files only the clone has (changed, staged,
-// untracked or ignored). One digest of the local refs, the stashes, those
-// counts, the status, the index and those files binds the card: read again
-// in the repository's turn, any change refuses. A fetch changes only
-// remote-tracking refs, which aren't in it.
+// stashes, commits on no branch that any other ref holds (HEAD, a tag its
+// remote doesn't have, a ref of the person's own), and files only the clone
+// has (changed, staged, untracked or ignored). One digest of the local refs,
+// the stashes, those counts, the status, the index and those files binds the
+// card: read again in the repository's turn, any change refuses. A fetch
+// changes only remote-tracking refs, which aren't in it.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import * as Effect from "effect/Effect";
@@ -16,6 +16,7 @@ import { pathsNamed } from "../paths-named.ts";
 import { StoreFailed } from "../stored/failures.ts";
 import type { Repository } from "../stored/repositories.ts";
 import { filesRead, TooMuchToRead } from "../threads/folder.ts";
+import { count as plural } from "../threads/worktree-words.ts";
 import { CloneTooLarge } from "./service.ts";
 
 /** The paths `git status -z` names, a rename's old path left out, with
@@ -49,25 +50,110 @@ export interface OnlyHere {
   /** A branch is at `fromOrigin` and no remote holds it any more: the
    * remote's branch was rewritten under a clone holding nothing of its own. */
   readonly rewritten: boolean;
+  /** The commits on no branch that the remote holds by a tag. */
+  readonly kept: readonly string[];
 }
 
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+/** How long the person's card waits for a remote that doesn't answer. */
+const REMOTE_WAIT = "5 seconds";
+
+/** As many commits as fit one command line on Windows. */
+const MOST_KEPT = 500;
+
+/** Every local ref but the stash (counted apart) and the remotes': HEAD, tags,
+ * refs of the person's own. */
+const OFF_BRANCH = [
+  "--exclude=refs/stash",
+  "--exclude=refs/remotes/*",
+  "--all",
+  "--not",
+  "--branches",
+  "--remotes",
+];
+
+/** The commits on no branch that the remote holds by a tag, as a release whose
+ * branch was deleted: they aren't only here. The remote is asked only when
+ * there are such commits. What it doesn't say, or is past `MOST_KEPT`, is
+ * counted as only here. */
+const keptByTags = (repository: Repository, clone: string) =>
+  Effect.gen(function* () {
+    if (repository.source._tag === "created") return [];
+    const git = yield* Git;
+    const call = { cwd: clone, repository: repository.id } as const;
+    const loose = yield* git.run(["rev-list", ...OFF_BRANCH, "--"], {
+      ...call,
+      kind: "read",
+      env: RAW_HISTORY,
+      ok: [128],
+    });
+    const commits = text(loose.stdout).split("\n").filter(Boolean);
+    if (commits.length === 0) return [];
+    const tags = yield* git
+      .read(["ls-remote", "--tags", "origin"], { ...call, kind: "fetch" })
+      .pipe(
+        Effect.timeout(REMOTE_WAIT),
+        Effect.catch(() => Effect.succeed("")),
+      );
+    const there = new Set(tags.split("\n").map((line) => line.split("\t")[0]));
+    return commits.filter((commit) => there.has(commit)).slice(0, MOST_KEPT);
+  });
+
+/** Those of the card's `kept` that the remote still holds, asked after the
+ * yes: it may have dropped a tag meanwhile, and the card said nothing of its
+ * commits. One it no longer holds, or doesn't answer for, counts as only here
+ * at the last check, which then refuses. */
+export const stillKept = (repository: Repository, clone: string, kept: readonly string[]) =>
+  kept.length === 0
+    ? Effect.succeed(kept)
+    : Effect.map(keptByTags(repository, clone), (now) =>
+        kept.filter((commit) => now.includes(commit)),
+      );
+
+/** Whether the `fresh` clone has each of the card's `kept` on a ref: the remote
+ * may have dropped a tag since. The commit alone isn't enough, as a clone from
+ * a folder copies what no ref holds, and Git deletes that later. */
+export const holds = (fresh: string, kept: readonly string[]) =>
+  Effect.gen(function* () {
+    if (kept.length === 0) return true;
+    const missing = yield* (yield* Git).run(
+      ["rev-list", "--max-count=1", ...kept, "--not", "--all", "--"],
+      // 128: a commit isn't there at all.
+      { cwd: fresh, repository: null, ok: [128] },
+    );
+    return missing.code === 0 && missing.stdout.length === 0;
+  });
 
 /** What only `clone` holds; none for a clone never made. A branch at
  * `fromOrigin` (the sync record's: a commit Code saw inside the remote's
  * branch) holds only what came from the remote, so it is never listed as
  * the person's, as Clone again's own guard lets it through. For Clone
  * again (`replacing`), the files `.worktreeinclude` takes into the fresh
- * clone aren't listed as lost, though the digest still binds them. */
+ * clone aren't listed as lost, though the digest still binds them. The remote
+ * is asked before the look, which checks the clone's settings once for all it
+ * reads. The last check is given `kept`, so it waits for no remote. */
 export const onlyHere = (
   repository: Repository,
   clone: string,
-  fromOrigin?: string,
-  replacing = false,
+  {
+    fromOrigin,
+    replacing = false,
+    kept: known,
+  }: {
+    readonly fromOrigin?: string | undefined;
+    readonly replacing?: boolean;
+    readonly kept?: readonly string[];
+  } = {},
 ) =>
   Effect.gen(function* () {
     if (!existsSync(clone))
-      return { rows: [], digest: "none", branches: [], rewritten: false } satisfies OnlyHere;
+      return {
+        rows: [],
+        digest: "none",
+        branches: [],
+        rewritten: false,
+        kept: [],
+      } satisfies OnlyHere;
+    const kept = known ?? (yield* keptByTags(repository, clone));
     const git = yield* Git;
     return yield* git.inLook(
       Effect.gen(function* () {
@@ -120,20 +206,12 @@ export const onlyHere = (
           : "";
         const stashCount = stashes.split("\n").filter(Boolean).length;
         if (stashCount > 0)
-          rows.push({ label: "Stashes", value: plural(stashCount, "stash"), warn: true });
-        // Every local ref but the stash (counted above) and the remotes': HEAD,
-        // tags, refs of the person's own.
-        const loose = yield* count([
-          "rev-list",
-          "--count",
-          "--exclude=refs/stash",
-          "--exclude=refs/remotes/*",
-          "--all",
-          "--not",
-          "--branches",
-          "--remotes",
-          "--",
-        ]);
+          rows.push({
+            label: "Stashes",
+            value: plural(stashCount, "stash", "stashes"),
+            warn: true,
+          });
+        const loose = yield* count(["rev-list", "--count", ...OFF_BRANCH, ...kept, "--"]);
         if (loose > 0)
           rows.push({ label: "On no branch", value: plural(loose, "commit"), warn: true });
         // Files only the clone has, changed, untracked or ignored (a .env its
@@ -178,7 +256,7 @@ export const onlyHere = (
             ].join("\n"),
           )
           .digest("hex");
-        return { rows, digest, branches: own, rewritten } satisfies OnlyHere;
+        return { rows, digest, branches: own, rewritten, kept } satisfies OnlyHere;
       }),
     );
   });

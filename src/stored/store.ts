@@ -228,32 +228,24 @@ export class Store extends Context.Service<
   );
 }
 
+/** An owner's statements, prepared once for each store. */
+export const preparedOnce = <Statements>(
+  prepare: (store: (typeof Store)["Service"]) => Statements,
+) => {
+  const made = new WeakMap<(typeof Store)["Service"], Statements>();
+  return (store: (typeof Store)["Service"]): Statements => {
+    const cached = made.get(store) ?? prepare(store);
+    made.set(store, cached);
+    return cached;
+  };
+};
+
 // biome-ignore lint/suspicious/noExplicitAny: a state of any value, as the SDK's own `State.memory` takes one
 type AnyStateRef = StateRef<any>;
 type ValueOf<Ref> = Ref extends StateRef<infer A> ? A : never;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Structural equality for JSON state values (and Matter draft proxies). */
-export const jsonEqual = (left: unknown, right: unknown): boolean => {
-  if (left === right) return true;
-  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null)
-    return false;
-  if (Array.isArray(left)) {
-    if (!Array.isArray(right) || left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i++) if (!jsonEqual(left[i], right[i])) return false;
-    return true;
-  }
-  if (Array.isArray(right)) return false;
-  const leftObj = left as Record<string, unknown>;
-  const rightObj = right as Record<string, unknown>;
-  const keys = Object.keys(leftObj);
-  if (keys.length !== Object.keys(rightObj).length) return false;
-  for (const key of keys)
-    if (!Object.hasOwn(rightObj, key) || !jsonEqual(leftObj[key], rightObj[key])) return false;
-  return true;
-};
 
 const uniqueIds = (items: readonly unknown[]): Map<string, number> | null => {
   const ids = new Map<string, number>();
@@ -288,19 +280,6 @@ const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
   const draftIds = uniqueIds(draft);
   const nextIds = uniqueIds(next);
   if (draftIds !== null && nextIds !== null) {
-    if (
-      draft.length === next.length &&
-      draft.every((item, i) => (item as { id: string }).id === (next[i] as { id: string }).id)
-    ) {
-      for (let i = 0; i < next.length; i++) {
-        const cur = draft[i] as Record<string, unknown>;
-        const item = next[i] as Record<string, unknown>;
-        if (Object.is(cur, item)) continue;
-        if (cur._tag === item._tag) reconcileObject(cur, item);
-        else draft[i] = item;
-      }
-      return;
-    }
     for (let i = draft.length - 1; i >= 0; i--) {
       if (!nextIds.has((draft[i] as { id: string }).id)) draft.splice(i, 1);
     }
@@ -363,13 +342,9 @@ export const published = <Ref extends AnyStateRef>(ref: Ref, rows: (db: Reading)
     const store = yield* Store;
     const state = yield* State.memory(ref, yield* store.read(rows));
     const publish = (left: ValueOf<Ref>) =>
-      typeof left === "object" && left !== null
-        ? state.change((draft) => {
-            reconcile(draft, left);
-          })
-        : Effect.flatMap(state.get, (current) =>
-            Object.is(current, left) ? Effect.void : state.set(left),
-          );
+      state.change((draft) => {
+        reconcile(draft, left);
+      });
     const changeIf = <Answer>(
       work: (db: Writing) => { readonly changed: boolean; readonly answer: Answer },
     ) =>

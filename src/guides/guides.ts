@@ -53,6 +53,7 @@ import { Paths } from "../stored/paths.ts";
 import { waitedOf } from "../threads/conversation.ts";
 import type { ThreadNotFound } from "../threads/service.ts";
 import { targetChoices } from "../threads/service.ts";
+import { cutTo } from "../threads/text.ts";
 import { askAboutStop } from "./ask.ts";
 import { baseTip, headCommit, mergeBase, readChange } from "./checkout.ts";
 import { type GuideAt, KeptGuides } from "./kept.ts";
@@ -66,7 +67,6 @@ import { type Located, locator } from "./target.ts";
 export const WRITERS = 4;
 /** How long a writer has: T3's `INVESTIGATION_TIMEOUT_MS`. */
 export const WRITER_TIME = Duration.minutes(15);
-const WRITER_MINUTES = 15;
 /** What the writer is told of where it works, before T3's prompt. */
 const WRITER_INSTRUCTIONS =
   "You write review guides for Code, read-only: change nothing. Code takes a guide only through submit_pull_request_guide, which runs in read-only and plan mode without asking anyone: call it yourself once the guide is ready, rather than proposing a plan or asking for approval.";
@@ -148,9 +148,6 @@ const atOf = ({ repository, ref }: Located): GuideAt => ({
   number: ref.number,
 });
 
-const cut = (text: string, max: number) =>
-  [...text].length <= max ? text : `${[...text].slice(0, max - 1).join("")}…`;
-
 export class Guides extends Context.Service<
   Guides,
   {
@@ -229,10 +226,6 @@ export class Guides extends Context.Service<
       // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
       const ownership = yield* Semaphore.make(1);
 
-      const detailOf = (ref: PrRef, asked: "paced" | "now") =>
-        prLane.kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, (detail) =>
-          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
-        );
       const activityOf = (ref: PrRef, detail: PrDetail) =>
         prLane.kept("activity", prKey(ref), ref.repo.host, hosts.activity(ref), "paced", () =>
           detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
@@ -261,11 +254,11 @@ export class Guides extends Context.Service<
           const thread = yield* targets.threadOf(at.ref);
           yield* person.notify({
             title: failure === null ? "Review guide ready" : "Review guide failed",
-            body: cut(
+            body: cutTo(
               failure === null ? named : `${named}: ${failure}`,
               NOTIFICATION_LIMITS.bodyChars,
             ),
-            key: cut(`guide:${prKey(at.ref)}`, NOTIFICATION_LIMITS.keyChars),
+            key: cutTo(`guide:${prKey(at.ref)}`, NOTIFICATION_LIMITS.keyChars),
             ...(thread === null
               ? {}
               : {
@@ -317,7 +310,7 @@ export class Guides extends Context.Service<
             orElse: () =>
               Effect.fail(
                 new GuideFailed({
-                  reason: `The review guide wasn't written within ${WRITER_MINUTES} minutes.`,
+                  reason: `The review guide wasn't written within ${Duration.toMinutes(WRITER_TIME)} minutes.`,
                 }),
               ),
           }),
@@ -385,7 +378,7 @@ export class Guides extends Context.Service<
                 const agent = yield* Effect.acquireRelease(
                   agents.open({
                     key: agentKey,
-                    name: cut(`Review guide for #${ref.number}`, 64),
+                    name: cutTo(`Review guide for #${ref.number}`, 64),
                     folder: path,
                     access: "read",
                     // Read-only is the engine's plan mode, where a writer
@@ -451,7 +444,7 @@ export class Guides extends Context.Service<
         // the one source of it, and the detail for the writer's text.
         const [detail, currentHeadSha] = yield* Effect.all(
           [
-            detailOf(ref, "now"),
+            prLane.detail(ref, "now"),
             Effect.map(prLane.refresh(ref, "now"), (status) => status.head || null),
           ],
           { concurrency: "unbounded" },
@@ -603,7 +596,7 @@ export class Guides extends Context.Service<
           return yield* new GuideFailed({
             reason: "This guide changed since it was shown. Read it again.",
           });
-        const detail = yield* detailOf(located.ref, "paced");
+        const detail = yield* prLane.detail(located.ref, "paced");
         const said = askAboutStop({
           ref: located.ref,
           detail: detail.value,

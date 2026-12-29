@@ -7,7 +7,7 @@ Code's own clones of Git repositories and coding-agent threads in worktrees. Cod
 ## Working here
 
 - With npm 12+ and `~/.matter/bin` on `PATH`: `npm install`, `npm run validate` (`npm test` while iterating; `matter-quark link` after installs or Matter updates). Kit docs live under `node_modules/@matter/sdk/.kit/docs/` (`quark-contract.md`, `building-quarks.md`).
-- **Throwaway Matter only:** `home=$(matter-quark home)`, start Matter with `MATTER_HOME="$home"`, then `MATTER_HOME="$home" "$home/bin/matter-quark" dev` and `"$home/bin/matter-quark" mcp`. Never touch `~/.matter` or the person's Matter; stop only processes you started, by PID; never print secrets or trace a shell (`set -x`).
+- **Throwaway Matter only:** `home=$(matter-quark home)`, start Matter with `MATTER_HOME="$home"`, then `MATTER_HOME="$home" "$home/bin/matter-quark" dev` and `"$home/bin/matter" mcp`. Never touch `~/.matter` or the person's Matter; stop only processes you started, by PID; never print secrets or trace a shell (`set -x`).
 - **Contracts:** `contracts/terminal/` and `contracts/browser/` are byte copies of Terminal's and Browser's `public/` (`v1`). To update one, re-copy `public/` and run `npm install`.
 - **Tests:** real Git in temp folders, no network (`test/harness.ts`). Cap parallel runs with `VITEST_MAX_WORKERS=4` when sharing CPU. Biome ignores `test/domain/fixtures`.
 

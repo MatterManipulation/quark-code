@@ -99,7 +99,7 @@ export function createSidebarShiftGuard(list: HTMLElement) {
     if (dropped && rowOf(event.target) !== null) swallow(event);
   };
 
-  // Window capture runs before React and dnd-kit see the press.
+  // Window capture runs before React sees the press.
   view?.addEventListener("pointerdown", onPointerDown, { capture: true });
   view?.addEventListener("pointerup", onPointerUp, { capture: true });
   view?.addEventListener("pointercancel", onPointerCancel, { capture: true });

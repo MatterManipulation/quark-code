@@ -1,7 +1,7 @@
 // Which of a clone's own settings Code's Git works past without asking: the
 // ones Git itself writes, by their values too.
 import { describe, expect, test } from "vitest";
-import { namesOf, ownSettings } from "../../../src/domain/git/settings.ts";
+import { namesOf, ownSettingsFrom, parseOwn } from "../../../src/domain/git/settings.ts";
 
 const ORIGIN = "https://example.invalid/app.git";
 
@@ -14,6 +14,9 @@ const listing = (...settings: readonly (readonly [string, string, (string | Uint
       Buffer.from("\0"),
     ]),
   );
+
+const ownSettings = (listed: Uint8Array, madeFrom: (address: string) => boolean) =>
+  ownSettingsFrom(parseOwn(listed), madeFrom);
 
 /** What `git clone` of `ORIGIN` writes. */
 const CLONED = [

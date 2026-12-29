@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { asIs, type Guard, whenAllowed } from "../allowed.ts";
+import { codePoints } from "../card-text.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
 import { repoSlug } from "../domain/hosts/repo.ts";
 import type { PrAct } from "../domain/prs/detail.ts";
@@ -29,43 +30,38 @@ import {
   PrHostCannot,
   PrNotAllowed,
 } from "../domain/prs/failures.ts";
+import { type DetailRead, PrLane, READ_GAP, samePart } from "../domain/prs/lane.ts";
 import {
-  type DetailRead,
-  MERGED_GAP,
-  type Part,
-  PrLane,
-  READ_GAP,
-  samePart,
-} from "../domain/prs/lane.ts";
-import {
+  type Check,
   isGitHub,
-  type MergeMethod,
   type PrRef,
   prKey,
   prPage,
   type ReadHead,
 } from "../domain/prs/model.ts";
-import { failureAt } from "../failure.ts";
 import type { At, GitActs } from "../git/acts.ts";
 import { limitWaits } from "../git/limits.ts";
-import { PrMethodNotAllowed } from "../git/service.ts";
+import { PrMethodNotAllowed, PrNoWorkflowsWaiting } from "../git/service.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
-import { type KeptPr, onBranch } from "../stored/prs.ts";
+import { type KeptPr, onBranch, prTitled } from "../stored/prs.ts";
 import { MembershipNotFound } from "../threads/service.ts";
 import { Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription } from "../threads/tool-thread.ts";
+import { count as plural } from "../threads/worktree-words.ts";
 import {
   type AutoMergeFacts,
   autoMergeCard,
   autoMergeFacts,
   branchCard,
   branchFacts,
+  firstLine,
   type GivenReview,
   maintainerCard,
   maintainerFacts,
   marksCard,
   marksFacts,
+  named as namedFiles,
   type PullRead,
   reviewCard,
   reviewFacts,
@@ -74,7 +70,7 @@ import {
 } from "./act-cards.ts";
 import { prActs } from "./acts.ts";
 import { stillAsShown } from "./card-facts.ts";
-import { agentPage, COMMIT_DIFF_GAP, codeActs, cursorOf, VIEWED_GAP } from "./code.ts";
+import { agentPage, codeActs, cursorOf, shownPart, VIEWED_GAP } from "./code.ts";
 import { type Finding, failingChecks, gatherFindings } from "./findings.ts";
 import {
   explainHandOff,
@@ -84,7 +80,7 @@ import {
 } from "./fix.ts";
 import { HandOffs } from "./hand-offs.ts";
 import { type PrNamed, prOfUrl, refusedForAgents } from "./name.ts";
-import { ofCode, prNamer } from "./named.ts";
+import { prNamer, repositoryOf } from "./named.ts";
 import { PullRequests } from "./prs.ts";
 import { namedReviewers } from "./reviewers.ts";
 import {
@@ -95,10 +91,8 @@ import {
   PrFromFork,
   PrLabelsUnknown,
   PrMaintainerEditsNotAllowed,
-  PrNoWorkflowsWaiting,
   PrReviewEmpty,
   type PrShown,
-  PrVerdictNotAllowed,
   prService,
 } from "./service.ts";
 import { liveOf, PrStatuses } from "./statuses.ts";
@@ -132,19 +126,12 @@ interface On {
   readonly ref: PrRef;
 }
 
-/** A part as the window has it. */
-const partOf = <A>(part: Part<A>) => ({
-  value: part.held?.value ?? null,
-  readAt: part.held?.readAt ?? null,
-  failure: part.failure === null ? null : failureAt(part.failure.failure, part.failure.at),
-});
-
 const shownOf = (read: DetailRead): PrShown => ({
   ref: read.ref,
   page: prPage(read.ref),
-  detail: partOf(read.detail),
-  activity: partOf(read.activity),
-  breakdown: partOf(read.breakdown),
+  detail: shownPart(read.detail, (value) => value),
+  activity: shownPart(read.activity, (value) => value),
+  breakdown: shownPart(read.breakdown, (value) => value),
 });
 
 /** A read not yet answered. */
@@ -160,10 +147,6 @@ const commentIn = (activity: PrActivity, id: string) => {
   }
   return undefined;
 };
-
-/** The card for an agent's change of who may push to a fork's branch. */
-
-const codePoints = (text: string) => [...text].length;
 
 /** Whether a review's card shows all of it: every line comment and every
  * word, none cut. */
@@ -186,11 +169,7 @@ export const prHandlers = (acts: GitActs) =>
     const { handedOff, handTo } = yield* HandOffs;
     /** `ref`'s detail as the lane holds it for its pace, else read now. */
     const detailOf = (ref: PrRef, asked: "paced" | "now" = "paced") =>
-      prLane
-        .kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, (detail) =>
-          detail.state === "merged" || detail.state === "closed" ? MERGED_GAP : READ_GAP,
-        )
-        .pipe(Effect.map(({ value }) => value));
+      Effect.map(prLane.detail(ref, asked), ({ value }) => value);
     /** The head read now that `given` names, else refused: the one a write
      * bound to the head then sends, whole. */
     const headNow = Effect.fn(function* (ref: PrRef, given: string) {
@@ -240,8 +219,6 @@ export const prHandlers = (acts: GitActs) =>
       return now;
     });
 
-    /** A review's head and lines as the agent gave them, checked: the head is
-     * the host's now, and each line is on its diff. Only reads. */
     /** Line comments as given, placed where the host takes them. */
     const positioned = (given: GivenReview) =>
       given.map((comment) => {
@@ -258,36 +235,15 @@ export const prHandlers = (acts: GitActs) =>
           body: comment.body,
         };
       });
-    const reviewing = Effect.fn(function* (
-      ref: PrRef,
-      head: string,
-      given: readonly {
-        readonly path: string;
-        readonly line: number;
-        readonly side?: "right" | "left";
-        readonly startLine?: number;
-        readonly body: string;
-      }[],
-    ) {
+    /** A review's head and lines as the agent gave them, checked: the head is
+     * the host's now, and each line is on its diff. Only reads. */
+    const reviewing = Effect.fn(function* (ref: PrRef, head: string, given: GivenReview) {
       const detail = yield* detailOf(ref, "now");
       if (headNamed(detail.head, head) === null) return yield* new PrHeadMoved();
       const comments = positioned(given);
       // What the host or the viewer would refuse is refused before any card.
-      if (comments.length > 0) {
-        yield* acts.support(ref, "line-comment");
-        if (comments.some((comment) => comment.start !== undefined))
-          yield* acts.support(ref, "range-comment");
-      }
-      const { detail: checkedDetail } = yield* checked(
-        ref,
-        "review",
-        (known) => known.viewer.permissions.comment || comments.length === 0,
-      );
-      if (
-        !checkedDetail.capabilities.review.verdicts.includes("comment") ||
-        !checkedDetail.viewer.permissions.verdicts.includes("comment")
-      )
-        return yield* new PrVerdictNotAllowed({ verdict: "comment" });
+      const { detail: held } = yield* checked(ref, "review", () => true);
+      yield* code.mayReview(ref, held.viewer, "comment", comments);
       yield* code.onLines(ref, detail.head, comments);
       return { detail, comments };
     });
@@ -295,10 +251,6 @@ export const prHandlers = (acts: GitActs) =>
     // Each act, for either door: `guard` asks the agent's allowed action once
     // more just before the host is asked.
 
-    /** What a change of maintainers' edits is checked and shown with, from
-     * GitHub's one standing read, read now: the viewer's say, and the pull
-     * request's title, state and fork as that same answer has them. Never
-     * the whole detail: nothing here needs its reviews or its fork's runs. */
     /** The pull request as one narrow read has it (`PullRead`): GitHub's
      * standing read alone, Bitbucket's own read of it beside its standing.
      * Before a card `standing` is `acts.permitRead`, which refuses what the
@@ -423,11 +375,7 @@ export const prHandlers = (acts: GitActs) =>
         "resolve",
         (detail) => detail.viewer.permissions.resolve,
       );
-      const activity = yield* activityOf(pr.ref, "paced");
-      const known =
-        activity.threads.some((each) => each.id === input.conversationId) ||
-        (yield* activityOf(pr.ref, "now")).threads.some((each) => each.id === input.conversationId);
-      if (!known) return yield* new PrCommentNotFound();
+      yield* code.threadOf(pr.ref, input.conversationId);
       yield* guard(hosts.resolve(pr.ref, input.conversationId, input.resolved));
       yield* acts.reread(pr.ref, ["activity"]);
     });
@@ -498,7 +446,7 @@ export const prHandlers = (acts: GitActs) =>
     const asAgent = whenAllowed(quark, "pull-requests", true);
     const named = yield* prNamer(acts);
     /** The page's pull request: one of Code's repositories' alone. */
-    const ours = (ref: PrRef) => Effect.map(ofCode(repositories, ref), (each) => ({ ref: each }));
+    const ours = (ref: PrRef) => Effect.as(repositoryOf(repositories, ref), { ref });
     const on = Effect.fn(function* (input: PrAt) {
       const at = yield* locate(input);
       if (at._tag === "page") {
@@ -588,18 +536,14 @@ export const prHandlers = (acts: GitActs) =>
     /** The finding a window's Fix names, as the host last said it. */
     const findingOf = Effect.fn("PullRequests.findingOf")(function* (
       ref: PrRef,
-      checks: readonly {
-        readonly name: string;
-        readonly state: string;
-        readonly url: string | null;
-      }[],
+      checks: readonly Check[],
       asked:
         | { readonly _tag: "thread"; readonly id: string }
         | { readonly _tag: "comment"; readonly id: string }
         | { readonly _tag: "check"; readonly name: string; readonly url: string | null },
     ) {
       if (asked._tag === "check") {
-        const check = failingChecks(checks as Parameters<typeof failingChecks>[0]).find(
+        const check = failingChecks(checks).find(
           (each) => each.name === asked.name && each.url === asked.url,
         );
         if (check === undefined) return yield* new PrCommentNotFound();
@@ -852,17 +796,16 @@ export const prHandlers = (acts: GitActs) =>
     const posting = Effect.fn(function* (
       at: PrNamed["at"],
       ref: PrRef,
-      head: string,
+      /** The head read and checked just before: its card's act, or `reviewing`. */
+      head: ReadHead,
       verdict: PrVerdict,
       summary: string,
       comments: readonly PrReviewComment[],
-      /** The head its card's act read and checked, where a card asked. */
-      checkedAt?: ReadHead,
     ) {
       const posted = yield* code.review(
         { ref, head, verdict, body: summary, comments },
         asAgent,
-        checkedAt,
+        head,
       );
       // Taken: its comments' ids are a read after, never part of the write.
       const listed = yield* code.postedComments(ref, posted, comments);
@@ -903,7 +846,7 @@ export const prHandlers = (acts: GitActs) =>
         );
         const [pr] = kept;
         if (pr === undefined || kept.length > 1) return undefined;
-        return `#${pr.ref.number}${pr.summary === undefined ? "" : ` ${pr.summary.title}`}`;
+        return prTitled(pr);
       }).pipe(Effect.orElseSucceed(() => undefined));
     const line =
       <
@@ -923,13 +866,6 @@ export const prHandlers = (acts: GitActs) =>
           name === undefined ? undefined : say(name, input),
         );
 
-    const _shortHead = (head: string) => head.slice(0, 12);
-    const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-    const firstLine = (text: string) => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 200);
-    /** The first method the repository allows, in T3's order, when an agent names none. */
-    const _firstMethod = (detail: PrDetail): MergeMethod =>
-      detail.capabilities.mergeMethods.find((method) => detail.viewer.mergeMethods[method]) ??
-      "merge";
     /** Auto-merge on at `head`: as the thread's merge where a thread holds it,
      * else by its reference alone. Answers whether it merged at once. */
     const autoMerge = (
@@ -953,13 +889,7 @@ export const prHandlers = (acts: GitActs) =>
             asAgent,
             {
               pull: now.narrow.pull,
-              standing: {
-                standing: now.narrow.standing,
-                pull: {
-                  ...now.narrow.pull,
-                  open: now.narrow.pull.state === "open" || now.narrow.pull.state === "draft",
-                },
-              },
+              standing: now.narrow,
             },
           )
         : Effect.gen(function* () {
@@ -977,13 +907,7 @@ export const prHandlers = (acts: GitActs) =>
               ref,
               shown.credits,
               asAgent,
-              {
-                standing: now.narrow.standing,
-                pull: {
-                  ...now.narrow.pull,
-                  open: now.narrow.pull.state === "open" || now.narrow.pull.state === "draft",
-                },
-              },
+              now.narrow,
             );
             return done;
           });
@@ -1002,14 +926,7 @@ export const prHandlers = (acts: GitActs) =>
           const { page, offset } = cursorOf(given.after ?? null);
           const detail = yield* detailOf(pr.ref);
           const head = detail.head;
-          const read = yield* prLane.kept(
-            "diff",
-            `${prKey(pr.ref)}|${head}|${commit ?? ""}|${page ?? ""}`,
-            pr.ref.repo.host,
-            hosts.diff(pr.ref, { commit, page }),
-            "paced",
-            () => (commit === null ? READ_GAP : COMMIT_DIFF_GAP),
-          );
+          const read = yield* code.diffRead(pr.ref, head, commit, page);
           const viewed = yield* prLane
             .kept(
               "viewed",
@@ -1061,58 +978,26 @@ export const prHandlers = (acts: GitActs) =>
           if (headNamed(shown.decide.head, given.head) === null) return yield* new PrHeadMoved();
           const comments = positioned(lines);
           // What the host or the viewer would refuse is refused before any card.
-          if (comments.length > 0) {
-            yield* acts.support(pr.ref, "line-comment");
-            if (comments.some((comment) => comment.start !== undefined))
-              yield* acts.support(pr.ref, "range-comment");
-            if (!shown.standing.permissions.comment)
-              return yield* new PrNotAllowed({ action: "review" });
-          }
-          if (
-            !capabilitiesOf(pr.ref.repo.host).review.verdicts.includes(given.verdict) ||
-            !shown.standing.permissions.verdicts.includes(given.verdict)
-          )
-            return yield* new PrVerdictNotAllowed({ verdict: given.verdict });
+          yield* code.mayReview(pr.ref, shown.standing, given.verdict, comments);
           yield* code.onLines(pr.ref, shown.decide.head, comments);
           // A verdict is always the person's own: the tool declares `asks`,
           // and the mode asks nothing more.
           yield* Person.confirm(reviewCard(pr.ref, shown, given.verdict, summary, lines));
           yield* stillAsShown(shown, read(hosts.standing(pr.ref)));
-          return yield* posting(
-            at,
-            pr.ref,
-            shown.decide.head,
-            given.verdict,
-            summary,
-            comments,
-            shown.decide.head,
-          );
+          return yield* posting(at, pr.ref, shown.decide.head, given.verdict, summary, comments);
         }, refusedForAgents),
         // A review of comments alone follows the agent's mode: no card.
         commentOnPullRequestLines: Effect.fn(function* (given) {
           const { at, pr } = yield* named(given);
           const { detail, comments } = yield* reviewing(pr.ref, given.head, given.comments);
-          return yield* posting(
-            at,
-            pr.ref,
-            detail.head,
-            "comment",
-            given.summary ?? "",
-            comments,
-            detail.head,
-          );
+          return yield* posting(at, pr.ref, detail.head, "comment", given.summary ?? "", comments);
         }, refusedForAgents),
         markPullRequestFilesViewed: Effect.fn(function* (given) {
           const paths = [...new Set(given.files)];
-          const NAMED = 4;
           const every = paths.join("\n");
-          const listed =
-            paths.length > NAMED
-              ? `${paths.slice(0, NAMED).join(", ")}, and ${paths.length - NAMED} more`
-              : paths.join(", ");
           // The card shows every path it marks, or nothing is marked; what the
           // input alone refuses costs no request.
-          if (codePoints(every) > CARD_TEXT || codePoints(listed) > CARD_TEXT)
+          if (codePoints(every) > CARD_TEXT || codePoints(namedFiles(paths)) > CARD_TEXT)
             return yield* new PrMarksTooLarge();
           const { at, pr } = yield* named(given);
           yield* acts.support(pr.ref, "viewed");
@@ -1362,7 +1247,6 @@ export const prHandlers = (acts: GitActs) =>
             shown.decide.head,
             { branch: shown.decide.branch, repository: shown.decide.repository },
             asAgent,
-            true,
           );
           return yield* done(at, { nextStep: "Its branch is gone from the host." });
         }, refusedForAgents),
@@ -1406,7 +1290,6 @@ export const prHandlers = (acts: GitActs) =>
             shown.decide.head,
             still.map((run) => run.id),
             asAgent,
-            true,
           );
           const gone = shown.show.runs.filter(
             (run) => !waiting.has(run.id) || skipped.includes(run.id),

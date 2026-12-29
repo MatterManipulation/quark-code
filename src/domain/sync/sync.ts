@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 import type * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Caught, isCodedFailure } from "../coded.ts";
+import { Caught, isCodedFailure, tried } from "../coded.ts";
 import { type GitFailure, gitWords, isGitFailure } from "../git/failures.ts";
 import { Git, RAW_HISTORY, text } from "../git/git.ts";
 import { localFolderOf } from "../local-source.ts";
@@ -129,6 +129,10 @@ export class OldCloneStranded extends Error {
   }
 }
 
+/** Deletes a folder whole; what can't go is left. */
+export const removed = (folder: string) =>
+  tried(() => rm(folder, { recursive: true, force: true })).pipe(Effect.catch(() => Effect.void));
+
 /** Puts the clone at `fresh` in `dir`'s place, moving the old one to `old`
  * (inside the same scratch folder) and back if the move fails; when that
  * fails too it fails with `Caught` carrying `OldCloneStranded`. `move` wraps
@@ -138,7 +142,7 @@ export const swap = Effect.fn(function* (
   fresh: string,
   old: string,
   move: (from: string, to: string) => Effect.Effect<void, Caught> = (from, to) =>
-    Effect.tryPromise({ try: () => rename(from, to), catch: (cause) => new Caught({ cause }) }),
+    tried(() => rename(from, to)),
 ) {
   const hadOld = yield* move(dir, old).pipe(
     Effect.as(true),
@@ -192,9 +196,6 @@ export const dueRepo = (
   }
   return stalest === undefined ? Option.none() : Option.some(stalest.repo);
 };
-
-/** What a fetch or clone can end in that the repository's record keeps. */
-export type SyncFailed = GitFailure | RepositoryInUse | CloneNotReplaced;
 
 /** A repository's record after a fetch or clone ended at `now`. */
 export const afterSync = (
@@ -250,10 +251,12 @@ export class RepoSync extends Context.Service<
      * Refresh then fetches nothing, so a loop of them asks the host nothing. */
     readonly triedAt: (id: string) => Effect.Effect<number | null>;
     /** Clones it afresh beside the old clone, then puts the new one in its place;
-     * refused while threads' work is in the clone. A waited turn. */
+     * refused while threads' work is in the clone. `beforeReplace` runs before
+     * the download, with null, and at the swap, with the fresh clone's folder.
+     * A waited turn. */
     readonly cloneAgain: <E extends CodedFailure = never>(
       repository: Synced,
-      beforeReplace?: Effect.Effect<void, E>,
+      beforeReplace?: (fresh: string | null) => Effect.Effect<void, E>,
     ) => Effect.Effect<
       void,
       GitFailure | RepoGone | RepositoryInUse | CloneNotReplaced | StateWriteFailed | E
@@ -445,11 +448,7 @@ export class RepoSync extends Context.Service<
                 }),
               ),
             ),
-          (scratch) =>
-            Effect.tryPromise({
-              try: () => rm(scratch, { recursive: true, force: true }),
-              catch: (cause) => new Caught({ cause }),
-            }).pipe(Effect.catch(() => Effect.void)),
+          (scratch) => removed(scratch),
         );
 
       /** The commit the clone's default branch was at when Code last saw it
@@ -566,11 +565,14 @@ export class RepoSync extends Context.Service<
        * and checking again that no thread came meanwhile; the old clone goes only once the new one is in place.
        * If the old clone can't be put back, the scratch folder holding it stays
        * and the failure names it. */
-      const cloneAfresh = <E>(repo: Synced, beforeReplace: Effect.Effect<void, E>) =>
+      const cloneAfresh = <E>(
+        repo: Synced,
+        beforeReplace: (fresh: string | null) => Effect.Effect<void, E>,
+      ) =>
         Effect.acquireUseRelease(
           scratchFor(repo),
           (scratch) =>
-            beforeReplace.pipe(
+            beforeReplace(null).pipe(
               Effect.andThen(notInUse(repo)),
               Effect.andThen(cloneInto(repo, scratch)),
               Effect.andThen(
@@ -587,13 +589,14 @@ export class RepoSync extends Context.Service<
                         return yield* new CloneNotReplaced({
                           dir: repo.clone,
                           kept: null,
+                          problem: included.problem,
                           cause: new Error(included.problem),
                         });
                     }),
                   ),
                   // The network clone and include copies took time. A reviewed
                   // replacement checks again under the clone's lock, at the swap.
-                  Effect.andThen(beforeReplace),
+                  Effect.andThen(beforeReplace(join(scratch, "new"))),
                   Effect.andThen(
                     swap(repo.clone, join(scratch, "new"), join(scratch, "old")).pipe(
                       Effect.mapError(
@@ -619,12 +622,7 @@ export class RepoSync extends Context.Service<
                 Cause.findErrorOption(exit.cause),
                 (error) => error instanceof CloneNotReplaced && error.kept !== null,
               );
-            return stranded
-              ? Effect.void
-              : Effect.tryPromise({
-                  try: () => rm(scratch, { recursive: true, force: true }),
-                  catch: (cause) => new Caught({ cause }),
-                }).pipe(Effect.catch(() => Effect.void));
+            return stranded ? Effect.void : removed(scratch);
           },
         );
 
@@ -673,7 +671,7 @@ export class RepoSync extends Context.Service<
         used,
         cloneAgain: <E extends CodedFailure = never>(
           repository: Synced,
-          beforeReplace: Effect.Effect<void, E> = Effect.void,
+          beforeReplace: (fresh: string | null) => Effect.Effect<void, E> = () => Effect.void,
         ) =>
           synced(repository, (repo) =>
             cloneAfresh(repo, beforeReplace).pipe(
