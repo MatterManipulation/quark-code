@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
+import { LINE_SHOWN } from "../../src/domain/diffs/shapes.ts";
 import { threadListService } from "../../src/list/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
 import { newLineThreadId } from "../../src/stored/ids.ts";
@@ -28,6 +29,76 @@ const changed = (person: PersonOptions = {}) =>
     }
     return { ...code, id, membership, folder, agentKey };
   });
+
+describe("A line too long to draw", () => {
+  it.effect("is cut in the window alone: its Undo, its comment and an agent have it whole", () =>
+    Effect.gen(function* () {
+      const long = (end: string) => `${"x".repeat(LINE_SHOWN)}${end}`;
+      const was = `${long("was")}\n${"same\n".repeat(9)}${long("kept")}\n`;
+      const { quark, repository, told } = yield* withRepository(
+        { "a.js": was },
+        { answer: () => "confirmed" },
+      );
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      const path = join(folderOf(quark, id, membership), "a.js");
+      writeFileSync(path, was.replace("was", "now"));
+      const own = quark.ownAgent((yield* threadOf(quark, id)).agentKey);
+      const read = yield* own.call(threadListService.readThreadDiff, {
+        repositoryId: repository.id,
+        path: "a.js",
+      });
+      if (read._tag !== "file" || read.comparison === null || read.file === null)
+        throw new Error("No diff");
+      assert.deepStrictEqual(changedLines(read.diff), [`-${long("was")}`, `+${long("now")}`]);
+      const at = { threadId: id, comparison: read.comparison };
+
+      const file = yield* quark.call(reviewService.file, {
+        ...at,
+        file: read.file,
+        whitespace: "shown",
+      });
+      const hunk = file.kind === "text" ? file.hunks[0] : undefined;
+      if (hunk === undefined) throw new Error("No hunk");
+      const cut = `${"x".repeat(LINE_SHOWN)} … 3 more characters`;
+      assert.deepStrictEqual(
+        hunk.lines.slice(0, 2).map((line) => line.text),
+        [cut, cut],
+      );
+      assert.deepStrictEqual(
+        yield* quark.call(reviewService.lines, { ...at, path: "a.js", from: 10, to: 11 }),
+        ["same", `${"x".repeat(LINE_SHOWN)} … 4 more characters`],
+      );
+
+      yield* quark.call(reviewService.comment, {
+        ...at,
+        lineThread: newLineThreadId(),
+        pair: read.file.pair,
+        id: "long-line",
+        path: "a.js",
+        range: { side: "new", from: 1, to: 1 },
+        text: "Why?",
+      });
+      assert.include(JSON.stringify(told.at(-1)), long("now"));
+      // Quoted as the diff shows the line, which the window finds it by.
+      const [line] = yield* quark.call(reviewService.lineThreads, { threadId: id });
+      assert.strictEqual(line?.quoted, cut);
+
+      yield* quark.call(reviewService.restore, {
+        threadId: id,
+        target: {
+          kind: "hunk",
+          comparison: read.comparison,
+          path: "a.js",
+          renamedFrom: null,
+          hunk: hunk.id,
+          whitespace: "shown",
+        },
+      });
+      assert.include(quark.asked.at(-1)?.input.diffs?.[0]?.after ?? "", long("was"));
+      assert.strictEqual(readFileSync(path, "utf8"), was);
+    }),
+  );
+});
 
 describe("An agent reviewing a Code thread", () => {
   it.effect(

@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { Guard } from "../allowed.ts";
-import type { Whitespace } from "../domain/diffs/shapes.ts";
+import { lineCut, linesCut, type Whitespace } from "../domain/diffs/shapes.ts";
 import type { HostFailure } from "../domain/hosts/failures.ts";
 import type { HostDiff } from "../domain/hosts/github.ts";
 import type { Hosts } from "../domain/hosts/hosts.ts";
@@ -116,7 +116,8 @@ export const pageOf = (
     const file = diff.files[at] as PrDiffFile;
     const size = charactersOf(file);
     if (files.length > 0 && characters + size > PAGE_CHARACTERS) break;
-    files.push(whitespace === "hidden" ? hiddenWhitespace(file) : file);
+    const shown = whitespace === "hidden" ? hiddenWhitespace(file) : file;
+    files.push({ ...shown, lines: linesCut(shown.lines) });
     characters += size;
     at += 1;
   }
@@ -384,7 +385,7 @@ export const codeActs = (deps: CodeDeps) => {
     )).value;
     const lines = text.split("\n");
     if (lines.at(-1) === "") lines.pop();
-    return lines.slice(input.from - 1, Math.max(input.from - 1, input.to));
+    return lines.slice(input.from - 1, Math.max(input.from - 1, input.to)).map(lineCut);
   });
 
   /** Refused unless the host takes `verdict` and the viewer may give it, as

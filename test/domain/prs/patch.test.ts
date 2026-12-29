@@ -1,12 +1,9 @@
 import { assert, describe, it } from "vitest";
-import type { Hunk } from "../../../src/domain/diffs/shapes.ts";
+import { type Hunk, LINE_SHOWN, lineCut } from "../../../src/domain/diffs/shapes.ts";
+import type { HostDiff } from "../../../src/domain/hosts/github.ts";
 import { orderDiffFiles, orderLikeTree } from "../../../src/domain/prs/file-order.ts";
-import {
-  fileOfListed,
-  filesOfPatch,
-  withLinesCut,
-  withoutWhitespace,
-} from "../../../src/domain/prs/patch.ts";
+import { fileOfListed, filesOfPatch, withoutWhitespace } from "../../../src/domain/prs/patch.ts";
+import { agentPage, pageOf } from "../../../src/prs/code.ts";
 import { fixture } from "../testing.ts";
 
 describe("A host's patch read into files", () => {
@@ -137,22 +134,44 @@ describe("A host's patch read into files", () => {
     assert.deepStrictEqual([moved.kind, moved.from, moved.withheld], ["text", "a.ts", false]);
   });
 
-  it("cuts a withheld file's very long lines, saying how much was cut", () => {
-    const [file] = filesOfPatch(
-      [
-        "diff --git a/x.js b/x.js",
-        "--- a/x.js",
-        "+++ b/x.js",
-        "@@ -1 +1 @@",
-        "-a",
-        `+${"y".repeat(1_500)}`,
-        "",
-      ].join("\n"),
+  it("cuts a line before a character of two halves, not through it", () => {
+    const start = "x".repeat(LINE_SHOWN - 1);
+    assert.strictEqual(lineCut(`${start}😀yz`), `${start} … 4 more characters`);
+  });
+
+  it("cuts a very long line for the window, saying how much, and gives an agent the whole", () => {
+    const long = "y ".repeat(LINE_SHOWN);
+    const diff: HostDiff = {
+      files: filesOfPatch(
+        [
+          "diff --git a/x.js b/x.js",
+          "--- a/x.js",
+          "+++ b/x.js",
+          "@@ -1,2 +1,2 @@",
+          "-a",
+          `-${long}`,
+          `+b${"z".repeat(LINE_SHOWN - 1)}`,
+          // Its one change is past the cut, and only whitespace.
+          `+${long} `,
+          "",
+        ].join("\n"),
+      ),
+      next: null,
+      withheldReadable: true,
+    };
+    const shown = (whitespace: "shown" | "hidden") => {
+      const lines = pageOf(diff, null, 0, whitespace).files[0]?.lines;
+      return lines?.kind === "text" ? lines.hunks.flatMap((each) => each.lines) : [];
+    };
+    const [, cut, whole] = shown("shown");
+    assert.strictEqual(cut?.text, `${long.slice(0, LINE_SHOWN)} … 5,000 more characters`);
+    assert.strictEqual(whole?.text.length, LINE_SHOWN);
+    // Whitespace is compared on the whole lines, before the cut.
+    assert.deepStrictEqual(
+      shown("hidden").map((line) => line.kind),
+      ["del", "add", "context"],
     );
-    const cut = file === undefined ? null : withLinesCut(file);
-    const text = cut?.lines.kind === "text" ? cut.lines.hunks[0]?.lines[1]?.text : "";
-    assert.isTrue(text?.endsWith("… 500 more characters"));
-    assert.strictEqual(text?.indexOf(" …"), 1_000);
+    assert.include(agentPage(diff, null, 0, null).files[0]?.patch ?? "", `-${long}\n`);
   });
 });
 

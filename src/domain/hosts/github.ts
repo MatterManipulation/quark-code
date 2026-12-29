@@ -5,6 +5,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { linesCut } from "../diffs/shapes.ts";
 import { removeAgentCredits } from "../prs/credits.ts";
 import {
   capabilitiesOf,
@@ -57,7 +58,7 @@ import {
   type PrStatus,
   ReadHead,
 } from "../prs/model.ts";
-import { fileInPatch, fileOfListed, filesOfPatch, withLinesCut } from "../prs/patch.ts";
+import { fileInPatch, fileOfListed, filesOfPatch } from "../prs/patch.ts";
 import { all, type Credential, refusedIn, send, sendRaw, type Viewed } from "./api.ts";
 import { CODE_NEEDS } from "./connection-needs.ts";
 import { baseMoved, type HostFailure, HostRefused, NotOnHost, queueChanged } from "./failures.ts";
@@ -1616,6 +1617,9 @@ export const setLabels = (
 const DIFF_BYTES = 8 * 1024 * 1024;
 /** One withheld file is cut from a whole diff up to this: T3's `WITHHELD_FILE_DIFF_MAX_OUTPUT_BYTES`. */
 const WITHHELD_DIFF_BYTES = 32 * 1024 * 1024;
+/** Characters of a withheld file's line the window shows at most: often it is
+ * a bundle of many long lines. */
+const WITHHELD_LINE_SHOWN = 1_000;
 /** Files a page of GitHub's list holds: T3's `DIFF_FILES_PAGE_SIZE`. */
 const FILES_PAGE = 100;
 /** A file read whole to unfold its unchanged lines: T3's `DIFF_FILE_MAX_OUTPUT_BYTES`. */
@@ -1737,7 +1741,7 @@ export const diffFileOf = (
                 : `GitHub's diff does not include ${path}.`,
             ),
           )
-        : Effect.succeed(withLinesCut(file));
+        : Effect.succeed({ ...file, lines: linesCut(file.lines, WITHHELD_LINE_SHOWN) });
     }),
   );
 };

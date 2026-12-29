@@ -242,32 +242,6 @@ export const fileOfListed = (entry: ListedFile): PrDiffFile => {
   };
 };
 
-/** Withheld files are mostly minified bundles; a line past this would freeze
- * the window's layout (T3's `WITHHELD_FILE_MAX_LINE_LENGTH`). */
-export const LINE_SHOWN = 1_000;
-
-/** A file's lines, each cut at `LINE_SHOWN` with a note that it was. */
-export const withLinesCut = (file: PrDiffFile): PrDiffFile =>
-  file.lines.kind !== "text"
-    ? file
-    : {
-        ...file,
-        lines: {
-          kind: "text",
-          hunks: file.lines.hunks.map((hunk) => ({
-            ...hunk,
-            lines: hunk.lines.map((line) =>
-              line.text.length <= LINE_SHOWN
-                ? line
-                : {
-                    ...line,
-                    text: `${line.text.slice(0, LINE_SHOWN)} … ${(line.text.length - LINE_SHOWN).toLocaleString("en")} more characters`,
-                  },
-            ),
-          })),
-        },
-      };
-
 const bare = (text: string) => text.replace(/\s+/g, "");
 
 /** Pairs of a removed and an added line that read the same without

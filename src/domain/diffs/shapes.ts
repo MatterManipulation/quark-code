@@ -32,6 +32,9 @@ export const BRANCH_COMMITS = 100;
 export const PAGE = 200;
 /** Past this, a side of a file isn't drawn as a diff. */
 export const SHOWN_BYTES = 1024 * 1024;
+/** Characters of a line the window shows at most: a minified bundle's one
+ * line, drawn whole, would freeze its layout. Prose and data fit. */
+export const LINE_SHOWN = 5_000;
 
 /** A path as Git lists it: bounded, since one comes back from the window. */
 const GitPath = Schema.String.check(Schema.isMinLength(1), Schema.isMaxCodePoints(4096));
@@ -94,3 +97,28 @@ export const FileDiff = Schema.Union([
   Schema.Struct({ kind: Schema.Literals(["binary", "symlink", "submodule"]) }),
 ]);
 export type FileDiff = typeof FileDiff.Type;
+
+const cutAt = (text: string, most: number): string => {
+  if (text.length <= most) return text;
+  // Never between the two halves of one character.
+  const start = text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "");
+  return `${start} … ${(text.length - start.length).toLocaleString("en")} more characters`;
+};
+
+/** A line as the window shows it: past `LINE_SHOWN` cut, saying how much was. */
+export const lineCut = (text: string): string => cutAt(text, LINE_SHOWN);
+
+/** A file's diff as the window shows it, its lines past `most` cut. Its hunks
+ * keep their ids, which are of the whole lines, so an Undo finds them. */
+export const linesCut = (diff: FileDiff, most = LINE_SHOWN): FileDiff =>
+  diff.kind !== "text"
+    ? diff
+    : {
+        ...diff,
+        hunks: diff.hunks.map((hunk) => ({
+          ...hunk,
+          lines: hunk.lines.map((line) =>
+            line.text.length <= most ? line : { ...line, text: cutAt(line.text, most) },
+          ),
+        })),
+      };
