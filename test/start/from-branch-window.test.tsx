@@ -87,9 +87,9 @@ test("the chosen branch is drawn wherever it is in the list", async () => {
 });
 
 test("the branch typed comes first, then those starting so, and Enter picks it", async () => {
-  const menu = await opened(["main-next", ...many.slice(1), "main", "main-old"]);
+  const menu = await opened(["not-main", "main-next", ...many.slice(1), "main", "main-old"]);
   await menu.type("Main");
-  expect(menu.names()).toEqual(["main", "main-next", "main-old"]);
+  expect(menu.names()).toEqual(["main", "main-next", "main-old", "not-main"]);
   await menu.type("trunk");
   expect(menu.text()).toContain(`${(4_899).toLocaleString()} more`);
   await menu.type("main");
@@ -105,6 +105,24 @@ test("the arrows go round the branches drawn", async () => {
   expect(document.activeElement).toBe(menu.options()[99]);
   await menu.press("ArrowDown");
   expect(document.activeElement).toBe(menu.options()[0]);
+});
+
+test("typing shows the best match, however far down the chosen branch was", async () => {
+  const menu = await opened(many, "fix/3000-trunk");
+  const list = menu.options()[0]?.parentElement as HTMLElement;
+  list.scrollTop = 2_000;
+  await menu.type("fix");
+  expect(list.scrollTop).toBe(0);
+});
+
+test("from the first branch the arrow goes back to the search, where not all are drawn", async () => {
+  const menu = await opened(many);
+  await menu.press("ArrowDown");
+  await menu.press("ArrowUp");
+  expect((document.activeElement as HTMLElement).tagName).toBe("INPUT");
+  // Told to a screen reader too.
+  const said = document.querySelector('.code-from-menu [role="status"]');
+  expect(said?.textContent).toContain("Type to narrow them");
 });
 
 test("a few branches are drawn as before: all of them, with no search", async () => {

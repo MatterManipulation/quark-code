@@ -50,6 +50,7 @@ export function FromBranch({
   const { open, setOpen, wrap, trigger, close, onKeyDown } = usePopoverMenu(waiting);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const searched = branches.length > SEARCHED_FROM;
   // Opened on its search, after Matter's popover lit the current branch.
   useEffect(() => {
@@ -88,7 +89,11 @@ export function FromBranch({
               label="Search branches"
               className="code-from-search"
               value={query}
-              onValue={setQuery}
+              onValue={(words) => {
+                setQuery(words);
+                // The best match is the first: seen, though the chosen one was far down.
+                if (list.current) list.current.scrollTop = 0;
+              }}
               onKeyDown={(event) => {
                 if (event.key !== "ArrowDown" && event.key !== "Enter") return;
                 event.preventDefault();
@@ -99,10 +104,18 @@ export function FromBranch({
             />
           )}
           <div
+            ref={list}
             role="listbox"
             aria-label="Branches on origin"
             className="code-from-list"
-            onKeyDown={onKeyDown}
+            onKeyDown={(event) => {
+              // Where not all are drawn, the search is how the others are reached.
+              const first = event.currentTarget.firstElementChild;
+              if (more === 0 || event.key !== "ArrowUp" || document.activeElement !== first)
+                return onKeyDown(event);
+              event.preventDefault();
+              search.current?.focus();
+            }}
           >
             {shown.map((name, at) => (
               <button
@@ -131,7 +144,9 @@ export function FromBranch({
           </div>
           {shown.length === 0 && <p className="code-from-none">No branch matches.</p>}
           {more > 0 && (
-            <p className="code-from-none">{more.toLocaleString()} more. Type to narrow them.</p>
+            <p role="status" className="code-from-none">
+              {more.toLocaleString()} more. Type to narrow them.
+            </p>
           )}
         </div>
       )}
