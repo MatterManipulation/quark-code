@@ -1,20 +1,6 @@
 // The acts of a thread's head whose words and waits follow how things stand:
 // the Git button's and the scripts', each worked out without a window.
-import { asksTrust, type Face, signInWords } from "../git/button.ts";
-
-/** A press and how it stands. */
-export interface Press {
-  readonly label: string;
-  /** It can't be pressed now. */
-  readonly off: boolean;
-  readonly busy?: boolean;
-  readonly press: () => void;
-}
-
-interface Problem {
-  readonly message: string;
-  readonly guidance?: string | undefined;
-}
+import type { Face } from "../git/button.ts";
 
 /** The repository's Git act, as the window's lead has it. */
 export const gitAct = ({
@@ -47,85 +33,6 @@ export const gitAct = ({
     waiting: disabled === false && face?.action !== "viewPr",
   };
 };
-
-/** What went wrong around the Git act, each with its one way on. */
-export interface GitFailure {
-  readonly at: "look" | "read" | "act";
-  readonly problem: Problem;
-  /** What Git printed, and its command as the person would run it. */
-  readonly output?: string | undefined;
-  readonly command?: string | undefined;
-  readonly again?: Press | undefined;
-}
-
-export function gitFailures({
-  away,
-  title,
-  signsInWithGh,
-  look,
-  read,
-  act,
-  trust,
-}: {
-  readonly away: boolean;
-  /** The repository's name. */
-  readonly title: string;
-  readonly signsInWithGh: boolean;
-  /** Why its pull request couldn't be looked for. */
-  readonly look: {
-    readonly problem: Problem;
-    readonly busy: boolean;
-    readonly again: () => void;
-  } | null;
-  /** Why Git couldn't be read. */
-  readonly read: { readonly problem: Problem; readonly again: () => void } | null;
-  /** What the act itself ended in. */
-  readonly act:
-    | (Problem & {
-        readonly _tag: string;
-        readonly output?: string | undefined;
-        readonly command?: string | null | undefined;
-      })
-    | null;
-  readonly trust: { readonly busy: boolean; readonly press: () => void };
-}): readonly GitFailure[] {
-  return [
-    ...(look === null
-      ? []
-      : [
-          {
-            at: "look" as const,
-            problem: look.problem,
-            again: { label: "Try again", busy: look.busy, off: away, press: look.again },
-          },
-        ]),
-    ...(read === null
-      ? []
-      : [
-          {
-            at: "read" as const,
-            problem: read.problem,
-            again: { label: "Read again", off: away, press: read.again },
-          },
-        ]),
-    ...(act === null
-      ? []
-      : [
-          {
-            at: "act" as const,
-            problem: {
-              message: act.message,
-              guidance: signInWords(act._tag, signsInWithGh) ?? act.guidance,
-            },
-            output: act.output === "" ? undefined : act.output,
-            command: act.command ?? undefined,
-            again: asksTrust(act._tag)
-              ? { label: `Trust ${title}…`, off: away, ...trust }
-              : undefined,
-          },
-        ]),
-  ];
-}
 
 /** Where a repository's commands are: `domain/worktrees/commands.ts`'s, which runs in the backend alone. */
 export const COMMANDS_PATH = ".matter/code.json";

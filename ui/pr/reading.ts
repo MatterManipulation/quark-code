@@ -47,7 +47,6 @@ function usePrPart<T extends Part>(
     readKey(part, followRevision(cache, `${part}:${key}`)),
     next && answered(next) ? next : undefined,
     undefined,
-    true,
     part,
   );
 }
@@ -68,7 +67,6 @@ export function usePrDiff(ref: PrRef, input: DiffInput, active: boolean) {
     readKey(stable, revision),
     next && answered(next) ? next : undefined,
     undefined,
-    true,
     stable,
   );
   return { read, value: read.kind === "failed" ? undefined : value };

@@ -2,7 +2,7 @@
 // agent's matter_window_open chose it. A param left out shows the default
 // (the newest turn, the newest commit, the thread's first panel) and stays
 // out: a default is never written, or it would pin. What is the thread's, not
-// the window's (the header's repository, the terminal drawer), Code keeps
+// the window's (the details card's repository, the terminal drawer), Code keeps
 // once for every window. Schemas only, also read by the build.
 
 import * as Schema from "effect/Schema";

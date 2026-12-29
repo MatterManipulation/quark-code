@@ -19,14 +19,7 @@ import type { Account, Check, PrRef, PrState } from "../../src/domain/prs/model.
 import { ClientContext } from "../client.ts";
 import { useFloat, useHoverOpen } from "../floating.ts";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
-import {
-  avatarOf,
-  CHECK_LABEL,
-  type ChecksState,
-  OUTCOME_LABEL,
-  type Outcome,
-  profileOf,
-} from "./logic.ts";
+import { avatarOf, type ChecksState, OUTCOME_LABEL, type Outcome, profileOf } from "./logic.ts";
 
 /** Opens a link in the tab itself where it can (one into the pull request's
  * own changes), answering whether it did. */
@@ -156,14 +149,13 @@ export function MetaLine({ children, className }: { children: ReactNode; classNa
   );
 }
 
-const STATE: Readonly<Record<PrState, { glyph: GlyphName; label: string; tone: string }>> = {
-  open: { glyph: "pullRequest", label: "Open", tone: "open" },
-  draft: { glyph: "draft", label: "Draft", tone: "draft" },
-  merged: { glyph: "merged", label: "Merged", tone: "merged" },
-  closed: { glyph: "closed", label: "Closed", tone: "closed" },
+const STATE: Readonly<Record<PrState, { glyph: GlyphName; label: string }>> = {
+  open: { glyph: "pullRequest", label: "Open" },
+  draft: { glyph: "draft", label: "Draft" },
+  merged: { glyph: "merged", label: "Merged" },
+  closed: { glyph: "closed", label: "Closed" },
 };
 export const stateLabel = (state: PrState) => STATE[state].label;
-export const stateTone = (state: PrState) => STATE[state].tone;
 
 /** A pull request's state as its glyph, in its state's colour. */
 export function StateGlyph({
@@ -175,14 +167,14 @@ export function StateGlyph({
   conflicting?: boolean;
   base?: string;
 }) {
-  const { glyph, label, tone } = STATE[state];
+  const { glyph, label } = STATE[state];
   return (
     <Tooltip
       label={
         conflicting && state === "open" ? `${label} · Conflicts with ${base ?? "its base"}` : label
       }
     >
-      <span className="code-pr-state" data-tone={tone} role="img" aria-label={label}>
+      <span className="code-pr-state" data-tone={state} role="img" aria-label={label}>
         <Glyph name={glyph} />
         {conflicting && state === "open" && (
           <span className="code-pr-conflict" aria-hidden="true" />
@@ -211,7 +203,6 @@ export function CheckGlyph({ state }: { state: Check["state"] }) {
     </span>
   );
 }
-export const checkLabel = (state: Check["state"]) => CHECK_LABEL[state];
 
 const ROLLUP: Readonly<Record<ChecksState, GlyphName>> = {
   passing: "circleCheck",
@@ -230,7 +221,7 @@ export function ChecksGlyph({ state }: { state: ChecksState }) {
 
 const OUTCOME_GLYPH: Readonly<Record<Outcome, GlyphName>> = {
   approved: "circleCheck",
-  "changes-requested": "circleX",
+  changes_requested: "circleX",
   dismissed: "circleDashed",
 };
 

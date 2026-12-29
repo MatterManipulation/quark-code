@@ -176,7 +176,7 @@ function ChangesLine() {
   return (
     <div className="code-changes" aria-live="polite">
       {going.length > 0 && (
-        <p className="code-changes-going" aria-busy="true">
+        <p className="code-changes-going code-truncate" aria-busy="true">
           {going[0]?.what}…{going.length > 1 ? ` and ${going.length - 1} more` : ""}
         </p>
       )}
@@ -299,10 +299,7 @@ function Strip({
           {fixedTabs(thread, prs.length).map((each) =>
             each === "pr" ? (
               <Tab key={each} tab={each} showing={showing} reach={reach} pick={pick}>
-                <Glyph
-                  name={prs.length === 1 ? "pullRequest" : "pullRequest"}
-                  className="code-panel-tab-glyph"
-                />
+                <Glyph name="pullRequest" className="code-panel-tab-glyph" />
                 {prTabLabel(prs)}
                 {prs.length > 1 && <span className="code-panel-tab-count">{prs.length}</span>}
               </Tab>

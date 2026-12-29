@@ -13,7 +13,6 @@ import * as Fiber from "effect/Fiber";
 import { TestClock } from "effect/testing";
 import { predicatesOf } from "../../src/domain/hosts/bitbucket-list.ts";
 import { listService } from "../../src/prs/list-service.ts";
-import { prService } from "../../src/prs/service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import { fixture, type Recorded } from "../domain/testing.ts";
 import {
@@ -401,19 +400,37 @@ describe("What a list shows, as Code's connections and repositories change", () 
 
   it.effect("a checked account swap drops held lists even when the connection id stays", () =>
     Effect.gen(function* () {
-      const answers = gitHubAnswers();
-      const { quark } = yield* withOurs(answers);
-      const before = yield* quark.read(prService.readCache);
-      const [connection] = yield* quark.read(connectionsService.connections);
-      if (connection === undefined) return yield* Effect.die("Expected a GitHub connection");
-      answers["https://api.github.com/user"] = {
-        body: JSON.stringify({ login: "someone-else", id: 2, type: "User" }),
+      const answers = {
+        ...gitHubAnswers(),
+        // The same rows for the next account, which wrote none of them.
+        [`${SEARCH} ${AUTHORED.replace(ME, "someone-else")}`]: "github/search-authored.json",
+        [`${SEARCH} ${REVIEWING.replace(ME, "someone-else")}`]:
+          "github/search-review-requested.json",
       };
-      yield* quark.call(connectionsService.check, { id: connection.id });
-      yield* quark.until(prService.readCache, ({ scope }) => scope > before.scope);
-      const [after] = yield* quark.read(connectionsService.connections);
-      assert.strictEqual(after?.id, connection.id);
-      assert.deepStrictEqual(after?.account, { _tag: "verified", id: "2", title: "someone-else" });
+      const { quark, searches } = yield* withOurs(answers);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const list = yield* quark.follow(listService.list, scope);
+          yield* list.until((value) => (value?.hosts[0]?.list?.authored.length ?? 0) > 0);
+          const held = yield* quark.call(listService.listPullRequests, {});
+          assert.isNotEmpty(held.untrusted.authored);
+          assert.strictEqual(searches(), 2);
+          const [connection] = yield* quark.read(connectionsService.connections);
+          if (connection === undefined) return yield* Effect.die("Expected a GitHub connection");
+          answers["https://api.github.com/user"] = {
+            body: JSON.stringify({ login: "someone-else", id: 2, type: "User" }),
+          };
+          yield* quark.call(connectionsService.check, { id: connection.id });
+          // Within the 30 s an answer is held: the window's list is read again
+          // at once, and an agent isn't answered from the account before's.
+          yield* list.until((value) => value?.hosts[0]?.list?.authored.length === 0);
+          const [after] = yield* quark.read(connectionsService.connections);
+          assert.strictEqual(after?.id, connection.id);
+          const now = yield* quark.call(listService.listPullRequests, {});
+          assert.lengthOf(now.untrusted.authored, 0);
+          assert.strictEqual(searches(), 4);
+        }),
+      );
     }),
   );
 
@@ -530,19 +547,19 @@ describe("The tool's order and authors", () => {
   );
 });
 
-describe("The Pull requests page's list on Bitbucket", () => {
-  const SAM = { id: "{e9c176b0-d88f-4e03-ab3c-fd7472391e5a}", name: "Sam Example" };
-  const open = { state: "open", involvement: "all", text: "", filters: {} } as const;
-  const list = `${BITBUCKET_PULLS}?pagelen=50&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(
-    predicatesOf(
-      { host: "bitbucket.org", owner: "atlassian", name: "aui" },
-      SAM,
-      open,
-      undefined,
-    ).join(" AND "),
-  )}`;
-  const user = JSON.stringify({ uuid: SAM.id, display_name: SAM.name });
+const SAM = { id: "{e9c176b0-d88f-4e03-ab3c-fd7472391e5a}", name: "Sam Example" };
+const open = { state: "open", involvement: "all", text: "", filters: {} } as const;
+const list = `${BITBUCKET_PULLS}?pagelen=50&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(
+  predicatesOf(
+    { host: "bitbucket.org", owner: "atlassian", name: "aui" },
+    SAM,
+    open,
+    undefined,
+  ).join(" AND "),
+)}`;
+const user = JSON.stringify({ uuid: SAM.id, display_name: SAM.name });
 
+describe("The Pull requests page's list on Bitbucket", () => {
   it.effect("is one read of each repository, in both groups", () =>
     Effect.gen(function* () {
       const answers = { [list]: "bitbucket/pulls-involving-open.json" };
@@ -626,16 +643,12 @@ describe("The Pull requests page's list on Bitbucket", () => {
 describe("Paging across both hosts", () => {
   it.effect("goes on with the host that has more once the other ran out", () =>
     Effect.gen(function* () {
-      const SAM = { id: "{e9c176b0-d88f-4e03-ab3c-fd7472391e5a}", name: "Sam Example" };
-      const open = { state: "open", involvement: "all", text: "", filters: {} } as const;
-      const aui = { host: "bitbucket.org", owner: "atlassian", name: "aui" } as const;
-      const bitbucketList = `${BITBUCKET_PULLS}?pagelen=50&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(predicatesOf(aui, SAM, open, undefined).join(" AND "))}`;
       const code = yield* withOurs({
         ...manyAnswers(),
         "https://api.bitbucket.org/2.0/user": {
-          body: JSON.stringify({ uuid: SAM.id, display_name: SAM.name }),
+          body: user,
         },
-        [bitbucketList]: "bitbucket/pulls-involving-open.json",
+        [list]: "bitbucket/pulls-involving-open.json",
       });
       const { quark, origin, gitConfig } = code;
       // Bitbucket's repository too, cloned from the same origin.

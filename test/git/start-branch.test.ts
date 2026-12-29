@@ -19,31 +19,14 @@ import {
   threadOf,
   withRepository,
 } from "../threads-testing.ts";
-import { API, looked, openPulls, PULLS, withGitHub } from "./git-testing.ts";
+import { commitAll, looked, newPrAnswers, withGitHub } from "./git-testing.ts";
 
 describe("A thread started from develop", () => {
   it.effect(
     "is cut from origin's develop, diffed against it, refused onto it, and asks its PR into it",
     () =>
       Effect.gen(function* () {
-        const { quark, origin, repository, sent } = yield* withGitHub(
-          {},
-          {},
-          {
-            [openPulls("code/fix-login")]: { body: "[]" },
-            [`POST ${PULLS}`]: "github/pull-14998.json",
-            [`${API}/pulls/14998`]: "github/pull-14998.json",
-            [`${API}/commits/5508161b56af188c7a8845254048a3acfc3edcda/check-runs?per_page=100`]: {
-              body: '{"check_runs":[]}',
-            },
-            [`${API}/commits/5508161b56af188c7a8845254048a3acfc3edcda/status?per_page=100`]: {
-              body: '{"statuses":[]}',
-            },
-            [`${API}/issues/14998/comments?per_page=100`]: { body: "[]" },
-            [`${API}/pulls/14998/comments?per_page=100`]: { body: "[]" },
-            [`${API}/pulls/14998/reviews?per_page=100`]: { body: "[]" },
-          },
-        );
+        const { quark, origin, repository, sent } = yield* withGitHub({}, {}, newPrAnswers);
         // Someone pushes develop, a commit past main.
         const other = join(yield* tempDir, "other");
         git(origin, "clone", "--quiet", origin, other);
@@ -133,8 +116,7 @@ describe("A thread started from develop", () => {
         assert.strictEqual(named._tag, "COMMIT_ON_DEFAULT_BRANCH");
         assert.strictEqual(git(worktree, "branch", "--list", "develop"), "");
 
-        const { shown } = yield* looked(quark, at);
-        const committed = yield* quark.call(gitService.commit, { ...at, shown, message: "Fix it" });
+        const committed = yield* commitAll(quark, at);
         // One commit ahead of develop: nothing of develop's own counts.
         assert.strictEqual((yield* quark.call(gitService.standing, at))._tag, "unpushed");
         yield* quark.call(gitService.push, { ...at, head: committed.commit });
@@ -168,40 +150,6 @@ describe("A thread started from develop", () => {
       }),
   );
 
-  it.effect("is added to a thread from develop as the start is, the person shown the branch", () =>
-    Effect.gen(function* () {
-      const { quark, origin, repository } = yield* withRepository(
-        {},
-        { answer: () => "confirmed" },
-      );
-      git(origin, "branch", "develop");
-      const develop = git(origin, "rev-parse", "develop");
-      const clone = join(quark.dataDir, "c", repository.id);
-      git(clone, "fetch", "--quiet", origin, "develop:refs/remotes/origin/develop");
-      const id = yield* start(quark, null, "Notes");
-      yield* quark.permit("message-threads", true);
-      const missing = yield* Effect.flip(
-        quark.agent.call(threadsService.addToThread, {
-          threadId: id,
-          repositoryId: repository.id,
-          branch: "develp",
-        }),
-      );
-      assert.strictEqual(missing._tag, "START_BRANCH_MISSING");
-      // Refused before the person is asked anything.
-      assert.lengthOf(quark.asked, 0);
-      yield* quark.agent.call(threadsService.addToThread, {
-        threadId: id,
-        repositoryId: repository.id,
-        branch: "develop",
-      });
-      assert.deepInclude(quark.asked[0]?.input.rows ?? [], { label: "From", value: "develop" });
-      const membership = yield* setupEnded(quark, id, (yield* membershipOf(quark, id)).id);
-      assert.strictEqual(membership.start, "develop");
-      assert.include(membership.worktree, { _tag: "present", base: develop });
-    }),
-  );
-
   it.effect("is added on the new branch its call names, from the branch it starts at", () =>
     Effect.gen(function* () {
       const { quark, origin, repository } = yield* withRepository(
@@ -213,11 +161,11 @@ describe("A thread started from develop", () => {
       const clone = join(quark.dataDir, "c", repository.id);
       git(clone, "fetch", "--quiet", origin, "develop:refs/remotes/origin/develop");
       const id = yield* start(quark, null, "Notes");
-      const add = (newBranch: string) =>
+      const add = (newBranch: string, branch = "develop") =>
         quark.agent.call(threadsService.addToThread, {
           threadId: id,
           repositoryId: repository.id,
-          branch: "develop",
+          branch,
           newBranch,
         });
       // Refused before the person is asked anything: not a name, or one there
@@ -233,6 +181,9 @@ describe("A thread started from develop", () => {
         assert.strictEqual(refused._tag, code, name);
         assert.include(refused.message, name);
       }
+      // Nor from a branch origin lacks.
+      const missing = yield* Effect.flip(add("feature/ORD-1", "develp"));
+      assert.strictEqual(missing._tag, "START_BRANCH_MISSING");
       assert.lengthOf(quark.asked, 0);
       yield* add("feature/ORD-1");
       assert.includeDeepMembers(

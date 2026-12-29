@@ -3,7 +3,6 @@
 // in a repository they trust; nothing is ever forced; a clone whose own
 // settings would send it elsewhere is refused; the remote's refusals are its
 // own words.
-import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -16,13 +15,13 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { commandLine, shellOf } from "../../../src/domain/command-line.ts";
 import { Git } from "../../../src/domain/git/git.ts";
-import { Programs } from "../../../src/domain/programs.ts";
 import { type PushEvent, Pushes } from "../../../src/domain/push/push.ts";
 import type { Worktree } from "../../../src/domain/thread.ts";
 import type { Trust } from "../../../src/domain/trust.ts";
-import { nodePrograms } from "../node-programs.ts";
 import {
   failureOf,
+  hook,
+  programsNoting,
   repo,
   sh,
   tempDir,
@@ -37,21 +36,10 @@ import {
 const recording = Effect.gen(function* () {
   const lines: (readonly string[])[] = [];
   const pushing = yield* Deferred.make<void>();
-  const real = yield* Effect.provide(Effect.service(Programs), nodePrograms);
-  const programs = Layer.succeed(
-    Programs,
-    Programs.of({
-      command: (file, args, options) =>
-        Effect.suspend(() => {
-          if (file === "git") lines.push(args);
-          return real
-            .command(file, args, options)
-            .pipe(
-              Effect.tap(() =>
-                args.includes("push") ? Deferred.succeed(pushing, undefined) : Effect.void,
-              ),
-            );
-        }),
+  const programs = programsNoting((file, args) =>
+    Effect.suspend(() => {
+      if (file === "git") lines.push(args);
+      return args.includes("push") ? Deferred.succeed(pushing, undefined) : Effect.void;
     }),
   );
   /** Push over that Git, with `trust` for its commands and its clone's own settings. */
@@ -86,19 +74,6 @@ const remoteAt = (origin: string, branch = "code/app") =>
     Effect.map((out) => out.trim() || null),
   );
 
-/** The address the repository was added from, as Code keeps it: the clone's origin here. */
-const addressOf = (worktree: Worktree) =>
-  Effect.sync((): string | null => {
-    try {
-      return execFileSync("git", ["-C", worktree.clone, "config", "--get", "remote.origin.url"], {
-        encoding: "utf8",
-      }).trim();
-    } catch {
-      // Made here: no address to push to.
-      return null;
-    }
-  });
-
 /** The push Code runs, as the person would run it again. */
 const pushArgv = (folder: string, head: string, address: string | null) => [
   "git",
@@ -114,23 +89,9 @@ const pushArgv = (folder: string, head: string, address: string | null) => [
   `${head}:refs/heads/code/app`,
 ];
 
-const pushed = (worktree: Worktree, head: string) =>
-  Effect.gen(function* () {
-    const address = yield* addressOf(worktree);
-    return yield* Effect.flatMap(Pushes, (pushes) =>
-      Stream.runCollect(pushes.push(worktree, { head }, address)),
-    );
-  });
+const pushed = (worktree: Worktree, head: string, address: string | null) =>
+  Effect.flatMap(Pushes, (pushes) => Stream.runCollect(pushes.push(worktree, { head }, address)));
 
-const hook = (worktree: Worktree, name: string, script: string) => {
-  const path = join(worktree.clone, ".git", "hooks", name);
-  writeFileSync(path, `#!/bin/sh\n${script}\n`);
-  chmodSync(path, 0o755);
-};
-
-/** The person trusts the repository (it has no commands file) and its clone's own
- * settings and hooks. */
-const trusting = trusted;
 /** The person trusts the repository's commands, and no setting of its clone's own. */
 const commandsOnly = trustOf(() => Effect.succeed(true));
 
@@ -139,7 +100,7 @@ describe("Pushes", () => {
     Effect.gen(function* () {
       const { lines, over } = yield* recording;
       const { origin, worktree, head } = yield* setup;
-      const events = yield* pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)));
+      const events = yield* pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly)));
       assert.deepStrictEqual(events, [{ kind: "pushed", commit: head, branch: "code/app" }]);
       assert.strictEqual(yield* remoteAt(origin), head);
       const push = lines.filter((args) => args.includes("push"));
@@ -177,14 +138,14 @@ describe("Pushes", () => {
       const { origin, worktree, head } = yield* setup;
       yield* committed(worktree, "a.txt", "three\n");
       const failure = failureOf(
-        yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)))),
+        yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly)))),
       );
       assert.strictEqual(failure._tag, "PUSH_STALE");
       assert.isNull(yield* remoteAt(origin));
       // Nor a worktree on no branch.
       yield* sh(worktree.path, "switch", "--quiet", "--detach", head);
       const detached = failureOf(
-        yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)))),
+        yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly)))),
       );
       assert.strictEqual(detached._tag, "PUSH_STALE");
     }),
@@ -194,7 +155,7 @@ describe("Pushes", () => {
     Effect.gen(function* () {
       const { over } = yield* recording;
       const { folder, origin, worktree, head } = yield* setup;
-      yield* pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)));
+      yield* pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly)));
       // Someone else moves origin's branch on from what was pushed.
       const other = join(folder, "other");
       yield* sh(folder, "clone", "--quiet", "--branch", "code/app", origin, other);
@@ -205,7 +166,7 @@ describe("Pushes", () => {
       const theirs = yield* remoteAt(origin);
       const mine = yield* committed(worktree, "a.txt", "mine\n");
       const failure = failureOf(
-        yield* Effect.exit(pushed(worktree, mine).pipe(Effect.provide(over(commandsOnly)))),
+        yield* Effect.exit(pushed(worktree, mine, origin).pipe(Effect.provide(over(commandsOnly)))),
       );
       assert.deepInclude(failure, { _tag: "PUSH_DIVERGED", branch: "code/app" });
       assert.strictEqual(yield* remoteAt(origin), theirs);
@@ -239,12 +200,14 @@ describe("Pushes", () => {
           yield* sh(worktree.clone, "config", key, value);
           // Trusted, the settings let Git work in the clone: Push's own check refuses.
           const failure = failureOf(
-            yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(trusting)))),
+            yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(trusted)))),
           );
           assert.deepInclude(failure, { _tag: "PUSH_REDIRECTED", key: shown });
           // Untrusted, Code's Git starts nothing there at all.
           const refused = failureOf(
-            yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)))),
+            yield* Effect.exit(
+              pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly))),
+            ),
           );
           assert.strictEqual(refused._tag, "GIT_SETTINGS_UNTRUSTED");
           assert.include("keys" in refused ? refused.keys : [], shown);
@@ -268,12 +231,12 @@ describe("Pushes", () => {
         "refs/remotes/origin/code/app",
       );
       const onDefault = failureOf(
-        yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)))),
+        yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly)))),
       );
       assert.deepInclude(onDefault, { _tag: "PUSH_ON_DEFAULT_BRANCH", branch: "code/app" });
       yield* sh(worktree.clone, "remote", "remove", "origin");
       const nowhere = failureOf(
-        yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)))),
+        yield* Effect.exit(pushed(worktree, head, null).pipe(Effect.provide(over(commandsOnly)))),
       );
       assert.strictEqual(nowhere._tag, "NO_REMOTE");
     }),
@@ -285,17 +248,14 @@ describe("Pushes", () => {
       Effect.gen(function* () {
         const { over } = yield* recording;
         const { origin, worktree, head } = yield* setup;
-        hook(worktree, "pre-push", "echo 'connection refused: tests failed' >&2; exit 1");
+        hook(worktree.clone, "pre-push", "echo 'connection refused: tests failed' >&2; exit 1");
         const failure = failureOf(
-          yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(trusting)))),
+          yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(trusted)))),
         );
         assert.strictEqual(failure._tag, "PUSH_FAILED");
         assert.strictEqual(
           (failure as unknown as { command: string }).command,
-          commandLine(
-            shellOf(process.platform),
-            pushArgv(worktree.path, head, yield* addressOf(worktree)),
-          ),
+          commandLine(shellOf(process.platform), pushArgv(worktree.path, head, origin)),
         );
         assert.include(
           (failure as unknown as { output: string }).output,
@@ -310,9 +270,9 @@ describe("Pushes", () => {
       const { over } = yield* recording;
       const { folder, origin, worktree, head } = yield* setup;
       const marker = join(folder, "hook-ran");
-      hook(worktree, "pre-push", `touch '${marker}'`);
+      hook(worktree.clone, "pre-push", `touch '${marker}'`);
       const failure = failureOf(
-        yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(untrusted)))),
+        yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(untrusted)))),
       );
       assert.strictEqual(failure._tag, "GIT_SETTINGS_UNTRUSTED");
       assert.isFalse(existsSync(marker));
@@ -331,15 +291,12 @@ describe("Pushes", () => {
       );
       chmodSync(declining, 0o755);
       const failure = failureOf(
-        yield* Effect.exit(pushed(worktree, head).pipe(Effect.provide(over(commandsOnly)))),
+        yield* Effect.exit(pushed(worktree, head, origin).pipe(Effect.provide(over(commandsOnly)))),
       );
       assert.strictEqual(failure._tag, "PUSH_REJECTED");
       assert.strictEqual(
         (failure as unknown as { command: string }).command,
-        commandLine(
-          shellOf(process.platform),
-          pushArgv(worktree.path, head, yield* addressOf(worktree)),
-        ),
+        commandLine(shellOf(process.platform), pushArgv(worktree.path, head, origin)),
       );
       assert.include(
         (failure as unknown as { said: string }).said,
@@ -351,10 +308,12 @@ describe("Pushes", () => {
   it.effect("takes only an object id as what was shown", () =>
     Effect.gen(function* () {
       const { lines, over } = yield* recording;
-      const { worktree } = yield* setup;
+      const { origin, worktree } = yield* setup;
       const failure = failureOf(
         yield* Effect.exit(
-          pushed(worktree, "--receive-pack=touch /tmp/x").pipe(Effect.provide(over(commandsOnly))),
+          pushed(worktree, "--receive-pack=touch /tmp/x", origin).pipe(
+            Effect.provide(over(commandsOnly)),
+          ),
         ),
       );
       assert.strictEqual(failure._tag, "GIT_INPUT_INVALID");
@@ -370,15 +329,14 @@ describe("Pushes", () => {
     Effect.gen(function* () {
       const { pushing, over } = yield* recording;
       const { origin, worktree, head } = yield* setup;
-      hook(worktree, "pre-push", "sleep 600");
+      hook(worktree.clone, "pre-push", "sleep 600");
       const events = yield* Queue.unbounded<PushEvent>();
-      const address = yield* addressOf(worktree);
       const fiber = yield* Effect.forkScoped(
         Effect.flatMap(Pushes, (pushes) =>
           pushes
-            .push(worktree, { head }, address)
+            .push(worktree, { head }, origin)
             .pipe(Stream.runForEach((event) => Queue.offer(events, event))),
-        ).pipe(Effect.provide(over(trusting))),
+        ).pipe(Effect.provide(over(trusted))),
       );
       yield* Deferred.await(pushing);
       yield* TestClock.adjust("10 seconds");

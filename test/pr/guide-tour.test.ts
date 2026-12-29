@@ -4,12 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { DiffLine } from "../../src/domain/diffs/shapes.ts";
 import type { PrDiffFile } from "../../src/domain/prs/diff.ts";
 import type { GuideStop } from "../../src/guides/shapes.ts";
-import {
-  excerptHunks,
-  letterStopNotes,
-  stepTourPosition,
-  stopSubline,
-} from "../../ui/pr/guide/tour.ts";
+import { excerptHunks, letterStopNotes, stepTourPosition } from "../../ui/pr/guide/tour.ts";
 
 const stop = (over: Partial<GuideStop> = {}): GuideStop => ({
   title: "Stop",
@@ -51,18 +46,6 @@ describe("The tour", () => {
     expect(stepTourPosition(0, -1, 3)).toBe(0);
     expect(stepTourPosition(1, 1, 3)).toBe(2);
     expect(stepTourPosition(2, 1, 3)).toBe(2);
-  });
-
-  it("names a stop by its files, or as context", () => {
-    expect(stopSubline(stop())).toBe("Context, no code");
-    expect(
-      stopSubline(
-        stop({
-          excerpts: [{ path: "a.ts", side: "new", start: 1, end: 2, caption: "" }],
-          files: [{ path: "a.ts" }, { path: "b.ts" }],
-        }),
-      ),
-    ).toBe("2 files");
   });
 
   it("letters notes in order, each on the line of its excerpt", () => {
