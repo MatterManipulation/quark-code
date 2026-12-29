@@ -1,6 +1,7 @@
 // What the person's own commit, push or merge holds up while its hook or the
-// network takes its time: another of those in the repository, and nothing else.
-import { existsSync } from "node:fs";
+// network takes its time: another of those in the repository, a new worktree's
+// setup. No start, restore or fetch.
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +12,18 @@ import { threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { tempDir, write } from "../domain/testing.ts";
-import { commit, git, settledWorktrees, startedThread } from "../threads-testing.ts";
+import {
+  commit,
+  folderOf,
+  git,
+  membershipOf,
+  settledWorktrees,
+  setupEnded,
+  start,
+  startedThread,
+  threadOf,
+  withRepository,
+} from "../threads-testing.ts";
 import { looked, threadIn, withGitHub } from "./git-testing.ts";
 
 /** Someone else's commit on origin's `branch`, from a clone of their own. */
@@ -106,4 +118,113 @@ describe("While Git is on a thread's", () => {
         assert.strictEqual(commits - before, own + 1);
       }),
     );
+});
+
+/** Rewrites the clone's one pre-commit hook with a path of its own worktree,
+ * as `pre-commit install` does; the hook changes the file it commits. */
+const INSTALLS_HOOK = [
+  'hook="$(git rev-parse --git-common-dir)/hooks/pre-commit"',
+  'printf \'#!/bin/sh\\n# %s\\necho hooked >> mine.txt\\ngit add mine.txt\\n\' "$PWD" > "$hook"',
+  'chmod +x "$hook"',
+  "echo ran > setup-ran.txt",
+].join("; ");
+
+/** A thread's commit held as Git begins it, in a repository whose setup
+ * rewrites its shared hook. */
+const heldCommit = Effect.gen(function* () {
+  const reached = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  let holds = false;
+  const gitConfig = join(yield* tempDir, "gitconfig");
+  writeFileSync(gitConfig, "[user]\n\tname = Pat\n\temail = pat@example.invalid\n");
+  const { quark, repository } = yield* withRepository(
+    {
+      ".gitignore": "setup-ran.txt\n",
+      ".matter/code.json": JSON.stringify({ setup: INSTALLS_HOOK }),
+    },
+    { answer: () => "confirmed" },
+    {
+      gitConfig,
+      gitWaits: (args) =>
+        holds && args[0] === "commit"
+          ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release))
+          : undefined,
+    },
+  );
+  yield* quark.call(repositoriesService.trust, { id: repository.id });
+  const one = yield* threadIn(quark, repository.id);
+  // The hook its setup left, trusted as the person would.
+  yield* quark.call(repositoriesService.trust, { id: repository.id });
+  yield* write(one.worktree, { "mine.txt": "mine\n" });
+  const { shown } = yield* looked(quark, one.at);
+  holds = true;
+  const slow = yield* Effect.forkScoped(
+    quark.call(gitService.commit, { ...one.at, shown, message: "mine" }),
+  );
+  yield* Deferred.await(reached);
+  return { quark, repository, one, slow, release: Deferred.succeed(release, undefined) };
+});
+
+/** A thread started meanwhile, once its setup is all that is left. */
+const meanwhile = ({ quark, repository }: Effect.Success<typeof heldCommit>) =>
+  Effect.gen(function* () {
+    const id = yield* start(quark, repository.id, "Meanwhile");
+    const membership = yield* membershipOf(quark, id);
+    yield* quark.until(
+      threadsService.settingUp,
+      (running) => running[membership.id]?.step === "setup",
+    );
+    const ran = join(folderOf(quark, id, membership), "setup-ran.txt");
+    return { id, membership, ran };
+  });
+
+describe.skipIf(process.platform === "win32")("A setup begun while a commit runs", () => {
+  it.effect("waits for it, its worktree there and its agent told already", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit;
+      const { quark, one, slow } = held;
+      const { id, membership, ran } = yield* meanwhile(held);
+      yield* quark.until(
+        threadsService.threads,
+        (threads) => threads.find((each) => each.id === id)?.held === null,
+      );
+      assert.strictEqual((yield* membershipOf(quark, id)).worktree._tag, "present");
+      assert.include(
+        quark.agents.messages.map((each) => each.text),
+        "Meanwhile",
+      );
+      // Deleting its thread is refused as during any setup, never stuck behind the commit.
+      const refused = yield* Effect.flip(quark.call(threadListService.delete, { threadIds: [id] }));
+      assert.strictEqual(refused._tag, "SETUP_RUNNING");
+      assert.isUndefined(slow.pollUnsafe());
+      assert.isFalse(existsSync(ran));
+
+      yield* held.release;
+      const made = yield* Fiber.join(slow);
+      assert.deepStrictEqual(
+        made.hookChanged.map(({ path }) => path),
+        ["mine.txt"],
+      );
+      assert.strictEqual(git(one.worktree, "status", "--porcelain"), "");
+      const { setup } = yield* setupEnded(quark, id, membership.id);
+      assert.deepStrictEqual(setup, { _tag: "done", command: "ran", notes: [] });
+      assert.isTrue(existsSync(ran));
+      yield* quark.call(threadListService.delete, { threadIds: [id] });
+      assert.isFalse(existsSync(ran));
+    }),
+  );
+
+  it.effect("and is stopped waiting with Code: it never ran, and runs when asked again", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit;
+      const { quark } = held;
+      const { id, membership, ran } = yield* meanwhile(held);
+      yield* quark.restart;
+      assert.isNull((yield* threadOf(quark, id)).repositories[0]?.setup);
+      assert.isFalse(existsSync(ran));
+      yield* quark.call(threadsService.runSetup, { membershipId: membership.id });
+      assert.strictEqual((yield* setupEnded(quark, id, membership.id)).setup?._tag, "done");
+      assert.isTrue(existsSync(ran));
+    }),
+  );
 });

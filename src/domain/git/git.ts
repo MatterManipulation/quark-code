@@ -441,7 +441,7 @@ export class Git extends Context.Service<
      * no other of those runs in that repository: their hooks may share what is
      * in it (lint-staged keeps a backup in its stash). A turn apart from
      * `serial`'s: a hook or the network can take minutes, and a new worktree
-     * or a fetch doesn't wait for it. */
+     * or a fetch doesn't wait for it; a worktree's setup does, before it runs. */
     readonly serialAsPerson: (
       gitDir: string,
     ) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;

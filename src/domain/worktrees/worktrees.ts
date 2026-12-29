@@ -972,6 +972,10 @@ export class Worktrees extends Context.Service<
             return true;
           }
           yield* offer({ kind: "running", step: "setup" });
+          // It may write the clone's settings or hooks (`pre-commit install`), which
+          // the person's act under way there would find changed: it waits for that
+          // one to end, and holds none up once it runs.
+          yield* git.serialAsPerson(worktree.clone)(Effect.void);
           const code = yield* runCommand(
             commands.commands.setup,
             worktree.path,

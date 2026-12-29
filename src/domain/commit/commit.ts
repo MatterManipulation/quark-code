@@ -197,9 +197,9 @@ export class Commits extends Context.Service<
        * shown, so what else the person staged stays staged and out of the
        * commit; their hooks see that index (`GIT_INDEX_FILE`), and what a
        * hook adds goes in. The worktree's own index takes the picked files
-       * too, so they stay staged if Git refuses. Code's other acts on the
-       * worktree wait, in its thread's lane; the agent's can't, so HEAD and its
-       * branch are read again just before Git commits.
+       * too, so they stay staged if Git refuses. Its thread's other acts on the
+       * worktree wait in the thread's lane; what its agent runs can't, so HEAD
+       * and its branch are read again just before Git commits.
        */
       const run = (
         worktree: Worktree,
