@@ -13,6 +13,7 @@ const SHARED = {
   view: "sliders",
   up: "chevronUp",
   down: "chevronDown",
+  undo: "undo",
 } as const satisfies Record<string, IconName>;
 
 const drawings = {
@@ -41,12 +42,6 @@ const drawings = {
   ),
   /** T3's run of a project script: Lucide's play. */
   play: <path d="M6 3v18l15-9z" />,
-  undo: (
-    <>
-      <path d="M9 14 4 9l5-5" />
-      <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
-    </>
-  ),
 } as const;
 
 export function ChromeIcon({

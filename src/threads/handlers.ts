@@ -59,8 +59,6 @@ import { deletionWords } from "./worktree-words.ts";
 
 /** How many worktrees the list asks Git about at once. */
 const FACTS_AT_ONCE = 4;
-/** How many agents Code opens at once as it starts. */
-const OPENING_AT_ONCE = 4;
 
 /** Whether a thread's held first message has nothing to wait for: no
  * repository, or every worktree there with its setup ended well. */
@@ -202,10 +200,7 @@ export const threadsHandlers = Effect.gen(function* () {
   // journal.
   const kept = yield* threads.all;
   yield* quark.background(
-    agents.openMany(
-      kept.filter((thread) => thread.place._tag !== "settled"),
-      OPENING_AT_ONCE,
-    ),
+    agents.openMany(kept.filter((thread) => thread.place._tag !== "settled")),
   );
   // A first message with nothing left to wait for is sent: Code was stopped
   // after its worktree was ready and before the agent had it, or before

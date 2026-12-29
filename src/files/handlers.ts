@@ -8,7 +8,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { implement } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
-import { Caught } from "../domain/coded.ts";
+import { type Caught, tried } from "../domain/coded.ts";
 import { Paths } from "../stored/paths.ts";
 import { kindOf, realInside, regularBytes, sniffedRegularBytes } from "../threads/folder.ts";
 import { Threads } from "../threads/threads.ts";
@@ -120,15 +120,7 @@ export const filesHandlers = Effect.gen(function* () {
         threadId,
         path,
         Effect.fn(function* (real) {
-          const dirents = yield* Effect.tryPromise({
-            try: () => readdir(real, { withFileTypes: true }),
-            catch: (cause) => new Caught({ cause }),
-          }).pipe(
-            Effect.catchIf(
-              ({ cause }) => (cause as NodeJS.ErrnoException).code === "ENOENT",
-              () => Effect.succeed([] as Dirent[]),
-            ),
-          );
+          const dirents = yield* tried(() => readdir(real, { withFileTypes: true }));
           const visible = dirents.filter((dirent) => hidden || !dirent.name.startsWith("."));
           // Classify from d_type; fall back to lstat only on filesystems reporting DT_UNKNOWN.
           const prelim = yield* Effect.forEach(
@@ -139,10 +131,7 @@ export const filesHandlers = Effect.gen(function* () {
             > {
               const kind = direntKind(dirent);
               if (kind !== "unknown") return { name: dirent.name, kind };
-              const stat = yield* Effect.tryPromise({
-                try: () => lstat(join(real, dirent.name)),
-                catch: (cause) => new Caught({ cause }),
-              });
+              const stat = yield* tried(() => lstat(join(real, dirent.name)));
               return statEntry(dirent.name, stat);
             }),
             { concurrency: 16 },
@@ -157,10 +146,7 @@ export const filesHandlers = Effect.gen(function* () {
               if (item.kind === "folder" || item.kind === "other")
                 return { name: item.name, kind: item.kind, size: 0 };
               // Regular files (for size) and symlinks are lstat'd only after slicing to FOLDER_SHOWN.
-              const stat = yield* Effect.tryPromise({
-                try: () => lstat(join(real, item.name)),
-                catch: (cause) => new Caught({ cause }),
-              });
+              const stat = yield* tried(() => lstat(join(real, item.name)));
               return statEntry(item.name, stat);
             }),
             { concurrency: 16 },
@@ -177,10 +163,7 @@ export const filesHandlers = Effect.gen(function* () {
         threadId,
         path,
         Effect.fn(function* (real): Effect.fn.Return<Shown, Caught> {
-          const stat = yield* Effect.tryPromise({
-            try: () => lstat(real),
-            catch: (cause) => new Caught({ cause }),
-          });
+          const stat = yield* tried(() => lstat(real));
           if (stat.isDirectory()) return { _tag: "other", kind: "folder", size: 0 };
           if (!stat.isFile()) return { _tag: "other", kind: kindOf(stat), size: 0 };
           const image = IMAGES[extname(real).toLowerCase()];

@@ -37,15 +37,6 @@ const CARD_TEXT = 282;
 /** Room kept between the card and the window's edge. */
 const EDGE = 8;
 
-/** Whether `element` has keyboard focus, where the page can tell. */
-const focusVisible = (element: HTMLElement): boolean => {
-  try {
-    return element.matches(":focus-visible");
-  } catch {
-    return true;
-  }
-};
-
 /** Where the card goes, away from its row (T3's side="right", flipping):
  * beside it on the right, else on the left, else below it, else above;
  * kept inside the window. */
@@ -122,7 +113,7 @@ export function useHoverCard(disabled: boolean) {
     // never on the focus a click gives.
     onFocus: (event: FocusEvent<HTMLElement>) => {
       if (disabled || event.target !== event.currentTarget) return;
-      if (!focusVisible(event.currentTarget)) return;
+      if (!event.currentTarget.matches(":focus-visible")) return;
       anchor.current = event.currentTarget;
       clearTimeout(timer.current);
       timer.current = setTimeout(show, OPEN_MS);
@@ -236,7 +227,7 @@ export function HoverCard({
             <li key={pr.key} data-tone={pr.tone}>
               <PrGlyph tone={pr.tone} />
               <span className="code-hover-pr-number">#{pr.number}</span>
-              {pr.title !== null && <span className="code-hover-pr-title">{pr.title}</span>}
+              {pr.title !== null && <span className="code-truncate">{pr.title}</span>}
             </li>
           ))}
           {prs.length > PRS_NAMED && (
@@ -270,7 +261,7 @@ function Line({
       data-wrap={wrap || undefined}
     >
       <span className="code-hover-icon">{icon}</span>
-      <span className="code-hover-text">{children}</span>
+      <span className="code-hover-text code-truncate">{children}</span>
     </div>
   );
 }

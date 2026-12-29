@@ -484,48 +484,28 @@ const LineText = memo(function LineText({
   );
 });
 
-const renderPiece = (kind: Token["kind"], text: string) =>
+/** A token's words in its colour. */
+export const renderPiece = (kind: Token["kind"], text: string) =>
   kind === "plain" ? text : <span className={`code-syntax-${kind}`}>{text}</span>;
 
 /** A line's tokens with the span that changed marked. */
 function Marked({ tokens, span }: { tokens: readonly Token[]; span: Span | null }) {
+  const [from, to] = span !== null && span[0] < span[1] ? span : [0, 0];
   const parts: ReactNode[] = [];
-  const hasMark = span !== null && span[0] < span[1];
-  const markStart = hasMark ? span[0] : 0;
-  const markEnd = hasMark ? span[1] : 0;
   let at = 0;
-  for (const token of tokens) {
-    const end = at + token.text.length;
-    if (!hasMark || markEnd <= at || markStart >= end) {
-      parts.push(<Fragment key={at}>{renderPiece(token.kind, token.text)}</Fragment>);
-    } else if (markStart <= at && markEnd >= end) {
-      parts.push(
-        <Fragment key={at}>
-          <mark>{renderPiece(token.kind, token.text)}</mark>
-        </Fragment>,
-      );
-    } else {
-      if (markStart > at) {
-        parts.push(
-          <Fragment key={at}>
-            {renderPiece(token.kind, token.text.slice(0, markStart - at))}
-          </Fragment>,
-        );
-      }
-      const from = Math.max(markStart, at);
-      const to = Math.min(markEnd, end);
-      parts.push(
-        <Fragment key={from}>
-          <mark>{renderPiece(token.kind, token.text.slice(from - at, to - at))}</mark>
-        </Fragment>,
-      );
-      if (markEnd < end) {
-        parts.push(
-          <Fragment key={markEnd}>
-            {renderPiece(token.kind, token.text.slice(markEnd - at))}
-          </Fragment>,
-        );
-      }
+  for (const { kind, text } of tokens) {
+    const end = at + text.length;
+    const start = Math.min(Math.max(from, at), end);
+    const stop = Math.min(Math.max(to, at), end);
+    // The token before the span, in it and after it.
+    for (const [begin, until, marked] of [
+      [at, start, false],
+      [start, stop, true],
+      [stop, end, false],
+    ] as const) {
+      if (begin >= until) continue;
+      const piece = renderPiece(kind, text.slice(begin - at, until - at));
+      parts.push(<Fragment key={begin}>{marked ? <mark>{piece}</mark> : piece}</Fragment>);
     }
     at = end;
   }

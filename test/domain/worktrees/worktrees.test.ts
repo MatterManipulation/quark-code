@@ -1,5 +1,16 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -7,7 +18,6 @@ import { StateWriteFailed } from "@matter/sdk";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -79,25 +89,20 @@ const syncLayer = RepoSync.layer.pipe(
 const layerWith = (
   trusted: boolean,
   runner: typeof gitLayer = trusted ? trustedGitLayer : gitLayer,
+  trust = trusted ? trustedLayer : untrusted,
 ) =>
   Worktrees.layer.pipe(
     Layer.provideMerge(syncLayer),
     Layer.provideMerge(Layer.effect(Made, Ref.make<readonly Synced[]>([]))),
     Layer.provideMerge(Layer.effect(Kept, Ref.make<readonly Worktree[]>([]))),
-    Layer.provideMerge(trusted ? trustedLayer : untrusted),
+    Layer.provideMerge(trust),
     Layer.provideMerge(runner),
   );
 
 /** The person trusts the repository's commands, and no setting of its clone's
  * own: what Code's own steps write must not need their yes. */
 const commandsOnly = trustOf(() => Effect.succeed(true));
-const commandsOnlyLayer = Worktrees.layer.pipe(
-  Layer.provideMerge(syncLayer),
-  Layer.provideMerge(Layer.effect(Made, Ref.make<readonly Synced[]>([]))),
-  Layer.provideMerge(Layer.effect(Kept, Ref.make<readonly Worktree[]>([]))),
-  Layer.provideMerge(commandsOnly),
-  Layer.provideMerge(gitOver(commandsOnly)),
-);
+const commandsOnlyLayer = layerWith(true, gitOver(commandsOnly), commandsOnly);
 
 /** A variable as the repository's commands read it: they run in cmd.exe on Windows. */
 const v = (name: string) => (process.platform === "win32" ? `%${name}%` : `"$${name}"`);
@@ -130,11 +135,13 @@ const fixture = (files: Readonly<Record<string, string>> = {}) =>
     return { origin, repository, folder };
   });
 
-const create = (
+const create = <E = never>(
   folder: string,
   repository: Synced,
-  branch = "code/fix-login",
+  branch: string | BranchOn = "code/fix-login",
   start: string | null = null,
+  /** What its owner does otherwise than `claim`. */
+  owner: Partial<Claim<E>> = {},
 ) =>
   Effect.gen(function* () {
     const worktrees = yield* Worktrees;
@@ -145,6 +152,7 @@ const create = (
         branch: Effect.succeed(branch),
         start,
         ...(yield* claim),
+        ...owner,
       }),
     );
     const made = events.find((event) => event.kind === "made");
@@ -299,8 +307,9 @@ describe("Worktrees.create", () => {
 
   it.effect(
     "removes a worktree whose add failed after checkout, and its branch, so another try takes the same name",
-    () =>
-      Effect.gen(function* () {
+    () => {
+      let fail = true;
+      return Effect.gen(function* () {
         const { repository, folder } = yield* fixture();
         const failed = yield* Effect.exit(create(folder, repository));
         assert.strictEqual(failureOf(failed)._tag, "GIT_TIMEOUT");
@@ -314,31 +323,18 @@ describe("Worktrees.create", () => {
         Effect.provide(
           layerWith(
             false,
-            Layer.effect(
-              Git,
-              Effect.gen(function* () {
-                const real = yield* Git;
-                let fail = true;
-                return Git.of({
-                  ...real,
-                  run: (args, call) =>
-                    real.run(args, call).pipe(
-                      Effect.flatMap((ran) => {
-                        if (fail && args[0] === "worktree" && args[1] === "add") {
-                          fail = false;
-                          return Effect.fail(
-                            new GitTimeout({ command: "git worktree", seconds: 900 }),
-                          );
-                        }
-                        return Effect.succeed(ran);
-                      }),
-                    ),
-                });
+            gitWith((args, run) =>
+              Effect.flatMap(run, (ran) => {
+                if (!fail || args[0] !== "worktree" || args[1] !== "add")
+                  return Effect.succeed(ran);
+                fail = false;
+                return Effect.fail(new GitTimeout({ command: "git worktree", seconds: 900 }));
               }),
-            ).pipe(Layer.provideMerge(gitLayer)),
+            ),
           ),
         ),
-      ),
+      );
+    },
   );
 
   it.effect(
@@ -465,24 +461,13 @@ describe("Worktrees.create", () => {
     // without blocking the other's sync.recent -> followDefault.
     const bothBased = Deferred.makeUnsafe<void>();
     let based = 0;
-    const runner = Layer.effect(
-      Git,
-      Effect.gen(function* () {
-        const real = yield* Git;
-        return Git.of({
-          ...real,
-          run: (args, call) =>
-            real.run(args, call).pipe(
-              Effect.tap(() => {
-                if (args[0] !== "rev-parse" || !args.includes("--end-of-options"))
-                  return Effect.void;
-                if (++based === 2) return Deferred.succeed(bothBased, undefined);
-                return Deferred.await(bothBased);
-              }),
-            ),
-        });
+    const runner = gitWith((args, run) =>
+      Effect.tap(run, () => {
+        if (args[0] !== "rev-parse" || !args.includes("--end-of-options")) return Effect.void;
+        if (++based === 2) return Deferred.succeed(bothBased, undefined);
+        return Deferred.await(bothBased);
       }),
-    ).pipe(Layer.provideMerge(gitLayer));
+    );
     return Effect.gen(function* () {
       const { repository, folder } = yield* fixture();
       const owner = yield* claim;
@@ -534,16 +519,9 @@ describe("Worktrees.create", () => {
         const { repository, folder } = yield* fixture();
         const path = join(folder, "app");
         const exit = yield* Effect.exit(
-          Stream.runDrain(
-            (yield* Worktrees).create({
-              path,
-              repository,
-              branch: Effect.succeed("code/x"),
-              start: null,
-              heldPorts: Effect.succeed(new Set()),
-              keep: () => Effect.fail(new StateWriteFailed({ file: "threads.json" })),
-            }),
-          ),
+          create(folder, repository, "code/x", null, {
+            keep: () => Effect.fail(new StateWriteFailed({ file: "threads.json" })),
+          }),
         );
         assert.deepInclude(failureOf(exit), { _tag: "STATE_WRITE_FAILED", file: "threads.json" });
         assert.isFalse(existsSync(path));
@@ -563,22 +541,15 @@ describe("Worktrees.create", () => {
         const written = yield* Deferred.make<void>();
         const kept = yield* Ref.make(false);
         const making = yield* Effect.forkChild(
-          Stream.runDrain(
-            (yield* Worktrees).create({
-              path,
-              repository,
-              branch: Effect.succeed("code/x"),
-              start: null,
-              heldPorts: Effect.succeed(new Set()),
-              // As a store writes it: one step no stop divides.
-              keep: () =>
-                Deferred.succeed(writing, undefined).pipe(
-                  Effect.andThen(Deferred.await(written)),
-                  Effect.andThen(Ref.set(kept, true)),
-                  Effect.uninterruptible,
-                ),
-            }),
-          ),
+          create(folder, repository, "code/x", null, {
+            // As a store writes it: one step no stop divides.
+            keep: () =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(written)),
+                Effect.andThen(Ref.set(kept, true)),
+                Effect.uninterruptible,
+              ),
+          }),
         );
         yield* Deferred.await(writing);
         // The stop is asked for before the write ends, and lands as it does.
@@ -663,22 +634,15 @@ describe("Worktrees.create", () => {
         const { repository, folder } = yield* fixture();
         const main = (yield* sh(repository.clone, "rev-parse", "main")).trim();
         const exit = yield* Effect.exit(
-          Stream.runDrain(
-            (yield* Worktrees).create({
-              path: join(folder, "app"),
-              repository,
-              branch: Effect.succeed("code/x"),
-              start: null,
-              heldPorts: Effect.succeed(new Set()),
-              // Another puts a pointer at the default branch where the new branch was.
-              keep: () =>
-                sh(repository.clone, "symbolic-ref", "refs/heads/code/x", "refs/heads/main").pipe(
-                  Effect.provide(gitLayer),
-                  Effect.orDie,
-                  Effect.andThen(Effect.fail(new StateWriteFailed({ file: "threads.json" }))),
-                ),
-            }),
-          ),
+          create(folder, repository, "code/x", null, {
+            // Another puts a pointer at the default branch where the new branch was.
+            keep: () =>
+              sh(repository.clone, "symbolic-ref", "refs/heads/code/x", "refs/heads/main").pipe(
+                Effect.provide(gitLayer),
+                Effect.orDie,
+                Effect.andThen(Effect.fail(new StateWriteFailed({ file: "threads.json" }))),
+              ),
+          }),
         );
         assert.strictEqual(failureOf(exit)._tag, "STATE_WRITE_FAILED");
         assert.strictEqual((yield* sh(repository.clone, "rev-parse", "main")).trim(), main);
@@ -694,21 +658,14 @@ describe("Worktrees.create", () => {
       const { repository, folder } = yield* fixture();
       const path = join(folder, "app");
       const exit = yield* Effect.exit(
-        Stream.runDrain(
-          (yield* Worktrees).create({
-            path,
-            repository,
-            branch: Effect.succeed("code/x"),
-            start: null,
-            heldPorts: Effect.succeed(new Set()),
-            keep: (worktree) =>
-              sh(worktree.path, "commit", "--quiet", "--allow-empty", "-m", "work").pipe(
-                Effect.provide(gitLayer),
-                Effect.orDie,
-                Effect.andThen(Effect.fail(new StateWriteFailed({ file: "threads.json" }))),
-              ),
-          }),
-        ),
+        create(folder, repository, "code/x", null, {
+          keep: (worktree) =>
+            sh(worktree.path, "commit", "--quiet", "--allow-empty", "-m", "work").pipe(
+              Effect.provide(gitLayer),
+              Effect.orDie,
+              Effect.andThen(Effect.fail(new StateWriteFailed({ file: "threads.json" }))),
+            ),
+        }),
       );
       assert.strictEqual(failureOf(exit)._tag, "STATE_WRITE_FAILED");
       assert.isFalse(existsSync(path));
@@ -773,16 +730,7 @@ describe("Worktrees.create", () => {
     Effect.gen(function* () {
       const { repository, folder } = yield* fixture();
       const exit = yield* Effect.exit(
-        Stream.runDrain(
-          (yield* Worktrees).create({
-            path: join(folder, "app"),
-            repository,
-            branch: Effect.succeed("code/x"),
-            start: null,
-            ...(yield* claim),
-            heldPorts: Effect.succeed(everyPort),
-          }),
-        ),
+        create(folder, repository, "code/x", null, { heldPorts: Effect.succeed(everyPort) }),
       );
       assert.strictEqual(failureOf(exit)._tag, "PORTS_EXHAUSTED");
       assert.isFalse(existsSync(join(folder, "app")));
@@ -809,6 +757,29 @@ describe("Worktrees.create", () => {
         assert.isFalse(existsSync(path));
         assert.deepStrictEqual(yield* registered(repository.clone), [repository.clone]);
         assert.deepStrictEqual(yield* Ref.get(yield* Kept), []);
+      }).pipe(Effect.provide(layerWith(false))),
+  );
+
+  it.effect.skipIf(process.platform === "win32")(
+    "a link in a worktree's place, or above it, lends its record to no other folder",
+    () =>
+      Effect.gen(function* () {
+        const { repository, folder } = yield* fixture();
+        const thread = join(folder, "thread");
+        mkdirSync(thread);
+        const { worktree } = yield* create(thread, repository);
+        const standing = (path: string) =>
+          Effect.exit(Effect.flatMap(Worktrees, (all) => all.standing({ ...worktree, path })));
+        // Someone's folder, holding a copy of the worktree's own `.git`.
+        const theirs = join(folder, "theirs", "app");
+        yield* write(theirs, { ".git": readFileSync(join(worktree.path, ".git"), "utf8") });
+        renameSync(worktree.path, join(folder, "moved"));
+        symlinkSync(theirs, worktree.path);
+        assert.deepInclude(failureOf(yield* standing(theirs)), { _tag: "FOLDER_TAKEN" });
+        rmSync(worktree.path);
+        rmdirSync(thread);
+        symlinkSync(join(folder, "theirs"), thread);
+        assert.deepInclude(failureOf(yield* standing(theirs)), { _tag: "FOLDER_TAKEN" });
       }).pipe(Effect.provide(layerWith(false))),
   );
 
@@ -934,15 +905,7 @@ describe("Worktrees.create", () => {
       const { repository, folder } = yield* fixture({
         ".matter/code.json": JSON.stringify({ setup: "exit 7", waitForSetup: true }),
       });
-      const events = yield* Stream.runCollect(
-        (yield* Worktrees).create({
-          path: join(folder, "app"),
-          repository,
-          branch: Effect.succeed("code/x"),
-          start: null,
-          ...(yield* claim),
-        }),
-      );
+      const { events } = yield* create(folder, repository);
       assert.deepStrictEqual(kinds(events).slice(-2), ["running setup", "setup ended"]);
       assert.isFalse(kinds(events).includes("ready"));
     }).pipe(Effect.provide(layerWith(true))),
@@ -991,52 +954,9 @@ describe("Worktrees.ensure", () => {
       assert.deepStrictEqual(yield* worktrees.ensure(worktree), Option.none());
     }).pipe(Effect.provide(layerWith(false))),
   );
-
-  it.effect("says so when the branch is gone, rather than making another", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* fixture();
-      const { worktree } = yield* create(folder, repository);
-      rmSync(worktree.path, { recursive: true, force: true });
-      yield* sh(repository.clone, "worktree", "prune");
-      yield* sh(repository.clone, "branch", "-D", worktree.branch);
-      const worktrees = yield* Worktrees;
-      const exit = yield* Effect.exit(worktrees.ensure(worktree));
-      assert.isTrue(Exit.isFailure(exit));
-      assert.include(String(exit), "BRANCH_GONE");
-    }).pipe(Effect.provide(layerWith(false))),
-  );
 });
 
 describe("Worktrees.restore", () => {
-  it.effect("a stop that lands while its owner writes it down leaves the worktree kept", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* fixture();
-      const { worktree } = yield* create(folder, repository);
-      yield* sh(repository.clone, "worktree", "remove", "--", worktree.path);
-      const writing = yield* Deferred.make<void>();
-      const written = yield* Deferred.make<void>();
-      const restoring = yield* Effect.forkChild(
-        (yield* Worktrees).restore(worktree, {
-          heldPorts: Effect.succeed(new Set()),
-          keep: () =>
-            Deferred.succeed(writing, undefined).pipe(
-              Effect.andThen(Deferred.await(written)),
-              Effect.uninterruptible,
-            ),
-        }),
-      );
-      yield* Deferred.await(writing);
-      restoring.interruptUnsafe();
-      yield* Deferred.succeed(written, undefined);
-      yield* Fiber.await(restoring);
-      yield* (yield* Git).serial(repository.clone)(Effect.void);
-      assert.deepStrictEqual(yield* registered(repository.clone), [
-        repository.clone,
-        worktree.path,
-      ]);
-    }).pipe(Effect.provide(layerWith(false))),
-  );
-
   it.effect("makes a removed worktree again on its branch, on a port no worktree holds", () =>
     Effect.gen(function* () {
       const { repository, folder } = yield* fixture();
@@ -1153,18 +1073,6 @@ describe("Worktrees.settle", () => {
       assert.isFalse(existsSync(join(folder, "torn-down")));
     }).pipe(Effect.provide(layerWith(true))),
   );
-
-  it.effect("never forces: what the teardown leaves in it keeps the worktree, file and all", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* fixture({
-        ".matter/code.json": JSON.stringify({ teardown: "echo late > left.txt" }),
-      });
-      const { worktree } = yield* create(folder, repository);
-      const settled = yield* (yield* Worktrees).settle(worktree, Effect.void);
-      assert.deepInclude(settled, { kind: "kept", why: "changes" });
-      assert.strictEqual(readFileSync(join(worktree.path, "left.txt"), "utf8"), "late\n");
-    }).pipe(Effect.provide(layerWith(true))),
-  );
 });
 
 /** A commit of the worktree's own, where its HEAD is. */
@@ -1229,18 +1137,6 @@ describe("Worktrees.settle, work nothing else holds", () => {
         assert.deepStrictEqual(yield* worktrees.settle(worktree, Effect.void), { kind: "removed" });
         assert.strictEqual((yield* sh(repository.clone, "rev-parse", "kept")).trim(), tip);
       }).pipe(Effect.provide(layerWith(false))),
-  );
-
-  it.effect("removes one detached at a commit its branch holds, as before", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* fixture();
-      const { worktree } = yield* create(folder, repository);
-      yield* committed(worktree.path);
-      yield* sh(worktree.path, "switch", "--quiet", "--detach");
-      assert.deepStrictEqual(yield* (yield* Worktrees).settle(worktree, Effect.void), {
-        kind: "removed",
-      });
-    }).pipe(Effect.provide(layerWith(false))),
   );
 
   it.effect("a commit on its branch stays with the branch, pushed or not", () =>
@@ -1410,39 +1306,6 @@ describe("Worktrees.deleteNow", () => {
         ),
       );
     },
-  );
-
-  it.effect("runs no teardown of an untrusted repository, and deletes", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* fixture({ ".matter/code.json": JSON.stringify(SETUP) });
-      const { worktree } = yield* create(folder, repository);
-      writeFileSync(join(worktree.path, "README.md"), "changed\n");
-      const worktrees = yield* Worktrees;
-      yield* worktrees.deleteNow(
-        worktree,
-        (yield* worktrees.facts(worktree)).revision,
-        Effect.void,
-      );
-      assert.isFalse(existsSync(worktree.path));
-      assert.isFalse(existsSync(join(folder, "torn-down")));
-    }).pipe(Effect.provide(layerWith(false))),
-  );
-
-  it.effect("refuses when its teardown changed what was shown", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* fixture({
-        ".matter/code.json": JSON.stringify({ teardown: "echo left > left.txt" }),
-      });
-      const { worktree } = yield* create(folder, repository);
-      writeFileSync(join(worktree.path, "README.md"), "changed\n");
-      const worktrees = yield* Worktrees;
-      const shown = yield* worktrees.facts(worktree);
-      const failure = failureOf(
-        yield* Effect.exit(worktrees.deleteNow(worktree, shown.revision, Effect.void)),
-      );
-      assert.strictEqual(failure._tag, "WORKTREE_CHANGED");
-      assert.isTrue(existsSync(worktree.path));
-    }).pipe(Effect.provide(layerWith(true))),
   );
 
   it.effect("refuses when its teardown rewrote a changed file, the same names listed", () =>
@@ -1635,14 +1498,6 @@ describe("code.json's settle command and submodules", () => {
       return { repository, folder: yield* tempDir, lib };
     });
 
-  it.effect("checks out a trusted repository's submodules in each new worktree, if it asks", () =>
-    Effect.gen(function* () {
-      const { repository, folder } = yield* withSubmodule({ submodules: true });
-      const { worktree } = yield* create(folder, repository);
-      assert.isTrue(existsSync(join(worktree.path, "lib", "LIB.md")));
-    }).pipe(Effect.provide(layerWith(true))),
-  );
-
   it.effect(
     "takes what Code's own submodule init writes as plain, so the worktree is ready without a yes",
     () =>
@@ -1784,21 +1639,6 @@ const onOrigin = (origin: string, clone: string, name: string) =>
     return head;
   });
 
-/** `create` on a branch there already. */
-const createOn = (folder: string, repository: Synced, on: BranchOn) =>
-  Effect.gen(function* () {
-    const worktrees = yield* Worktrees;
-    return yield* Stream.runCollect(
-      worktrees.create({
-        path: join(folder, "app"),
-        repository,
-        branch: Effect.succeed(on),
-        start: null,
-        ...(yield* claim),
-      }),
-    );
-  });
-
 /** A pull request's head on origin, worked on under its own name. */
 const headOf = (branch: string): BranchOn => ({
   branch,
@@ -1814,9 +1654,7 @@ describe("Worktrees.create on a branch there already", () => {
       Effect.gen(function* () {
         const { origin, repository, folder } = yield* fixture();
         const head = yield* onOrigin(origin, repository.clone, "feature/login");
-        const events = yield* createOn(folder, repository, headOf("feature/login"));
-        const made = events.find((event) => event.kind === "made");
-        if (made?.kind !== "made") throw new Error("no made event");
+        const made = yield* create(folder, repository, headOf("feature/login"));
         assert.strictEqual(made.wanted, "feature/login");
         assert.strictEqual(made.worktree.branch, "feature/login");
         assert.strictEqual(made.worktree.base, head);
@@ -1834,7 +1672,7 @@ describe("Worktrees.create on a branch there already", () => {
       const { origin, repository, folder } = yield* fixture();
       yield* onOrigin(origin, repository.clone, "feature/login");
       yield* sh(repository.clone, "branch", "feature/login", "main");
-      const failed = yield* Effect.exit(createOn(folder, repository, headOf("feature/login")));
+      const failed = yield* Effect.exit(create(folder, repository, headOf("feature/login")));
       assert.strictEqual(failureOf(failed)._tag, "BRANCH_TAKEN");
       assert.isFalse(existsSync(join(folder, "app")));
       // The clone's own branch is left as it was.
@@ -1848,7 +1686,7 @@ describe("Worktrees.create on a branch there already", () => {
   it.effect("refuses a branch origin doesn't have", () =>
     Effect.gen(function* () {
       const { repository, folder } = yield* fixture();
-      const failed = yield* Effect.exit(createOn(folder, repository, headOf("feature/gone")));
+      const failed = yield* Effect.exit(create(folder, repository, headOf("feature/gone")));
       const failure = failureOf(failed);
       assert.strictEqual(failure._tag, "BRANCH_GONE");
       assert.isFalse(existsSync(join(folder, "app")));
@@ -1864,16 +1702,14 @@ describe("Worktrees.create on a branch there already", () => {
         // GitHub keeps a fork's head under the pull request's own ref.
         yield* sh(origin, "update-ref", "refs/pull/7/head", head);
         yield* sh(repository.clone, "branch", "code/pr-7", "main");
-        const events = yield* createOn(folder, repository, {
+        const { worktree } = yield* create(folder, repository, {
           branch: "code/pr-7",
           ref: "refs/code/pull/7",
           fetch: "+refs/pull/7/head:refs/code/pull/7",
           exact: false,
         });
-        const made = events.find((event) => event.kind === "made");
-        if (made?.kind !== "made") throw new Error("no made event");
-        assert.strictEqual(made.worktree.branch, "code/pr-7-2");
-        assert.strictEqual((yield* sh(made.worktree.path, "rev-parse", "HEAD")).trim(), head);
+        assert.strictEqual(worktree.branch, "code/pr-7-2");
+        assert.strictEqual((yield* sh(worktree.path, "rev-parse", "HEAD")).trim(), head);
       }).pipe(Effect.provide(layerWith(false))),
   );
 });

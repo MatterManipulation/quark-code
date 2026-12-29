@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PrReactionContent } from "../../src/domain/prs/detail.ts";
+import { canEditChangeRequest, type PrReactionContent } from "../../src/domain/prs/detail.ts";
 import type { Check } from "../../src/domain/prs/model.ts";
 import type { Finding } from "../../src/prs/findings.ts";
 import { prService } from "../../src/prs/service.ts";
@@ -29,6 +29,7 @@ import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "./BitbucketScop
 import { CommentBody, MarkdownEditor, ReactionBar } from "./editors.tsx";
 import { Glyph } from "./glyphs.tsx";
 import {
+  CHECK_LABEL,
   COMMENT_PAGE,
   type CommentFilter,
   type ConversationComment,
@@ -52,7 +53,6 @@ import {
   Actor,
   Avatar,
   CheckGlyph,
-  checkLabel,
   EditButton,
   OutcomeBadge,
   OutcomeGlyph,
@@ -202,7 +202,7 @@ export function ResolveButton({ id, resolved }: { id: string; resolved: boolean 
       </Button>
       {resolve.problem && (
         <span className="code-pr-said" role="status">
-          The conversation could not be updated
+          The conversation could not be updated. {resolve.problem.message}
         </span>
       )}
     </>
@@ -603,10 +603,7 @@ function Description({ asked }: { asked?: number }) {
     if (saved !== null && detail.updatedAt !== saved.since) setSaved(null);
   }, [detail.updatedAt, saved]);
   const description = saved?.body ?? detail.body;
-  const canEdit =
-    detail.capabilities.edit?.changeRequest === true &&
-    (detail.viewer.permissions.editChangeRequest ??
-      (detail.author?.id === detail.me.id || detail.viewer.permissions.actions.includes("merge")));
+  const canEdit = canEditChangeRequest(detail);
   const write = async (body: string) => {
     const since = detail.updatedAt;
     setSaved({ body, since });
@@ -737,7 +734,7 @@ export function CheckList({
               >
                 <CheckGlyph state={check.state} />
                 <span className="code-pr-check-name">{check.name}</span>
-                <span className="code-pr-muted">{checkLabel(check.state)}</span>
+                <span className="code-pr-muted">{CHECK_LABEL[check.state]}</span>
               </button>
               {check.state === "failed" && !stale && (
                 <FixButton

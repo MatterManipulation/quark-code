@@ -23,7 +23,7 @@ import {
   useSidebar,
   Working,
 } from "@matter/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { openInService } from "../../src/around/service.ts";
 import { gitService } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
@@ -94,31 +94,23 @@ function Changed() {
 /** A repository's lines added and removed, as Changes counts them. Uses the
  * same `{ threadId, membershipId }` input shape as `ReviewPanel` so Matter
  * SDK's `useRead` deduplicates the call. */
-function LinesOf({
-  thread,
-  membershipId,
-  shown,
-}: {
-  thread: Thread;
-  membershipId: MembershipId;
-  shown: boolean;
-}) {
+function LinesOf({ thread, membershipId }: { thread: Thread; membershipId: MembershipId }) {
   // Single-repo threads match `ReviewPanel`'s `{ threadId, membershipId }` key;
   // multi-repo threads share one `{ threadId }` read across all rows.
   const input =
     thread.repositories.length === 1
       ? { threadId: thread.id, membershipId }
       : { threadId: thread.id };
-  const sections = useHeld(useRead(reviewService.thread, shown ? input : undefined));
+  const sections = useHeld(useRead(reviewService.thread, input));
   const section = sections?.find((each) => each.membershipId === membershipId);
   const comparison = section?.shown._tag === "compared" ? section.shown.comparison : undefined;
   const [whitespace] = useSetting(settings.diffWhitespace);
   const [hideTests] = useSetting(settings.diffHideTests);
-  const { stat } = useStat(thread.id, shown ? comparison : undefined, {
+  const { stat } = useStat(thread.id, comparison, {
     whitespace: whitespace ? "hidden" : "shown",
     hideTests,
   });
-  if (!shown || stat === undefined || (stat.additions === 0 && stat.deletions === 0)) return null;
+  if (stat === undefined || (stat.additions === 0 && stat.deletions === 0)) return null;
   return (
     <Tooltip label={lineCountsLabel(stat.additions, stat.deletions)}>
       <span>
@@ -142,7 +134,7 @@ function Counted({
   if (!shown) return null;
   return (
     <Part waits={useCountsArrived}>
-      <LinesOf thread={thread} membershipId={membershipId} shown={shown} />
+      <LinesOf thread={thread} membershipId={membershipId} />
     </Part>
   );
 }
@@ -308,13 +300,11 @@ function ChangesRow({
 /** The chosen repository: its branch, the one Git act and its Changes. */
 function Chosen({
   thread,
-  client,
   membership,
   shown,
   done,
 }: {
   thread: Thread;
-  client: QuarkClient;
   membership: Membership;
   shown: boolean;
   done: () => void;
@@ -325,7 +315,7 @@ function Chosen({
     <>
       {branch !== null && <BranchRow branch={branch} pr={pr} />}
       <div className="code-details-act">
-        <GitButton thread={thread} client={client} shown={shown} />
+        <GitButton thread={thread} shown={shown} />
       </div>
       <ChangesRow thread={thread} membershipId={membership.id} shown={shown} done={done} />
     </>
@@ -338,13 +328,16 @@ function ShortRow({
   listed: { known, row },
   prefix,
   shown,
+  keep,
 }: {
   thread: Thread;
   listed: Listed;
   prefix: string;
   shown: boolean;
+  /** Keeps it with Code as the chosen one. */
+  keep: (membershipId: MembershipId) => void;
 }) {
-  const keep = useCall(gitService.choose);
+  const kept = useLive(gitService.chosen, (all) => all[thread.id]);
   const restore = useCall(threadsService.runSetup);
   const unreached = useComputer()?.reached === false;
   const own = splitName(known.title, prefix).own;
@@ -353,15 +346,15 @@ function ShortRow({
     <div className="code-details-short">
       <button
         type="button"
-        className="code-details-press code-details-short-name code-details-whole"
+        className="code-details-press code-details-words code-details-whole"
         disabled={!known.present || unreached}
         title={known.branch === null ? known.title : `${known.title} · ${known.branch}`}
         aria-description={row.why}
         onClick={(event) => {
           // This row becomes the chosen one's: the focus stays in the card.
           event.currentTarget.closest<HTMLElement>(".code-details-card")?.focus();
-          choose(thread.id, known.id as MembershipId);
-          void keep.run({ threadId: thread.id, membershipId: known.id as MembershipId });
+          choose(thread.id, known.id as MembershipId, kept);
+          keep(known.id as MembershipId);
         }}
       >
         <span className="code-details-short-own">{own}</span>
@@ -391,31 +384,13 @@ function ShortRow({
 
 /** Several repositories: the chosen one open, the next two short, the rest
  * one press away. */
-function Several({
-  thread,
-  client,
-  shown,
-  done,
-}: {
-  thread: Thread;
-  client: QuarkClient;
-  shown: boolean;
-  done: () => void;
-}) {
+function Several({ thread, shown, done }: { thread: Thread; shown: boolean; done: () => void }) {
   const [asked, setAsked] = useState(0);
   const [more, setMore] = useState(false);
   const { listed, prefix } = useRepositoryRows(thread, asked, shown);
   const { membership: chosen } = useChosen(thread);
-  // Shown again after being closed, the card reads every repository again, as
-  // the switcher did as it opened; the initial `placement: null → docked`
-  // open already triggers the first read without incrementing `asked`.
-  const wasShown = useRef(shown);
-  const shownOnce = useRef(shown);
-  useEffect(() => {
-    if (shown && !wasShown.current && shownOnce.current) setAsked((before) => before + 1);
-    if (shown) shownOnce.current = true;
-    wasShown.current = shown;
-  }, [shown]);
+  // Run here: a chosen row leaves at once, and would end its own call. The latest pick wins.
+  const keep = useCall(gitService.choose, { latest: true });
   const others = listed.filter(({ known }) => known.id !== chosen?.id);
   const visible = more ? others : others.slice(0, SHORT_ROWS);
   const hidden = others.length - visible.length;
@@ -437,17 +412,24 @@ function Several({
         // No worktree is there (all removed, a merged thread's): the Git act
         // says what stands, Merged with its pull requests.
         <div className="code-details-act">
-          <GitButton thread={thread} client={client} shown={shown} />
+          <GitButton thread={thread} shown={shown} />
         </div>
       )}
       {chosen !== undefined && (
         <div className="code-details-chosen">
           <NameRow title={title} membership={chosen} />
-          <Chosen thread={thread} client={client} membership={chosen} shown={shown} done={done} />
+          <Chosen thread={thread} membership={chosen} shown={shown} done={done} />
         </div>
       )}
       {visible.map((each) => (
-        <ShortRow key={each.known.id} thread={thread} listed={each} prefix={prefix} shown={shown} />
+        <ShortRow
+          key={each.known.id}
+          thread={thread}
+          listed={each}
+          prefix={prefix}
+          shown={shown}
+          keep={(membershipId) => void keep.run({ threadId: thread.id, membershipId })}
+        />
       ))}
       {others.length > SHORT_ROWS && (
         <button
@@ -598,15 +580,15 @@ export function DetailsCard({
         <>
           <NameRow title={title} membership={thread.repositories[0]} add={thread} />
           {chosen !== undefined ? (
-            <Chosen thread={thread} client={client} membership={chosen} shown={shown} done={done} />
+            <Chosen thread={thread} membership={chosen} shown={shown} done={done} />
           ) : (
             <div className="code-details-act">
-              <GitButton thread={thread} client={client} shown={shown} />
+              <GitButton thread={thread} shown={shown} />
             </div>
           )}
         </>
       ) : (
-        <Several thread={thread} client={client} shown={shown} done={done} />
+        <Several thread={thread} shown={shown} done={done} />
       )}
     </div>
   );

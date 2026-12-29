@@ -13,8 +13,10 @@ import { write } from "./domain/testing.ts";
 import {
   type Code,
   commit,
+  confirmedAfter,
   git,
   inStore,
+  running,
   settledWorktrees,
   startedThread,
   threadOf,
@@ -33,12 +35,6 @@ const settledCopies = (quark: Code, id: ThreadId) =>
           undefined,
       ),
     );
-  });
-
-const running = (quark: Code, key: string, now: boolean) =>
-  quark.until(threadsService.agents, (agents) => {
-    const agent = agents[key];
-    return agent?._tag === "open" && agent.running === now;
   });
 
 describe("Settling a thread whose subagents have copies", () => {
@@ -163,11 +159,7 @@ describe("Delete now on a copy a settle kept", () => {
     const code = yield* withRepository(
       {},
       {
-        answer: () =>
-          Effect.as(
-            Effect.suspend(() => during),
-            "confirmed",
-          ),
+        answer: confirmedAfter(() => during),
       },
     );
     const { quark, repository } = code;

@@ -6,11 +6,13 @@
 // thread's menu, and a restore that failed is said beside Send (`Chat.tsx`).
 import { useLive } from "@matter/sdk/window";
 import { Button, StatusDot, Tooltip, useSidebar, Working } from "@matter/ui";
+import { useContext } from "react";
 import { prKey } from "../../src/domain/prs/model.ts";
 import { gitService } from "../../src/git/service.ts";
 import type { MembershipId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
+import { DetailsOver } from "../details/reveal.ts";
 import { useThreadLocation } from "../thread/location.tsx";
 
 export function Merged({ thread }: { thread: Thread }) {
@@ -19,6 +21,7 @@ export function Merged({ thread }: { thread: Thread }) {
   const settingUp = useLive(threadsService.settingUp);
   const location = useThreadLocation();
   const { showEndPanel } = useSidebar();
+  const putSheetAway = useContext(DetailsOver);
   const merged = thread.repositories.flatMap((m) => {
     const pr = kept[m.id];
     return pr === undefined ? [] : [{ membership: m.id, pr }];
@@ -37,6 +40,7 @@ export function Merged({ thread }: { thread: Thread }) {
   const openTab = (membership: MembershipId | undefined) => {
     location.change?.({ panel: "pr", pr: membership, held: undefined });
     showEndPanel();
+    putSheetAway?.();
   };
   const words =
     merged.length === 1 && one !== undefined

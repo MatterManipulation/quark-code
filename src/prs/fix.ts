@@ -37,7 +37,7 @@ const ANNOTATION_LENGTH = 300;
 const REPORTED = 5;
 
 /** T3's `bounded`: at most `FINDING_LENGTH`, cut at a character. */
-const bounded = (text: string): string => {
+export const bounded = (text: string): string => {
   const trimmed = text.trim();
   const points = [...trimmed];
   return points.length <= FINDING_LENGTH
@@ -45,7 +45,7 @@ const bounded = (text: string): string => {
     : `${points.slice(0, FINDING_LENGTH - 3).join("")}...`;
 };
 /** T3's `boundedField`, on one line as Code quotes a field. */
-const field = (text: string): string => bounded(oneLine(text));
+export const field = (text: string): string => bounded(oneLine(text));
 
 /** `text` on one line, at most `max` long, and whether it was cut. */
 const cut = (text: string, max: number) => {

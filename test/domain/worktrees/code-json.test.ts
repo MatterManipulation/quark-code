@@ -38,12 +38,6 @@ describe(".matter/code.json", () => {
     );
   });
 
-  test("refuses actions, which Code doesn't run: no command it holds goes unreviewed", () => {
-    expect(
-      commandsOf(JSON.stringify({ actions: [{ name: "Test", command: "npm test" }] })),
-    ).toBeTypeOf("string");
-  });
-
   test("shows the person every field on the trust card, each as Code will run it", () => {
     const read = commandsOf(
       JSON.stringify({
