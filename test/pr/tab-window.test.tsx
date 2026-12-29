@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { testFrame } from "@matter/testing";
 import { SidebarLayout } from "@matter/ui";
 import { act, useState } from "react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { bitbucketScopes, bitbucketTokenNeeds } from "../../src/domain/hosts/connection-needs.ts";
 import {
   capabilitiesOf,
@@ -1049,14 +1049,14 @@ test("a link into the pull request's own lines opens them in Code, not on GitHub
   expect(row?.getAttribute("data-revealed")).toBe("true");
 });
 
-test("a link to lines of a long file, still being drawn, shows them all", async () => {
+test("a link to lines of a long file draws it to them at once", async () => {
   const digest = createHash("sha256").update("src/long.ts").digest("hex");
-  const body = `See https://github.com/acme/app/pull/7/files#diff-${digest}R990-R1010`;
-  const file = codeFile(
-    "src/long.ts",
-    1,
-    Array.from({ length: 1_600 }, (_, at) => ["add", `line ${at + 1}`] as const),
+  const body = `See https://github.com/acme/app/pull/7/files#diff-${digest}R1990-R2010`;
+  const lines = Array.from(
+    { length: 3_000 },
+    (_, at) => ["add", `line ${at + 1}`] as [string, string],
   );
+  const file = codeFile("src/long.ts", 1, lines);
   const diff = { ...codePage, value: { ...codePage.value, files: [file] } };
   Element.prototype.scrollIntoView ??= () => {};
   const read = { ...activity(), comments: [comment("IC_9", "monalisa", 5, body)] };
@@ -1064,10 +1064,23 @@ test("a link to lines of a long file, still being drawn, shows them all", async 
   const link = [...code.element.querySelectorAll("a")].find((each) =>
     each.getAttribute("href")?.includes(`diff-${digest}`),
   );
+  // Lines drawn at once: a step's, unless the link asks for more.
+  let most = 0;
+  const count = () => code.element.querySelectorAll("[data-new-line]").length;
+  let before = count();
+  const watch = new MutationObserver(() => {
+    most = Math.max(most, count() - before);
+    before = count();
+  });
+  watch.observe(code.element, { childList: true, subtree: true });
   await act(async () => link?.click());
-  await wait(500);
-  expect(code.element.querySelectorAll("[data-revealed]")).toHaveLength(21);
-});
+  await vi.waitFor(
+    () => expect(code.element.querySelectorAll("[data-revealed]")).toHaveLength(21),
+    { timeout: 20_000 },
+  );
+  watch.disconnect();
+  expect(most).toBeGreaterThan(1_000);
+}, 30_000);
 
 const typeIn = (field: HTMLTextAreaElement | null | undefined, text: string) =>
   act(async () => {

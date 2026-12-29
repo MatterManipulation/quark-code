@@ -3,7 +3,16 @@
 // each hunk's Undo where hunks can be taken back. On a compact page (`plain`)
 // a hunk's Undo is at its first line's end, and a line's number comments on it.
 import { Button, Tooltip } from "@matter/ui";
-import { Fragment, memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  Fragment,
+  memo,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { DiffLine, Hunk } from "../../src/domain/diffs/shapes.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import {
@@ -14,13 +23,16 @@ import {
   hunkRuns,
   type LineAt,
   lineAt,
+  lineOn,
   type Picked,
   type Row,
   rowKey,
   type Span,
   type SplitRow,
+  type Stretch,
   splitKey,
   splitRows,
+  stretchesOf,
 } from "./diff-rows.ts";
 import { highlight, languageOf, type Token } from "./highlight.ts";
 
@@ -63,9 +75,22 @@ const NOTHING_UNFOLDED: Unfolding["unfolded"] = {};
 /** Rows drawn at once: a file of more is drawn from its top in steps of as
  * many, so the window never stands still while it opens. */
 const STEP = 500;
+/** Rows in a stretch at most: small, so a step is nearly full. */
+const STRETCH = 100;
 const LINE_HEIGHT = 20;
-const keyOf = (row: Row | SplitRow | undefined) =>
-  row === undefined ? null : row.kind === "pair" ? splitKey(row) : rowKey(row);
+
+/** The place drawn to, a step after `last`; no end once that is the last. */
+function placeAfter(last: number, stretches: readonly Stretch<unknown>[]): number {
+  let fits = last;
+  let count = 0;
+  for (const [index, { place, rows }] of stretches.entries()) {
+    if (place <= last) continue;
+    count += rows.length;
+    if (count > STEP && fits > last) return fits;
+    if (stretches[index + 1]?.place !== place) fits = place;
+  }
+  return Number.POSITIVE_INFINITY;
+}
 
 export const Lines = memo(function Lines({
   path,
@@ -77,6 +102,7 @@ export const Lines = memo(function Lines({
   commenting,
   plain,
   whole,
+  reach,
 }: {
   path: string;
   hunks: readonly Hunk[];
@@ -88,41 +114,158 @@ export const Lines = memo(function Lines({
   plain: boolean;
   /** Its lines all at once, not in steps. */
   whole: boolean;
+  /** A line to draw to at once, such as one a link names. */
+  reach: LineAt | undefined;
 }) {
   const unfolded = unfolding?.unfolded ?? NOTHING_UNFOLDED;
   const rows = useMemo(() => diffRows(hunks, unfolded), [hunks, unfolded]);
   const split = useMemo(() => (layout === "split" ? splitRows(rows) : null), [layout, rows]);
-  const all: readonly (Row | SplitRow)[] = split ?? rows;
-  const runs = useMemo(() => hunkRuns(all), [all]);
-  // The last row drawn so far; null once all are, for good. Told by its key, a
-  // row once drawn stays drawn however the rows change, with what is typed on
-  // it: where that row is gone (another layout), the rest is drawn at once.
-  const [last, setLast] = useState(() => (whole ? null : keyOf(all[STEP - 1])));
-  const end = useMemo(() => {
-    const at = whole || last === null ? -1 : all.findIndex((row) => keyOf(row) === last);
-    return at < 0 ? all.length : at + 1;
-  }, [whole, last, all]);
+  const runs = useMemo(() => hunkRuns<Row | SplitRow>(split ?? rows), [split, rows]);
+  const runStretches = useMemo(() => stretchesOf(runs, STRETCH), [runs]);
+  const stretches = useMemo(() => runStretches.flat(), [runStretches]);
+  // The place drawn to so far, which only grows: nothing drawn is taken away.
+  const [last, setLast] = useState(() =>
+    whole ? Number.POSITIVE_INFINITY : placeAfter(-1, stretches),
+  );
+  const reached = useMemo(
+    () =>
+      reach &&
+      stretches.find(({ rows }) => rows.some((row) => (lineOn(row, reach.side) ?? 0) >= reach.line))
+        ?.place,
+    [stretches, reach],
+  );
+  if (reached !== undefined && reached > last) setLast(reached);
+  const rest = useRef<HTMLDivElement>(null);
+  const step = useEffectEvent(() => setLast(placeAfter(last, stretches)));
+  // By the place alone: the file read again puts no step off.
   useEffect(() => {
-    const finish = () => setLast(null);
-    if (end === all.length) return finish();
-    const next = setTimeout(() => setLast(keyOf(all[end + STEP - 1])));
-    // What is copied is copied whole.
-    document.addEventListener("copy", finish);
+    if (last === Number.POSITIVE_INFINITY) return;
+    const next = setTimeout(() => step());
+    // A selection that goes on into lines to come is copied whole.
+    const copied = () => {
+      const selection = document.getSelection();
+      if (!rest.current || !selection || selection.rangeCount === 0) return;
+      if (selection.getRangeAt(0).intersectsNode(rest.current)) setLast(Number.POSITIVE_INFINITY);
+    };
+    document.addEventListener("copy", copied);
     return () => {
       clearTimeout(next);
-      document.removeEventListener("copy", finish);
+      document.removeEventListener("copy", copied);
     };
-  }, [end, all]);
-  const drawnRuns = useMemo(() => {
-    let left = end;
-    return runs.flatMap((run) => {
-      const some = run.rows.slice(0, left);
-      left -= some.length;
-      return some.length === 0 ? [] : [{ ...run, rows: some }];
-    });
-  }, [runs, end]);
+  }, [last]);
+  const toCome = stretches.reduce(
+    (sum, { place, rows }) => (place > last ? sum + rows.length : sum),
+    0,
+  );
   const drawnHere = useMemo(() => drawnAts(rows), [rows]);
   const language = languageOf(path);
+  const threads = commenting?.threads;
+  const undos = useMemo(
+    () =>
+      runs.map((run) => {
+        if (run.hunk === undefined || !undoHunk) return null;
+        const id = hunks[run.hunk]?.id;
+        const place = changePlace(run.lines);
+        return id === undefined ? null : (
+          <Tooltip key={id} label="Undo these lines">
+            <Button
+              variant="ghost"
+              size="xs"
+              icon={<ChromeIcon name="undo" />}
+              className="code-hunk-undo"
+              aria-label={`Undo the change at ${place} of ${path}`}
+              onClick={() => undoHunk(id, place)}
+            />
+          </Tooltip>
+        );
+      }),
+    [runs, hunks, path, undoHunk],
+  );
+  const elsewhere = useMemo(() => {
+    if (!threads || threads.size === 0) return [];
+    const list: [string, ReactNode][] = [];
+    for (const entry of threads) {
+      if (!drawnHere.has(entry[0])) list.push(entry);
+    }
+    return list;
+  }, [threads, drawnHere]);
+  return (
+    <>
+      {elsewhere.length > 0 && (
+        <div className="code-line-threads" data-elsewhere="">
+          {elsewhere.map(([key, node]) => (
+            <Fragment key={key}>{node}</Fragment>
+          ))}
+        </div>
+      )}
+      <div
+        className="code-lines"
+        data-layout={layout}
+        data-wrap={wrap || undefined}
+        data-plain={plain || undefined}
+      >
+        {runs.map((run, index) => {
+          const parts = runStretches[index]?.filter(({ place }) => place <= last) ?? [];
+          if (parts.length === 0) return null;
+          const inHunk = run.hunk !== undefined;
+          const undo = inHunk === plain ? undos[inHunk ? index : index + 1] : null;
+          const lines = parts.map(({ place, rows }, at) => (
+            <Rows
+              key={place}
+              rows={rows}
+              undo={inHunk && at > 0 ? null : undo}
+              language={language}
+              plain={plain}
+              unfolding={unfolding}
+              commenting={commenting}
+            />
+          ));
+          if (!inHunk || undoHunk === undefined) return lines;
+          const hasFold = runs[index - 1]?.rows.some((row) => row.kind === "fold");
+          return (
+            <div key={`hunk:${run.hunk}`} className="code-hunk">
+              {!plain && !hasFold && <div className="code-hunk-tools">{undos[index]}</div>}
+              {lines}
+            </div>
+          );
+        })}
+        {toCome > 0 && (
+          <div ref={rest} className="code-lines-rest" style={{ height: toCome * LINE_HEIGHT }} />
+        )}
+      </div>
+    </>
+  );
+});
+
+type Language = ReturnType<typeof languageOf>;
+type LineRow = Extract<Row, { kind: "line" }>;
+
+const isPicked = (range: Picked | null | undefined, at: LineAt | null) =>
+  range != null &&
+  at !== null &&
+  at.side === range.side &&
+  at.line >= range.from &&
+  at.line <= range.to;
+const ends = (range: Picked | null | undefined, at: LineAt | null) =>
+  range != null && at !== null && at.side === range.side && at.line === range.to;
+
+/** Rows drawn together, once: a step of a long file draws its own alone. */
+const Rows = memo(function Rows({
+  rows,
+  undo: undoOfRun,
+  language,
+  plain,
+  unfolding,
+  commenting,
+}: {
+  rows: readonly (Row | SplitRow)[];
+  /** The hunk's Undo: beside the fold before it, or at its first line's end on a compact page. */
+  undo: ReactNode;
+  language: Language;
+  plain: boolean;
+  unfolding: Unfolding | undefined;
+  commenting: Commenting | undefined;
+}) {
   const picked = commenting?.picked;
   const threads = commenting?.threads;
   const pick = commenting?.pick;
@@ -176,91 +319,17 @@ export const Lines = memo(function Lines({
       />
     );
   };
-  const undoButton = (run: (typeof runs)[number] | undefined) => {
-    if (run?.hunk === undefined || !undoHunk) return null;
-    const id = hunks[run.hunk]?.id;
-    const place = changePlace(run.lines);
-    return id === undefined ? null : (
-      <Tooltip label="Undo these lines">
-        <Button
-          variant="ghost"
-          size="xs"
-          icon={<ChromeIcon name="undo" />}
-          className="code-hunk-undo"
-          aria-label={`Undo the change at ${place} of ${path}`}
-          onClick={() => undoHunk(id, place)}
-        />
-      </Tooltip>
-    );
-  };
-  const elsewhere = useMemo(() => {
-    if (!threads || threads.size === 0) return [];
-    const list: [string, ReactNode][] = [];
-    for (const entry of threads) {
-      if (!drawnHere.has(entry[0])) list.push(entry);
-    }
-    return list;
-  }, [threads, drawnHere]);
-  return (
-    <>
-      {elsewhere.length > 0 && (
-        <div className="code-line-threads" data-elsewhere="">
-          {elsewhere.map(([key, node]) => (
-            <Fragment key={key}>{node}</Fragment>
-          ))}
-        </div>
-      )}
-      <div
-        className="code-lines"
-        data-layout={layout}
-        data-wrap={wrap || undefined}
-        data-plain={plain || undefined}
-      >
-        {drawnRuns.map((run, index) => {
-          if (run.hunk === undefined || undoHunk === undefined)
-            return run.rows.map((row) =>
-              row.kind === "fold" && !plain ? (
-                <div key={rowKey(row)} className="code-hunk-tools">
-                  {fold(row)}
-                  {undoButton(runs[index + 1])}
-                </div>
-              ) : (
-                drawn(row)
-              ),
-            );
-          if (plain)
-            return (
-              <div key={`hunk:${run.hunk}`} className="code-hunk">
-                {run.rows.map((row, at) => drawn(row, at === 0 ? undoButton(run) : null))}
-              </div>
-            );
-          const hasFold = runs[index - 1]?.rows.some((row) => row.kind === "fold");
-          return (
-            <div key={`hunk:${run.hunk}`} className="code-hunk">
-              {!hasFold && <div className="code-hunk-tools">{undoButton(run)}</div>}
-              {run.rows.map((row) => drawn(row))}
-            </div>
-          );
-        })}
-        {end < all.length && (
-          <div className="code-lines-rest" style={{ height: (all.length - end) * LINE_HEIGHT }} />
-        )}
+  return rows.map((row, at) =>
+    row.kind === "fold" && !plain ? (
+      <div key={rowKey(row)} className="code-hunk-tools">
+        {fold(row)}
+        {undoOfRun}
       </div>
-    </>
+    ) : (
+      drawn(row, plain && at === 0 ? undoOfRun : null)
+    ),
   );
 });
-
-type Language = ReturnType<typeof languageOf>;
-type LineRow = Extract<Row, { kind: "line" }>;
-
-const isPicked = (range: Picked | null | undefined, at: LineAt | null) =>
-  range != null &&
-  at !== null &&
-  at.side === range.side &&
-  at.line >= range.from &&
-  at.line <= range.to;
-const ends = (range: Picked | null | undefined, at: LineAt | null) =>
-  range != null && at !== null && at.side === range.side && at.line === range.to;
 
 /** A line stacked: both numbers, its text, and the comment box under it
  * when the picked lines end here. */

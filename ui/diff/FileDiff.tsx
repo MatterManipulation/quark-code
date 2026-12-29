@@ -5,8 +5,17 @@
 // Ported from old Code's `ui/FileDiff.tsx`.
 import type { Read } from "@matter/sdk/window";
 import { Button, Icon, ProblemNotice, Tooltip } from "@matter/ui";
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
+import type { LineAt } from "./diff-rows.ts";
 import {
   type Commenting,
   type Layout,
@@ -47,6 +56,7 @@ export function FileDiff({
   sectionRef,
   foldedWhen,
   revealLine,
+  reach,
   colors = "red-green",
   file,
   diff,
@@ -75,6 +85,8 @@ export function FileDiff({
   /** Folds it when this turns true and unfolds it when false, as Viewed does. */
   foldedWhen?: boolean;
   revealLine?: number;
+  /** A line to draw a long file to at once, such as one a link names. */
+  reach?: LineAt | undefined;
   /** Added and removed lines in green and red, or blue and orange. */
   colors?: "red-green" | "blue-orange";
   file: DiffFile;
@@ -139,15 +151,19 @@ export function FileDiff({
       ? estimateHeight(diff.value)
       : null,
   );
+  // Come to from below, its last lines are seen first: none may be missing.
   const [fromBelow, setFromBelow] = useState(false);
+  const revealed = useMemo<LineAt | undefined>(
+    () => (revealLine === undefined ? undefined : { side: "new", line: revealLine }),
+    [revealLine],
+  );
   const keepsDrawn = commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
   useNear(
     section,
     onNear &&
       ((near, element, height) => {
         onNear(near, element);
-        // Come back to from below, its last lines are seen first: none may be missing.
-        if (near && away !== null) setFromBelow(element.getBoundingClientRect().top < 0);
+        setFromBelow(near && element.getBoundingClientRect().top < 0);
         // The focus stays where it is, drawn.
         const focused = element.contains(document.activeElement);
         setAway((before) => {
@@ -195,7 +211,8 @@ export function FileDiff({
               undoHunk={undoHunk}
               commenting={commenting}
               plain={plain}
-              whole={fromBelow || revealLine !== undefined}
+              whole={fromBelow}
+              reach={reach ?? revealed}
             />
           )}
           {after}
@@ -402,6 +419,7 @@ function FileBody({
   commenting,
   plain,
   whole,
+  reach,
 }: {
   file: DiffFile;
   diff: Read<FileLines, Shown>;
@@ -413,6 +431,7 @@ function FileBody({
   commenting: Commenting | undefined;
   plain: boolean;
   whole: boolean;
+  reach: LineAt | undefined;
 }) {
   if (file.kind !== "text") return <p className="code-unshown">{UNDRAWN[file.kind]}</p>;
   if (diff.kind === "idle" || diff.kind === "loading")
@@ -444,6 +463,7 @@ function FileBody({
         commenting={commenting}
         plain={plain}
         whole={whole}
+        reach={reach}
       />
     </>
   );

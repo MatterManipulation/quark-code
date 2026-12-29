@@ -34,15 +34,19 @@ const hunksOf = (count: number): Hunk[] =>
     }),
   }));
 
-/** The same lines, with `count` removed ones more at the start of a hunk. */
-const removedIn = (hunks: Hunk[], hunk: number, count: number): Hunk[] =>
-  hunks.map((each, index) => {
-    if (index !== hunk) return each;
-    const removed = Array.from(
-      { length: count },
-      (_, at): DiffLine => ({ kind: "del", text: "removed", old: 5_000 + at, new: null }),
+/** The same lines with the unchanged ones before the first `count` hunks
+ * replaced: more rows above the others, whose numbers stay. */
+const replacedIn = (hunks: Hunk[], count: number): Hunk[] =>
+  hunks.map((hunk, index) => {
+    if (index >= count) return hunk;
+    const numbers = Array.from({ length: 19 }, (_, at) => at + 2);
+    const del = numbers.map(
+      (at): DiffLine => ({ kind: "del", text: "before", old: index * 20 + at, new: null }),
     );
-    return { ...each, lines: [...removed, ...each.lines] };
+    const add = numbers.map(
+      (at): DiffLine => ({ kind: "add", text: "after", old: null, new: index * 30 + at }),
+    );
+    return { ...hunk, folded: 1, lines: [...del, ...add, ...hunk.lines] };
   });
 
 const draw = (props: Partial<Parameters<typeof Lines>[0]> = {}) =>
@@ -58,6 +62,7 @@ const draw = (props: Partial<Parameters<typeof Lines>[0]> = {}) =>
         commenting={undefined}
         plain={false}
         whole={false}
+        reach={undefined}
         {...props}
       />,
     ),
@@ -67,25 +72,52 @@ const drawn = () => host.querySelectorAll(".code-line[data-kind]").length;
 const line = (number: number) => host.querySelector(`[data-new-line="${number}"]`);
 const page = () => host.innerHTML;
 
+const rest = () => host.querySelector<HTMLElement>(".code-lines-rest");
+/** The new number of the last line drawn. */
+const lastLine = () =>
+  Math.max(
+    ...[...host.querySelectorAll<HTMLElement>("[data-new-line]")].map((each) =>
+      Number(each.dataset.newLine),
+    ),
+  );
+/** Folds and lines drawn: 2,200 of them in the file here. */
+const rowsDrawn = () => host.querySelectorAll(".code-unfold, [data-new-line]").length;
+
 test.each(["stacked", "split"] as Layout[])(
   "a long file is drawn from its top in steps, and ends as one drawn at once (%s)",
   async (layout) => {
     const undoHunk = () => {};
     await draw({ layout, undoHunk, whole: true });
     const atOnce = page();
+    expect(rowsDrawn()).toBe(2_200);
     await act(async () => root.render(null));
     await draw({ layout, undoHunk });
-    const steps = [host.querySelectorAll("[data-new-line]").length];
-    while (host.querySelector(".code-lines-rest")) {
-      await step();
-      steps.push(host.querySelectorAll("[data-new-line]").length);
+    for (let before = 0; rest() !== null; await step()) {
+      const added = rowsDrawn() - before;
+      expect(added).toBeGreaterThan(400);
+      expect(added).toBeLessThanOrEqual(500);
+      before = rowsDrawn();
+      // The scroll bar is as long as it will be.
+      expect(rest()?.style.height).toBe(`${(2_200 - before) * 20}px`);
     }
-    // 2,200 rows, 500 a step: 11 of them a hunk, one its fold.
-    expect(steps).toEqual([454, 909, 1_363, 1_818, 2_000]);
     expect(page()).toBe(atOnce);
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+test("a step draws its own rows alone", async () => {
+  const commenting = { picked: null, pick: () => {}, box: null, can: vi.fn(() => true) };
+  await draw({ commenting });
+  while (rest() !== null) await step();
+  expect(commenting.can).toHaveBeenCalledTimes(2_000);
+});
+
+test("a file closed as it is drawn is drawn no further", async () => {
+  await draw();
+  expect(vi.getTimerCount()).toBe(1);
+  await act(async () => root.render(null));
+  expect(vi.getTimerCount()).toBe(0);
+});
 
 test("a file of 500 rows is drawn at once", async () => {
   const lines = hunksOf(50).flatMap((hunk) => hunk.lines);
@@ -94,27 +126,33 @@ test("a file of 500 rows is drawn at once", async () => {
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("a hunk's Undo is for all its lines while they are being drawn", async () => {
-  const undone: string[] = [];
-  const lines = hunksOf(60).flatMap((hunk) => hunk.lines);
-  const whole = lines.map((each, at) => ({ ...each, new: at + 1 }));
-  await draw({
-    hunks: [{ id: "all", folded: 0, lines: whole }],
-    undoHunk: (hunk, place) => undone.push(`${hunk}: ${place}`),
-  });
-  expect(drawn()).toBe(500);
-  host.querySelector<HTMLElement>(".code-hunk-undo")?.click();
-  expect(undone).toEqual(["all: lines 1–600"]);
-});
+test.each([false, true])(
+  "a hunk has one Undo, for all its lines, as they are being drawn (plain: %s)",
+  async (plain) => {
+    const undone: string[] = [];
+    const lines = hunksOf(60).flatMap((hunk) => hunk.lines);
+    const whole = lines.map((each, at) => ({ ...each, new: at + 1 }));
+    await draw({
+      plain,
+      hunks: [{ id: "all", folded: 0, lines: whole }],
+      undoHunk: (hunk, place) => undone.push(`${hunk}: ${place}`),
+    });
+    expect(rest()).not.toBeNull();
+    await step();
+    const buttons = host.querySelectorAll<HTMLElement>(".code-hunk-undo");
+    expect(buttons).toHaveLength(1);
+    buttons[0]?.click();
+    expect(undone).toEqual(["all: lines 1–600"]);
+  },
+);
 
-test("what is typed on the last line drawn stays, however the lines above it change", async () => {
-  // The 500th row: the 45th hunk's fourth line.
-  const last = 45 * 30 + 24;
+test("what is typed on the last line drawn stays, however many rows come above it", async () => {
+  await draw();
+  const last = lastLine();
+  await act(async () => root.render(null));
   const threads = new Map([[`new:${last}`, <Draft key="draft" />]]);
   const commenting = { picked: null, pick: () => {}, box: null, threads };
   await draw({ commenting });
-  expect(line(last)).not.toBeNull();
-  expect(line(last + 1)).toBeNull();
   const field = host.querySelector("input");
   await act(async () => host.querySelector<HTMLElement>(".code-line-threads button")?.click());
   const unfolding = {
@@ -122,43 +160,78 @@ test("what is typed on the last line drawn stays, however the lines above it cha
     problem: undefined,
     unfold: async () => {},
   };
-  for (const props of [
-    { hunks: removedIn(hunksOf(200), 3, 120) },
+  const changes = [
+    { hunks: replacedIn(hunksOf(200), 5) },
+    { hunks: replacedIn(hunksOf(200), 6) },
     { unfolding },
-    {
-      hunks: hunksOf(200).map((hunk, at) =>
-        at === 3 ? { ...hunk, lines: hunk.lines.slice(5) } : hunk,
-      ),
-    },
-    { hunks: hunksOf(46) },
+    { hunks: hunksOf(100) },
     { hunks: hunksOf(400) },
-  ]) {
+  ];
+  // While it is being drawn, and once it is.
+  for (const props of [...changes, ...changes]) {
     await draw({ commenting, ...props });
     expect(host.querySelector("input")).toBe(field);
     expect(field?.value).toBe("typed");
+    await step();
   }
 });
 
-test("another layout, or a last line gone, draws the rest at once: nothing drawn is taken away", async () => {
+test("a file read again as it is drawn goes on from where it was", async () => {
   await draw();
-  await draw({ layout: "split" });
-  expect(host.querySelectorAll("[data-new-line]")).toHaveLength(2_000);
+  const cleared = vi.spyOn(globalThis, "clearTimeout");
+  await draw({ hunks: hunksOf(200) });
+  // However often it is read, no step is put off.
+  expect(cleared).not.toHaveBeenCalled();
+  cleared.mockRestore();
+  for (let reads = 0; reads < 10 && rest() !== null; reads += 1) {
+    const before = lastLine();
+    await draw({ hunks: replacedIn(hunksOf(200), reads % 2) });
+    expect(line(before)).not.toBeNull();
+    await step();
+  }
+  expect(rest()).toBeNull();
+  // Once drawn, a file is drawn at once: nothing in view goes.
+  await draw({ hunks: hunksOf(400) });
+  expect(drawn()).toBe(4_000);
+});
+
+test("a line to reach is drawn at once, with those above it, and stays", async () => {
+  const reach = { side: "new", line: 3_015 } as const;
   await draw();
-  expect(drawn()).toBe(2_000);
+  await draw({ reach });
+  // In a fold: to the line after it.
+  expect(line(3_021)).not.toBeNull();
+  expect(rest()).not.toBeNull();
+  const before = rowsDrawn();
+  await draw();
+  expect(rowsDrawn()).toBe(before);
+  await draw({ reach: { side: "new", line: 21 } });
+  expect(rowsDrawn()).toBe(before);
+  await step();
+  expect(rowsDrawn()).toBeGreaterThan(before);
   await act(async () => root.render(null));
-  await draw();
-  await draw({ hunks: hunksOf(200).filter((_, at) => at !== 45) });
-  expect(drawn()).toBe(1_990);
+  await draw({ hunks: replacedIn(hunksOf(200), 100), reach: { side: "old", line: 1_500 } });
+  expect(host.querySelector('[data-old-line="1500"]')).not.toBeNull();
+  expect(rest()).not.toBeNull();
 });
 
-test("what is copied before all is drawn is copied whole", async () => {
+test("what is copied is drawn whole first, where it reaches lines to come", async () => {
   await draw();
-  expect(drawn()).toBeLessThan(500);
-  await act(async () => document.dispatchEvent(new Event("copy")));
-  expect(drawn()).toBe(2_000);
+  const copy = () => act(async () => document.dispatchEvent(new Event("copy")));
+  const [first, second] = [line(21), line(22)];
+  if (!first || !second) throw new Error("the first lines are drawn");
+  const before = rowsDrawn();
+  await copy();
+  document.getSelection()?.setBaseAndExtent(first, 0, second, 1);
+  await copy();
+  expect(rowsDrawn()).toBe(before);
+  document.getSelection()?.selectAllChildren(document.body);
+  await copy();
+  expect(rowsDrawn()).toBe(2_200);
+  document.getSelection()?.removeAllRanges();
 });
 
-test("a long file come to from above is drawn in steps; from below, or for a line of it, at once", async () => {
+test("a long file come to from above is drawn in steps; from below at once, until it is folded", async () => {
   let near: (isIntersecting: boolean) => void = () => {};
   vi.stubGlobal(
     "IntersectionObserver",
@@ -172,7 +245,8 @@ test("a long file come to from above is drawn in steps; from below, or for a lin
     },
   );
   const top = vi.spyOn(Element.prototype, "getBoundingClientRect");
-  const drawFile = (revealLine?: number) =>
+  const hunks = hunksOf(200);
+  const drawFile = (props: { folded?: boolean; revealLine?: number } = {}) =>
     act(async () =>
       root.render(
         <FileDiff
@@ -190,27 +264,29 @@ test("a long file come to from above is drawn in steps; from below, or for a lin
           again={() => {}}
           layout="stacked"
           wrap
+          folded={false}
           onNear={() => {}}
-          {...(revealLine === undefined ? {} : { revealLine, kept: true })}
+          {...props}
         />,
       ),
     );
-  const hunks = hunksOf(200);
-  await drawFile();
-  for (const [from, lines] of [
-    [120, 454],
-    [-4_000, 2_000],
-    [120, 454],
-  ] as const) {
+  const comeTo = async (from: number) => {
     top.mockReturnValue(new DOMRect(0, from, 900, 900));
+    await act(async () => near(false));
     expect(drawn()).toBe(0);
     await act(async () => near(true));
-    expect(drawn()).toBe(lines);
-    await act(async () => near(false));
-  }
-  await drawFile(5_000);
-  expect(line(5_000)).toBeNull();
+  };
+  await drawFile();
+  await comeTo(120);
+  expect(rest()).not.toBeNull();
+  await comeTo(-4_000);
+  expect(rest()).toBeNull();
+  await drawFile({ folded: true });
+  await drawFile();
+  expect(rest()).not.toBeNull();
+  await drawFile({ revealLine: 5_001 });
   expect(line(5_001)).not.toBeNull();
+  expect(rest()).not.toBeNull();
   top.mockRestore();
   vi.unstubAllGlobals();
 });

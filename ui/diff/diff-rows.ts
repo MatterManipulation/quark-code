@@ -238,6 +238,44 @@ export function hunkRuns<R extends Row | SplitRow>(rows: readonly R[]): HunkRun<
   return runs;
 }
 
+/** Rows of one run drawn together. */
+export interface Stretch<R> {
+  readonly place: number;
+  readonly rows: R[];
+}
+
+/** Each run's rows in stretches of `size` at most, by where a line is in the
+ * diff (its two numbers), not by how many rows are above it: a line stays in
+ * its stretch, with what is typed on it, as rows above it come and go. */
+export function stretchesOf<R extends Row | SplitRow>(
+  runs: readonly HunkRun<R>[],
+  size: number,
+): Stretch<R>[][] {
+  let old = 0;
+  let next = 0;
+  return runs.map((run) => {
+    const stretches: Stretch<R>[] = [];
+    for (const row of run.rows) {
+      if (row.kind === "fold") {
+        old = row.oldFrom + row.to - row.from;
+        next = row.to;
+      } else {
+        old = lineOn(row, "old") ?? old;
+        next = lineOn(row, "new") ?? next;
+      }
+      const place = Math.floor((old + next) / size);
+      const last = stretches.at(-1);
+      if (last?.place === place) last.rows.push(row);
+      else stretches.push({ place, rows: [row] });
+    }
+    return stretches;
+  });
+}
+
+/** A row's line number on a side; none for a fold, or a side it lacks. */
+export const lineOn = (row: Row | SplitRow, side: LineAt["side"]): number | null =>
+  row.kind === "fold" ? null : ((row.kind === "pair" ? row[side] : row)?.line[side] ?? null);
+
 /** Where a hunk's change is, as a person reads it: the lines it adds, or
  * where it removes some when it adds none. */
 export function changePlace(lines: readonly DiffLine[]): string {
