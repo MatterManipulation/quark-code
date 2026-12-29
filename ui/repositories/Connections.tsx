@@ -31,6 +31,7 @@ import {
 } from "../../src/repositories/service.ts";
 import type { Connection } from "../../src/stored/repositories.ts";
 import { ClientContext } from "../client.ts";
+import { type Asked, Asks } from "../thread/arrived.tsx";
 import { GhSignIn } from "./GhSignIn.tsx";
 import { lastOutcome } from "./last-outcome.ts";
 
@@ -375,9 +376,18 @@ export function Connections() {
   );
 }
 
+const ASKS: Asked = [
+  connectionsService.connections,
+  connectionsService.checking,
+  connectionsService.ghSignIn,
+  connectionsService.tokensToDelete,
+  connectionsService.lacking,
+];
+
 export function ConnectionsSettings({ client }: QuarkViewProps) {
   return (
     <ClientContext value={client}>
+      <Asks of={ASKS} />
       <Connections />
     </ClientContext>
   );

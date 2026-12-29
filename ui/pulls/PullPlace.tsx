@@ -13,21 +13,26 @@ import {
 import { ListState, useCompact } from "@matter/ui";
 import { useEffectEvent, useLayoutEffect } from "react";
 import { prKey } from "../../src/domain/prs/model.ts";
+import { gitService } from "../../src/git/service.ts";
 import { prOfUrl } from "../../src/prs/name.ts";
+import { prService } from "../../src/prs/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { ClientContext } from "../client.ts";
 import { Frame, Framed } from "../Frame.tsx";
 import { PrDetail } from "../pr/PrDetail.tsx";
+import type { Asked } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { commentDrafts, keptList } from "./kept.ts";
 import { codeAt, opening } from "./logic.ts";
 import "../pr/pr.css";
 import "./pulls.css";
 
+const ASKS: Asked = [prService.handedOff, gitService.watches];
+
 export function PullPlace(props: PlaceProps<typeof views, "pull">) {
   const navigate = useNavigate<typeof views>();
   return (
-    <Framed at={{ place: "pulls" }} navigate={navigate}>
+    <Framed at={{ place: "pulls" }} navigate={navigate} asks={ASKS}>
       <PullPage {...props} />
     </Framed>
   );

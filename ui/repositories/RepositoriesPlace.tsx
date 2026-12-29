@@ -32,6 +32,7 @@ import type { RepositoryId } from "../../src/stored/ids.ts";
 import type { Repository } from "../../src/stored/repositories.ts";
 import { ClientContext } from "../client.ts";
 import { Frame } from "../Frame.tsx";
+import type { Asked } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { additionOf } from "./add-state.ts";
 import "./phone.css";
@@ -206,6 +207,9 @@ export function Add({
   );
 }
 
+/** What the rows read, besides the list's. */
+const ASKS: Asked = [repositoriesService.syncRecords, repositoriesService.progress];
+
 export function RepositoriesPlace(props: PlaceProps<typeof views, "repositories">) {
   const navigate = useNavigate<typeof views>();
   const compact = useCompact();
@@ -215,6 +219,7 @@ export function RepositoriesPlace(props: PlaceProps<typeof views, "repositories"
       <Frame
         at={{ place: "repositories" }}
         navigate={navigate}
+        asks={ASKS}
         // A phone has no title or head: the search and Add are at the thumb.
         head={
           compact ? undefined : (

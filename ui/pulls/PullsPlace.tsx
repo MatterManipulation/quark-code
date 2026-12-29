@@ -48,6 +48,7 @@ import type { ListEntry } from "../../src/domain/prs/list.ts";
 import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
 import { listKey, listService, type PrList } from "../../src/prs/list-service.ts";
 import { prOfUrl } from "../../src/prs/name.ts";
+import { prService } from "../../src/prs/service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import { hostOf } from "../../src/stored/repositories.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
@@ -1117,7 +1118,14 @@ function PullsStrip({
 export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
   const navigate = useNavigate<typeof views>();
   return (
-    <Framed at={{ place: "pulls" }} navigate={navigate}>
+    <Framed
+      at={{ place: "pulls" }}
+      navigate={navigate}
+      asks={[
+        connectionsService.connections,
+        ...(props.params.active === undefined ? [] : [prService.handedOff]),
+      ]}
+    >
       <PullsPage {...props} />
     </Framed>
   );
@@ -1129,13 +1137,14 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const replace = (next: PullsParams) => navigate("pulls", placeOf(next));
   const scope = scopeOf(params);
   const revision = followRevision(usePrReadCache());
+  // Before the list's own read, which a draw that then waits lets go and begins again.
+  const connections = useLive(connectionsService.connections);
+  const repositories = useLive(repositoriesService.repositories);
   const read = useRead(listService.list, { ...scope, ...revision });
   const live = answerOf(read) ?? undefined;
   const failure = read.kind === "failed" ? read.problem.message : null;
   const refresh = useCall(listService.refresh);
   const more = useCall(listService.more);
-  const connections = useLive(connectionsService.connections);
-  const repositories = useLive(repositoriesService.repositories);
   const list = useKeptValue(
     listReads,
     listKey(scope),
