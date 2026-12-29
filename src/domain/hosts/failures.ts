@@ -59,6 +59,10 @@ export class HostRefused extends CodedError<HostRefused>()("HOST_REFUSED", {
         : undefined,
 }) {}
 
+/** A head that moved since the person saw it: 409, as GitHub's own merge says. */
+export const headMoved = (host: Host) =>
+  new HostRefused({ host, status: 409, said: "Its head moved since you reviewed it" });
+
 /** A merge's last read found another base than the one the person saw:
  * 412, Code's own status for it, which the merge's caller reads as
  * `PR_BASE_MOVED` (as 409 is a head that moved). */
@@ -118,17 +122,6 @@ export class PrReadExpired extends CodedError<PrReadExpired>()("PR_READ_EXPIRED"
   guidance: "Read the pull request again.",
 }) {}
 
-export type HostFailure =
-  | PrReadExpired
-  | SignedOut
-  | NotOnHost
-  | RateLimited
-  | HostRefused
-  | HostUnreachable
-  | HostAnswerUnreadable
-  | TokenUnreadable
-  | TokenPermissions;
-
 /** Every way a host fails, as a method's errors declare it. */
 export const hostFailures = [
   PrReadExpired,
@@ -141,3 +134,5 @@ export const hostFailures = [
   TokenUnreadable,
   TokenPermissions,
 ] as const;
+
+export type HostFailure = InstanceType<(typeof hostFailures)[number]>;

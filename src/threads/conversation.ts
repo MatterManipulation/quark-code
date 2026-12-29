@@ -207,7 +207,14 @@ export const waitedOf = (
         : null;
   const end = rootEnd(entries, turnId ?? undefined);
   const outcome = end?.kind === "turn" ? end.outcome : null;
-  const setup = thread?.repositories.find((each) => each.setup?._tag === "failed")?.setup;
+  // A failed setup stops the thread only while its first message waits for it:
+  // once the agent has the message, its turn goes on whatever a setup did.
+  const setup =
+    thread?.held == null
+      ? undefined
+      : thread.repositories.find(
+          (each) => each.setup?._tag === "failed" && each.setup.ready !== true,
+        )?.setup;
   const problem =
     end?.kind === "turn"
       ? end.outcome === "failed"

@@ -2,6 +2,7 @@
 // (`RepoSync`) over Code's repositories, its records in `sync.json`, and what
 // the lane is doing now for the windows. A clone or fetch asked for goes on
 // after the call that asked; a repository takes one such at a time.
+import { isDeepStrictEqual } from "node:util";
 import type { StateWriteFailed } from "@matter/sdk";
 import { type QuarkState, State } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
@@ -23,7 +24,6 @@ import { makeJobs } from "../jobs.ts";
 import type { RepositoryId } from "../stored/ids.ts";
 import { exists, Paths, somethingAt } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
-import { jsonEqual } from "../stored/store.ts";
 import { Repositories } from "./repositories.ts";
 import { RepositoryBusy, type RepositoryProgress, repositoriesService } from "./service.ts";
 
@@ -86,8 +86,8 @@ export class Syncing extends Context.Service<
     readonly cancel: (id: RepositoryId) => Effect.Effect<void>;
     /** Whether the person cancelled work on the repository this run. */
     readonly cancelled: (id: RepositoryId) => Effect.Effect<boolean>;
-    /** Drops a removed repository's record. */
     readonly invalidate: (id: RepositoryId) => Effect.Effect<void, StateWriteFailed>;
+    /** Drops a removed repository's record. */
     readonly forget: (id: RepositoryId) => Effect.Effect<void, StateWriteFailed>;
   }
 >()("@matter/code/Syncing") {
@@ -120,7 +120,7 @@ export class Syncing extends Context.Service<
               return found === undefined ? [] : [{ ...each, id: found.id }];
             });
             const next = progressOf(waiting, lane, working);
-            if (!jsonEqual(yield* progress.get, next)) yield* progress.set(next);
+            if (!isDeepStrictEqual(yield* progress.get, next)) yield* progress.set(next);
           }),
         ),
         Effect.forkScoped,
@@ -164,18 +164,22 @@ export class Syncing extends Context.Service<
   );
 }
 
+const syncedAs = (
+  paths: (typeof Paths)["Service"],
+  repository: Remote,
+  cloned: boolean,
+): Synced => ({
+  id: repository.id,
+  name: repository.title,
+  source: repository.source.url,
+  clone: paths.clone(repository.id),
+  cloned,
+});
+
 // Do not yield before a request joins the lane: asynchronous presence checks
 // let a later refresh overtake the first. The lane rechecks before acting.
 const syncedOf = (paths: (typeof Paths)["Service"], repository: Remote) =>
-  Effect.sync(
-    (): Synced => ({
-      id: repository.id,
-      name: repository.title,
-      source: repository.source.url,
-      clone: paths.clone(repository.id),
-      cloned: somethingAt(paths.clone(repository.id)),
-    }),
-  );
+  Effect.sync(() => syncedAs(paths, repository, somethingAt(paths.clone(repository.id))));
 
 /** `sync.json`: the records' one owner, which the domain writes through. */
 class Records extends Context.Service<
@@ -215,16 +219,7 @@ const repos = Layer.effect(
           Effect.forEach(
             all.filter(hasRemote),
             (each) =>
-              Effect.map(
-                exists(paths.clone(each.id)),
-                (cloned): Synced => ({
-                  id: each.id,
-                  name: each.title,
-                  source: each.source.url,
-                  clone: paths.clone(each.id),
-                  cloned,
-                }),
-              ),
+              Effect.map(exists(paths.clone(each.id)), (cloned) => syncedAs(paths, each, cloned)),
             { concurrency: 8 },
           ),
         ),

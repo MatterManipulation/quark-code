@@ -3,24 +3,17 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { type Credential, graphqlLimited, send } from "../../../src/domain/hosts/api.ts";
 import { Http } from "../../../src/domain/hosts/http.ts";
 import { fallbackCooldownMs, HostPolicy, Interactive } from "../../../src/domain/hosts/policy.ts";
-import { replay } from "../testing.ts";
+import {
+  bitbucketCredential as bitbucket,
+  githubCredential as github,
+  replay,
+} from "../testing.ts";
 
-const github: Credential = {
-  host: "github.com",
-  authorization: Redacted.make("Bearer test"),
-  secrets: [Redacted.make("test")],
-};
-const bitbucket: Credential = {
-  host: "bitbucket.org",
-  authorization: Redacted.make("Basic dGVzdA=="),
-  secrets: [Redacted.make("dGVzdA==")],
-};
 const PULL = "https://api.github.com/repos/cli/cli/pulls/1";
 const Body = Schema.Struct({ number: Schema.Int });
 const read = (credential: Credential = github, path = "/repos/cli/cli/pulls/1") =>
@@ -113,6 +106,7 @@ describe("Every host request", () => {
 
   it("reads T3's other signals of a GraphQL limit, and no other error as one", () => {
     const said = (message: string) => ({ errors: [{ message }] });
+    assert.isTrue(graphqlLimited({}, { errors: [{ type: "RATE_LIMITED", message: "Wait" }] }));
     assert.isTrue(graphqlLimited({}, said("API rate limit already exceeded for user ID 1.")));
     assert.isTrue(graphqlLimited({ "x-ratelimit-remaining": "0" }, said("Something failed")));
     assert.isFalse(graphqlLimited({}, said("Could not resolve to a PullRequest")));

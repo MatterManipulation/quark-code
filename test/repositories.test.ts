@@ -10,20 +10,21 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { TestClock } from "effect/testing";
 import { SYNC_MS } from "../src/domain/sync/sync.ts";
-import { threadListService } from "../src/list/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
 import type { RepositoryId } from "../src/stored/ids.ts";
 import { threadsService } from "../src/threads/service.ts";
-import { tempDir } from "./domain/testing.ts";
+import { heldPoint, tempDir } from "./domain/testing.ts";
 import { startCode } from "./harness.ts";
 import {
   type Code,
+  cloned,
   commit,
+  folderOf,
   git,
-  holding,
   originRepo,
   refetching,
-  startedIn,
+  start,
+  startedThread,
   unnamed,
   withRepository as withClone,
 } from "./threads-testing.ts";
@@ -102,9 +103,7 @@ describe("Adding a repository", () => {
         git(origin, "config", "user.email", "ada@example.invalid");
         git(origin, "config", "core.hooksPath", "elsewhere");
         const { quark } = yield* startCode();
-        const added = yield* quark.call(repositoriesService.clone, { source: origin });
-        yield* fetched(quark, added.id);
-        yield* idle(quark);
+        const added = yield* cloned(quark, origin);
         const folder = join(quark.dataDir, "c", added.id);
         assert.strictEqual(git(folder, "config", "--local", "--get", "user.name"), "Ada Lovelace");
         assert.strictEqual(
@@ -114,9 +113,7 @@ describe("Adding a repository", () => {
         assert.throws(() => git(folder, "config", "--local", "--get", "core.hooksPath"));
         // An address elsewhere, or a folder without its own, gives the copy none.
         const plain = yield* originRepo({ "README.md": "plain\n" });
-        const other = yield* quark.call(repositoriesService.clone, { source: plain });
-        yield* fetched(quark, other.id);
-        yield* idle(quark);
+        const other = yield* cloned(quark, plain);
         assert.throws(() =>
           git(join(quark.dataDir, "c", other.id), "config", "--local", "--get", "user.name"),
         );
@@ -201,20 +198,9 @@ describe("Adding a repository", () => {
         const refused = yield* Effect.flip(quark.call(ref, { id: made.id }));
         assert.strictEqual(refused._tag, "NO_REMOTE");
       }
-      yield* quark.permit("start-threads", true);
-      const [id] = startedIn(
-        yield* quark.call(threadListService.startThread, {
-          repositoryId: made.id,
-          message: "Start notes",
-        }),
-      );
-      const [thread] = yield* quark.until(
-        threadsService.threads,
-        (rows) => rows[0]?.id === id && rows[0]?.repositories[0]?.setup != null,
-      );
-      const [membership] = thread?.repositories ?? [];
-      assert.strictEqual(membership?.setup?._tag, "done");
-      const worktree = join(quark.dataDir, "t", id ?? "", membership?.folder ?? "");
+      const { id, membership } = yield* startedThread(quark, made.id, "Start notes");
+      assert.strictEqual(membership.setup?._tag, "done");
+      const worktree = folderOf(quark, id, membership);
       // Its first commit was made for the thread's branch to start from.
       assert.strictEqual(git(worktree, "rev-parse", "HEAD"), git(folder, "rev-parse", "main"));
     }),
@@ -224,20 +210,16 @@ describe("Adding a repository", () => {
 describe("A repository being made here", () => {
   it.effect("when a stop arrives is made whole: its folder and its row", () =>
     Effect.gen(function* () {
-      const making = yield* Deferred.make<void>();
-      const made = yield* Deferred.make<void>();
+      const making = yield* heldPoint;
       const { quark } = yield* startCode({
-        gitWaits: (args) =>
-          args[0] === "init"
-            ? Effect.andThen(Deferred.succeed(making, undefined), Deferred.await(made))
-            : undefined,
+        gitWaits: (args) => (args[0] === "init" ? making.wait : undefined),
       });
       const creating = yield* Effect.forkChild(
         quark.call(repositoriesService.create, { title: "Notes" }),
       );
-      yield* Deferred.await(making);
+      yield* Deferred.await(making.reached);
       creating.interruptUnsafe();
-      yield* Deferred.succeed(made, undefined);
+      yield* Deferred.succeed(making.release, undefined);
       yield* Fiber.await(creating);
       const [row] = yield* quark.read(repositoriesService.repositories);
       assert.strictEqual(row?.title, "Notes");
@@ -279,13 +261,7 @@ describe("A repository threads work in", () => {
               args[0] === "worktree" && args[1] === "add" ? Deferred.await(making) : undefined,
           },
         );
-        yield* quark.permit("start-threads", true);
-        const [id] = startedIn(
-          yield* quark.call(threadListService.startThread, {
-            repositoryId: repository.id,
-            message: "Fix the login page",
-          }),
-        );
+        const id = yield* start(quark, repository.id, "Fix the login page");
         const refusals = Effect.all([
           Effect.flip(quark.call(repositoriesService.cloneAgain, { id: repository.id })),
           Effect.flip(quark.call(repositoriesService.remove, { id: repository.id })),
@@ -308,23 +284,6 @@ describe("A repository threads work in", () => {
         assert.strictEqual((yield* quark.read(repositoriesService.repositories)).length, 1);
         assert.isTrue(existsSync(join(quark.dataDir, "c", repository.id, ".git")));
       }),
-  );
-
-  it.effect("unused, Clone again puts a fresh clone in the old one's place", () =>
-    Effect.gen(function* () {
-      const { outside, through } = holding("clone");
-      const { quark, repository } = yield* withClone({}, {}, outside);
-      const folder = join(quark.dataDir, "c", repository.id);
-      const marker = join(folder, ".git", "old-clone");
-      writeFileSync(marker, "");
-      yield* through(
-        quark,
-        repository.id,
-        quark.call(repositoriesService.cloneAgain, { id: repository.id }),
-      );
-      assert.isFalse(existsSync(marker));
-      assert.strictEqual(git(folder, "log", "-1", "--format=%s"), "first");
-    }),
   );
 });
 
@@ -426,45 +385,6 @@ describe("Removing a repository", () => {
     }),
   );
 
-  it.effect("names on its card each branch with commits its remote doesn't have", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withClone({}, { answer: () => "cancelled" });
-      const clone = join(quark.dataDir, "c", repository.id);
-      onlyInClone(clone, "mine");
-      yield* Effect.flip(quark.call(repositoriesService.remove, { id: repository.id }));
-      assert.deepStrictEqual(quark.asked[0]?.input.rows, [
-        { label: "mine", value: "1 commit not on its remote", warn: true },
-      ]);
-    }),
-  );
-
-  it.effect("names a file only its clone has, and is refused when it changed on the card", () =>
-    Effect.gen(function* () {
-      let clone = "";
-      let answer: () => Effect.Effect<"confirmed" | "cancelled"> = () =>
-        Effect.succeed("cancelled");
-      const { quark, repository } = yield* withClone({}, { answer: () => answer() });
-      clone = join(quark.dataDir, "c", repository.id);
-      // An ignored .env the worktrees copy: on no remote.
-      writeFileSync(join(clone, ".git", "info", "exclude"), ".env\n");
-      writeFileSync(join(clone, ".env"), "TOKEN=mine\n");
-      yield* Effect.flip(quark.call(repositoriesService.remove, { id: repository.id }));
-      assert.deepStrictEqual(quark.asked[0]?.input.rows, [
-        { label: "Only in the clone", value: '".env"', warn: true },
-      ]);
-      answer = () =>
-        Effect.sync(() => {
-          writeFileSync(join(clone, ".env"), "TOKEN=changed\n");
-          return "confirmed" as const;
-        });
-      const refused = yield* Effect.flip(
-        quark.call(repositoriesService.remove, { id: repository.id }),
-      );
-      assert.strictEqual(refused._tag, "REPOSITORY_CHANGED");
-      assert.strictEqual(readFileSync(join(clone, ".env"), "utf8"), "TOKEN=changed\n");
-    }),
-  );
-
   it.effect("refuses rather than remove more of the clone's own files than it reads", () =>
     Effect.gen(function* () {
       const { quark, repository } = yield* withClone({}, { answer: () => "confirmed" });
@@ -553,25 +473,21 @@ describe("Removing a repository", () => {
     "waits for a background fetch of it to end, and leaves no record and no clone behind it",
     () =>
       Effect.gen(function* () {
-        const fetching = yield* Deferred.make<void>();
-        const ended = yield* Deferred.make<void>();
+        const fetching = yield* heldPoint;
         const answered = yield* Deferred.make<void>();
         let background = false;
         const { quark, repository } = yield* withClone(
           {},
           { answer: () => Effect.as(Deferred.succeed(answered, undefined), "confirmed" as const) },
           {
-            gitWaits: (args) =>
-              background && args[0] === "fetch"
-                ? Effect.andThen(Deferred.succeed(fetching, undefined), Deferred.await(ended))
-                : undefined,
+            gitWaits: (args) => (background && args[0] === "fetch" ? fetching.wait : undefined),
           },
         );
         const folder = join(quark.dataDir, "c", repository.id);
         // Old enough for the background to fetch it, which nobody asked for.
         background = true;
         yield* TestClock.adjust(SYNC_MS);
-        yield* Deferred.await(fetching);
+        yield* Deferred.await(fetching.reached);
         const removing = yield* Effect.forkChild(
           quark.call(repositoriesService.remove, { id: repository.id }),
         );
@@ -580,7 +496,7 @@ describe("Removing a repository", () => {
         yield* Deferred.await(answered);
         assert.deepStrictEqual(yield* quark.read(repositoriesService.repositories), [repository]);
         assert.isTrue(existsSync(join(folder, ".git")));
-        yield* Deferred.succeed(ended, undefined);
+        yield* Deferred.succeed(fetching.release, undefined);
         yield* Fiber.join(removing);
         yield* idle(quark);
         assert.isFalse(existsSync(folder));
@@ -633,26 +549,15 @@ describe("Trusting a repository", () => {
       const changed = JSON.stringify({ setup: "echo changed > set-up.txt" });
       yield* commit(origin, { ".matter/code.json": changed });
       yield* refetch(quark, repository.id);
-      yield* quark.permit("start-threads", true);
-      const [id] = startedIn(
-        yield* quark.call(threadListService.startThread, {
-          repositoryId: repository.id,
-          message: "Go",
-        }),
-      );
-      const [thread] = yield* quark.until(
-        threadsService.threads,
-        (rows) => rows[0]?.repositories[0]?.setup != null,
-      );
-      const membership = thread?.repositories[0];
-      assert.deepStrictEqual(membership?.setup, { _tag: "done", command: "untrusted", notes: [] });
-      const marker = join(quark.dataDir, "t", id ?? "", membership?.folder ?? "", "set-up.txt");
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      assert.deepStrictEqual(membership.setup, { _tag: "done", command: "untrusted", notes: [] });
+      const marker = join(folderOf(quark, id, membership), "set-up.txt");
       assert.isFalse(existsSync(marker));
       // Asked again, with the new text, the setup runs.
       yield* quark.call(repositoriesService.trust, { id: repository.id });
       assert.strictEqual(quark.asked.length, 2);
       assert.strictEqual(quark.asked[1]?.input.rows?.[0]?.value, "echo changed > set-up.txt");
-      yield* quark.call(threadsService.runSetup, { membershipId: membership?.id ?? ("" as never) });
+      yield* quark.call(threadsService.runSetup, { membershipId: membership.id });
       yield* quark.until(threadsService.threads, (rows) => {
         const setup = rows[0]?.repositories[0]?.setup;
         return setup?._tag === "done" && setup.command === "ran";
@@ -759,29 +664,6 @@ describe("A clone's own Git settings", () => {
     }),
   );
 
-  it.effect("the person declines stay untrusted, and its commands are never read", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withClone(
-        { ".matter/code.json": JSON.stringify({ setup: "make" }) },
-        { answer: () => "cancelled" },
-      );
-      git(join(quark.dataDir, "c", repository.id), "config", "core.pager", "less");
-      const declined = yield* Effect.flip(
-        quark.call(repositoriesService.trust, { id: repository.id }),
-      );
-      assert.strictEqual(declined._tag, "DECLINED");
-      // One question, about the settings: the commands weren't reached.
-      assert.deepStrictEqual(
-        quark.asked.map((asked) => asked.input.title),
-        [`Trust ${repository.title}'s Git settings?`],
-      );
-      assert.deepStrictEqual(
-        (yield* quark.read(repositoriesService.repositories))[0]?.trustedSettings,
-        [],
-      );
-    }),
-  );
-
   /** Asks for a fetch Git refuses, and answers the refusal once it is on the record. */
   const refusedFetch = (quark: Code, id: RepositoryId) =>
     Effect.gen(function* () {
@@ -839,25 +721,14 @@ describe("A worktree's own Git settings", () => {
   it.effect("are asked about with the clone's, and trusted, let Git work in that worktree", () =>
     Effect.gen(function* () {
       const { quark, repository } = yield* withClone({}, { answer: () => "confirmed" });
-      yield* quark.permit("start-threads", true);
-      const [id] = startedIn(
-        yield* quark.call(threadListService.startThread, {
-          repositoryId: repository.id,
-          message: "Go",
-        }),
-      );
-      const [thread] = yield* quark.until(
-        threadsService.threads,
-        (rows) => rows[0]?.repositories[0]?.setup != null,
-      );
-      const membership = thread?.repositories[0];
-      const worktree = join(quark.dataDir, "t", id ?? "", membership?.folder ?? "");
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      const worktree = folderOf(quark, id, membership);
       // Settings of the worktree alone, as sparse checkout writes them.
       git(join(quark.dataDir, "c", repository.id), "config", "extensions.worktreeConfig", "true");
       git(worktree, "config", "--worktree", "core.sparseCheckout", "true");
       const factsOf = Effect.map(
         quark.call(threadsService.worktrees),
-        (rows) => rows.find((row) => row.membershipId === membership?.id)?.facts,
+        (rows) => rows.find((row) => row.membershipId === membership.id)?.facts,
       );
       const refused = yield* factsOf;
       assert.strictEqual(

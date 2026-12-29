@@ -80,6 +80,7 @@ const NamedItem = Schema.Struct({
   kind: Schema.String.check(Schema.isMaxCodePoints(64)),
   id: Schema.String.check(Schema.isMinCodePoints(1)).check(Schema.isMaxCodePoints(512)),
 });
+export type Named = typeof NamedItem.Type;
 
 /** An item a thread holds, as an agent reads it. */
 const Beside = Schema.Struct({

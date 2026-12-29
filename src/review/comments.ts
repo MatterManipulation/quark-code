@@ -125,11 +125,7 @@ export const commentSent = Effect.fn("commentSent")(function* (
   );
   if (lines.length < to - from + 1) return yield* new GitInputInvalid();
   // An id another thread's conversation has already is refused before anything is sent.
-  const taken = yield* lineThreadOf(thread.id, comment.lineThread).pipe(
-    Effect.as(true),
-    Effect.catchTag("LINE_THREAD_NOT_FOUND", () => Effect.succeed(false)),
-  );
-  if (!taken && (yield* lineThreadElsewhere(comment.lineThread)))
+  if (yield* lineThreadElsewhere(thread.id, comment.lineThread))
     return yield* new GitInputInvalid();
   const quoted = lines.join("\n");
   const message = commentMessage(comment, worktree.path, quoted, comment.lineThread);

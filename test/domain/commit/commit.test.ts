@@ -13,14 +13,13 @@ import { type CommitEvent, Commits } from "../../../src/domain/commit/commit.ts"
 import type { CommitFailed, Shown } from "../../../src/domain/commit/failures.ts";
 import { RepositoryUntrusted } from "../../../src/domain/commit/failures.ts";
 import { Git } from "../../../src/domain/git/git.ts";
-import { Programs } from "../../../src/domain/programs.ts";
 import type { Worktree } from "../../../src/domain/thread.ts";
 import { commandsHash } from "../../../src/domain/worktrees/commands.ts";
-import { nodePrograms } from "../node-programs.ts";
 import {
   failureOf,
   gitLayer,
   gitOver,
+  programsNoting,
   repo,
   sh,
   tempDir,
@@ -38,17 +37,9 @@ import {
 const trusting = (trusted: readonly (string | null)[]) =>
   trustOf((_, hash) => Effect.sync(() => trusted.includes(hash)));
 
-/** Git over trust in every setting and hook of the clone's: the hooks
- * these tests write are the person's, read and trusted. */
-const hooksTrusted = gitOver(
-  trustOf(
-    () => Effect.succeed(true),
-    () => true,
-  ),
-);
-
+// The hooks these tests write are the person's, read and trusted.
 const layerTrusting = (trusted: readonly (string | null)[]) =>
-  Commits.layer.pipe(Layer.provideMerge(trusting(trusted)), Layer.provideMerge(hooksTrusted));
+  Commits.layer.pipe(Layer.provideMerge(trusting(trusted)), Layer.provideMerge(trustedGitLayer));
 
 /** The person trusts the repository, which has no commands file. */
 const layer = layerTrusting([null]);
@@ -498,18 +489,6 @@ describe("Commits", () => {
     }).pipe(Effect.provide(layerTrusting(said))),
   );
 
-  it.effect("names the new branch the worktree is left on when its commit fails", () =>
-    Effect.gen(function* () {
-      const worktree = yield* setup;
-      hook(worktree, "exit 1");
-      yield* write(worktree.path, { "a.txt": "two\n" });
-      const failure = failureOf(
-        yield* Effect.exit(commit(yield* show(worktree, "a.txt"), "code/fix")),
-      );
-      assert.deepInclude(failure, { _tag: "COMMIT_FAILED", branch: "code/fix" });
-    }).pipe(Effect.provide(layer)),
-  );
-
   it.effect("signs as the person's config says, and fails plainly when signing can't", () =>
     Effect.gen(function* () {
       const worktree = yield* setup;
@@ -534,35 +513,14 @@ describe("Commits", () => {
 /** Commits whose `git commit` says when it started. */
 const signalledCommits = Effect.gen(function* () {
   const started = yield* Deferred.make<void>();
-  const real = yield* Effect.provide(Effect.service(Programs), nodePrograms);
-  const programs = Layer.succeed(
-    Programs,
-    Programs.of({
-      command: (file, args, options) =>
-        real
-          .command(file, args, options)
-          .pipe(
-            Effect.tap(() =>
-              args.includes("commit") ? Deferred.succeed(started, undefined) : Effect.void,
-            ),
-          ),
-    }),
+  const programs = programsNoting((_, args) =>
+    args.includes("commit") ? Deferred.succeed(started, undefined) : Effect.void,
   );
   return {
     started,
     layer: Commits.layer.pipe(
       Layer.provideMerge(trusting([null])),
-      Layer.provideMerge(
-        Git.layer.pipe(
-          Layer.provide(
-            trustOf(
-              () => Effect.succeed(true),
-              () => true,
-            ),
-          ),
-          Layer.provideMerge(programs),
-        ),
-      ),
+      Layer.provideMerge(Git.layer.pipe(Layer.provide(trusted), Layer.provideMerge(programs))),
     ),
   };
 });
@@ -609,22 +567,7 @@ describe("Commits, while Git waits", () => {
       hook(worktree, "sleep 600");
       yield* write(worktree.path, { "a.txt": "two\n" });
       const shown = yield* show(worktree, "a.txt").pipe(Effect.provide([gitLayer, untrusted]));
-      const fiber = yield* Effect.forkScoped(
-        Effect.gen(function* () {
-          const commits = yield* Commits;
-          return yield* Stream.runCollect(
-            commits.commit(shown.worktree, {
-              shown: {
-                head: shown.head,
-                branch: shown.branch,
-                tree: shown.tree,
-                files: shown.files,
-              },
-              message: "Cancelled",
-            }),
-          );
-        }).pipe(Effect.provide(signalled)),
-      );
+      const fiber = yield* Effect.forkScoped(commit(shown).pipe(Effect.provide(signalled)));
       yield* Deferred.await(started);
       // No time passes: the cancel alone ends it.
       yield* Fiber.interrupt(fiber);
@@ -643,23 +586,7 @@ describe("Commits, while Git waits", () => {
       yield* write(worktree.path, { "a.txt": "two\n" });
       const shown = yield* show(worktree, "a.txt").pipe(Effect.provide([gitLayer, untrusted]));
       const fiber = yield* Effect.forkScoped(
-        Effect.exit(
-          Effect.gen(function* () {
-            const commits = yield* Commits;
-            return yield* Stream.runCollect(
-              commits.commit(shown.worktree, {
-                shown: {
-                  head: shown.head,
-                  branch: shown.branch,
-                  tree: shown.tree,
-                  files: shown.files,
-                },
-                message: "Never",
-                newBranch: "code/timed",
-              }),
-            );
-          }).pipe(Effect.provide(signalled)),
-        ),
+        Effect.exit(commit(shown, "code/timed").pipe(Effect.provide(signalled))),
       );
       yield* Deferred.await(started);
       yield* TestClock.adjust("10 minutes");

@@ -9,13 +9,10 @@
 // reaches the top.
 import { testWindowPort } from "@matter/testing";
 import { act, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ChooserTree, FileChooser, FileJump, makeFileChooser } from "../../ui/review/FileJump.tsx";
 import { jumpTo } from "../../ui/review/Overview.tsx";
-
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
+import { mounted } from "../mounted.tsx";
 
 const PATHS = ["src/a.ts", "src/b.ts", "src/c.ts"];
 const HEIGHT = 100;
@@ -49,10 +46,7 @@ beforeEach(() => {
   );
   vi.stubGlobal("cancelAnimationFrame", (frame: number) => clearTimeout(frame));
 });
-let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await cleanup?.();
-  cleanup = undefined;
+afterEach(() => {
   body = null;
   hidden = false;
   page = undefined;
@@ -152,14 +146,7 @@ async function draw(repositories: readonly (readonly string[])[] = [PATHS]) {
       </FileChooser.Provider>
     );
   }
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  await act(async () => root.render(run.window(<Page />).element));
-  cleanup = async () => {
-    await act(async () => root.unmount());
-    host.remove();
-  };
+  const { element: host } = await mounted(run.window(<Page />).element);
   const view = body as HTMLDivElement | null;
   if (view === null) throw new Error("No view drawn");
   Object.defineProperty(view, "clientHeight", { value: VIEW });

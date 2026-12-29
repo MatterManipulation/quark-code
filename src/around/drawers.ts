@@ -28,9 +28,9 @@ import type { MembershipId, ThreadId } from "../stored/ids.ts";
 import { exists, Paths } from "../stored/paths.ts";
 import { published, type Reading, Store } from "../stored/store.ts";
 import { type Drawers as DrawerStates, NEW_DRAWER, type TerminalRow } from "../stored/terminals.ts";
-import type { Thread } from "../stored/threads.ts";
+import type { Membership, Thread } from "../stored/threads.ts";
 import type { ThreadNotFound } from "../threads/service.ts";
-import { Threads } from "../threads/threads.ts";
+import { syncedOnDelete, Threads } from "../threads/threads.ts";
 import { drawerService, TerminalNotOpened } from "./drawer-service.ts";
 import { FolderGone } from "./service.ts";
 
@@ -110,12 +110,7 @@ export class Drawers extends Context.Service<
         Stream.runForEach((now) => standing.set(now)),
         Effect.forkScoped,
       );
-      // A thread gone takes its row (the cascade): the copy follows.
-      yield* threads.deleted.changes.pipe(
-        Stream.drop(1),
-        Stream.runForEach(() => sync.pipe(Effect.ignore)),
-        Effect.forkScoped,
-      );
+      yield* syncedOnDelete(threads, sync);
 
       /** The thread's row as kept, or a new drawer's. */
       const rowOf = (thread: ThreadId) =>
@@ -151,18 +146,14 @@ export class Drawers extends Context.Service<
           const kept = yield* chosen.of(thread.id);
           const membership = present.find((each) => each.id === kept) ?? present[0];
           if (membership === undefined) return yield* new FolderGone();
-          return membership.id;
+          return membership;
         });
-      const membershipOf = (thread: Thread, id: MembershipId) =>
-        thread.repositories.find((each) => each.id === id);
       /** Where a terminal in `membership` opens (its worktree's folder, named
        * on its row); the thread's folder for none. */
-      const folderOf = (thread: Thread, membership: MembershipId | null) =>
+      const folderOf = (thread: Thread, named: Membership | null) =>
         Effect.gen(function* () {
-          const named = membership === null ? undefined : membershipOf(thread, membership);
-          if (membership !== null && named === undefined) return yield* new FolderGone();
           const folder =
-            named === undefined ? paths.thread(thread.id) : paths.worktree(thread.id, named.folder);
+            named === null ? paths.thread(thread.id) : paths.worktree(thread.id, named.folder);
           if (!(yield* exists(folder))) return yield* new FolderGone();
           return folder;
         });
@@ -193,7 +184,8 @@ export class Drawers extends Context.Service<
         show: (id) =>
           Effect.gen(function* () {
             const thread = yield* threads.find(id);
-            const membership = yield* worktreeOf(thread);
+            const named = yield* worktreeOf(thread);
+            const membership = named?.id ?? null;
             const kept = yield* rowOf(id);
             if (kept.terminal !== null) {
               if (kept.membership === membership) {
@@ -209,7 +201,7 @@ export class Drawers extends Context.Service<
                 return gluon;
               }
             }
-            const folder = yield* folderOf(thread, membership);
+            const folder = yield* folderOf(thread, named);
             const name = terminalName(thread.title);
             const opened = yield* terminals
               .open({ cwd: folder, show: false, ...(name ? { name } : {}) })

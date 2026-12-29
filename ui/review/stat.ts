@@ -1,5 +1,5 @@
 // What a repository's changed files add up to, as the Changes overview and
-// the header's switcher say it: files, lines added and removed, and how many
+// the details card say it: files, lines added and removed, and how many
 // the person marked Viewed. Counted over the files shown (tests left out
 // while the panel hides them), from the first page the panel reads.
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";

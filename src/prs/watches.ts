@@ -38,7 +38,7 @@ import type { Thread } from "../stored/threads.ts";
 import type { WatchFaces, WatchRow } from "../stored/watches.ts";
 import { ThreadAgents } from "../threads/agents.ts";
 import type { ThreadNotFound } from "../threads/service.ts";
-import { Threads } from "../threads/threads.ts";
+import { syncedOnDelete, Threads } from "../threads/threads.ts";
 import { PullRequests } from "./prs.ts";
 import { isBusy, pauseNotice, personSpoke, wakeNotice } from "./watch-signals.ts";
 
@@ -328,12 +328,7 @@ export class Watches extends Context.Service<
         Effect.forkScoped,
       );
 
-      // A thread deleted takes its row with it (the cascade): resync from DB only on deletes.
-      yield* threads.deleted.changes.pipe(
-        Stream.drop(1),
-        Stream.runForEach(() => sync.pipe(Effect.ignore)),
-        Effect.forkScoped,
-      );
+      yield* syncedOnDelete(threads, sync);
 
       return Watches.of({
         state,

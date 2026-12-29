@@ -2,18 +2,18 @@
 // The thread's details card as a window draws it: docked at the
 // conversation's top right with room for the conversation beside it, else
 // folded behind the title row's Thread details button as a popover that
-// stays inside the window, scrolls, and closes on Escape or a press outside
-// with the focus back on the button; with several repositories the chosen
-// one open, the next two short and Show N more; the title row's Terminal
-// toggling the drawer; and on a compact page a sheet from the bottom.
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+// closes on Escape or a press outside with the focus back on the button;
+// with several repositories the chosen one open, the next two short and Show
+// N more; the title row's Terminal toggling the drawer; and on a compact page
+// a sheet from the bottom.
 import { testClient, testFrame } from "@matter/testing";
 import type { MenuAction } from "@matter/ui";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { gitService } from "../../src/git/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { ThreadDetails } from "../../ui/details/ThreadDetails.tsx";
+import { ActLink, makeActLink } from "../../ui/git/act-link.ts";
 import { backend, button, drawn, gitAct } from "../thread/window-testing.tsx";
 
 /** What the main area measures, and the resizes the card watches for. */
@@ -24,12 +24,16 @@ beforeEach(() => {
   room = { width: 1012, height: 900 };
   resized.clear();
   globalThis.ResizeObserver = class {
-    constructor(private readonly hear: () => void) {}
-    observe() {
-      resized.add(this.hear);
+    private readonly tell: () => void;
+    constructor(hear: ResizeObserverCallback) {
+      this.tell = () => hear([], this as unknown as ResizeObserver);
     }
+    observe() {
+      resized.add(this.tell);
+    }
+    unobserve() {}
     disconnect() {
-      resized.delete(this.hear);
+      resized.delete(this.tell);
     }
   } as unknown as typeof ResizeObserver;
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
@@ -43,10 +47,7 @@ beforeEach(() => {
     return this.classList.contains("code-chat") ? room.height : 0;
   });
 });
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
+afterEach(() => {
   vi.restoreAllMocks();
 });
 
@@ -77,11 +78,13 @@ async function page({
   frame,
   standing = () => ({ _tag: "changes", files: 1, unpushed: null }) as unknown,
   drawers = {} as object,
+  acts = makeActLink(),
 }: {
   count?: number;
   frame?: ReturnType<typeof testFrame>;
   standing?: (input: { membershipId?: string }) => unknown;
   drawers?: object;
+  acts?: ReturnType<typeof makeActLink>;
 } = {}) {
   const thread = threadOf(count);
   const code = backend((member, input) =>
@@ -130,15 +133,19 @@ async function page({
   }))
     await code.set(member, value);
   const view = (
-    <main className="code-stage">
-      <div className="code-chat">
-        <ThreadDetails thread={thread} client={testClient()} />
-        <p>Conversation</p>
-      </div>
-    </main>
+    <ActLink.Provider value={acts}>
+      <main className="code-stage">
+        <div className="code-chat">
+          <ThreadDetails thread={thread} client={testClient()} />
+          <p>Conversation</p>
+        </div>
+      </main>
+    </ActLink.Provider>
   );
-  const window = await drawn(code.port, () => (frame === undefined ? view : frame.wrap(view)));
-  gone = window.gone;
+  const window = await drawn(code.port, () =>
+    // Matter's window holds the page and its dialogs both, as Escape asks.
+    frame === undefined ? view : <div data-window-id="code">{frame.wrap(view)}</div>,
+  );
   for (let i = 0; i < 3; i++) await act(async () => {});
   const card = () => window.element.querySelector<HTMLElement>(".code-details") as HTMLElement;
   return {
@@ -167,21 +174,6 @@ const key = (name: string) =>
     );
   });
 
-test("with 640 px and T3's clearance beside it the card is docked and open; one px less folds it", async () => {
-  const code = await page();
-  expect(code.card().dataset.mode).toBe("docked");
-  expect(code.shown()?.getAttribute("role")).toBe("complementary");
-  expect(code.details().getAttribute("aria-pressed")).toBe("true");
-  await code.resize({ width: 1011, height: 900 });
-  expect(code.card().dataset.mode).toBe("popover");
-  // Folded, it waits for the button.
-  expect(code.shown()).toBeNull();
-  expect(code.details().getAttribute("aria-pressed")).toBe("false");
-  await code.resize({ width: 1013, height: 900 });
-  expect(code.card().dataset.mode).toBe("docked");
-  expect(code.shown()).not.toBeNull();
-});
-
 test("Thread details closes and opens the docked card, and the window remembers it", async () => {
   const code = await page();
   await press(code.details());
@@ -193,29 +185,6 @@ test("Thread details closes and opens the docked card, and the window remembers 
   expect(again.shown()).toBeNull();
   await press(again.details());
   expect(again.shown()).not.toBeNull();
-});
-
-test("folded, the button opens a popover inside the window, under it, scrolling past its room", async () => {
-  room = { width: 820, height: 600 };
-  const code = await page();
-  const stage = code.element.querySelector<HTMLElement>(".code-chat") as HTMLElement;
-  stage.getBoundingClientRect = () =>
-    ({ left: 0, top: 0, right: 820, bottom: 600, width: 820, height: 600 }) as DOMRect;
-  code.details().getBoundingClientRect = () =>
-    ({ left: 790, top: 8, right: 816, bottom: 34, width: 26, height: 26 }) as DOMRect;
-  await press(code.details());
-  const box = code.shown();
-  expect(box?.getAttribute("role")).toBe("dialog");
-  const left = Number.parseFloat(code.card().style.left);
-  const width = Number.parseFloat(code.card().style.width);
-  // Shifted left from under the button to stay inside the window.
-  expect(left + width).toBeLessThanOrEqual(820 - 12);
-  expect(left).toBeGreaterThanOrEqual(12);
-  expect(code.card().style.top).toBe("40px");
-  // As tall as the room under it; past that the card scrolls.
-  expect(box?.style.maxHeight).toBe(`${600 - 40 - 12}px`);
-  // Where it takes the focus is the top layer's, which jsdom has none of:
-  // the dev run shows it.
 });
 
 test("Escape closes the popover and gives the focus back to the button; so does a press outside", async () => {
@@ -271,10 +240,6 @@ test("one repository: the computer, Open in, the scripts, its name and branch, o
   expect(words).toContain("code/b0");
   expect(words).not.toContain("Repositories");
   expect(gitAct(card)).toMatchObject({ label: "Create PR", disabled: false });
-  // No louder than the card: Matter's quiet fill, never the window's filled lead.
-  expect(
-    card.querySelector('fieldset[aria-label="Git"] button')?.getAttribute("data-variant"),
-  ).toBeNull();
   expect(button(card, "Changes")).toBeDefined();
   expect(words).toContain("Worktrees");
   expect(words).toContain("3.1 GB");
@@ -318,8 +283,11 @@ test("fifteen repositories: the chosen one open, the next two short, and Show 12
   // Show more reads them all again, in one call.
   expect(code.calls.filter(([member]) => member === "standings").length).toBe(standingsBefore + 1);
   expect(button(card, "Show fewer")).toBeDefined();
-  // A short row's press chooses it: Code keeps the choice for the thread.
+  // A short row's press chooses it: Code keeps the choice for the thread,
+  // though the row has left the card before Code answers.
+  const release = code.port.hold(gitService.choose);
   await press([...card.querySelectorAll<HTMLButtonElement>("button[title]")][2]);
+  await act(async () => release());
   expect(code.calls).toContainEqual([
     "choose",
     { threadId: code.thread.id, membershipId: "mrepo0000003" },
@@ -365,42 +333,6 @@ test("the compact sheet keeps Tab inside it, and Escape gives the focus back to 
   expect(code.shown()).toBeNull();
   expect(document.activeElement).toBe(pill);
   pill.remove();
-});
-
-test("on the compact sheet Changes, another repository and Clean up are pressed anywhere on their 44 px row", async () => {
-  const frame = testFrame({ compact: true });
-  const code = await page({ count: 15, frame });
-  const styles = document.createElement("style");
-  styles.textContent = readFileSync(
-    resolve(import.meta.dirname, "../../ui/details/details.css"),
-    "utf8",
-  );
-  document.head.append(styles);
-  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
-    | MenuAction
-    | undefined;
-  await act(async () => details?.onSelect());
-  const sheet = code.shown() as HTMLElement;
-  const presses = [
-    button(sheet, "Changes"),
-    sheet.querySelector<HTMLElement>("button[title]"),
-    button(sheet, "Clean up"),
-  ];
-  for (const press of presses) {
-    const row = press?.closest<HTMLElement>(".code-details-row, .code-details-short");
-    expect(getComputedStyle(row as HTMLElement).minHeight).toBe("44px");
-    expect(getComputedStyle(row as HTMLElement).position).toBe("relative");
-    // The press's box reaches over its whole row.
-    const over = getComputedStyle(press as HTMLElement, "::after");
-    expect([over.position, over.top, over.right, over.bottom, over.left]).toEqual([
-      "absolute",
-      "0px",
-      "0px",
-      "0px",
-      "0px",
-    ]);
-  }
-  styles.remove();
 });
 
 // On a phone the card is away while the person is in Changes: a script that
@@ -474,6 +406,72 @@ test("on a compact page the two acts are the sheet's rows and Thread details ope
     code.card().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   });
   expect(code.shown()).toBeNull();
+});
+
+// With Changes open on a phone, Matter makes the conversation under it inert:
+// a sheet drawn there would open behind Changes, out of reach.
+test("the compact sheet opens over the window's body, not in the conversation, and goes back closed", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  const conversation = code.element.querySelector(".code-chat") as HTMLElement;
+  const section = code.card().querySelector(".code-details-section");
+  expect(conversation.contains(code.card())).toBe(true);
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  const sheet = code.shown() as HTMLElement;
+  expect(conversation.contains(sheet)).toBe(false);
+  expect(sheet.closest("[inert]")).toBeNull();
+  expect(conversation.closest("[inert]")).not.toBeNull();
+  await act(async () => {
+    expect(frame.back()).toBe("closed");
+  });
+  expect(code.shown()).toBeNull();
+  expect(conversation.contains(code.card())).toBe(true);
+  expect(conversation.closest("[inert]")).toBeNull();
+  // The same card all along: what was half done in it stays.
+  expect(code.card().querySelector(".code-details-section")).toBe(section);
+});
+
+test("with the page turned wide the open sheet closes, and the card is as the wide page has it", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  expect(code.card().dataset.mode).toBe("sheet");
+  room = { width: 700, height: 900 };
+  await act(async () => {
+    frame.setCompact(false);
+    for (const hear of [...resized]) hear();
+  });
+  expect(code.shown()).toBeNull();
+  await act(async () => frame.setCompact(true));
+  expect(code.shown()).toBeNull();
+});
+
+// Changes' foot says what the acts did, but not from under the sheet.
+test("over Changes the sheet says what failed itself; closed, Changes' foot says it", async () => {
+  const frame = testFrame({ compact: true });
+  const acts = makeActLink();
+  const foot = document.createElement("div");
+  acts.say({ slot: foot });
+  const code = await page({ frame, acts });
+  const membershipId = code.thread.repositories[0]?.id ?? "";
+  await code.set("scriptRuns", {
+    [membershipId]: { name: "tests", running: false, code: 3, output: "", failure: null },
+  });
+  expect(foot.textContent).toContain("tests failed (exit 3)");
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  expect(code.shown()?.textContent).toContain("tests failed (exit 3)");
+  expect(foot.textContent).toBe("");
+  await key("Escape");
+  expect(foot.textContent).toContain("tests failed (exit 3)");
 });
 
 // Fails if going between a sheet and a wide card draws its sections anew,

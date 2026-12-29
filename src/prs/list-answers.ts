@@ -70,8 +70,10 @@ export const answerOf = (input: {
   readonly sort: ListSort;
   readonly text: string;
   readonly sizes: Sizes;
+  /** Why rows' sizes couldn't be read, if they couldn't: GitHub's alone. */
+  readonly unsized: Failure | null;
 }) => {
-  const { pages, start, text } = input;
+  const { pages, start, text, unsized } = input;
   const merged: ListGroups = {
     authored: pages.flatMap((each) => each.read?.authored ?? []).toSorted(compareByRecency),
     reviewRequested: pages
@@ -98,11 +100,10 @@ export const answerOf = (input: {
   for (const each of pages)
     if (each.read !== null && Object.keys(each.read.next).length > 0)
       going[each.host] = each.read.next;
-  const hostsOf = pages.map(({ host, readAt, failure }) => ({
-    host,
-    readAt,
-    failure: failure === null ? null : agentFailure(failure),
-  }));
+  const hostsOf = pages.map(({ host, readAt, failure }) => {
+    const why = failure ?? (host === "github.com" ? unsized : null);
+    return { host, readAt, failure: why === null ? null : agentFailure(why) };
+  });
   const failures = pages.flatMap((each) =>
     (each.read?.failures ?? []).map(({ repo, failure }) => ({
       repository: `${each.host}/${repo}`,
@@ -146,7 +147,10 @@ export const answerOf = (input: {
       hosts: hostsOf,
       failures,
       untrusted: { authored, reviewRequested },
-      nextStep,
+      nextStep:
+        unsized === null
+          ? nextStep
+          : `Some sizes couldn't be read (github.com's failure says why), so the order counts them as 0. ${nextStep}`,
     },
     next,
   };

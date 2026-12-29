@@ -2,6 +2,7 @@
 // keeps nothing Matter says of it: the windows read where each agent stands
 // from Matter's one list of the agents this run opened (`Agents.statuses`),
 // beside the opens Matter refused, each until an open of that agent succeeds.
+import { isDeepStrictEqual } from "node:util";
 import type { AgentEngine, AgentStatus, MatterFailure } from "@matter/sdk";
 import {
   Agents,
@@ -14,6 +15,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { failureAt } from "../failure.ts";
@@ -22,7 +24,7 @@ import type { StoreFailed } from "../stored/failures.ts";
 import type { ThreadId } from "../stored/ids.ts";
 import { Paths } from "../stored/paths.ts";
 import type { Failure } from "../stored/repositories.ts";
-import { jsonEqual, reconcile } from "../stored/store.ts";
+import { reconcile } from "../stored/store.ts";
 import type { Thread } from "../stored/threads.ts";
 import {
   type AgentLive,
@@ -34,6 +36,8 @@ import {
 import { Threads } from "./threads.ts";
 
 const AGENT_NAME_CODE_POINTS = 64;
+/** How many agents Code opens at once as it starts. */
+const OPENING_AT_ONCE = 4;
 
 /** Each agent by its key: as Matter lists it, or refused, which stands
  * until an open of it succeeds. */
@@ -83,7 +87,7 @@ export class ThreadAgents extends Context.Service<
      * Matter refuses shows failed until an open of it succeeds. */
     readonly open: (thread: Thread) => Effect.Effect<void>;
     /** Opens several threads' agents, listing Matter's agents once for the batch. */
-    readonly openMany: (threads: readonly Thread[], concurrency?: number) => Effect.Effect<void>;
+    readonly openMany: (threads: readonly Thread[]) => Effect.Effect<void>;
     /** Runs `use` on the thread's agent, for anything but a message. */
     readonly use: <A, E>(
       thread: Thread,
@@ -113,7 +117,7 @@ export class ThreadAgents extends Context.Service<
         Stream.runForEach(([statuses, failures]) => {
           const next = liveOf(statuses, failures);
           return Effect.flatMap(state.get, (current) =>
-            jsonEqual(current, next)
+            isDeepStrictEqual(current, next)
               ? Effect.void
               : state.change((draft) => {
                   reconcile(draft, next);
@@ -223,50 +227,34 @@ export class ThreadAgents extends Context.Service<
           }),
         );
 
+      const on = <A, E>(thread: Thread, use: (agent: QuarkAgent) => Effect.Effect<A, E>) =>
+        opened(thread, null).pipe(Effect.flatMap(use), Effect.scoped);
+
       return ThreadAgents.of({
         state,
         make: (thread, target) => opened(thread, target).pipe(Effect.scoped, Effect.asVoid),
         open: (thread) => openWith(thread),
-        openMany: (all, concurrency = 4) =>
-          all.length === 0
-            ? Effect.void
-            : agents.list.pipe(
-                Effect.matchEffect({
-                  onSuccess: (listed) => {
-                    const engines = new Map(listed.map((each) => [each.key, each.engine]));
-                    return Effect.forEach(all, (thread) => openWith(thread, engines), {
-                      concurrency,
-                      discard: true,
-                    });
-                  },
-                  onFailure: () =>
-                    Effect.forEach(all, (thread) => openWith(thread), {
-                      concurrency,
-                      discard: true,
-                    }),
-                }),
-              ),
-        use: (thread, use) => opened(thread, null).pipe(Effect.flatMap(use), Effect.scoped),
+        openMany: (all) =>
+          Effect.flatMap(Effect.option(agents.list), (listed) => {
+            // Unlisted, each looks for its own, and its refusal is kept with it.
+            const engines = Option.isSome(listed)
+              ? new Map(listed.value.map((each) => [each.key, each.engine]))
+              : undefined;
+            return Effect.forEach(all, (thread) => openWith(thread, engines), {
+              concurrency: OPENING_AT_ONCE,
+              discard: true,
+            });
+          }),
+        use: on,
         send: (threadId, work) =>
           threads.lane(threadId)(
-            Effect.flatMap(threads.find(threadId), (thread) => {
-              const on = <A>(message: (agent: QuarkAgent) => Effect.Effect<A, MatterFailure>) =>
-                opened(thread, null).pipe(Effect.flatMap(message), Effect.scoped);
-              return work(thread, {
-                send: (message) => on((agent) => agent.send(message)),
-                tell: (message) => on((agent) => agent.tell(message)),
-                open: (use) =>
-                  opened(thread, null).pipe(
-                    Effect.flatMap((agent) =>
-                      use({
-                        send: (message) => agent.send(message),
-                        tell: (message) => agent.tell(message),
-                      }),
-                    ),
-                    Effect.scoped,
-                  ),
-              });
-            }),
+            Effect.flatMap(threads.find(threadId), (thread) =>
+              work(thread, {
+                send: (message) => on(thread, (agent) => agent.send(message)),
+                tell: (message) => on(thread, (agent) => agent.tell(message)),
+                open: (use) => on(thread, use),
+              }),
+            ),
           ),
       });
     }),

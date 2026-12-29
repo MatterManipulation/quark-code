@@ -24,12 +24,10 @@
 
 import { randomUUID } from "node:crypto";
 import { Poller } from "@matter/sdk/backend";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -37,8 +35,9 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused } from "../domain/hosts/failures.ts";
 import { STATS_PER_REQUEST } from "../domain/hosts/github-list.ts";
 import { Hosts } from "../domain/hosts/hosts.ts";
+import { fallbackCooldownMs } from "../domain/hosts/policy.ts";
 import { type Host, type HostRepo, repoSlug } from "../domain/hosts/repo.ts";
-import { backoff, hostWide, PrLane } from "../domain/prs/lane.ts";
+import { failureIn, hostWide, PrLane } from "../domain/prs/lane.ts";
 import {
   askOf,
   authorFilter,
@@ -56,7 +55,6 @@ import { hostRepo } from "../git/acts.ts";
 import { Connections } from "../repositories/connections.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { RepositoryNotFound } from "../repositories/service.ts";
-import type { StoreFailed } from "../stored/failures.ts";
 import { type Connection, type Failure, hostOf, type Repository } from "../stored/repositories.ts";
 import {
   type HostList,
@@ -144,7 +142,7 @@ const partKey = (part: HostPart, epoch: number, connection: string) =>
 /** When a failure may be asked again: the host's word, else T3's backoff. */
 const waitUntil = (failure: HostFailure, at: number, failures: number) =>
   Math.max(
-    at + backoff(failures),
+    at + fallbackCooldownMs(failures),
     failure instanceof HostRefused && failure.retryAt !== undefined ? failure.retryAt : 0,
   );
 
@@ -245,21 +243,19 @@ export class PrLists extends Context.Service<
   {
     /** Keeps `scope` read at the list's pace while the caller's scope
      * lasts, into `shown`: its first page, and each Load more read since. */
-    readonly show: (
-      scope: ListScope,
-    ) => Effect.Effect<void, StoreFailed | RepositoryNotFound, Scope.Scope>;
+    readonly show: (scope: ListScope) => Effect.Effect<void, RepositoryNotFound, Scope.Scope>;
     /** A shown list as last read. */
     readonly shown: (scope: ListScope) => Stream.Stream<PrList | null>;
     /** Reads on from where a shown list ends, a page more of each host. */
-    readonly more: (scope: ListScope) => Effect.Effect<void, StoreFailed | RepositoryNotFound>;
+    readonly more: (scope: ListScope) => Effect.Effect<void, RepositoryNotFound>;
     /** Reads a shown list again now, whatever was read before: the person's Refresh. */
-    readonly refresh: (scope: ListScope) => Effect.Effect<void, StoreFailed | RepositoryNotFound>;
+    readonly refresh: (scope: ListScope) => Effect.Effect<void, RepositoryNotFound>;
     /** A page of `scope` from `cursors` on (from the start without), a
      * read within its pace answering as held: an agent's read. */
     readonly read: (
       scope: ListScope,
       cursors: ListCursors | null,
-    ) => Effect.Effect<readonly HostPage[], StoreFailed | RepositoryNotFound>;
+    ) => Effect.Effect<readonly HostPage[], RepositoryNotFound>;
     /** Keeps where an agent's list goes on, answering its handle. */
     readonly keep: (continuation: Continuation) => Effect.Effect<string>;
     /** The continuation a handle names, if it is still kept. */
@@ -270,7 +266,7 @@ export class PrLists extends Context.Service<
       kind: "authors" | "labels",
       query: string,
       scope: Pick<ListScope, "host" | "repositoryId">,
-    ) => Effect.Effect<FilterOptions, StoreFailed | RepositoryNotFound>;
+    ) => Effect.Effect<FilterOptions, RepositoryNotFound>;
     /** Code's GitHub pull requests' diff stats, each batch kept for its pace. */
     readonly stats: (refs: readonly PrRef[]) => Effect.Effect<{
       readonly stats: readonly { ref: PrRef; additions: number; deletions: number }[];
@@ -306,15 +302,6 @@ export class PrLists extends Context.Service<
           until: waitUntil(failed.failure, failed.at, failures),
         });
       };
-      const failedOf = <A, E>(exit: { readonly cause: Cause.Cause<E> }) =>
-        Effect.gen(function* () {
-          const failure = Cause.hasDies(exit.cause)
-            ? Option.none()
-            : Cause.findErrorOption(exit.cause);
-          if (Option.isNone(failure))
-            return yield* Effect.failCause(exit.cause).pipe(Effect.orDie) as Effect.Effect<A>;
-          return failure.value;
-        });
 
       /** What each host of `scope` reads, from Code's repositories now. */
       const partsOf = Effect.fn("PrLists.partsOf")(function* (
@@ -434,7 +421,7 @@ export class PrLists extends Context.Service<
                   waits.delete(key);
                   return { repo, read: exit.value, failure: null };
                 }
-                const failure = yield* failedOf<never, HostFailure>(exit);
+                const failure = yield* failureIn(exit.cause);
                 // The host's as a whole holds them all.
                 if (hostWide(failure)) return yield* failure;
                 const at = yield* now;
@@ -471,7 +458,7 @@ export class PrLists extends Context.Service<
             lane.kept("list", key, part.host, work, asked, () => LIST_GAP),
           );
           if (exit._tag === "Success") return { read: exit.value.value, readAt: exit.value.readAt };
-          const failure = yield* failedOf<never, HostFailure>(exit);
+          const failure = yield* failureIn(exit.cause);
           const last = yield* lane.lastFailure("list", key);
           const at = last?.failure === failure ? last.at : yield* now;
           return yield* Effect.fail<Failed>({ failure, at });

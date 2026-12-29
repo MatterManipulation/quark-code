@@ -17,7 +17,7 @@ import { Points } from "./points.ts";
 import type { BranchCommits, Section } from "./service.ts";
 
 /** A failure as a section keeps it, at the time it happened. */
-const failed = (failure: CodedFailure) =>
+export const failed = (failure: CodedFailure) =>
   Effect.map(Clock.currentTimeMillis, (at) => ({
     _tag: "failed" as const,
     failure: failureAt(failure, at),

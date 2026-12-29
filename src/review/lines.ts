@@ -18,7 +18,7 @@ import {
   type LineMessage,
   type LineThread,
 } from "../stored/review.ts";
-import { type Reading, Store } from "../stored/store.ts";
+import { preparedOnce, type Reading, Store } from "../stored/store.ts";
 import type { Thread } from "../stored/threads.ts";
 import { Caller } from "../threads/caller-shape.ts";
 import { Points } from "./points.ts";
@@ -120,19 +120,7 @@ const prepareStatements = (store: (typeof Store)["Service"]) => ({
   ),
 });
 
-const statementsCache = new WeakMap<
-  (typeof Store)["Service"],
-  ReturnType<typeof prepareStatements>
->();
-
-const statements = (store: (typeof Store)["Service"]) => {
-  let cached = statementsCache.get(store);
-  if (cached === undefined) {
-    cached = prepareStatements(store);
-    statementsCache.set(store, cached);
-  }
-  return cached;
-};
+const statements = preparedOnce(prepareStatements);
 
 /** The line thread, refused unless it is one of `thread`'s. */
 export const lineThreadOf = Effect.fn("lineThreadOf")(function* (
@@ -150,10 +138,14 @@ export const lineThreadOf = Effect.fn("lineThreadOf")(function* (
 });
 
 /** Whether another thread's conversation has the id already. */
-export const lineThreadElsewhere = Effect.fn("lineThreadElsewhere")(function* (id: LineThreadId) {
+export const lineThreadElsewhere = Effect.fn("lineThreadElsewhere")(function* (
+  thread: ThreadId,
+  id: LineThreadId,
+) {
   const store = yield* Store;
   const sql = statements(store);
-  return (yield* store.read((db) => db.get(sql.one, id))) !== undefined;
+  const row = yield* store.read((db) => db.get(sql.one, id));
+  return row !== undefined && row.thread_id !== thread;
 });
 
 /** Why message `messageId` can't go on line thread `id`, or none: the one

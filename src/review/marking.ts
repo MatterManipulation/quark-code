@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import type { Guard } from "../allowed.ts";
 import { CARD_ITEMS, CARD_ROWS, CARD_TEXT, codePoints, packedBodies } from "../card-text.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
+import { pathsNamed } from "../paths-named.ts";
 import type { ViewedMark } from "../stored/review.ts";
 import type { Thread } from "../stored/threads.ts";
 import { pointWords } from "./restoring.ts";
@@ -51,7 +52,10 @@ const filesCard = (
             repository: membership.folder,
             paths: own.map((mark) => mark.path),
             // An untick takes the mark away whatever its pair.
-            lines: own.map((mark) => (viewed ? `${mark.pair}  ${mark.path}` : mark.path)),
+            // Quoted as in the row: neither can hold a line break that reads as another file.
+            lines: own.map(({ pair, path }) =>
+              (viewed ? [pair, path] : [path]).map((each) => JSON.stringify(each)).join("  "),
+            ),
           },
         ];
   });
@@ -61,10 +65,7 @@ const filesCard = (
       : `Mark ${files(marks.length)} not viewed?`,
     rows: groups.map(({ repository, paths }) => ({
       label: repository,
-      value:
-        paths.length > NAMED
-          ? `${paths.slice(0, NAMED).join(", ")}, and ${paths.length - NAMED} more`
-          : paths.join(", "),
+      value: pathsNamed(paths, NAMED),
     })),
     ...(viewed || marks.length > NAMED
       ? {
