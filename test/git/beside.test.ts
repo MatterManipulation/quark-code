@@ -1,6 +1,6 @@
 // What the person's own commit, push or merge holds up while its hook or the
 // network takes its time: another of those in the repository, a new worktree's
-// setup. No start, restore or fetch.
+// setup, and a subagent's worktree of the same thread. No start, restore or fetch.
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
@@ -11,6 +11,7 @@ import { gitService } from "../../src/git/service.ts";
 import { threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
+import { copyFolder, opened, planned } from "../copies-testing.ts";
 import { tempDir, write } from "../domain/testing.ts";
 import {
   commit,
@@ -225,6 +226,23 @@ describe.skipIf(process.platform === "win32")("A setup begun while a commit runs
       yield* quark.call(threadsService.runSetup, { membershipId: membership.id });
       assert.strictEqual((yield* setupEnded(quark, id, membership.id)).setup?._tag, "done");
       assert.isTrue(existsSync(ran));
+    }),
+  );
+});
+
+describe("A subagent's worktree", () => {
+  it.effect("asked for while its thread's commit runs starts from that commit", () =>
+    Effect.gen(function* () {
+      const held = yield* heldCommit;
+      const { quark, one, slow } = held;
+      const asked = yield* Effect.forkScoped(planned(quark, one.at.threadId));
+      // Long enough to have taken its branch, had it not waited.
+      yield* Effect.promise(() => new Promise((later) => setTimeout(later, 500)));
+      yield* held.release;
+      const { commit: made } = yield* Fiber.join(slow);
+      const { copy } = yield* Fiber.join(asked);
+      yield* opened(quark, copy);
+      assert.strictEqual(git(copyFolder(quark, copy), "rev-parse", "HEAD"), made);
     }),
   );
 });
