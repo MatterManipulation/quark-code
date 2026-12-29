@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import type { Credential } from "../../../src/domain/hosts/api.ts";
 import {
-  briefsOf,
+  badgesOf,
   searchPrs,
   searchQuery,
   statsOf,
@@ -230,67 +230,44 @@ describe("GitHub's diff stats for listed rows", () => {
       );
     }),
   );
+});
 
-  it.effect("reads many pull requests' badges in one request, a missing one alone left out", () =>
+describe("GitHub's badges for the background's light read", () => {
+  it.effect("reads each state in one request, each at its place, null for one it can't find", () =>
     Effect.gen(function* () {
-      const pull = (change: object) => ({
-        pullRequest: {
-          title: "One",
-          state: "OPEN",
-          isDraft: false,
-          headRefOid: "abc1234",
-          baseRefName: "main",
-          mergeable: "MERGEABLE",
-          mergeStateStatus: "CLEAN",
-          latestOpinionatedReviews: { nodes: [{ state: "APPROVED" }] },
-          commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
-          ...change,
-        },
-      });
-      const bodies: { query: string; variables: Record<string, unknown> }[] = [];
-      let text = JSON.stringify({
-        data: {
-          p0: pull({}),
-          p1: null,
-          p2: pull({ state: "MERGED" }),
-          p3: pull({
-            mergeStateStatus: "BLOCKED",
-            isDraft: true,
-            latestOpinionatedReviews: {
-              nodes: [{ state: "APPROVED" }, { state: "CHANGES_REQUESTED" }],
-            },
-            commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
-          }),
-        },
-        errors: [{ type: "NOT_FOUND", path: ["p1"], message: "Could not resolve" }],
+      const queries: string[] = [];
+      const pull = (state: string, isDraft = false) => ({
+        pullRequest: { title: `${state} one`, state, isDraft },
       });
       const layer = Layer.succeed(Http, {
         send: (request) =>
           Effect.sync(() => {
-            bodies.push(JSON.parse(request.body ?? "{}"));
-            return { status: 200, headers: {}, text };
+            queries.push(JSON.parse(request.body ?? "{}").query);
+            const data = {
+              p0: pull("OPEN"),
+              p1: null,
+              p2: pull("OPEN", true),
+              p3: pull("MERGED"),
+              p4: pull("CLOSED", true),
+            };
+            const errors = [{ type: "NOT_FOUND", path: ["p1"], message: "Could not resolve" }];
+            return { status: 200, headers: {}, text: JSON.stringify({ data, errors }) };
           }),
       });
-      const odd = { host: "github.com", owner: 'a"b', name: "x){y}" } as const;
-      const refs = [1, 2, 3, 4].map((number) => ({ repo: odd, number }));
-      const briefs = yield* briefsOf(credential, refs).pipe(Effect.provide(layer));
-      assert.lengthOf(bodies, 1);
-      // Names go as variables, never into the query.
-      assert.notInclude(bodies[0]?.query, odd.name);
-      assert.strictEqual(bodies[0]?.variables.n3, odd.name);
-      assert.deepStrictEqual(
-        briefs.map((each) => each && [each.state, each.checks, each.verdict, each.canMerge]),
-        [
-          ["open", "passing", "approved", true],
-          undefined,
-          ["merged", "passing", "approved", false],
-          ["draft", null, "changes_requested", false],
-        ],
-      );
-      // Nothing answered at all is the request's failure, not four missing ones.
-      text = JSON.stringify({ data: null, errors: [{ message: "Something went wrong" }] });
-      const failed = yield* Effect.flip(briefsOf(credential, refs).pipe(Effect.provide(layer)));
-      assert.strictEqual(failed._tag, "HOST_REFUSED");
+      const repo = { host: "github.com", owner: ME, name: "review-sandbox" } as const;
+      const badges = yield* badgesOf(
+        credential,
+        [1, 2, 3, 4, 5].map((number) => ({ repo, number })),
+      ).pipe(Effect.provide(layer));
+      assert.deepStrictEqual(badges, [
+        { title: "OPEN one", state: "open" },
+        null,
+        { title: "OPEN one", state: "draft" },
+        { title: "MERGED one", state: "merged" },
+        { title: "CLOSED one", state: "closed" },
+      ]);
+      assert.lengthOf(queries, 1);
+      assert.include(queries[0], "{title state isDraft}");
     }),
   );
 });

@@ -77,7 +77,6 @@ import { draftCommit, draftPr } from "./drafts.ts";
 import { mergeOrigin } from "./merge-origin.ts";
 import {
   gitService,
-  lastSaidOf,
   NoPr,
   NoWorktree,
   PrMethodNotAllowed,
@@ -173,7 +172,8 @@ export const gitActs = Effect.gen(function* () {
       return branch === null ? ({ _tag: "planned" } as const) : { _tag: "present", branch };
     });
 
-  /** The membership named, of the thread named, and its kept pull request. */
+  /** The membership named, of the thread named, and its kept pull request
+   * with what its host last said of it. */
   const kept = Effect.fn("Git.kept")(function* (input: At) {
     const { thread, membership } = yield* threads.membership(input.membershipId);
     if (thread.id !== input.threadId) return yield* new MembershipNotFound();
@@ -182,15 +182,8 @@ export const gitActs = Effect.gen(function* () {
     const branch = yield* branchNow(thread, membership);
     const pr = onBranch(yield* pulls.of(input.membershipId), branch);
     if (pr === null) return yield* new NoPr();
-    return { thread, pr };
-  });
-
-  /** `ref`'s status as last read, for an agent or a write: read again where a
-   * light read has said something since, and that read's failure is theirs. */
-  const statusOf = Effect.fn("Git.statusOf")(function* (ref: PrRef, asked: Asked) {
-    const live = (yield* statuses.state.get)[prKey(ref)];
-    if (live?.brief !== undefined) return yield* prLane.refresh(ref, asked);
-    return live?.status ?? null;
+    const live = (yield* statuses.state.get)[prKey(pr.ref)];
+    return { thread, pr, status: live?.status ?? null };
   });
 
   /** Refuses while the thread's agent runs a turn (`AGENT_WORKING`), unless
@@ -660,11 +653,10 @@ export const gitActs = Effect.gen(function* () {
       .pipe(Effect.map(({ value }) => value));
 
   /** Marks the membership's draft pull request ready, where the host lets Code. */
-  const markReady = Effect.fn(function* (input: At, guard: Guard, asked: Asked) {
-    const { pr } = yield* kept(input);
+  const markReady = Effect.fn(function* (input: At, guard: Guard) {
+    const { pr, status } = yield* kept(input);
     if (!capabilitiesOf(pr.ref.repo.host).actions.includes("ready"))
       return yield* new ReadyOnHost();
-    const status = yield* statusOf(pr.ref, asked);
     if (status?.state !== "draft") return yield* new PrNotOpen();
     yield* permit(pr.ref, "ready");
     yield* guard(hosts.act(pr.ref, { action: "ready" }));
@@ -673,11 +665,7 @@ export const gitActs = Effect.gen(function* () {
 
   /** `pr`'s reference when, as `status` says it, it merges at `given`: only
    * while open, only at that head; with the head read, which the merge sends. */
-  const mergeable = Effect.fn(function* (
-    pr: KeptPr,
-    status: Pick<PrStatus, "state" | "head" | "base"> | null,
-    given: string,
-  ) {
+  const mergeable = Effect.fn(function* (pr: KeptPr, status: PrStatus | null, given: string) {
     const { ref } = pr;
     if (
       pr.mergedAt !== null ||
@@ -812,7 +800,7 @@ export const gitActs = Effect.gen(function* () {
           if (
             now !== null &&
             now.branch === worktree.branch &&
-            lastSaidOf(live[prKey(now.ref)])?.state !== "closed"
+            live[prKey(now.ref)]?.status?.state !== "closed"
           )
             return [];
           const open = yield* Effect.exit(
@@ -841,7 +829,6 @@ export const gitActs = Effect.gen(function* () {
     draftByDefault,
     at,
     kept,
-    statusOf,
     resting,
     readAndKeep,
     look,

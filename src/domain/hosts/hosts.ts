@@ -45,7 +45,7 @@ import type {
   CheckReport,
   GitHubPrRef,
   MergeMethod,
-  PrBrief,
+  PrBadge,
   PrDraft,
   PrRef,
   PrStatus,
@@ -57,6 +57,7 @@ import * as BitbucketList from "./bitbucket-list.ts";
 import {
   type HostFailure,
   HostRefused,
+  RateLimited,
   SignedOut,
   TokenPermissions,
   type TokenUnreadable,
@@ -255,10 +256,11 @@ export class Hosts extends Context.Service<
     readonly prStats: (
       refs: readonly PrRef[],
     ) => Effect.Effect<readonly GitHubList.ListStat[], HostFailure>;
-    /** What one request to GitHub says of each (`briefsOf`). */
-    readonly prBriefs: (
+    /** What one light request to GitHub says of each; null for one it can't
+     * find. A limit that refuses it holds back nothing else. */
+    readonly prBadges: (
       refs: readonly PrRef[],
-    ) => Effect.Effect<readonly (PrBrief | undefined)[], HostFailure>;
+    ) => Effect.Effect<readonly (PrBadge | null)[], HostFailure>;
     // The Code tab's reads, and the review's writes.
     /** A page of its diff, or one commit's: GitHub pages a large one by its
      * files (`page`, from 1); Bitbucket gives the whole at once. */
@@ -739,7 +741,15 @@ export class Hosts extends Context.Service<
         listRepoPrs: (input) =>
           signedIn("bitbucket.org", (each) => BitbucketList.listPrs(each, input)),
         prStats: (refs) => signedIn("github.com", (each) => GitHubList.statsOf(each, refs)),
-        prBriefs: (refs) => signedIn("github.com", (each) => GitHubList.briefsOf(each, refs)),
+        prBadges: (refs) =>
+          signedIn("github.com", (each) =>
+            Effect.provideService(GitHubList.badgesOf(each, refs), HostPolicy, {
+              ...policy,
+              // Its refusal pauses no one: the lane alone leaves it for a while.
+              limited: (_scope, host, said) =>
+                Effect.succeed(new RateLimited({ host, retryAt: said ?? 0 })),
+            }),
+          ),
         diff: (ref, scope) =>
           signedIn(ref.repo.host, (each) =>
             ref.repo.host === "github.com"

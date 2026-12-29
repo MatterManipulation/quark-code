@@ -158,7 +158,7 @@ export const rowOf = (known: Known, now: number): Row => {
       why: `Couldn’t look for its pull request: ${known.notLooked}`,
     };
   const open = kept !== undefined && kept.mergedAt === null;
-  if (open && pr !== null && pr.words.tone === "danger")
+  if (open && pr !== null && pr.words.failed.length > 0)
     return {
       ...base,
       group: "waits",

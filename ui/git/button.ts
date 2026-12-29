@@ -4,8 +4,8 @@
 // command, and what stays picked when the dialog reads the worktree again.
 
 import type { IconName } from "@matter/ui";
-import { type Check, type PrBrief, type PrStatus, prPage } from "../../src/domain/prs/model.ts";
-import { lastSaidOf, type PrLive, type Standing } from "../../src/git/service.ts";
+import { type Check, type PrStatus, prPage } from "../../src/domain/prs/model.ts";
+import type { PrLive, Standing } from "../../src/git/service.ts";
 import { type KeptPr, onBranch } from "../../src/stored/prs.ts";
 import type { WatchFace } from "../../src/stored/watches.ts";
 import { waitsForTrust } from "../trust.ts";
@@ -134,7 +134,7 @@ export const withKeptPr = (
   kept: KeptPr | undefined,
   live: PrLive | undefined,
 ): Standing | undefined => {
-  if (standing === undefined || kept === undefined || lastSaidOf(live)?.state === "closed")
+  if (standing === undefined || kept === undefined || live?.status?.state === "closed")
     return standing;
   if (standing._tag === "pushed" && kept.branch === standing.branch)
     return { _tag: "pr", number: kept.ref.number, page: prPage(kept.ref), branch: kept.branch };
@@ -217,7 +217,6 @@ export const prWordsOf = (kept: KeptPr, live: PrLive | undefined): PrWords => {
   if (kept.mergedAt !== null) return { ...plain, word: "Merged", tone: "ok" };
   if (live?.failure)
     return { ...plain, word: `Couldn’t read its status: ${live.failure.reason}`, tone: "warn" };
-  if (live?.brief) return { ...plain, ...briefWords(live.brief) };
   const status = live?.status ?? null;
   if (status === null)
     return live?.failure
@@ -256,25 +255,6 @@ export const prWordsOf = (kept: KeptPr, live: PrLive | undefined): PrWords => {
     tone:
       status.checks.length > 0 && status.checks.every((c) => c.state === "passed") ? "ok" : null,
   };
-};
-
-/** The same words from a light read, which names no check and counts nothing. */
-const briefWords = ({
-  state,
-  checks,
-  verdict,
-  canMerge,
-}: PrBrief): Pick<PrWords, "word"> & Partial<PrWords> => {
-  if (state === "merged") return { word: "Merged", tone: "ok" };
-  if (state === "closed") return { word: "Closed" };
-  if (checks === "failing") return { word: "Checks failed", tone: "danger", canMerge };
-  if (verdict === "changes_requested") return { word: "Changes requested", tone: "warn", canMerge };
-  if (checks === "pending") return { word: "Checks running", tone: "ok", pulse: true, canMerge };
-  if (state === "draft") return { word: "Draft" };
-  if (verdict === "approved" && canMerge) return { word: "Ready to merge", tone: "ok", canMerge };
-  return checks === "passing"
-    ? { word: "Checks passed", tone: "ok", canMerge }
-    : { word: "Open", canMerge };
 };
 
 const mergeReasonOf = (status: PrStatus): string | null => {

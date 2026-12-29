@@ -180,33 +180,6 @@ export const API = "https://api.github.com/repos/acme/app";
 /** The head GitHub's recorded pull request 15001 is at. */
 export const PR_HEAD = "7c981936881a9e27d0a462d5ee9675701c1dfdbd";
 
-/** What GitHub's one background request says of the pull requests it asks of,
- * in their order: each 15001, open at `PR_HEAD`, but for what `each` changes. */
-export const briefs = (...each: readonly Readonly<Record<string, unknown>>[]) => ({
-  "POST https://api.github.com/graphql#PullRequestBriefs": {
-    body: JSON.stringify({
-      data: Object.fromEntries(
-        each.map((change, at) => {
-          const { title, base } = JSON.parse(fixture("github/pull-15001.json"));
-          const pullRequest = {
-            title,
-            state: "OPEN",
-            isDraft: false,
-            headRefOid: PR_HEAD,
-            baseRefName: base.ref,
-            mergeable: "MERGEABLE",
-            mergeStateStatus: "CLEAN",
-            latestOpinionatedReviews: { nodes: [] },
-            commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
-            ...change,
-          };
-          return [`p${at}`, { pullRequest }];
-        }),
-      ),
-    }),
-  },
-});
-
 /** GitHub's recorded answers for reading pull request 15001, as `acme/app`'s:
  * open, at `PR_HEAD`, with `checks` as its check runs' body. */
 export const prAnswers = (
@@ -226,7 +199,6 @@ export const prAnswers = (
   [`${API}/issues/15001/comments?per_page=100`]: "github/issuecomments-15001.json",
   [`${API}/pulls/15001/comments?per_page=100`]: "github/reviewcomments-15001.json",
   [`${API}/pulls/15001/reviews?per_page=100`]: "github/reviews-15001.json",
-  ...briefs({}),
   // What the signed-in account may do with it, read before a write.
   "POST https://api.github.com/graphql#ViewerPermissions":
     "github/viewer-permissions-hand-built.json",

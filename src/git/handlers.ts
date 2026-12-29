@@ -26,7 +26,7 @@ import { gitActs, hostRepo } from "./acts.ts";
 import { Chosen } from "./chosen.ts";
 import { prCreation } from "./create-pr.ts";
 import { localChanges } from "./local-changes.ts";
-import { gitService, lastSaidOf } from "./service.ts";
+import { gitService } from "./service.ts";
 import { gitToolHandlers } from "./tool-handlers.ts";
 
 /** What a membership's standing is asked with. */
@@ -65,7 +65,7 @@ export const gitHandlers = Effect.gen(function* () {
       const kept = yield* pulls.of(input.membershipId);
       if (
         kept !== null &&
-        lastSaidOf((yield* statuses.state.get)[prKey(kept.ref)])?.state !== "closed" &&
+        (yield* statuses.state.get)[prKey(kept.ref)]?.status?.state !== "closed" &&
         kept.branch === read.pushed.branch
       ) {
         const { pushed: _pushed, ...changes } = read;
@@ -78,7 +78,7 @@ export const gitHandlers = Effect.gen(function* () {
     if (
       kept !== null &&
       kept.branch === read.branch &&
-      lastSaidOf((yield* statuses.state.get)[prKey(kept.ref)])?.state !== "closed"
+      (yield* statuses.state.get)[prKey(kept.ref)]?.status?.state !== "closed"
     )
       return pr(kept.ref, read.branch);
     // Reads at the thread's events stay local; the window looks up on arrival and
@@ -176,7 +176,7 @@ export const gitHandlers = Effect.gen(function* () {
     choose: ({ threadId, membershipId }) => chosen.choose(threadId, membershipId),
     watch: ({ threadId, on }) => watches.turn(threadId, on),
     resume: ({ threadId }) => watches.resume(threadId),
-    markReady: (input) => acts.markReady(input, asIs, "now"),
+    markReady: (input) => acts.markReady(input, asIs),
     refreshPr: Effect.fn(function* (input) {
       const { pr } = yield* acts.kept(input);
       yield* prLane.refresh(pr.ref, "now");

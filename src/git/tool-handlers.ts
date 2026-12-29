@@ -26,7 +26,7 @@ import { refusedForAgents } from "../prs/name.ts";
 import { prNamer } from "../prs/named.ts";
 import { PullRequests } from "../prs/prs.ts";
 import { namedReviewers } from "../prs/reviewers.ts";
-import { PrStatuses } from "../prs/statuses.ts";
+import { liveOf, PrStatuses } from "../prs/statuses.ts";
 import { Watches } from "../prs/watches.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import { settingsTrust } from "../repositories/trusting.ts";
@@ -41,7 +41,7 @@ import { mergeCard, mergeFacts, resumeCard } from "./cards.ts";
 import type { PrCreation } from "./create-pr.ts";
 import { limitWaits } from "./limits.ts";
 import { activityPage, pullRequestPage } from "./pr-pages.ts";
-import { PrNotOpen } from "./service.ts";
+import { type PrLive, PrNotOpen } from "./service.ts";
 import {
   GitDraftUnavailable,
   gitToolsService,
@@ -269,7 +269,7 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
         markPullRequestReady: Effect.fn(function* (given) {
           const { thread: found } = yield* thread(given.threadId);
           const waits = yield* limitWaits;
-          yield* waits(acts.markReady({ ...given, threadId: found.id }, asGit, "paced"));
+          yield* waits(acts.markReady({ ...given, threadId: found.id }, asGit));
           yield* attachThreads(threads, [found.id]);
           return {
             nextStep:
@@ -281,32 +281,36 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
           const { at, pr: named } = yield* namePr(given);
           const works = yield* worksOn(given, at);
           const key = prKey(named.ref);
-          const held = (yield* statuses.state.get)[key] ?? null;
-          // One no thread holds, one asked fresh, or one only a light read has
-          // seen since its status is read on its pace, and that read is the
-          // answer: nothing may hold it any more, so no snapshot follows it.
-          const snapshot =
-            at !== null && given.fresh !== true && held?.brief === undefined
-              ? held
-              : yield* Effect.exit(prLane.refresh(named.ref, "paced")).pipe(
+          // One no thread holds is read on its pace whenever asked, and its
+          // read is the answer: no thread's snapshot follows it.
+          const direct =
+            at === null
+              ? yield* Effect.exit(prLane.refresh(named.ref, "paced")).pipe(
                   Effect.flatMap((exit) =>
-                    Effect.gen(function* () {
-                      const when = yield* Clock.currentTimeMillis;
-                      if (exit._tag === "Success") {
-                        const read = Option.getOrUndefined(yield* laneRead(key));
-                        return { status: exit.value, readAt: read?.readAt ?? when, failure: null };
-                      }
+                    Effect.map(Clock.currentTimeMillis, (when): PrLive => {
+                      if (exit._tag === "Success")
+                        return { status: exit.value, readAt: when, failure: null };
                       const failure = Cause.findErrorOption(exit.cause);
-                      // A status older than the light read is never told.
-                      const last = held?.brief === undefined ? held : null;
                       return {
-                        status: last?.status ?? null,
-                        readAt: last?.readAt ?? null,
+                        status: null,
+                        readAt: null,
                         failure: Option.isSome(failure) ? failureAt(failure.value, when) : null,
                       };
                     }),
                   ),
-                );
+                )
+              : null;
+          // Fresh: read now on the lane, unless it was within its pace.
+          if (given.fresh && at !== null)
+            yield* prLane.refresh(named.ref, "paced").pipe(
+              Effect.catchTag("PR_REFRESH_WAIT", () => Effect.void),
+              Effect.ignore,
+            );
+          // The lane's read itself: the windows' snapshot hears of it a step later.
+          const read = given.fresh && at !== null ? yield* laneRead(key) : Option.none();
+          const snapshot =
+            direct ??
+            (Option.isSome(read) ? liveOf(read.value) : ((yield* statuses.state.get)[key] ?? null));
           // What the viewer may do, held for its pace; a failure is said beside the status.
           const detail = yield* detailOf(named.ref).pipe(
             Effect.map((held) => ({ held, failure: null })),
@@ -337,7 +341,12 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
         readPullRequestActivity: Effect.fn(function* (given) {
           const { at, pr: named } = yield* namePr(given);
           const works = yield* worksOn(given, at);
-          const status = yield* acts.statusOf(named.ref, "paced");
+          const status =
+            at === null
+              ? Option.getOrNull(
+                  Option.flatMap(yield* laneRead(prKey(named.ref)), (read) => read.status),
+                )
+              : (yield* acts.kept(at)).status;
           const activity = yield* prLane.kept(
             "activity",
             prKey(named.ref),

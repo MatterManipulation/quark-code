@@ -126,20 +126,10 @@ export const PrStatus = Schema.Struct({
 });
 export type PrStatus = typeof PrStatus.Type;
 
-/** What the light background read says of a pull request, for its badge and
- * its line. What it leaves out stays as `PrStatus` last said it, or unknown. */
-export const PrBrief = Schema.Struct({
-  title: Schema.String,
-  state: PrState,
-  head: ReadHead,
-  base: Schema.String,
-  /** Null where the host says nothing of them. */
-  checks: Schema.NullOr(Schema.Literals(["passing", "failing", "pending"])),
-  /** Null where none stands. */
-  verdict: Schema.NullOr(Schema.Literals(["approved", "changes_requested"])),
-  canMerge: Schema.Boolean,
-});
-export type PrBrief = typeof PrBrief.Type;
+/** A pull request's badge in the thread list, all the light background read
+ * says: shown while no status is read, and nothing acts on it. */
+export const PrBadge = Schema.Struct({ title: Schema.String, state: PrState });
+export type PrBadge = typeof PrBadge.Type;
 
 /** A pull request on GitHub. */
 export type GitHubPrRef = PrRef & { readonly repo: { readonly host: "github.com" } };

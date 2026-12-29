@@ -5,7 +5,7 @@ import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { prKey } from "../../src/domain/prs/model.ts";
-import { gitService, lastSaidOf } from "../../src/git/service.ts";
+import { gitService } from "../../src/git/service.ts";
 import { fixture, write } from "../domain/testing.ts";
 import { openPulls, PULLS, threadIn, withGitHub } from "../git/git-testing.ts";
 import type { Outside } from "../harness.ts";
@@ -91,7 +91,7 @@ export const readUntil = (
 ) =>
   Effect.gen(function* () {
     yield* TestClock.adjust("1 minute");
-    return yield* quark.until(gitService.prStatuses, (all) => holds(lastSaidOf(all[key])?.state));
+    return yield* quark.until(gitService.prStatuses, (all) => holds(all[key]?.status?.state));
   });
 
 /** Moves Matter's pace on, ten seconds at a time, until the lane has read

@@ -13,12 +13,12 @@ import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { prService } from "../../src/prs/service.ts";
+import { prToolsService } from "../../src/prs/tools-service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { fixture, offScreen, write } from "../domain/testing.ts";
 import {
   API,
   acted,
-  briefs,
   looked,
   openPulls,
   PR_HEAD,
@@ -28,7 +28,7 @@ import {
   withGitHub,
 } from "../git/git-testing.ts";
 import { git, threadOf } from "../threads-testing.ts";
-import { anotherPr, KEY, readUntil, withPr, withPrOn } from "./prs-testing.ts";
+import { anotherPr, KEY, readAgain, readUntil, withPr, withPrOn } from "./prs-testing.ts";
 
 const NONE_ALLOWED = {
   "start-threads": false,
@@ -49,6 +49,58 @@ const checkRun = (name: string, conclusion: "success" | "failure") => ({
     check_runs: [{ name, status: "completed", conclusion, details_url: null, html_url: null }],
   }),
 });
+
+/** GitHub's light read: 15001 in `state`, whatever its full read says. */
+const light = (state: "OPEN" | "MERGED" | "CLOSED") => ({
+  "POST https://api.github.com/graphql#PullRequestBadges": {
+    body: JSON.stringify({
+      data: { p0: { pullRequest: { title: "Light", state, isDraft: false } } },
+    }),
+  },
+});
+/** What each act on 15001 answers, and an agent's read of it. */
+const actsOn = (code: Effect.Success<ReturnType<typeof withPr>>) =>
+  Effect.gen(function* () {
+    const { quark, at } = code;
+    const own = quark.ownAgent((yield* threadOf(quark, at.threadId)).agentKey);
+    const head = { ...at, head: PR_HEAD };
+    const fails = <A, E extends { readonly _tag: string }>(act: Effect.Effect<A, E>) =>
+      Effect.map(Effect.exit(act), Exit.isFailure);
+    const read = yield* own.call(gitToolsService.readPullRequest, at);
+    return {
+      read,
+      failed: {
+        merge: yield* fails(
+          quark.call(prService.merge, { ...head, method: "squash", auto: false }),
+        ),
+        autoMerge: yield* fails(
+          quark.call(prService.merge, { ...head, method: "squash", auto: true }),
+        ),
+        ready: yield* fails(quark.call(gitService.markReady, at)),
+        close: yield* fails(quark.call(prService.act, { ...at, action: "close" })),
+        fixFindings: yield* fails(quark.call(prService.fixFindings, at)),
+        agentMerge: yield* fails(
+          own.call(gitToolsService.mergePullRequest, { ...head, method: "squash" }),
+        ),
+        agentAutoMerge: yield* fails(own.call(prToolsService.enablePullRequestAutoMerge, head)),
+        agentReady: yield* fails(own.call(gitToolsService.markPullRequestReady, at)),
+        agentClose: yield* fails(
+          own.call(prToolsService.setPullRequestState, { ...at, act: "close" }),
+        ),
+      },
+    };
+  });
+const ALL_FAILED = {
+  merge: true,
+  autoMerge: true,
+  ready: true,
+  close: true,
+  fixFindings: true,
+  agentMerge: true,
+  agentAutoMerge: true,
+  agentReady: true,
+  agentClose: true,
+};
 
 const merges = () => ({
   ...prAnswers(),
@@ -195,78 +247,140 @@ describe("Pull request tools", () => {
     }),
   );
 
-  it.effect("read one whole that only the background's light read has seen since", () =>
+  it.effect("go by nothing the background's light read says of one Code couldn't read", () =>
     Effect.gen(function* () {
-      const answers = prAnswers();
-      const { quark, at, sent } = yield* withPr(answers);
-      yield* readUntil(quark, (state) => state === "open");
-      Object.assign(answers, briefs({ title: "Renamed there", isDraft: true }));
-      yield* TestClock.adjust("1 minute");
-      yield* readUntil(quark, (state) => state === "draft");
-      const statusReads = () => sent.filter((each) => each.url.includes("/check-runs?")).length;
-      const before = statusReads();
-      const own = quark.ownAgent((yield* threadOf(quark, at.threadId)).agentKey);
-      const read = yield* own.call(gitToolsService.readPullRequest, at);
-      assert.strictEqual(statusReads(), before + 1);
-      assert.isAbove(read.untrusted.checks.length, 0);
-    }),
-  );
-
-  it.effect("tell and merge by no status older than a light read that found it closed", () =>
-    Effect.gen(function* () {
-      const answers: Record<string, unknown> = merges();
-      const { quark, at, sent } = yield* withPr(answers as ReturnType<typeof merges>);
-      yield* readUntil(quark, (state) => state === "open");
-      const own = quark.ownAgent((yield* threadOf(quark, at.threadId)).agentKey);
-      Object.assign(answers, briefs({ state: "CLOSED" }));
-      answers[`${PULLS}/15001`] = { status: 502, body: "{}" };
-      yield* TestClock.adjust("1 minute");
-      yield* readUntil(quark, (state) => state === "closed");
-      // Its last whole read still says open, and GitHub's REST answers no more.
-      const merge = quark.call(prService.merge, {
-        ...at,
-        head: PR_HEAD,
-        method: "squash",
-        auto: false,
-      });
-      const refused = yield* Effect.flip(merge);
-      assert.strictEqual(refused._tag, "HOST_REFUSED");
-      const failed = yield* own.call(gitToolsService.readPullRequest, at);
-      assert.isNotNull(failed.failure);
-      assert.notStrictEqual(failed.status?.state, "open");
-      assert.isEmpty(failed.untrusted.checks);
-      // It answers again: the read itself is told, though nothing holds it now.
-      answers[`${PULLS}/15001`] = {
-        body: JSON.stringify({ ...JSON.parse(fixture("github/pull-15001.json")), state: "closed" }),
+      const answers: Record<string, unknown> = {
+        ...merges(),
+        ...light("OPEN"),
+        [`${API}/pulls/15001`]: { status: 502, body: "{}" },
       };
-      yield* TestClock.adjust("20 minutes");
-      const read = yield* own.call(gitToolsService.readPullRequest, at);
-      assert.isNull(read.failure);
-      assert.strictEqual(read.status?.state, "closed");
-      assert.isAbove(read.untrusted.checks.length, 0);
-      assert.strictEqual((yield* Effect.flip(merge))._tag, "PR_NOT_OPEN");
-      assert.isFalse(sent.some((each) => each.method === "PUT"));
+      const code = yield* withPr(answers as ReturnType<typeof merges>);
+      const { quark, sent } = code;
+      yield* anotherPr(code, answers, 15002);
+      yield* readUntil(quark, () => true);
+      for (let tick = 0; tick < 4; tick += 1) yield* TestClock.adjust("1 minute");
+      const live = yield* quark.until(
+        gitService.prStatuses,
+        (all) => all[KEY]?.badge !== undefined,
+      );
+      // The badge alone says open: no status does.
+      assert.deepStrictEqual(live[KEY]?.badge, { title: "Light", state: "open" });
+      assert.isNull(live[KEY]?.status);
+      const before = sent.length;
+      const { failed, read } = yield* actsOn(code);
+      assert.deepStrictEqual(failed, ALL_FAILED);
+      assert.isNull(read.status);
+      assert.isNotNull(read.failure);
+      const wrote = sent
+        .slice(before)
+        .filter((each) => each.method !== "GET" && !each.url.endsWith("/graphql"));
+      assert.isEmpty(wrote);
     }),
   );
 
-  it.effect("keep a merge the background's light read finds, and settle its thread", () =>
+  it.effect(
+    "refuse to act on one the light read found closed, and tell why it couldn't be read",
+    () =>
+      Effect.gen(function* () {
+        const answers: Record<string, unknown> = { ...merges(), ...light("OPEN") };
+        const code = yield* withPr(answers as ReturnType<typeof merges>);
+        const { quark, sent } = code;
+        yield* anotherPr(code, answers, 15002);
+        yield* readUntil(quark, (state) => state === "open");
+        Object.assign(answers, light("CLOSED"), {
+          [`${API}/pulls/15001`]: { status: 502, body: "{}" },
+          // What GitHub says to a merge of a closed one.
+          [`PUT ${PULLS}/15001/merge`]: {
+            status: 405,
+            body: '{"message":"Pull Request is not mergeable"}',
+          },
+        });
+        for (let tick = 0; tick < 3; tick += 1) yield* TestClock.adjust("1 minute");
+        const live = yield* quark.until(gitService.prStatuses, (all) => all[KEY]?.failure != null);
+        // Its status is still the last one read, never the light read's.
+        assert.strictEqual(live[KEY]?.status?.state, "open");
+        assert.isUndefined(live[KEY]?.badge);
+        const { failed, read } = yield* actsOn(code);
+        assert.deepStrictEqual(failed, ALL_FAILED);
+        assert.isNotNull(read.failure);
+        // Read again, it is closed: no act goes by the older status.
+        const pull = JSON.parse(fixture("github/pull-15001.json"));
+        answers[`${API}/pulls/15001`] = { body: JSON.stringify({ ...pull, state: "closed" }) };
+        for (let tick = 0; tick < 3; tick += 1) yield* TestClock.adjust("10 minutes");
+        yield* readUntil(quark, (state) => state === "closed");
+        const before = sent.length;
+        const after = yield* actsOn(code);
+        assert.isTrue(after.failed.merge && after.failed.autoMerge && after.failed.ready);
+        assert.isTrue(after.failed.agentMerge && after.failed.agentReady);
+        assert.strictEqual(after.read.status?.state, "closed");
+        assert.isFalse(sent.slice(before).some((each) => each.method === "PUT"));
+      }),
+  );
+
+  it.effect("keep a merge once a full read says it, never on the light read's word", () =>
     Effect.gen(function* () {
-      const answers = prAnswers();
-      const { quark, at, sent } = yield* withPr(answers);
+      const answers: Record<string, unknown> = { ...merges(), ...light("OPEN") };
+      const code = yield* withPr(answers as ReturnType<typeof merges>);
+      const { quark, at } = code;
+      yield* anotherPr(code, answers, 15002);
       yield* readUntil(quark, (state) => state === "open");
-      Object.assign(answers, briefs({ state: "MERGED" }));
-      const pulls = () => sent.filter((each) => each.url === `${PULLS}/15001`).length;
-      const before = pulls();
+      Object.assign(answers, light("MERGED"));
+      for (let tick = 0; tick < 4; tick += 1) yield* TestClock.adjust("1 minute");
+      const kept = Effect.map(
+        quark.read(gitService.pullRequests),
+        (all) => all[at.membershipId]?.mergedAt ?? null,
+      );
+      assert.isNull(yield* kept);
+      const pull = JSON.parse(fixture("github/pull-15001.json"));
+      answers[`${API}/pulls/15001`] = {
+        body: JSON.stringify({ ...pull, state: "closed", merged: true }),
+      };
       yield* TestClock.adjust("2 minutes");
       yield* quark.until(gitService.pullRequests, (all) => all[at.membershipId]?.mergedAt != null);
       yield* quark.until(threadsService.threads, (all) =>
         all.some((each) => each.id === at.threadId && each.place._tag === "settled"),
       );
-      assert.strictEqual(pulls(), before);
-      // Merged, nothing holds it: no light read asks of it again.
-      const asked = sent.length;
-      yield* TestClock.adjust("5 minutes");
-      assert.strictEqual(sent.length, asked);
+    }),
+  );
+
+  it.effect("lose no background read to a limit that refuses the light one", () =>
+    Effect.gen(function* () {
+      const limits = [
+        {
+          headers: {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "7200",
+          },
+          body: '{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}',
+        },
+        {
+          status: 403,
+          headers: { "retry-after": "3600" },
+          body: '{"message":"You have exceeded a secondary rate limit."}',
+        },
+      ];
+      for (const limit of limits)
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const answers: Record<string, unknown> = {
+              ...merges(),
+              "POST https://api.github.com/graphql#PullRequestBadges": limit,
+            };
+            const code = yield* withPr(answers as ReturnType<typeof merges>);
+            yield* anotherPr(code, answers, 15002);
+            yield* readUntil(code.quark, (state) => state === "open");
+            const lights = () =>
+              code.sent.filter((each) => JSON.stringify(each.body)?.includes("RequestBadges"));
+            const pulls = () => code.sent.filter((each) => /\/pulls\/1500[12]$/.test(each.url));
+            for (let tick = 0; tick < 3; tick += 1) yield* readAgain(code.quark);
+            assert.lengthOf(lights(), 1);
+            const before = pulls().length;
+            for (let tick = 0; tick < 2; tick += 1) yield* readAgain(code.quark);
+            assert.isAbove(pulls().length, before + 1);
+          }),
+        );
     }),
   );
 
@@ -439,8 +553,6 @@ describe("Pull request tools", () => {
         answers[`${PULLS}/15001`] = {
           body: JSON.stringify({ ...JSON.parse(fixture("github/pull-15001.json")), draft: true }),
         };
-        Object.assign(answers, briefs({ isDraft: true }));
-        yield* TestClock.adjust("1 minute");
         yield* readUntil(quark, (state) => state === "draft");
         const asked = quark.asked.length;
         const draft = yield* Effect.flip(

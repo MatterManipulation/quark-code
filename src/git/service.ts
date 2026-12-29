@@ -46,7 +46,7 @@ import {
 import {
   MERGE_METHOD_LABELS,
   MergeMethodSchema,
-  PrBrief,
+  PrBadge,
   PrState,
   PrStatus,
 } from "../domain/prs/model.ts";
@@ -185,14 +185,10 @@ export const PrLive = Schema.Struct({
   readAt: Schema.NullOr(Schema.Finite),
   failure: Schema.NullOr(Failure),
   retryAt: Schema.optionalKey(Schema.Finite),
-  /** What a light background read has said since `status`. */
-  brief: Schema.optionalKey(PrBrief),
+  /** Its badge from a light read, only while `status` is null. */
+  badge: Schema.optionalKey(PrBadge),
 });
 export type PrLive = typeof PrLive.Type;
-
-/** What its host last said a pull request is, by whichever read. */
-export const lastSaidOf = (live: PrLive | undefined): PrBrief | PrStatus | null =>
-  live?.brief ?? live?.status ?? null;
 
 export class NoPr extends CodedError<NoPr>()("NO_PR", {
   message: "Code knows no pull request from this branch yet.",
@@ -475,7 +471,6 @@ export const gitService = defineService("git", {
       StoreFailed,
       NoPr,
       PrNotOpen,
-      PrRefreshWait,
       ReadyOnHost,
       ...prWriteChecks,
       PrHeadMoved,
