@@ -10,6 +10,10 @@
 .code-chat {
   position: relative;
 }
+/* What holds the card in its place is no box of its own. */
+.code-details-slot {
+  display: contents;
+}
 /* Docked, it rests at the right in the middle of the window's height,
    however tall its words or the window are (Alex, 2026-12-06: T3 puts it at
    the top), never nearer an edge than its gap. */
@@ -27,11 +31,12 @@
    width, its gap and 32 px. Its scroller still reaches the window's edge,
    as T3's does: the transcript reaches under the clearance and pads its
    words clear of it, so they and the message box stay where they were. */
-.code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) {
+.code-chat:has(> .code-details-slot .code-details[data-mode="docked"]:not([hidden])) {
   --code-details-clear: calc(280px + 12px + 32px);
   padding-inline-end: var(--code-details-clear);
 }
-.code-chat:has(> .code-details[data-mode="docked"]:not([hidden])) .conversation-transcript {
+.code-chat:has(> .code-details-slot .code-details[data-mode="docked"]:not([hidden]))
+  .conversation-transcript {
   margin-inline-end: calc(-1 * var(--code-details-clear));
   padding-inline-end: calc(var(--conversation-gutter) + var(--code-details-clear));
 }
@@ -302,17 +307,18 @@
   padding: 4px 8px;
 }
 
-/* A compact page's sheet, over the thread from the bottom: a shade over the
-   rest, a grab handle, rows a thumb takes, and room for the home indicator. */
+/* A compact page's sheet, from the bottom over the window's body: Matter's
+   scrim is under it, so it adds no shade of its own. A grab handle, rows a
+   thumb takes, and room for the home indicator. */
 .code-details[data-mode="sheet"] {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 40;
   display: flex;
   align-items: flex-end;
   width: auto;
   height: auto;
-  background: color-mix(in srgb, var(--matter-shadow-color) 45%, transparent);
+  background: transparent;
 }
 .code-details[data-mode="sheet"] .code-details-card {
   max-height: 85%;

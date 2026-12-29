@@ -41,7 +41,7 @@ import type { Membership, Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { gitAct } from "../acts/head.ts";
 import { isWorking } from "../acts/place.ts";
-import { useDetailsReveal } from "../details/reveal.ts";
+import { DetailsOver, useDetailsReveal } from "../details/reveal.ts";
 import { problemOf } from "../failure.ts";
 import { followRevision, usePrReadCache } from "../kept-reads.ts";
 import { isMerged } from "../list/thread-list-state.ts";
@@ -247,6 +247,9 @@ function OnRepository({
   const [failure, setFailure] = useState<Failure | null>(null);
   const { again } = standing;
   const { showEndPanel } = useSidebar();
+  const putSheetAway = useContext(DetailsOver);
+  // The thread's banner is under Changes, or under the card's own sheet.
+  const bannerCovered = covered || putSheetAway !== null;
   const reveal = useDetailsReveal();
   // Refused for the person's trust: the thread's banner says it, not this.
   const readRefused = useRefusedForTrust(
@@ -383,6 +386,7 @@ function OnRepository({
       // The pull request's own tab beside the thread; Open on GitHub is its number there.
       location.change?.({ panel: "pr", pr: membership.id, held: undefined });
       showEndPanel();
+      putSheetAway?.();
     } else if (face.action === "push" && now._tag === "unpushed") setPushing(now.head);
   };
   const shownHead =
@@ -488,7 +492,7 @@ function OnRepository({
               </Button>
             </Failed>
           )}
-          {standing.kind === "failed" && (!readRefused || covered) && (
+          {standing.kind === "failed" && (!readRefused || bannerCovered) && (
             <Failed problem={standing.problem}>
               <Button
                 size="sm"
@@ -509,7 +513,7 @@ function OnRepository({
             </p>
           )}
           {/* What the act ended in, unless the banner that says it is over Changes. */}
-          {failure !== null && (!actRefused || covered) && (
+          {failure !== null && (!actRefused || bannerCovered) && (
             <Failed
               problem={{
                 message: failure.message,
@@ -587,7 +591,10 @@ function OnRepository({
 export function GitButton({ thread, shown = true }: { thread: Thread; shown?: boolean }) {
   const { membership: chosen, present } = useChosen(thread);
   const compact = useCompact();
-  const inView = useActLink("inView");
+  const sheet = useContext(DetailsOver);
+  const inChanges = useActLink("inView");
+  // Over Changes, the card's sheet acts on the repository it shows.
+  const inView = sheet === null ? inChanges : null;
   // The one in view in Changes, held there while its act runs or failed, so
   // a scroll ends and hides nothing; else the one the card has chosen.
   const [held, setHeld] = useState<{ readonly id: MembershipId; readonly hold: Hold } | null>(null);

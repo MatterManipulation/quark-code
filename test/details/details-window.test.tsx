@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { gitService } from "../../src/git/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { ThreadDetails } from "../../ui/details/ThreadDetails.tsx";
+import { ActLink, makeActLink } from "../../ui/git/act-link.ts";
 import { backend, button, drawn, gitAct } from "../thread/window-testing.tsx";
 
 /** What the main area measures, and the resizes the card watches for. */
@@ -77,11 +78,13 @@ async function page({
   frame,
   standing = () => ({ _tag: "changes", files: 1, unpushed: null }) as unknown,
   drawers = {} as object,
+  acts = makeActLink(),
 }: {
   count?: number;
   frame?: ReturnType<typeof testFrame>;
   standing?: (input: { membershipId?: string }) => unknown;
   drawers?: object;
+  acts?: ReturnType<typeof makeActLink>;
 } = {}) {
   const thread = threadOf(count);
   const code = backend((member, input) =>
@@ -130,14 +133,19 @@ async function page({
   }))
     await code.set(member, value);
   const view = (
-    <main className="code-stage">
-      <div className="code-chat">
-        <ThreadDetails thread={thread} client={testClient()} />
-        <p>Conversation</p>
-      </div>
-    </main>
+    <ActLink.Provider value={acts}>
+      <main className="code-stage">
+        <div className="code-chat">
+          <ThreadDetails thread={thread} client={testClient()} />
+          <p>Conversation</p>
+        </div>
+      </main>
+    </ActLink.Provider>
   );
-  const window = await drawn(code.port, () => (frame === undefined ? view : frame.wrap(view)));
+  const window = await drawn(code.port, () =>
+    // Matter's window holds the page and its dialogs both, as Escape asks.
+    frame === undefined ? view : <div data-window-id="code">{frame.wrap(view)}</div>,
+  );
   for (let i = 0; i < 3; i++) await act(async () => {});
   const card = () => window.element.querySelector<HTMLElement>(".code-details") as HTMLElement;
   return {
@@ -398,6 +406,72 @@ test("on a compact page the two acts are the sheet's rows and Thread details ope
     code.card().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   });
   expect(code.shown()).toBeNull();
+});
+
+// With Changes open on a phone, Matter makes the conversation under it inert:
+// a sheet drawn there would open behind Changes, out of reach.
+test("the compact sheet opens over the window's body, not in the conversation, and goes back closed", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  const conversation = code.element.querySelector(".code-chat") as HTMLElement;
+  const section = code.card().querySelector(".code-details-section");
+  expect(conversation.contains(code.card())).toBe(true);
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  const sheet = code.shown() as HTMLElement;
+  expect(conversation.contains(sheet)).toBe(false);
+  expect(sheet.closest("[inert]")).toBeNull();
+  expect(conversation.closest("[inert]")).not.toBeNull();
+  await act(async () => {
+    expect(frame.back()).toBe("closed");
+  });
+  expect(code.shown()).toBeNull();
+  expect(conversation.contains(code.card())).toBe(true);
+  expect(conversation.closest("[inert]")).toBeNull();
+  // The same card all along: what was half done in it stays.
+  expect(code.card().querySelector(".code-details-section")).toBe(section);
+});
+
+test("with the page turned wide the open sheet closes, and the card is as the wide page has it", async () => {
+  const frame = testFrame({ compact: true });
+  const code = await page({ frame });
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  expect(code.card().dataset.mode).toBe("sheet");
+  room = { width: 700, height: 900 };
+  await act(async () => {
+    frame.setCompact(false);
+    for (const hear of [...resized]) hear();
+  });
+  expect(code.shown()).toBeNull();
+  await act(async () => frame.setCompact(true));
+  expect(code.shown()).toBeNull();
+});
+
+// Changes' foot says what the acts did, but not from under the sheet.
+test("over Changes the sheet says what failed itself; closed, Changes' foot says it", async () => {
+  const frame = testFrame({ compact: true });
+  const acts = makeActLink();
+  const foot = document.createElement("div");
+  acts.say({ slot: foot });
+  const code = await page({ frame, acts });
+  const membershipId = code.thread.repositories[0]?.id ?? "";
+  await code.set("scriptRuns", {
+    [membershipId]: { name: "tests", running: false, code: 3, output: "", failure: null },
+  });
+  expect(foot.textContent).toContain("tests failed (exit 3)");
+  const details = frame.actions().actions.find((each) => each.label === "Thread details") as
+    | MenuAction
+    | undefined;
+  await act(async () => details?.onSelect());
+  expect(code.shown()?.textContent).toContain("tests failed (exit 3)");
+  expect(foot.textContent).toBe("");
+  await key("Escape");
+  expect(foot.textContent).toContain("tests failed (exit 3)");
 });
 
 // Fails if going between a sheet and a wide card draws its sections anew,
