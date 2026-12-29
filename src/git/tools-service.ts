@@ -59,6 +59,7 @@ import {
   Look,
   NoPr,
   NothingToWatch,
+  OWN_GIT_WAITS,
   PrNoHost,
   PrNotOpen,
   PrNotPushed,
@@ -135,8 +136,7 @@ export const gitToolsService = defineService("git-tools", {
   },
   commit: {
     permission: "git",
-    // Git gives hooks and signing ten minutes, with a draft and checks on either side.
-    timeout: "15 minutes",
+    timeout: OWN_GIT_WAITS,
     input: {
       ...ownAt,
       shown: Shown.annotate({
@@ -187,6 +187,7 @@ export const gitToolsService = defineService("git-tools", {
   },
   updateFromOrigin: {
     permission: "git",
+    timeout: OWN_GIT_WAITS,
     input: {
       ...at,
       head: ObjectId.annotate({ description: "The diverged standing's head." }),
@@ -212,6 +213,7 @@ export const gitToolsService = defineService("git-tools", {
   },
   push: {
     permission: "git",
+    timeout: OWN_GIT_WAITS,
     input: {
       ...ownAt,
       head: ObjectId.annotate({
