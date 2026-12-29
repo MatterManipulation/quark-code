@@ -475,10 +475,28 @@ export class Worktrees extends Context.Service<
         });
         if (valid.code !== 0 || wish.startsWith("-"))
           return yield* new BranchInvalid({ branch: wish });
-        for (let n = 1; n < 100; n += 1) {
+        // The names taken so far, here or on the remote, in one read: a name
+        // many threads had costs no more than a new one.
+        const listed = yield* git.read(
+          [
+            "for-each-ref",
+            "--format=%(refname)",
+            ...["refs/heads", "refs/remotes/origin"].flatMap((under) => [
+              `${under}/${wish}`,
+              `${under}/${wish}-*`,
+            ]),
+          ],
+          { cwd: clone, repository },
+        );
+        const taken = new Set(listed.split("\n"));
+        for (let n = 1, tries = 0; tries < 99; n += 1) {
           const branch = n === 1 ? wish : `${wish}-${n}`;
           const ref = `refs/heads/${branch}`;
-          if (yield* refThere(repository, clone, `refs/remotes/origin/${branch}`)) continue;
+          const remote = `refs/remotes/origin/${branch}`;
+          if (taken.has(ref) || taken.has(remote)) continue;
+          tries += 1;
+          // Looked for again: it may have come since the read, or differ only in case.
+          if (yield* refThere(repository, clone, remote)) continue;
           // An empty old value: only if the ref isn't there. The ref itself,
           // never one it points at: a symbolic ref under the name is taken too.
           const made = (ok: readonly number[]) =>

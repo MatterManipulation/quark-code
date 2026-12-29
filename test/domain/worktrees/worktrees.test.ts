@@ -458,6 +458,44 @@ describe("Worktrees.create", () => {
     }).pipe(Effect.provide(layerWith(false))),
   );
 
+  it.effect("a name used 99 times before costs no more Git than one used once", () => {
+    let ran = 0;
+    const count = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+      Effect.suspend(() => {
+        ran += 1;
+        return run;
+      });
+    const counted = Layer.effect(
+      Git,
+      Effect.gen(function* () {
+        const real = yield* Git;
+        return Git.of({
+          ...real,
+          run: (args, call) => count(real.run(args, call)),
+          read: (args, call) => count(real.read(args, call)),
+        });
+      }),
+    ).pipe(Layer.provideMerge(gitLayer));
+    return Effect.gen(function* () {
+      const { origin, repository, folder } = yield* fixture();
+      const { clone } = repository;
+      const main = (yield* sh(clone, "rev-parse", "main")).trim();
+      const next = Effect.fn(function* (name: string) {
+        ran = 0;
+        const { worktree } = yield* create(join(folder, name), repository, "code/x");
+        return { branch: worktree.branch, ran };
+      });
+      yield* sh(clone, "update-ref", "refs/heads/code/x", main);
+      const second = yield* next("second");
+      assert.strictEqual(second.branch, "code/x-2");
+      for (let n = 3; n < 100; n += 1)
+        yield* sh(clone, "update-ref", `refs/heads/code/x-${n}`, main);
+      // Taken on the remote alone: passed over too.
+      yield* sh(origin, "branch", "code/x-100");
+      assert.deepStrictEqual(yield* next("later"), { branch: "code/x-101", ran: second.ran });
+    }).pipe(Effect.provide(layerWith(false, counted)));
+  });
+
   it.effect("two made at once for the same wish take different branches and ports", () => {
     // Both wait once they have their starting commit, before either takes the
     // clone's serial lock, so both race into the worktree-making turn together
