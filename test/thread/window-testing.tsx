@@ -138,7 +138,7 @@ export function setLive(port: TestWindowPort, member: string, value: unknown, in
 }
 
 /** Registers `handler` on every method of Code's services on `port`. */
-function onAllMethods(
+export function onAllMethods(
   port: TestWindowPort,
   handler: (member: string, input: unknown, signal: AbortSignal, service: string) => unknown,
 ) {

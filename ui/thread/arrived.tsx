@@ -6,8 +6,9 @@
 // once. The shell waits for what it draws with, which Code always serves;
 // Changes, the details card's counts and Open in each wait behind a boundary
 // of their own, so a value that stays away holds back only the part that draws it.
+import type { SettingRef, StateRef } from "@matter/sdk";
 import { useLive, useSetting } from "@matter/sdk/window";
-import { type ReactNode, Suspense } from "react";
+import { Component, type ReactNode, Suspense } from "react";
 import { drawerService } from "../../src/around/drawer-service.ts";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
@@ -20,24 +21,47 @@ import { threadsService } from "../../src/threads/service.ts";
 /** Each pick is the same, so a value changing redraws nothing here. */
 const arrived = () => true;
 
-/** Waits for what the thread's shell draws with: its details card, Git
- * button, setup and conversation. */
+/** What the thread's shell draws with: its details card, Git button, setup
+ * and conversation. */
+const SHELL: readonly StateRef<unknown>[] = [
+  threadsService.threads,
+  threadsService.agents,
+  threadsService.settingUp,
+  threadListService.turns,
+  repositoriesService.repositories,
+  repositoriesService.syncRecords,
+  connectionsService.connections,
+  gitService.chosen,
+  gitService.pullRequests,
+  gitService.prStatuses,
+  gitService.stillWaiting,
+  gitService.watches,
+  reviewService.checked,
+  holdsService.holds,
+  drawerService.drawers,
+];
+
+/** What Changes, and a pull request's Code tab, draw with (`useChangesArrived`). */
+export const DIFF_ASKS: Asked = [
+  settings.diffWhitespace,
+  settings.diffHideTests,
+  settings.diffLayout,
+  settings.diffWrap,
+  settings.diffColors,
+];
+
+/** What the thread's page asks for (`Asks`): the shell's, then its parts'. */
+export const THREAD_ASKS: Asked = [
+  ...SHELL,
+  threadsService.scriptRuns,
+  settings.editor,
+  ...DIFF_ASKS,
+];
+
+/** Waits for the shell's. */
 export function useShellArrived() {
-  useLive(threadsService.threads, arrived);
-  useLive(threadsService.agents, arrived);
-  useLive(threadsService.settingUp, arrived);
-  useLive(threadListService.turns, arrived);
-  useLive(repositoriesService.repositories, arrived);
-  useLive(repositoriesService.syncRecords, arrived);
-  useLive(connectionsService.connections, arrived);
-  useLive(gitService.chosen, arrived);
-  useLive(gitService.pullRequests, arrived);
-  useLive(gitService.prStatuses, arrived);
-  useLive(gitService.stillWaiting, arrived);
-  useLive(gitService.watches, arrived);
-  useLive(reviewService.checked, arrived);
-  useLive(holdsService.holds, arrived);
-  useLive(drawerService.drawers, arrived);
+  // biome-ignore lint/correctness/useHookAtTopLevel: the same list each time
+  for (const state of SHELL) useLive(state, arrived);
 }
 
 /** Waits for what the details card's line counts follow: what Changes leaves out. */
@@ -82,3 +106,37 @@ export function Part({
     </Suspense>
   );
 }
+
+// biome-ignore lint/suspicious/noExplicitAny: refs of any value, only asked for here
+export type Asked = readonly (StateRef<any> | SettingRef<any>)[];
+
+function Ask({ of }: { of: Asked[number] }) {
+  // biome-ignore-start lint/correctness/useHookAtTopLevel: a ref's kind never changes
+  if (of.kind === "setting") useSetting(of);
+  else useLive(of, arrived);
+  // biome-ignore-end lint/correctness/useHookAtTopLevel: a ref's kind never changes
+  return null;
+}
+
+/** Draws nothing once what it asks for has failed: what reads that state
+ * itself is what fails for it, and says so. */
+class Quiet extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/** Asks for all of `of` in one trip, and draws nothing: `useLive` after
+ * `useLive` asks for each only once the one before has come. */
+export const Asks = ({ of }: { of: Asked }) =>
+  of.map((each) => (
+    <Quiet key={`${each.kind} ${each.kind === "setting" ? each.key : each.member}`}>
+      <Part>
+        <Ask of={each} />
+      </Part>
+    </Quiet>
+  ));

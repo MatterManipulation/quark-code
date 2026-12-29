@@ -47,6 +47,7 @@ import type { ListEntry } from "../../src/domain/prs/list.ts";
 import { type PrRef, prKey, prPage } from "../../src/domain/prs/model.ts";
 import { listKey, listService, type PrList } from "../../src/prs/list-service.ts";
 import { prOfUrl } from "../../src/prs/name.ts";
+import { prService } from "../../src/prs/service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import { hostOf } from "../../src/stored/repositories.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
@@ -63,6 +64,7 @@ import {
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "../pr/BitbucketScopeRecovery.tsx";
 import { Glyph } from "../pr/glyphs.tsx";
 import { PrDetail } from "../pr/PrDetail.tsx";
+import { DIFF_ASKS } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
 import { commentDrafts, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
@@ -1034,7 +1036,15 @@ function PullsStrip({
 export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
   const navigate = useNavigate<typeof views>();
   return (
-    <Framed at={{ place: "pulls" }} navigate={navigate}>
+    <Framed
+      at={{ place: "pulls" }}
+      navigate={navigate}
+      asks={[
+        connectionsService.connections,
+        ...(props.params.active === undefined ? [] : [prService.handedOff]),
+        ...(props.params.active !== undefined && props.params.tab === "code" ? DIFF_ASKS : []),
+      ]}
+    >
       <PullsPage {...props} />
     </Framed>
   );
@@ -1046,12 +1056,15 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const replace = (next: PullsParams) => navigate("pulls", placeOf(next));
   const scope = scopeOf(params);
   const revision = followRevision(usePrReadCache());
+  // Before the list's own read, which a draw that then waits, here or in the
+  // column for the repositories, lets go and begins again.
+  const connections = useLive(connectionsService.connections);
+  useLive(repositoriesService.repositories);
   const read = useRead(listService.list, { ...scope, ...revision });
   const live = answerOf(read) ?? undefined;
   const failure = read.kind === "failed" ? read.problem.message : null;
   const refresh = useCall(listService.refresh);
   const more = useCall(listService.more);
-  const connections = useLive(connectionsService.connections);
   const list = useKeptValue(
     listReads,
     listKey(scope),

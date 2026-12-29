@@ -3,7 +3,7 @@
 // another, and a pick gone from origin since kept and said. The start page
 // and Add repository both pick it here.
 import { useLive, useRead } from "@matter/sdk/window";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { RepositoryId } from "../../src/stored/ids.ts";
 
@@ -20,9 +20,15 @@ export function useStartBranch(repository: RepositoryId | undefined) {
   );
   const fetchedAt = repository === undefined ? null : (records[repository]?.fetchedAt ?? null);
   const { again } = branches;
+  // The repository read and the fetch its read began after: only a fetch
+  // since is read again, as another repository picked is read anew.
+  const read = useRef({ repository, fetchedAt });
   useEffect(() => {
-    if (fetchedAt !== null) again();
-  }, [fetchedAt, again]);
+    const { current } = read;
+    read.current = { repository, fetchedAt };
+    if (current.repository === repository && fetchedAt !== null && fetchedAt !== current.fetchedAt)
+      again();
+  }, [repository, fetchedAt, again]);
   const listed =
     branches.kind === "ready"
       ? branches.value

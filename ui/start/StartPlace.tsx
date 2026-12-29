@@ -33,6 +33,7 @@ import { problemOf } from "../failure.ts";
 import { StatusMark } from "../list/ThreadStatus.tsx";
 import { shownOf } from "../list/thread-list-state.ts";
 import { isBusy, isCloned, stateOf } from "../repositories/repository-state.ts";
+import type { Asked } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { AlsoStartOn } from "./AlsoStartOn.tsx";
 import { FromBranch, FromProblem } from "./FromBranch.tsx";
@@ -51,6 +52,14 @@ import {
 /** The name the box's draft is kept under: the one place Code starts from. */
 const DRAFT = "start";
 
+/** What the start reads, besides the list's. */
+const ASKS: Asked = [
+  repositoriesService.syncRecords,
+  repositoriesService.progress,
+  threadsService.waitingForClone,
+  threadsService.lastTarget,
+];
+
 /** The start, in Code's frame. Its page is drawn inside the frame's main
  * area, which Matter draws anew for another computer's run: the repository
  * and the agents picked on one computer never follow the window to another,
@@ -58,7 +67,7 @@ const DRAFT = "start";
 export function StartPlace(props: PlaceProps<typeof views, "start">) {
   const navigate = useNavigate<typeof views>();
   return (
-    <Frame at={{ place: "start" }} navigate={navigate}>
+    <Frame at={{ place: "start" }} navigate={navigate} asks={ASKS}>
       <StartPage {...props} />
     </Frame>
   );

@@ -18,9 +18,11 @@ import {
 import { type ReactElement, type ReactNode, Suspense } from "react";
 import type { ThreadId } from "../src/stored/ids.ts";
 import type { Thread } from "../src/stored/threads.ts";
+import { threadsService } from "../src/threads/service.ts";
 import { ChromeIcon } from "./ChromeIcon.tsx";
 import { useForgetDeletedThreads, usePrReadCache } from "./kept-reads.ts";
 import { ThreadList } from "./list/ThreadList.tsx";
+import { type Asked, Asks } from "./thread/arrived.tsx";
 import type { views } from "./views.ts";
 
 type Place = "start" | "repositories" | "worktrees" | "pulls";
@@ -149,12 +151,13 @@ export function Waits() {
 export function Framed({
   at,
   navigate,
+  asks,
   children,
-}: Pick<Parameters<typeof Frame>[0], "at" | "navigate" | "children">) {
+}: Pick<Parameters<typeof Frame>[0], "at" | "navigate" | "asks" | "children">) {
   return (
     <Suspense
       fallback={
-        <Frame at={at} navigate={navigate}>
+        <Frame at={at} navigate={navigate} asks={asks}>
           <Waits />
         </Frame>
       }
@@ -172,6 +175,7 @@ export function Frame({
   reviewWidth = REVIEW_WIDTH,
   stage = false,
   head,
+  asks = [],
   children,
 }: {
   /** Where the window is: one of Code's places, a thread (by its ID while it
@@ -194,6 +198,8 @@ export function Frame({
   /** A page's head, as Settings has: its title and its actions over its
    * column, on one line that stays while the page scrolls under it. */
   head?: ReactNode;
+  /** What the place reads that the thread list doesn't, asked for with the list's. */
+  asks?: Asked | undefined;
   children: ReactNode;
 }) {
   const place = at !== undefined && "place" in at ? at.place : undefined;
@@ -202,9 +208,12 @@ export function Frame({
   const sidebar = <Side place={place} current={current} thread={thread} navigate={navigate} />;
   const compact = useCompact();
   const waiting = (drawn: ReactNode) => (
-    <Suspense fallback={<Waits />}>
-      <Kept>{drawn}</Kept>
-    </Suspense>
+    <>
+      <Asks of={[threadsService.deleted, ...asks]} />
+      <Suspense fallback={<Waits />}>
+        <Kept>{drawn}</Kept>
+      </Suspense>
+    </>
   );
   // A thread is the whole stage; a place is a page of text, which scrolls.
   const page = (
