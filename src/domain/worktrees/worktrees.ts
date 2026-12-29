@@ -589,8 +589,10 @@ export class Worktrees extends Context.Service<
 
       /** A path as two are compared: on Windows Git lists them with `/` where
        * Node has `\\`, and their case tells no two folders apart. */
-      const comparable = (path: string) =>
-        process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+      const comparable = (path: string) => {
+        const full = existsSync(path) ? realpathSync.native(path) : resolve(path);
+        return process.platform === "win32" ? full.toLowerCase() : full;
+      };
 
       /** Git's record of the worktree at `path`, or none: read from the
        * clone, never from inside a folder that may be someone's. */
@@ -602,12 +604,11 @@ export class Worktrees extends Context.Service<
             kind: "read",
           }),
           (listed) => {
-            const same = new Set([comparable(path)]);
-            if (existsSync(path)) same.add(comparable(realpathSync(path)));
+            const same = comparable(path);
             for (const record of listed.split("\0\0")) {
               const lines = record.split("\0");
               const at = lines.find((line) => line.startsWith("worktree "))?.slice(9);
-              if (at === undefined || !same.has(comparable(at))) continue;
+              if (at === undefined || comparable(at) !== same) continue;
               return { branch: lines.find((line) => line.startsWith("branch "))?.slice(7) ?? null };
             }
             return null;
@@ -631,8 +632,8 @@ export class Worktrees extends Context.Service<
           const admin = realpathSync(resolve(path, named));
           const back = readFileSync(join(admin, "gitdir"), "utf8").trim();
           return (
-            dirname(admin) === realpathSync(admins) &&
-            realpathSync(resolve(admin, back)) === realpathSync(join(path, ".git"))
+            comparable(dirname(admin)) === comparable(admins) &&
+            comparable(resolve(admin, back)) === comparable(join(path, ".git"))
           );
         } catch {
           return false;
