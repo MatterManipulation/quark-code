@@ -608,7 +608,10 @@ export class Worktrees extends Context.Service<
             for (const record of listed.split("\0\0")) {
               const lines = record.split("\0");
               const at = lines.find((line) => line.startsWith("worktree "))?.slice(9);
-              if (at === undefined || comparable(at) !== same) continue;
+              // A link in its place is no worktree Git made: followed, it
+              // would lend its record to the folder it leads to.
+              if (at === undefined || (existsSync(at) && lstatSync(at).isSymbolicLink())) continue;
+              if (comparable(at) !== same) continue;
               return { branch: lines.find((line) => line.startsWith("branch "))?.slice(7) ?? null };
             }
             return null;
