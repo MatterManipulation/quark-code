@@ -48,11 +48,11 @@ import {
   targetWords,
 } from "./targets.ts";
 
-/** The name the box's draft is kept under: the one place Code starts from. */
-const DRAFT = "start";
-
 /** How often writing asks for a fetch, which the backend makes when one is due. */
 const ASK_MS = 5_000;
+
+/** The name the box's draft is kept under: the one place Code starts from. */
+const DRAFT = "start";
 
 /** The start, in Code's frame. Its page is drawn inside the frame's main
  * area, which Matter draws anew for another computer's run: the repository
