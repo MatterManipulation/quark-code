@@ -114,7 +114,7 @@ function StartedRow({
           </span>
         )}
         <span className="code-start-status">
-          <StatusMark status={status} turn={turn} />
+          <StatusMark status={status} />
         </span>
       </button>
     </li>

@@ -1,9 +1,8 @@
 // Precise restores: a whole thread or one repository back to a point, one
 // file back to a side it had, or one hunk of a diff taken back. They write
 // working files and nothing else: each branch and index stays as it is, and
-// nothing is reset or cleaned wholesale. Ported from `code/src/restore.ts`;
-// T3 Code's restore (`git restore` then `git clean` of the whole checkout) is
-// the mechanism this one avoids.
+// nothing is reset or cleaned wholesale. T3 Code's restore (`git restore`
+// then `git clean` of the whole checkout) is the mechanism this one avoids.
 import { createHash, randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readFile, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
@@ -11,24 +10,22 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { Caught } from "../coded.ts";
+import { Caught, tried } from "../coded.ts";
 import { fileDiffArgs } from "../diffs/diffs.ts";
 import { blobId, hunkRanges, hunksOf, parseRaw, revertHunk } from "../diffs/parse.ts";
-import type { GitFailure } from "../git/failures.ts";
-import { Git } from "../git/git.ts";
+import { Git, text } from "../git/git.ts";
 import { pathBatches } from "../git/paths.ts";
 import { GitInputInvalid, type Worktree } from "../thread.ts";
+import { throughFolders } from "../worktrees/include.ts";
 import { capture, headOf } from "./capture.ts";
 import { type CheckpointFailure, Checkpoints } from "./checkpoints.ts";
 import {
   FileChanged,
   NothingToRestore,
-  type OperationUnfinished,
   RestoreLandedElsewhere,
   RestoreRefused,
   RestoreStale,
   RestoreStopped,
-  type WorktreeMoved,
 } from "./failures.ts";
 import { RESTORE_AT_MOST, RestoreTarget } from "./targets.ts";
 
@@ -60,11 +57,7 @@ export interface RestoreReview {
 }
 
 export type RestoreFailure =
-  | GitFailure
-  | GitInputInvalid
   | CheckpointFailure
-  | WorktreeMoved
-  | OperationUnfinished
   | RestoreRefused
   | FileChanged
   | RestoreStale
@@ -73,24 +66,9 @@ export type RestoreFailure =
   | RestoreLandedElsewhere;
 
 const FILE_MODES = new Set(["100644", "100755"]);
-const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 const refused = (reason: string) => new RestoreRefused({ reason });
-
-/** Whether every folder on the way to `path` is a folder, never a link or a file. */
-const throughFolders = Effect.fn(function* (worktree: string, path: string) {
-  let at = worktree;
-  for (const part of path.split("/").slice(0, -1)) {
-    at = join(at, part);
-    const stat = yield* Effect.tryPromise({
-      try: () => lstat(at),
-      catch: (cause) => new Caught({ cause }),
-    }).pipe(Effect.catch(() => Effect.succeed(null)));
-    if (stat && !stat.isDirectory()) return false;
-  }
-  return true;
-});
 
 class ChangedAsRestored extends Error {}
 
@@ -125,57 +103,42 @@ export const writePlanned = Effect.fn(function* (
           const file = join(worktree, each.path);
           if (!(yield* throughFolders(worktree, each.path)))
             return yield* new Caught({ cause: new ChangedAsRestored(each.path) });
-          yield* Effect.tryPromise({
-            try: () => mkdir(dirname(file), { recursive: true }),
-            catch: (cause) => new Caught({ cause }),
-          });
+          yield* tried(() => mkdir(dirname(file), { recursive: true }));
           const temporary = join(
             dirname(file),
             `.${basename(file)}.${randomUUID().slice(0, 8)}.code`,
           );
           ops.push({ planned: each, op: { kind: "write", temporary } });
           const bytes = yield* bytesOf(each);
-          yield* Effect.tryPromise({
-            try: () =>
-              writeFile(temporary, bytes, {
-                mode: each.to?.mode === "100755" ? 0o755 : 0o644,
-                flag: "wx",
-              }),
-            catch: (cause) => new Caught({ cause }),
-          });
+          yield* tried(() =>
+            writeFile(temporary, bytes, {
+              mode: each.to?.mode === "100755" ? 0o755 : 0o644,
+              flag: "wx",
+            }),
+          );
         }
         for (const { planned, op } of ops) {
           const file = join(worktree, planned.path);
           if (!(yield* throughFolders(worktree, planned.path)))
             return yield* new Caught({ cause: new ChangedAsRestored(planned.path) });
-          const now = yield* Effect.tryPromise({
-            try: () => lstat(file),
-            catch: (cause) => new Caught({ cause }),
-          }).pipe(Effect.catch(() => Effect.succeed(null)));
+          const now = yield* tried(() => lstat(file)).pipe(
+            Effect.catch(() => Effect.succeed(null)),
+          );
           if (planned.from === null ? now !== null : !now?.isFile())
             return yield* new Caught({ cause: new ChangedAsRestored(planned.path) });
           if (planned.from !== null) {
-            const bytes = yield* Effect.tryPromise({
-              try: () => readFile(file),
-              catch: (cause) => new Caught({ cause }),
-            });
+            const bytes = yield* tried(() => readFile(file));
             if (blobId(bytes, format) !== planned.from)
               return yield* new Caught({ cause: new ChangedAsRestored(planned.path) });
           }
           if (op.kind === "delete") {
-            yield* Effect.tryPromise({
-              try: () => rm(file, { force: true }),
-              catch: (cause) => new Caught({ cause }),
-            });
+            yield* tried(() => rm(file, { force: true }));
             for (
               let folder = dirname(file);
               folder.startsWith(worktree + sep);
               folder = dirname(folder)
             ) {
-              const removed = yield* Effect.tryPromise({
-                try: () => rmdir(folder),
-                catch: (cause) => new Caught({ cause }),
-              }).pipe(
+              const removed = yield* tried(() => rmdir(folder)).pipe(
                 Effect.as(true),
                 Effect.catch(() => Effect.succeed(false)),
               );
@@ -192,26 +155,15 @@ export const writePlanned = Effect.fn(function* (
                       : cause,
                 }),
             });
-            yield* Effect.tryPromise({
-              try: () => rm(op.temporary, { force: true }),
-              catch: (cause) => new Caught({ cause }),
-            });
-          } else
-            yield* Effect.tryPromise({
-              try: () => rename(op.temporary, file),
-              catch: (cause) => new Caught({ cause }),
-            });
+            yield* tried(() => rm(op.temporary, { force: true }));
+          } else yield* tried(() => rename(op.temporary, file));
           done += 1;
         }
       }).pipe(Effect.exit),
     () =>
       Effect.gen(function* () {
         for (const { op } of ops.slice(done))
-          if (op.kind === "write")
-            yield* Effect.tryPromise({
-              try: () => rm(op.temporary, { force: true }),
-              catch: (cause) => new Caught({ cause }),
-            });
+          if (op.kind === "write") yield* tried(() => rm(op.temporary, { force: true }));
       }),
   );
   return yield* written;
@@ -344,12 +296,12 @@ export class Restores extends Context.Service<
           [
             thenEntry === null
               ? Effect.succeed("")
-              : Effect.map(blob(cwd, repository, thenEntry.blob), (bytes) => decoder.decode(bytes)),
+              : Effect.map(blob(cwd, repository, thenEntry.blob), (bytes) => text(bytes)),
             blob(cwd, repository, current.blob),
           ],
           { concurrency: 2 },
         );
-        const nowText = decoder.decode(nowBytes);
+        const nowText = text(nowBytes);
         // Part of a file is taken back only where its text reads back byte for byte.
         if (!Buffer.from(nowText, "utf8").equals(Buffer.from(nowBytes)))
           return yield* refused(`${path} isn't text Code can change part of`);
@@ -401,17 +353,16 @@ export class Restores extends Context.Service<
           repository,
           ok: [1],
         });
-        if (decoder.decode(autocrlf.stdout).trim() === "true")
+        if (text(autocrlf.stdout).trim() === "true")
           return yield* refused("Git converts line endings in this repository");
         for (const each of plan) {
           const blocked = yield* Effect.gen(function* () {
             if (!(yield* throughFolders(cwd, each.path))) return "passes through a link or a file";
             if (
               each.from === null &&
-              (yield* Effect.tryPromise({
-                try: () => lstat(join(cwd, each.path)),
-                catch: (cause) => new Caught({ cause }),
-              }).pipe(Effect.catch(() => Effect.succeed(null))))
+              (yield* tried(() => lstat(join(cwd, each.path))).pipe(
+                Effect.catch(() => Effect.succeed(null)),
+              ))
             )
               return "would come back where Git ignores what is there now";
             return null;

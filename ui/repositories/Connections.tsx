@@ -32,6 +32,7 @@ import {
 import type { Connection } from "../../src/stored/repositories.ts";
 import { ClientContext } from "../client.ts";
 import { Waits } from "../Frame.tsx";
+import { problemOf as keptProblem } from "../failure.ts";
 import { type Asked, Asks } from "../thread/arrived.tsx";
 import { GhSignIn } from "./GhSignIn.tsx";
 import { lastOutcome } from "./last-outcome.ts";
@@ -172,14 +173,7 @@ function Account({
       {account._tag === "failed" ? (
         // Drawn as the Add field's refusal is: the failure in the danger
         // colour, its next step quiet beside it.
-        <ProblemNotice
-          problem={{
-            message: account.failure.reason,
-            ...(account.failure.guidance === undefined
-              ? {}
-              : { guidance: account.failure.guidance }),
-          }}
-        />
+        <ProblemNotice problem={keptProblem(account.failure)} />
       ) : (
         // Code was stopped while it asked the host: nothing is asking now.
         line(
@@ -296,16 +290,7 @@ function HostRow({
               </p>
             )}
             <ProblemNotice problem={problem} />
-            {signInFailed && (
-              <ProblemNotice
-                problem={{
-                  message: signInFailed.reason,
-                  ...(signInFailed.guidance === undefined
-                    ? {}
-                    : { guidance: signInFailed.guidance }),
-                }}
-              />
-            )}
+            {signInFailed && <ProblemNotice problem={keptProblem(signInFailed)} />}
             {(problem?.code === "GH_SIGN_IN_FAILED" ||
               signInFailed?.code === "GH_SIGN_IN_FAILED") && (
               // The CLI didn't sign in: the token is the way that stands.

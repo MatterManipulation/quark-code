@@ -32,8 +32,8 @@ export const sharedPrefix = (names: readonly string[]): string => {
 
 /** A repository's pull request as the window shows it: the one kept, only
  * while the worktree is on its branch as Git has it now (`prOnBranchNow`;
- * another branch has none kept), with what its host last said. The switcher, the thread list's badge and the
- * hover card all read it here. */
+ * another branch has none kept), with what its host last said. The details
+ * card, the thread list's badge and the hover card all read it here. */
 export const prOf = (
   membership: Pick<Membership, "id" | "worktree">,
   kept: Readonly<Record<string, KeptPr | undefined>>,
@@ -51,7 +51,7 @@ export const splitName = (name: string, prefix: string) =>
     ? { prefix, own: name.slice(prefix.length) }
     : { prefix: "", own: name };
 
-/** The branch as the header says it: the one every repository is on, or
+/** The branch as the hover card says it: the one every repository is on, or
  * how many there are, with each named for its tooltip. */
 export const branchesOf = (
   branches: readonly (string | null)[],
@@ -62,11 +62,8 @@ export const branchesOf = (
 };
 
 export type Group = "waits" | "setup" | "nothing";
-export const GROUPS: readonly { readonly group: Group; readonly label: string }[] = [
-  { group: "waits", label: "Waits on you" },
-  { group: "setup", label: "Setting up" },
-  { group: "nothing", label: "All clear" },
-];
+/** In the order the details card lists them. */
+export const GROUPS: readonly Group[] = ["waits", "setup", "nothing"];
 
 /** What the window knows of one repository of the thread. */
 export interface Known {
@@ -90,7 +87,7 @@ export interface Known {
 
 export type Mark = "danger" | "warn" | "working" | null;
 
-/** A repository as the switcher lists it. */
+/** A repository as the details card lists it. */
 export interface Row {
   readonly id: string;
   readonly group: Group;

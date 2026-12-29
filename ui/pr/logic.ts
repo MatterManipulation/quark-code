@@ -19,21 +19,15 @@ import type { KeptPr } from "../../src/stored/prs.ts";
 import type { Membership } from "../../src/stored/threads.ts";
 import { prOnBranchNow } from "../git/button.ts";
 
-export type Outcome = "approved" | "changes-requested" | "dismissed";
+export type Outcome = Exclude<NonNullable<PrComment["verdict"]>, "commented">;
 
-/** A verdict as T3 names it; a comment-only review is none. */
+/** A verdict's outcome; a comment-only review has none. */
 export const outcomeOf = (verdict: PrComment["verdict"]): Outcome | null =>
-  verdict === "approved"
-    ? "approved"
-    : verdict === "changes_requested"
-      ? "changes-requested"
-      : verdict === "dismissed"
-        ? "dismissed"
-        : null;
+  verdict === "commented" ? null : verdict;
 
 export const OUTCOME_LABEL: Readonly<Record<Outcome, string>> = {
   approved: "Approved",
-  "changes-requested": "Changes requested",
+  changes_requested: "Changes requested",
   dismissed: "Review dismissed",
 };
 export const staleLabel = (outcome: Outcome) => `${OUTCOME_LABEL[outcome]} earlier changes`;
@@ -98,7 +92,6 @@ export const latestOutcomes = (
 export interface ReviewerEntry {
   readonly key: string;
   readonly actor: Account | null;
-  readonly team: boolean;
   readonly outcome: Outcome | null;
   readonly stale: boolean;
 }
@@ -133,7 +126,6 @@ export const reviewerEntries = (
       return {
         key: `${each.kind}:${each.account.id}`,
         actor: each.account,
-        team: each.kind === "team",
         outcome: entry?.outcome ?? null,
         stale: entry?.stale ?? false,
       };
@@ -143,7 +135,6 @@ export const reviewerEntries = (
       .map((entry) => ({
         key: `outcome:${entry.key}`,
         actor: entry.actor,
-        team: false,
         outcome: entry.outcome,
         stale: entry.stale,
       })),
@@ -155,19 +146,11 @@ export const visibleBody = (body: string): string | null =>
   body.replace(/<!--[\s\S]*?-->/gu, "").trim().length === 0 ? null : body.trim();
 
 /** A comment as the conversation shows it, a thread's own as much as a loose one. */
-export interface ConversationComment {
-  readonly id: string;
-  readonly kind: "issue-comment" | "review" | "review-comment";
-  readonly author: Account | null;
-  readonly body: string;
-  readonly at: string;
-  readonly url: string | null;
-  readonly verdict: PrComment["verdict"];
-  readonly reactions: readonly PrReaction[];
-  readonly canEdit: boolean;
-}
+export type ConversationComment = Omit<PrComment, "kind" | "commit"> & {
+  readonly kind: PrComment["kind"] | "review-comment";
+};
 
-const fromThread = (comment: PrThreadComment): ConversationComment => ({
+export const fromThread = (comment: PrThreadComment): ConversationComment => ({
   ...comment,
   kind: "review-comment",
   verdict: null,
@@ -238,7 +221,7 @@ export const isFinished = (comment: ConversationComment, thread?: PrReviewThread
 
 const isVerdict = (verdict: PrComment["verdict"]) => {
   const outcome = outcomeOf(verdict);
-  return outcome === "approved" || outcome === "changes-requested";
+  return outcome === "approved" || outcome === "changes_requested";
 };
 
 export interface CommentFilter {
@@ -276,14 +259,8 @@ export interface TimelineEvent {
   readonly body: string | null;
   readonly url: string | null;
   readonly actor: Account | null;
-  readonly path: string | null;
   readonly comment?: ConversationComment;
-  readonly thread?: {
-    readonly id: string;
-    readonly path: string;
-    readonly line: number | null;
-    readonly resolved: boolean;
-    readonly outdated: boolean;
+  readonly thread?: Pick<PrReviewThread, "id" | "path" | "line" | "resolved" | "outdated"> & {
     readonly replies: readonly TimelineEvent[];
     readonly moreReplies: number;
     readonly url: string | null;
@@ -292,7 +269,7 @@ export interface TimelineEvent {
   readonly commitAuthor?: string | null;
 }
 
-const commentEvent = (comment: ConversationComment, path: string | null): TimelineEvent => ({
+const commentEvent = (comment: ConversationComment): TimelineEvent => ({
   comment,
   id: comment.id,
   at: comment.at,
@@ -301,7 +278,6 @@ const commentEvent = (comment: ConversationComment, path: string | null): Timeli
   body: visibleBody(comment.body),
   url: comment.url,
   actor: comment.author,
-  path,
 });
 
 /** Everything that happened, newest first. Merged wins over closed. */
@@ -314,11 +290,10 @@ export const buildTimeline = (
       id: "created",
       at: detail.createdAt,
       kind: "opened" as const,
-      title: "opened this pull request",
+      title: "Pull request opened",
       body: null,
       url: null,
       actor: detail.author,
-      path: null,
     },
     ...activity.commits.map(
       (commit): TimelineEvent => ({
@@ -329,21 +304,16 @@ export const buildTimeline = (
         body: commit.headline || null,
         url: null,
         actor: null,
-        path: null,
         commitAuthor: commit.author,
       }),
     ),
     ...conversationItems(activity).map((item): TimelineEvent => {
-      if (item.kind === "comment") return commentEvent(item.comment, null);
+      if (item.kind === "comment") return commentEvent(item.comment);
       return {
-        ...commentEvent(item.root, item.thread.path),
+        ...commentEvent(item.root),
         thread: {
-          id: item.thread.id,
-          path: item.thread.path,
-          line: item.thread.line,
-          resolved: item.thread.resolved,
-          outdated: item.thread.outdated,
-          replies: item.replies.map((reply) => commentEvent(reply, item.thread.path)),
+          ...item.thread,
+          replies: item.replies.map(commentEvent),
           moreReplies: item.moreReplies,
           url: item.url,
         },
@@ -359,7 +329,6 @@ export const buildTimeline = (
             body: null,
             url: null,
             actor: null,
-            path: null,
           },
         ]
       : detail.closedAt !== null
@@ -372,7 +341,6 @@ export const buildTimeline = (
               body: null,
               url: null,
               actor: null,
-              path: null,
             },
           ]
         : []),
@@ -793,7 +761,7 @@ const AUTO_MERGE_ON = "Auto-merge enabled";
 export const holdOf = (
   detail: Pick<PrDetail, "state" | "mergeability" | "behindBy" | "base" | "autoMerge">,
   checks: ChecksState | null,
-  reviewers: readonly Pick<ReviewerEntry, "outcome" | "stale" | "team">[],
+  reviewers: readonly Pick<ReviewerEntry, "outcome" | "stale">[],
 ): readonly HoldPart[] | null => {
   if (detail.state === "merged") return [{ words: "Merged", tone: "quiet" }];
   if (detail.state === "closed") return [{ words: "Closed", tone: "quiet" }];
@@ -802,7 +770,7 @@ export const holdOf = (
   if (detail.state === "draft") parts.push({ words: "Draft", tone: "quiet" });
   if (detail.mergeability === "conflicting") parts.push({ words: "Conflicts", tone: "danger" });
   if (checks === "failing") parts.push({ words: "Checks failed", tone: "danger" });
-  if (reviewers.some((each) => each.outcome === "changes-requested" && !each.stale))
+  if (reviewers.some((each) => each.outcome === "changes_requested" && !each.stale))
     parts.push({ words: "Changes requested", tone: "warn" });
   if (detail.behindBy !== null && detail.behindBy > 0 && detail.mergeability !== "conflicting")
     parts.push({ words: `Behind ${detail.base}`, tone: "warn" });

@@ -142,12 +142,15 @@ test("a setting that never comes holds back only the part that reads it", async 
   expect(element.textContent).toContain("Thread details");
 });
 
-test("the pull requests page begins its list's read once, after what it waits for", async () => {
-  const { port } = await arrive("pulls", {}, [], ["connections"]);
-  // Time enough for a draw to begin it, wait, let it go and begin it again.
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  expect(port.follows.filter((each) => each.member === "list")).toEqual([]);
-});
+test.each(["connections", "repositories"])(
+  "the pull requests page begins its list's read once, after its %s have come",
+  async (last) => {
+    const { port } = await arrive("pulls", {}, [], [last]);
+    // Time enough for a draw to begin it, wait, let it go and begin it again.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(port.follows.filter((each) => each.member === "list")).toEqual([]);
+  },
+);
 
 const SCRATCH: typeof STATES = {
   ...STATES,

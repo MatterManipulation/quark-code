@@ -14,12 +14,12 @@ import { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
 import { type RestoreReview, Restores } from "../domain/checkpoints/restore.ts";
 import { logged } from "../jobs.ts";
 import type { Thread } from "../stored/threads.ts";
-import { Acts, type Reviewed } from "../threads/acts.ts";
+import { Acts } from "../threads/acts.ts";
 import { type HeldAgent, ThreadAgents } from "../threads/agents.ts";
 import { ThreadChanged } from "../threads/service.ts";
 import { Threads } from "../threads/threads.ts";
 import { clonesOf, Points } from "./points.ts";
-import { atRest, pointWords, restoreCard } from "./restoring.ts";
+import { atRest, pointWords, restoreCard, worktreesOf } from "./restoring.ts";
 import { ConversationMoved, TurnNotForkable } from "./service.ts";
 
 /** Matter's card for Continue after a turn: the thread and the turn it goes
@@ -81,9 +81,6 @@ export const editedFrom = Effect.fn("editedFrom")(function* (
   const agents = yield* ThreadAgents;
   const acts = yield* Acts;
   const target = { kind: "thread", point } as const;
-  /** The worktrees there, as the card was shown them. */
-  const worktreesOf = (shown: Reviewed) =>
-    shown.worktrees.flatMap(({ looked }) => (looked === null ? [] : [looked.worktree]));
   yield* acts.confirmed(
     thread,
     "worktrees",

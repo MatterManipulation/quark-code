@@ -74,7 +74,6 @@ export interface Validator {
   readonly at: number;
   readonly bytes: number;
   readonly json?: unknown;
-  readonly decoded?: WeakMap<object, unknown>;
 }
 
 const quotaOf = (headers: Readonly<Record<string, string | undefined>>) => {
@@ -133,7 +132,6 @@ export class HostPolicy extends Context.Service<
         readonly text: string;
         readonly link: string | undefined;
         readonly json?: unknown;
-        readonly decoded?: WeakMap<object, unknown>;
       },
     ) => Effect.Effect<void>;
   }

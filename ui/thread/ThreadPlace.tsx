@@ -166,8 +166,6 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     params.id,
     threadListService.thread.member,
     gone ? undefined : (listed ?? answerOf(past)),
-    undefined,
-    !gone,
   );
   const thread = gone ? undefined : (listed ?? (past.kind === "failed" ? undefined : lastThread));
   // The latest thread's open wins: one still running for the thread before

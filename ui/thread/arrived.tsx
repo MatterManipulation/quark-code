@@ -21,8 +21,8 @@ import { threadsService } from "../../src/threads/service.ts";
 /** Each pick is the same, so a value changing redraws nothing here. */
 const arrived = () => true;
 
-/** What the thread's shell draws with: its header, Git button, setup and
- * conversation. */
+/** What the thread's shell draws with: its details card, Git button, setup
+ * and conversation. */
 const SHELL: readonly StateRef<unknown>[] = [
   threadsService.threads,
   threadsService.agents,

@@ -5,6 +5,7 @@ import type { FollowRef, GluonRef, MethodRef, SettingRef, StateRef } from "@matt
 import type { QuarkClient } from "@matter/sdk/window";
 import {
   type TestPeerRequest,
+  type TestProblem,
   type TestWindowOptions,
   type TestWindowPort,
   testClient,
@@ -14,7 +15,6 @@ import {
   testWindowPort,
 } from "@matter/testing";
 import { act, type ReactNode, Suspense } from "react";
-import { createRoot } from "react-dom/client";
 import { beforeEach } from "vitest";
 import { drawerService } from "../../src/around/drawer-service.ts";
 import { holdsService } from "../../src/around/holds-service.ts";
@@ -34,22 +34,31 @@ import { settings } from "../../src/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { ClientContext } from "../../ui/client.ts";
 import { listReads, prReads, threadReads } from "../../ui/kept-reads.ts";
+import { mounted } from "../mounted.tsx";
 
 // Each test starts with a new renderer and an empty query cache.
 beforeEach(() => {
   for (const cache of [prReads, threadReads, listReads]) cache.clear();
 });
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-  true;
-
 // jsdom has no layout; the header's sizing rule is tested separately.
 globalThis.ResizeObserver ??= class {
   observe() {}
+  unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+// Nothing is laid out, so a file's lines are near at once; nothing else is.
 globalThis.IntersectionObserver ??= class {
-  observe() {}
+  constructor(private readonly hear: IntersectionObserverCallback) {}
+  observe(target: Element) {
+    if (!target.matches(".code-file")) return;
+    const boundingClientRect = target.getBoundingClientRect();
+    this.hear(
+      [{ target, isIntersecting: true, boundingClientRect } as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+  unobserve() {}
   disconnect() {}
 } as unknown as typeof IntersectionObserver;
 
@@ -167,23 +176,10 @@ export const PAGE_STATES: Readonly<Record<string, unknown>> = {
   diffColors: "red-green",
 };
 
-export type Answer = { ok: true; value?: unknown } | { ok: false; error: never };
+export type Answer = { ok: true; value?: unknown } | { ok: false; error: TestProblem };
 
 const unwrap = (reply: Answer) => {
-  if (!reply.ok) {
-    const err = reply.error as unknown as {
-      code?: string;
-      message?: string;
-      guidance?: string;
-      detail?: Record<string, unknown>;
-    };
-    throw testFailure({
-      code: err?.code ?? "FAILED",
-      message: err?.message ?? "Failed",
-      ...(err?.guidance !== undefined ? { guidance: err.guidance } : {}),
-      ...(err?.detail !== undefined ? { detail: err.detail } : {}),
-    });
-  }
+  if (!reply.ok) throw testFailure(reply.error);
   return reply.value;
 };
 
@@ -264,9 +260,6 @@ export async function drawn(
   } = {},
 ) {
   const computer = testPeers([{ name: "here", port, here }]);
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   const View = view;
   const window = computer.window(
     gluons.wrap(
@@ -279,17 +272,14 @@ export async function drawn(
     at === undefined ? undefined : { at },
   );
   made?.(window.navigationRequests);
-  await act(async () => root.render(window.element));
+  const { element, gone } = await mounted(window.element);
   return {
     element,
     /** Where the window was asked to go, in order. */
     navigationRequests: window.navigationRequests,
     /** Holds the window's computer away until the returned release. */
     away: () => computer.away("here"),
-    gone: async () => {
-      await act(async () => root.unmount());
-      element.remove();
-    },
+    gone,
   };
 }
 

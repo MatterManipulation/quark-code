@@ -40,7 +40,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
@@ -65,7 +64,6 @@ import {
 import { BitbucketScopeRecovery, isBitbucketScopeFailure } from "../pr/BitbucketScopeRecovery.tsx";
 import { Glyph } from "../pr/glyphs.tsx";
 import { PrDetail } from "../pr/PrDetail.tsx";
-import { usePrShown } from "../pr/reading.ts";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
 import { commentDrafts, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
@@ -81,14 +79,14 @@ import {
   phoneGroupsOf,
   placeOf,
   quoted,
-  type Sizes,
+  rowsOf,
   scopeOf,
   shownGroups,
   sizedSort,
   spansHosts,
   versionOf,
 } from "./logic.ts";
-import type { PullsParams } from "./place.ts";
+import type { Change, PullsParams } from "./place.ts";
 import { PhoneRow, Row } from "./Row.tsx";
 import "../pr/pr.css";
 import "./pulls.css";
@@ -132,8 +130,6 @@ function useBesideKept() {
   }, []);
   return [beside, keep] as const;
 }
-
-type Change = (patch: Partial<PullsParams>) => void;
 
 /** T3's list ghost, with its caption. */
 function Ghost({ caption, rows = GHOST_ROWS }: { caption?: string; rows?: number }) {
@@ -184,59 +180,15 @@ function Empty({
 
 /** How long a row whose lines weren't read waits to be asked again. */
 const STATS_RETRY_MS = 30_000;
-const MAX_SIZES = 500;
-const MAX_TITLES = 500;
-
-interface IntentStore {
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly get: () => PrRef | null;
-  readonly set: (next: PrRef | null) => void;
-}
-
-function makeIntentStore(): IntentStore {
-  let current: PrRef | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    get: () => current,
-    set: (next) => {
-      if (current === next) return;
-      current = next;
-      for (const listener of listeners) listener();
-    },
-  };
-}
-
-/** A row's detail read ahead while the pointer rests on it, isolated from
- * `Column` so hovering rows never re-renders the list or menus. */
-function AheadHost({ store }: { store: IntentStore }) {
-  const intent = useSyncExternalStore(store.subscribe, store.get);
-  if (intent === null) return null;
-  return <Ahead pr={intent} />;
-}
-
-/** A row's detail read ahead while the pointer rests on it. */
-function Ahead({ pr }: { pr: PrRef }) {
-  usePrShown({ pr }, pr);
-  return null;
-}
 
 /** GitHub's diff stats of the rows: T3's batched read, every row for the
  * sorts that need sizes and the rows near the screen otherwise. */
 const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<string>) => {
   const stats = useCall(listService.stats);
-  // Keep each PR's requested version and size together so eviction never drops a
-  // size while leaving its version marked asked.
   const [entries, setEntries] = useState<
     ReadonlyMap<
       string,
-      {
-        readonly version: string;
-        readonly stat?: { readonly additions: number; readonly deletions: number };
-      }
+      { readonly version: string; readonly additions: number; readonly deletions: number }
     >
   >(new Map());
   const inFlight = useRef(new Map<string, string>());
@@ -263,7 +215,8 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
   const wantedKey = wanted.map(versionOf).join(" ");
   // biome-ignore lint/correctness/useExhaustiveDependencies: the rows wanted are named by `wantedKey`.
   useEffect(() => {
-    if (wanted.length === 0) return;
+    // While a batch goes, the rows that come near wait for the next.
+    if (wanted.length === 0 || stats.busy) return;
     const requested = wanted.map((entry) => [prKey(entry.ref), versionOf(entry)] as const);
     for (const [key, version] of requested) inFlight.current.set(key, version);
     void stats.run({ refs: wanted.map((entry) => entry.ref) }).then((ran) => {
@@ -295,26 +248,16 @@ const useSizes = (rows: readonly ListEntry[], eager: boolean, near: ReadonlySet<
       const requestedVersion = new Map(requested);
       setEntries((was) => {
         const next = new Map(was);
-        for (const [key, stat] of byKey) {
+        for (const [key, { additions, deletions }] of byKey) {
           const version = requestedVersion.get(key);
           if (version === undefined) continue;
-          next.delete(key);
-          next.set(key, { version, stat });
-        }
-        while (next.size > MAX_SIZES) {
-          next.delete(next.keys().next().value as string);
+          next.set(key, { version, additions, deletions });
         }
         return next;
       });
     });
-  }, [wantedKey, retry, stats.run]);
-  return useMemo<Sizes>(() => {
-    const out = new Map<string, { readonly additions: number; readonly deletions: number }>();
-    for (const [key, entry] of entries) {
-      if (entry.stat !== undefined) out.set(key, entry.stat);
-    }
-    return out;
-  }, [entries]);
+  }, [wantedKey, retry, stats.run, stats.busy]);
+  return entries;
 };
 
 /** Which rows are near the screen, as T3's IntersectionObserver keeps it. */
@@ -385,32 +328,20 @@ function Search({
 }) {
   const [typed, setTyped] = useState(query);
   const sent = useRef(query);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The place moved on (Clear search, another window): the box follows it.
   useEffect(() => {
     if (query !== sent.current) setTyped(query);
     sent.current = query;
   }, [query]);
   const send = useEffectEvent((words: string) => {
-    if (timerRef.current !== null) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
     if (words === sent.current) return;
     sent.current = words;
     change({ query: words.length === 0 ? undefined : words });
   });
   useEffect(() => {
     if (typed === sent.current) return;
-    const timer = setTimeout(() => {
-      timerRef.current = null;
-      send(typed);
-    }, SEARCH_WAIT_MS);
-    timerRef.current = timer;
-    return () => {
-      clearTimeout(timer);
-      if (timerRef.current === timer) timerRef.current = null;
-    };
+    const timer = setTimeout(() => send(typed), SEARCH_WAIT_MS);
+    return () => clearTimeout(timer);
   }, [typed]);
   return (
     <SearchField
@@ -472,14 +403,7 @@ function Column({
   const compact = useCompact();
   const sort = params.sort ?? "ready";
   const query = params.query ?? "";
-  const rows = useMemo(
-    () =>
-      list?.hosts.flatMap((each) => [
-        ...(each.list?.authored ?? []),
-        ...(each.list?.reviewRequested ?? []),
-      ]) ?? [],
-    [list],
-  );
+  const rows = useMemo(() => rowsOf(list), [list]);
   const { near, observe } = useNear();
   const sizes = useSizes(rows, sizedSort(sort), near);
   const groups = useMemo(
@@ -492,11 +416,6 @@ function Column({
   const repositories = useLive(repositoriesService.repositories);
   const hosts = useMemo(() => hostsOf(repositories), [repositories]);
   const missing = list === undefined ? [] : notConnected(list.hosts, connected);
-  const [intentStore] = useState(makeIntentStore);
-  const onIntent = useCallback(
-    (entry: ListEntry, resting: boolean) => intentStore.set(resting ? entry.ref : null),
-    [intentStore],
-  );
   const openEvent = useEffectEvent((entry: ListEntry, keyboard: boolean) => {
     if (compact) keepScroll(params, scroller.current?.scrollTop ?? 0);
     open(entry, keyboard);
@@ -609,7 +528,6 @@ function Column({
                   spans={spans}
                   size={sizes.get(entryKey)}
                   onOpen={onOpen}
-                  onIntent={onIntent}
                   onObserve={observe}
                 />
               </li>
@@ -760,7 +678,6 @@ function Column({
   })();
   return (
     <div className="code-pulls-column" data-phone={compact || undefined}>
-      <AheadHost store={intentStore} />
       {compact && (
         // On a phone: the search and one button for the filters, the sort
         // and Refresh, at the thumb; no title, no row of buttons.
@@ -1137,9 +1054,10 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const replace = (next: PullsParams) => navigate("pulls", placeOf(next));
   const scope = scopeOf(params);
   const revision = followRevision(usePrReadCache());
-  // Before the list's own read, which a draw that then waits lets go and begins again.
+  // Before the list's own read, which a draw that then waits, here or in the
+  // column for the repositories, lets go and begins again.
   const connections = useLive(connectionsService.connections);
-  const repositories = useLive(repositoriesService.repositories);
+  useLive(repositoriesService.repositories);
   const read = useRead(listService.list, { ...scope, ...revision });
   const live = answerOf(read) ?? undefined;
   const failure = read.kind === "failed" ? read.problem.message : null;
@@ -1151,25 +1069,13 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     readKey(listService.list.member, revision),
     live,
     undefined,
-    true,
     listService.list.member,
   );
   const connected = new Set(connections.map((each) => hostOf(each)));
-  const rows =
-    list?.hosts.flatMap((each) => [
-      ...(each.list?.authored ?? []),
-      ...(each.list?.reviewRequested ?? []),
-    ]) ?? [];
+  const rows = useMemo(() => rowsOf(list), [list]);
   // Each title the list has shown, so a tab keeps its own when filters hide its row.
   const titles = useRef(new Map<string, string>());
-  for (const entry of rows) {
-    const k = prKey(entry.ref);
-    titles.current.delete(k);
-    titles.current.set(k, entry.title);
-  }
-  while (titles.current.size > MAX_TITLES) {
-    titles.current.delete(titles.current.keys().next().value as string);
-  }
+  for (const entry of rows) titles.current.set(prKey(entry.ref), entry.title);
   const opened = params.opened ?? [];
   const active = params.active;
   const activeRef = active === undefined ? null : prOfUrl(active);
@@ -1295,11 +1201,6 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const draftKey = activeKey === null ? null : `${computer?.on ?? ""}\0${activeKey}`;
   const activeRow =
     activeKey === null ? undefined : rows.find((entry) => prKey(entry.ref) === activeKey);
-  const repository =
-    activeRef === null
-      ? ""
-      : (repositories.find((each) => each.title.toLowerCase() === activeRef.repo.name.toLowerCase())
-          ?.title ?? activeRef.repo.name);
   const toggleLabel = whole ? "Show beside the list" : "Fill the window";
   const strip = (
     <PullsStrip
@@ -1361,7 +1262,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
                 },
               }),
         }}
-        repository={repository}
+        repository={activeRef.repo.name}
       />
     ) : null;
   const column = (

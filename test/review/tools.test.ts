@@ -5,8 +5,16 @@ import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
 import { threadListService } from "../../src/list/service.ts";
 import { reviewAgentService, reviewService } from "../../src/review/service.ts";
-import { newLineThreadId } from "../../src/stored/ids.ts";
-import { commit, folderOf, startedThread, threadOf, withRepository } from "../threads-testing.ts";
+import { newLineThreadId, type ThreadId } from "../../src/stored/ids.ts";
+import {
+  type Code,
+  commit,
+  forksOf,
+  startedThread,
+  threadOf,
+  twoTurns,
+  withRepository,
+} from "../threads-testing.ts";
 
 /** A diff's added and removed lines, in order. */
 const changedLines = (diff: string) =>
@@ -16,17 +24,17 @@ const changed = (person: PersonOptions = {}) =>
   Effect.gen(function* () {
     const code = yield* withRepository({ "a.txt": "first\n" }, person);
     yield* code.quark.permit("change-threads", true);
-    const { id, membership } = yield* startedThread(code.quark, code.repository.id);
-    const { agentKey } = yield* threadOf(code.quark, id);
-    const folder = folderOf(code.quark, id, membership);
-    for (let n = 1; n <= 2; n++) {
-      yield* code.turn(agentKey, true);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
-      writeFileSync(join(folder, "a.txt"), `turn ${n}\n`);
-      yield* code.turn(agentKey, false);
-      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
-    }
-    return { ...code, id, membership, folder, agentKey };
+    return { ...code, ...(yield* twoTurns(code)) };
+  });
+
+/** The first file of the thread's changes, and the comparison it is in. */
+const firstFile = (quark: Code, id: ThreadId) =>
+  Effect.gen(function* () {
+    const diff = yield* quark.agent.call(threadListService.readThreadDiff, { threadId: id });
+    const repository = diff._tag === "files" ? diff.repositories[0] : undefined;
+    const file = repository?.files?.[0];
+    if (repository?.comparison == null || file === undefined) throw new Error("No comparison");
+    return { comparison: repository.comparison, pair: file.pair, path: file.path };
   });
 
 describe("An agent reviewing a Code thread", () => {
@@ -104,16 +112,9 @@ describe("An agent reviewing a Code thread", () => {
       const { quark, id, agentKey, told, quarkTold, repository } = yield* changed({
         permissions: { "message-threads": true },
       });
-      const diff = yield* quark.agent.call(threadListService.readThreadDiff, { threadId: id });
-      if (diff._tag !== "files") throw new Error("No files");
-      const repo = diff.repositories[0];
-      const file = repo?.files?.[0];
-      if (repo?.comparison == null || file === undefined) throw new Error("No comparison");
       const input = {
         threadId: id,
-        comparison: repo.comparison,
-        pair: file.pair,
-        path: file.path,
+        ...(yield* firstFile(quark, id)),
         range: { side: "new", from: 1, to: 1 } as const,
         text: "Explain this change",
       };
@@ -207,88 +208,15 @@ describe("An agent reviewing a Code thread", () => {
     }),
   );
 
-  it.effect("one reply tool accepts any caller and reports whether it sent the reply", () =>
-    Effect.gen(function* () {
-      const { quark, id, agentKey, repository, quarkTold } = yield* changed({
-        permissions: { "message-threads": true },
-      });
-      const diff = yield* quark.agent.call(threadListService.readThreadDiff, { threadId: id });
-      if (diff._tag !== "files") throw new Error("No files");
-      const repo = diff.repositories[0];
-      const file = repo?.files?.[0];
-      if (repo?.comparison == null || file === undefined) throw new Error("No comparison");
-      const { lineThread } = yield* quark.agent.call(reviewAgentService.commentOnLines, {
-        threadId: id,
-        comparison: repo.comparison,
-        pair: file.pair,
-        path: file.path,
-        range: { side: "new", from: 1, to: 1 },
-        text: "Explain this line",
-      });
-      const sent = quarkTold.length;
-      const outside = yield* quark.agent.call(reviewAgentService.replyOnLine, {
-        threadId: id,
-        lineThread,
-        text: "Outside reply",
-      });
-      assert.deepStrictEqual(outside, { at: "a.txt:1", sent: true });
-      assert.lengthOf(quarkTold, sent + 1);
-      assert.deepInclude(quarkTold.at(-1), { key: agentKey, text: "Outside reply" });
-      assert.deepInclude(quarkTold.at(-1)?.from ?? {}, { kind: "outside", name: "Test client" });
-
-      const other = yield* startedThread(quark, repository.id, "Other");
-      const otherKey = (yield* threadOf(quark, other.id)).agentKey;
-      const elsewhere = yield* quark.ownAgent(otherKey).call(reviewAgentService.replyOnLine, {
-        threadId: id,
-        lineThread,
-        text: "Another thread replies",
-      });
-      assert.deepStrictEqual(elsewhere, { at: "a.txt:1", sent: true });
-      assert.deepInclude(quarkTold.at(-1), { key: agentKey, text: "Another thread replies" });
-      assert.deepInclude(quarkTold.at(-1)?.from ?? {}, { kind: "quark", name: otherKey });
-
-      const beforeOwn = quarkTold.length;
-      for (const input of [
-        { lineThread, text: "Own implicit reply" },
-        { threadId: id, lineThread, text: "Own explicit reply" },
-      ]) {
-        const own = yield* quark.ownAgent(agentKey).call(reviewAgentService.replyOnLine, input);
-        assert.deepStrictEqual(own, { at: "a.txt:1", sent: false });
-      }
-      assert.lengthOf(quarkTold, beforeOwn);
-      const [line] = yield* quark.call(reviewService.lineThreads, { threadId: id });
-      assert.deepStrictEqual(
-        line?.messages.slice(-4).map(({ author, text }) => [author, text]),
-        [
-          ["caller", "Outside reply"],
-          ["caller", "Another thread replies"],
-          ["agent", "Own implicit reply"],
-          ["agent", "Own explicit reply"],
-        ],
-      );
-      assert.lengthOf(quark.asked, 0);
-    }),
-  );
-
   it.effect("own replies need no allowed action; other agents need message-threads", () =>
     Effect.gen(function* () {
       const { quark, id, agentKey, repository, quarkTold, told, attached } = yield* changed();
-      const [section] = yield* quark.call(reviewService.thread, { threadId: id });
-      if (section?.shown._tag !== "compared") throw new Error("No comparison");
-      const [file] = (yield* quark.call(reviewService.files, {
-        threadId: id,
-        comparison: section.shown.comparison,
-        whitespace: "shown",
-      })).files;
-      if (file === undefined) throw new Error("No file");
       const lineThread = newLineThreadId();
       yield* quark.call(reviewService.comment, {
         threadId: id,
-        comparison: section.shown.comparison,
+        ...(yield* firstFile(quark, id)),
         lineThread,
-        pair: file.pair,
         id: "person-comment",
-        path: file.path,
         range: { side: "new", from: 1, to: 1 },
         text: "Explain",
       });
@@ -338,15 +266,16 @@ describe("An agent reviewing a Code thread", () => {
       assert.lengthOf(attached, shown);
 
       yield* quark.permit("message-threads", true);
-      for (const [caller, text] of [
-        [quark.agent, "Outside reply"],
-        [quark.ownAgent(otherKey), "Other thread replies"],
+      for (const [caller, text, from] of [
+        [quark.agent, "Outside reply", { kind: "outside", name: "Test client" }],
+        [quark.ownAgent(otherKey), "Other thread replies", { kind: "quark", name: otherKey }],
       ] as const) {
         assert.deepStrictEqual(
           yield* caller.call(reviewAgentService.replyOnLine, { threadId: id, lineThread, text }),
           { at: "a.txt:1", sent: true },
         );
         assert.deepInclude(quarkTold.at(-1), { key: agentKey, text });
+        assert.deepInclude(quarkTold.at(-1)?.from ?? {}, from);
       }
       assert.lengthOf(quarkTold, sent[1] + 2);
       assert.lengthOf(told, sent[0]);
@@ -379,17 +308,18 @@ describe("An agent reviewing a Code thread", () => {
       // Each path whole, after the pair of sides its mark is kept for.
       assert.deepStrictEqual(
         named,
-        files.map((file) => `${file.pair}  ${file.path}`),
+        files.map((file) => `${JSON.stringify(file.pair)}  ${JSON.stringify(file.path)}`),
       );
       assert.lengthOf(yield* quark.call(reviewService.viewed, { threadId: id }), 200);
     }),
   );
 
-  // Fails if a long path is shortened on the card while the mark keeps it whole.
-  it.effect("a mark's card shows a long path whole", () =>
+  // Fails if a long path is shortened on the card while the mark keeps it
+  // whole, or if a line break in one reads as two files.
+  it.effect("a mark's card shows a long path whole, a line break in it as written", () =>
     Effect.gen(function* () {
       const { quark, id, repository } = yield* changed({ answer: () => "confirmed" });
-      const path = `src/${"deep/".repeat(80)}a.ts`;
+      const path = `src/${"deep/".repeat(80)}a\nb.ts`;
       yield* quark.agent.call(reviewAgentService.markReviewed, {
         threadId: id,
         mark: {
@@ -399,10 +329,10 @@ describe("An agent reviewing a Code thread", () => {
         },
       });
       const card = quark.asked.at(-1)?.input;
-      assert.strictEqual(card?.rows?.[0]?.value, path);
+      assert.strictEqual(card?.rows?.[0]?.value, JSON.stringify(path));
       assert.deepStrictEqual(
         (card?.details?.items ?? []).map((item) => item.body),
-        [`a:1>b:2  ${path}`],
+        [`"a:1>b:2"  ${JSON.stringify(path)}`],
       );
     }),
   );
@@ -433,10 +363,8 @@ describe("An agent reviewing a Code thread", () => {
     Effect.gen(function* () {
       let answer: "confirmed" | "cancelled" = "confirmed";
       const { quark, id, repository } = yield* changed({ answer: () => answer });
-      const diff = yield* quark.agent.call(threadListService.readThreadDiff, { threadId: id });
-      const file = diff._tag === "files" ? diff.repositories[0]?.files?.[0] : undefined;
-      if (file === undefined) throw new Error("No file");
-      const mark = { repositoryId: repository.id, path: file.path, pair: file.pair };
+      const { path, pair } = yield* firstFile(quark, id);
+      const mark = { repositoryId: repository.id, path, pair };
       const files = { _tag: "files", files: [mark], viewed: true } as const;
       const thread = (point: number | null) => ({
         threadId: id,
@@ -450,7 +378,7 @@ describe("An agent reviewing a Code thread", () => {
 
       yield* quark.agent.call(reviewAgentService.markReviewed, { threadId: id, mark: files });
       assert.strictEqual(quark.asked[0]?.input.title, "Mark 1 file viewed as yours?");
-      assert.include(JSON.stringify(quark.asked[0]?.input.rows), file.path);
+      assert.include(JSON.stringify(quark.asked[0]?.input.rows), path);
       assert.deepStrictEqual(yield* quark.call(reviewService.viewed, { threadId: id }), [mark]);
 
       answer = "cancelled";
@@ -492,17 +420,7 @@ describe("An agent reviewing a Code thread", () => {
     () =>
       Effect.gen(function* () {
         const { quark, id, told, quarkTold, repository } = yield* changed();
-        const [section] = yield* quark.call(reviewService.thread, { threadId: id });
-        if (section?.shown._tag !== "compared") throw new Error("No comparison");
-        const comparison = section.shown.comparison;
-        const {
-          files: [file],
-        } = yield* quark.call(reviewService.files, {
-          threadId: id,
-          comparison,
-          whitespace: "shown",
-        });
-        if (file === undefined) throw new Error("No file");
+        const { comparison, pair, path } = yield* firstFile(quark, id);
         yield* quark.permit("message-threads", false);
         yield* quark.permit("change-threads", false);
         const lineThread = newLineThreadId();
@@ -512,9 +430,9 @@ describe("An agent reviewing a Code thread", () => {
           threadId: id,
           comparison,
           lineThread,
-          pair: file.pair,
+          pair,
           id: "person-comment",
-          path: file.path,
+          path,
           range: { side: "new", from: 1, to: 1 },
           text: "Why this line?",
         });
@@ -536,7 +454,7 @@ describe("An agent reviewing a Code thread", () => {
           line?.messages.map((message) => message.author),
           ["person", "person"],
         );
-        const mark = { repositoryId: repository.id, path: file.path, pair: file.pair };
+        const mark = { repositoryId: repository.id, path, pair };
         yield* quark.call(reviewService.markViewed, { threadId: id, ...mark, viewed: true });
         assert.deepStrictEqual(yield* quark.call(reviewService.viewed, { threadId: id }), [mark]);
         yield* quark.call(reviewService.markReviewed, { threadId: id, point: 1 });
@@ -551,16 +469,9 @@ describe("An agent reviewing a Code thread", () => {
   it.effect("pages whole line messages and Viewed marks and refuses a stale cursor", () =>
     Effect.gen(function* () {
       const { quark, id, agentKey } = yield* changed({ permissions: { "message-threads": true } });
-      const diff = yield* quark.agent.call(threadListService.readThreadDiff, { threadId: id });
-      if (diff._tag !== "files") throw new Error("No diff");
-      const repository = diff.repositories[0];
-      const file = repository?.files?.[0];
-      if (repository?.comparison == null || file === undefined) throw new Error("No comparison");
       const { lineThread } = yield* quark.agent.call(reviewAgentService.commentOnLines, {
         threadId: id,
-        comparison: repository.comparison,
-        pair: file.pair,
-        path: file.path,
+        ...(yield* firstFile(quark, id)),
         range: { side: "new", from: 1, to: 1 },
         text: "Read every answer",
       });
@@ -691,7 +602,6 @@ describe("An agent reviewing a Code thread", () => {
         id,
         folder: at,
         agentKey,
-        forks,
       } = yield* changed({
         answer: () => {
           if (drift) writeFileSync(join(folder, "a.txt"), "person's edit\n");
@@ -712,15 +622,16 @@ describe("An agent reviewing a Code thread", () => {
         (yield* Effect.flip(quark.agent.call(reviewAgentService.continueAfterTurn, input)))._tag,
         "THREAD_CHANGED",
       );
-      assert.lengthOf(forks, 0);
+      assert.lengthOf(forksOf(quark), 0);
       drift = false;
       yield* quark.agent.call(reviewAgentService.continueAfterTurn, {
         threadId: id,
         point: 1,
         files: false,
       });
-      assert.notStrictEqual(forks[0]?.key, agentKey);
-      assert.strictEqual((yield* threadOf(quark, id)).agentKey, forks[0]?.key);
+      const [fork] = forksOf(quark);
+      assert.notStrictEqual(fork?.key, agentKey);
+      assert.strictEqual((yield* threadOf(quark, id)).agentKey, fork?.key);
       assert.include(JSON.stringify(quark.asked.at(-1)?.input), "conversation");
     }),
   );
@@ -764,7 +675,7 @@ describe("An agent reviewing a Code thread", () => {
   // Fails if the thread's own agent can rewind the conversation it speaks in.
   it.effect("continue after a turn is refused to the thread's own agent, with what to do", () =>
     Effect.gen(function* () {
-      const { quark, id, agentKey, forks, turn } = yield* changed({ answer: () => "confirmed" });
+      const { quark, id, agentKey, turn } = yield* changed({ answer: () => "confirmed" });
       yield* turn(agentKey, true);
       const refused = yield* Effect.flip(
         quark.ownAgent(agentKey).call(reviewAgentService.continueAfterTurn, {
@@ -778,7 +689,7 @@ describe("An agent reviewing a Code thread", () => {
         .mcp("matter_quark_continue_after_turn", { point: 1, files: false });
       assert.include(JSON.stringify(told), "restore_files");
       assert.lengthOf(quark.asked, 0);
-      assert.lengthOf(forks, 0);
+      assert.lengthOf(forksOf(quark), 0);
       assert.strictEqual((yield* threadOf(quark, id)).agentKey, agentKey);
     }),
   );
