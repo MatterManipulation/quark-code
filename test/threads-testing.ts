@@ -2,9 +2,7 @@
 // rows as the window reads them, a setup waited to its end, and Code's
 // database read, or changed while Code is stopped.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { GenerateUnavailable } from "@matter/sdk";
 import type { PersonOptions } from "@matter/testing";
 import Database from "better-sqlite3";
@@ -15,11 +13,12 @@ import { TestClock } from "effect/testing";
 import { confirmationInputSchema } from "../node_modules/@matter/sdk/.kit/confirmations-schema.ts";
 import { SETTLE_UNDO_MS, threadListService } from "../src/list/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
+import { reviewService } from "../src/review/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../src/stored/ids.ts";
 import { STORE_FILE } from "../src/stored/store.ts";
 import type { Membership } from "../src/stored/threads.ts";
 import { type Started, threadsService } from "../src/threads/service.ts";
-import { tempDir, write } from "./domain/testing.ts";
+import { repo, write } from "./domain/testing.ts";
 import { type Outside, startCode } from "./harness.ts";
 
 /** Whether Matter would show `card`: it refuses one past its limits, and the
@@ -37,65 +36,11 @@ export const commit = (cwd: string, files: Readonly<Record<string, string>>, mes
     git(cwd, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", message);
   });
 
-const ORIGIN_TEMPLATES_KEY = Symbol.for("@matter/code/test/originTemplates");
-const originTemplates = globalThis as { [ORIGIN_TEMPLATES_KEY]?: Map<string, string> };
-const MAX_ORIGIN_TEMPLATES = 32;
-
-/** Builds and caches one single-commit Git template per worker for each unique
- * `files` map so repeated `originRepo(files)` calls copy via `cpSync` instead
- * of spawning `git init` + `add` + `commit` each time. */
-function getOriginTemplate(files: Readonly<Record<string, string>>): string | null {
-  let cache = originTemplates[ORIGIN_TEMPLATES_KEY];
-  if (cache === undefined) {
-    cache = new Map();
-    originTemplates[ORIGIN_TEMPLATES_KEY] = cache;
-    const dirs = cache;
-    process.once("exit", () => {
-      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true });
-    });
-  }
-  const entries = Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const key = JSON.stringify(entries);
-  const hit = cache.get(key);
-  if (hit !== undefined) return hit;
-  if (cache.size >= MAX_ORIGIN_TEMPLATES) return null;
-  const dir = mkdtempSync(join(tmpdir(), "code-origin-tpl-"));
-  try {
-    execFileSync("git", ["init", "--quiet", "--initial-branch=main"], { cwd: dir });
-    for (const [path, content] of entries) {
-      const target = join(dir, path);
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, content);
-    }
-    execFileSync("git", ["add", "--all"], { cwd: dir });
-    execFileSync(
-      "git",
-      ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", "first"],
-      { cwd: dir },
-    );
-  } catch (error) {
-    rmSync(dir, { recursive: true, force: true });
-    throw error;
-  }
-  cache.set(key, dir);
-  return dir;
-}
-
 /** A repository with one commit of `files` on `main`, made with Git outside
  * Code. Never through the domain's Git layer: provided to a test, it would be
  * the one Code builds too, over real programs, past the harness's. */
-export const originRepo = (files: Readonly<Record<string, string>> = { "README.md": "hello\n" }) =>
-  Effect.gen(function* () {
-    const dir = yield* tempDir;
-    const template = getOriginTemplate(files);
-    if (template !== null) {
-      cpSync(template, dir, { recursive: true });
-      return dir;
-    }
-    git(dir, "init", "--quiet", "--initial-branch=main");
-    yield* commit(dir, files, "first");
-    return dir;
-  });
+export const originRepo = (files?: Readonly<Record<string, string>>) =>
+  repo(files, { named: false });
 
 /** A variable as the repository's commands read it: they run in cmd.exe on Windows. */
 export const v = (name: string) => (process.platform === "win32" ? `%${name}%` : `"$${name}"`);
@@ -107,6 +52,11 @@ export const FOREVER = `"${process.execPath}" -e "setTimeout(() => {}, 600000)"`
 export const named = (name: string) => () => Effect.succeed({ name });
 export const unnamed: NonNullable<PersonOptions["generate"]> = () =>
   Effect.fail(new GenerateUnavailable({ reason: "signed-out" }));
+
+/** The person's yes, given once `work` ran while they read the card. Asked for
+ * as the card opens, so a test can say what it is after Code started. */
+export const confirmedAfter = (work: () => Effect.Effect<unknown>) => () =>
+  Effect.as(Effect.suspend(work), "confirmed" as const);
 
 export type Code = Effect.Success<ReturnType<typeof startCode>>["quark"];
 
@@ -166,6 +116,10 @@ export const threadOf = (quark: Code, id: ThreadId) =>
     return thread;
   });
 
+/** The agents Matter keeps that were made by forking another. */
+export const forksOf = (quark: Code) =>
+  quark.agents.opened.filter((agent) => agent.origin !== undefined);
+
 /** The thread's membership, its first unless said. */
 export const membershipOf = (quark: Code, id: ThreadId, index = 0) =>
   Effect.map(threadOf(quark, id), (thread) => {
@@ -190,6 +144,43 @@ export const startedThread = (quark: Code, repositoryId: RepositoryId, message =
     const id = yield* start(quark, repositoryId, message);
     const membership = yield* setupEnded(quark, id, (yield* membershipOf(quark, id)).id);
     return { id, membership };
+  });
+
+/** Clones a second repository, adds it to the thread and waits for its setup. */
+export const libAdded = (quark: Code, id: ThreadId) =>
+  Effect.gen(function* () {
+    const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
+    const added = yield* quark.call(threadsService.addRepository, {
+      threadId: id,
+      repositoryId: lib.id,
+    });
+    return { lib, membership: yield* setupEnded(quark, id, added.id) };
+  });
+
+/** Waits until Code lists the agent as open, and running a turn or at rest. */
+export const running = (quark: Code, key: string, now: boolean) =>
+  quark.until(threadsService.agents, (agents) => {
+    const agent = agents[key];
+    return agent?._tag === "open" && agent.running === now;
+  });
+
+/** A thread whose agent wrote `a.txt` in two turns, each checked at its start and end. */
+export const twoTurns = (
+  code: Effect.Success<ReturnType<typeof withRepository>>,
+  message?: string,
+) =>
+  Effect.gen(function* () {
+    const { id, membership } = yield* startedThread(code.quark, code.repository.id, message);
+    const { agentKey } = yield* threadOf(code.quark, id);
+    const folder = folderOf(code.quark, id, membership);
+    for (let n = 1; n <= 2; n++) {
+      yield* code.turn(agentKey, true);
+      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2 - 1);
+      yield* write(folder, { "a.txt": `turn ${n}\n` });
+      yield* code.turn(agentKey, false);
+      yield* code.quark.until(reviewService.checked, (all) => (all[id] ?? 0) >= n * 2);
+    }
+    return { id, membership, folder, agentKey };
   });
 
 /** A membership's worktree folder, by the name it was given when it joined. */

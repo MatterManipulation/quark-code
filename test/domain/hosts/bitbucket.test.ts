@@ -1,20 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
-import type { Credential } from "../../../src/domain/hosts/api.ts";
 import * as Bitbucket from "../../../src/domain/hosts/bitbucket.ts";
 import type { HostRefused } from "../../../src/domain/hosts/failures.ts";
 import { ReadHead } from "../../../src/domain/prs/model.ts";
-import { fixture, replay } from "../testing.ts";
+import { bitbucketCredential as credential, fixture, replay } from "../testing.ts";
 
-const credential: Credential = {
-  host: "bitbucket.org",
-  authorization: Redacted.make("Basic dGVzdA=="),
-  secrets: [Redacted.make("dGVzdA==")],
-};
 const extensions = {
   host: "bitbucket.org",
   owner: "atlassian",
@@ -369,6 +362,20 @@ describe("A Bitbucket pull request's detail and activity", () => {
 describe("A Bitbucket merge and decline", () => {
   const pull = JSON.parse(fixture("bitbucket/pull-5486.json"));
   const head = ReadHead.make(pull.source.commit.hash as string);
+  /** A merge of #5486 at the head reviewed, but for what a test changes. */
+  const merge = (over: Partial<Parameters<typeof Bitbucket.mergePr>[2]> = {}) =>
+    Bitbucket.mergePr(
+      credential,
+      { repo: aui, number: 5486 },
+      {
+        reviewed: head,
+        base: pull.destination.branch.name,
+        queue: false,
+        method: "merge",
+        dropAgentCredits: false,
+        ...over,
+      },
+    );
   const commits = (messages: readonly string[]) => ({
     body: JSON.stringify({
       values: messages.map((message, at) => ({
@@ -388,19 +395,7 @@ describe("A Bitbucket merge and decline", () => {
       [`POST ${OPEN}/merge`]: { body: "{}" },
     });
     return Effect.gen(function* () {
-      const refused = yield* Effect.flip(
-        Bitbucket.mergePr(
-          credential,
-          { repo: aui, number: 5486 },
-          {
-            reviewed: head,
-            base: "staging",
-            queue: false,
-            method: "merge",
-            dropAgentCredits: false,
-          },
-        ),
-      );
+      const refused = yield* Effect.flip(merge({ base: "staging" }));
       assert.strictEqual((refused as HostRefused).status, 412);
       assert.deepStrictEqual(
         host.sent.map((each) => [each.method, each.url]),
@@ -415,17 +410,7 @@ describe("A Bitbucket merge and decline", () => {
       [`POST ${OPEN}/merge`]: { body: "{}" },
     });
     return Effect.gen(function* () {
-      const done = yield* Bitbucket.mergePr(
-        credential,
-        { repo: aui, number: 5486 },
-        {
-          reviewed: head,
-          base: pull.destination.branch.name,
-          queue: false,
-          method: "rebase",
-          dropAgentCredits: true,
-        },
-      );
+      const done = yield* merge({ method: "rebase", dropAgentCredits: true });
       assert.strictEqual(done, "merged");
       assert.deepStrictEqual(
         host.sent.map((each) => [each.method, each.url]),
@@ -449,19 +434,7 @@ describe("A Bitbucket merge and decline", () => {
       },
     });
     return Effect.gen(function* () {
-      const failure = yield* Effect.flip(
-        Bitbucket.mergePr(
-          credential,
-          { repo: aui, number: 5486 },
-          {
-            reviewed: head,
-            base: pull.destination.branch.name,
-            queue: false,
-            method: "merge",
-            dropAgentCredits: false,
-          },
-        ),
-      );
+      const failure = yield* Effect.flip(merge());
       assert.strictEqual(failure._tag === "HOST_REFUSED" && failure.status, 409);
       assert.isFalse(host.sent.some((each) => each.url.endsWith("/merge")));
     }).pipe(Effect.provide(host.layer));
@@ -477,17 +450,7 @@ describe("A Bitbucket merge and decline", () => {
           [`POST ${OPEN}/merge`]: { body: "{}" },
         });
         return Effect.map(
-          Bitbucket.mergePr(
-            credential,
-            { repo: aui, number: 5486 },
-            {
-              reviewed: head,
-              base: pull.destination.branch.name,
-              queue: false,
-              method: "squash",
-              dropAgentCredits: true,
-            },
-          ).pipe(Effect.provide(host.layer)),
+          merge({ method: "squash", dropAgentCredits: true }).pipe(Effect.provide(host.layer)),
           () => ({
             ...(host.sent.at(-1)?.body as { merge_strategy: string; message?: string }),
             order: host.sent.map((each) => `${each.method} ${each.url}`),

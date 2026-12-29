@@ -5,15 +5,9 @@
 // and a row opens its thread.
 import { testFrame } from "@matter/testing";
 import { act } from "react";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { WorktreesPlace } from "../../ui/worktrees/WorktreesPlace.tsx";
 import { backend, button, drawn, PAGE_STATES } from "../thread/window-testing.tsx";
-
-let gone: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
-});
 
 const row = (
   name: string,
@@ -61,7 +55,6 @@ async function phone(rows: readonly ReturnType<typeof row>[] | null) {
       opened.push(typeof section === "string" ? section : "");
     },
   });
-  gone = window.gone;
   const heads = () =>
     [...window.element.querySelectorAll(".code-wt-head")].map((each) => each.textContent);
   const titles = () =>

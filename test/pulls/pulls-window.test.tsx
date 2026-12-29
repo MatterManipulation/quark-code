@@ -6,8 +6,7 @@
 // and Escape respects fields and window focus.
 import { testClient, testFrame, testPeers } from "@matter/testing";
 import { act, Suspense } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   capabilitiesOf,
   gitHubViewerPermissions,
@@ -22,6 +21,7 @@ import type { Connection } from "../../src/stored/repositories.ts";
 import ui from "../../ui/index.tsx";
 import { forgetKept, keepScroll, takeScroll } from "../../ui/pulls/kept.ts";
 import type { PullsParams } from "../../ui/pulls/place.ts";
+import { mounted, typeInto } from "../mounted.tsx";
 import { backend, button, PAGE_STATES } from "../thread/window-testing.tsx";
 
 const HEAD = ReadHead.make("a".repeat(40));
@@ -135,13 +135,6 @@ const connection: Connection = {
   account: { _tag: "verified", id: "583231", title: "octocat" },
 };
 
-const typeIn = (field: HTMLTextAreaElement | null | undefined, text: string) =>
-  act(async () => {
-    if (field == null) throw new Error("No comment box to type in");
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-
 /** Presses the button named `words` as Enter or Space does (`detail` 0);
  * one that isn't there fails the test at once, by its name. */
 const press = (element: HTMLElement, words: string) =>
@@ -158,15 +151,12 @@ const focused = () => {
   return at?.getAttribute("aria-label") ?? at?.getAttribute("data-pr") ?? at?.className ?? null;
 };
 
-let gone: (() => Promise<void>) | undefined;
 beforeEach(() => {
   globalThis.localStorage?.removeItem("code:pulls:beside");
   // Each test is a window just opened: nothing of the list kept from another.
   forgetKept();
 });
-afterEach(async () => {
-  await gone?.();
-  gone = undefined;
+afterEach(() => {
   globalThis.localStorage?.removeItem("code:pulls:beside");
 });
 
@@ -214,9 +204,6 @@ async function setup(
     await code.set(member, value);
   const frame = testFrame({ compact, endPanel });
   const computer = testPeers([{ name: "here", port: code.port, here: true }]);
-  const element = document.createElement("div");
-  document.body.append(element);
-  const root = createRoot(element);
   const win = computer.window(
     frame.wrap(
       <Suspense fallback={<p>Waiting</p>}>
@@ -225,11 +212,7 @@ async function setup(
     ),
     { at: { view: "pulls", params: initial } },
   );
-  await act(async () => root.render(win.element));
-  gone = async () => {
-    await act(async () => root.unmount());
-    element.remove();
-  };
+  const { element } = await mounted(win.element);
   return {
     ...code,
     frame,
@@ -341,7 +324,7 @@ test("Escape in a field or open menu leaves the pull request open; Escape in the
   // Escape in the comment textarea closes the composer without leaving the pull request,
   // and the unsent comment survives returning to the list and coming back.
   await press(view.element, "Comment on pull request");
-  await typeIn(commentBox(), "Check the empty state");
+  await typeInto(commentBox(), "Check the empty state");
   commentBox()?.focus();
   expect(focused()).toBe("Comment on this pull request");
   await escapeOn(commentBox() ?? document);
@@ -411,7 +394,7 @@ test("sending clears the kept draft immediately, and a failed post restores it",
     );
   const posts = () => view.calls.filter(([member]) => member === "comment").length;
   await press(view.element, "Comment on pull request");
-  await typeIn(box(), "Already sent");
+  await typeInto(box(), "Already sent");
   await press(view.element, "Comment");
   expect(posts()).toBe(1);
   // Leave the pull request mid-post: the kept draft is already cleared.
@@ -422,7 +405,7 @@ test("sending clears the kept draft immediately, and a failed post restores it",
 
   // A failed post while staying on the pull request puts the live text back in the map.
   failNext = true;
-  await typeIn(box(), "Try again");
+  await typeInto(box(), "Try again");
   await press(view.element, "Comment");
   expect(posts()).toBe(2);
   expect(view.element.textContent?.includes("Could not post the comment."), "the post failed").toBe(
@@ -618,7 +601,7 @@ test("on a phone an address that is no pull request stays in the list", async ()
 test("narrowed and widened again, an unsent comment and the other opened pull requests stay", async () => {
   const view = await setup({ opened: [otherUrl, url], active: url });
   await press(view.element, "Comment on pull request");
-  await typeIn(
+  await typeInto(
     view.element.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Comment on this pull request"]',
     ),
@@ -669,7 +652,11 @@ test("from Guide on a picked commit, opening a file goes to Code on every commit
   await view.navigate({ view: "pull", params: { page: url, tab: "guide", commit: "abcdef1" } });
   const before = view.navigations().length;
   await press(view.element, "Open in Code");
-  await act(async () => await new Promise((done) => setTimeout(done, 0)));
-  expect(view.location()).toEqual({ view: "pull", params: { page: url, tab: "code" } });
+  // The path's digest comes first, from a thread of its own.
+  await act(() =>
+    vi.waitFor(() =>
+      expect(view.location()).toEqual({ view: "pull", params: { page: url, tab: "code" } }),
+    ),
+  );
   expect(view.navigations().length - before).toBe(1);
 });

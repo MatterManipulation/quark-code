@@ -11,10 +11,9 @@ import {
   keptBy,
   keptDue,
   reportOf,
-  rulesWords,
   type StorageRules,
 } from "../../src/list/cleanup-rules.ts";
-import { dayChoiceOf, daysOf, lastRunWords } from "../../ui/settings/storage-words.ts";
+import { dayChoiceOf, daysOf } from "../../ui/settings/storage-words.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const kept: StorageRules = { mergedCopies: false, keptAfterDays: 7, keepWhen: "uncommitted" };
@@ -100,35 +99,11 @@ describe("A run's report", () => {
 });
 
 describe("What the person reads", () => {
-  it("says the last run in one line", () => {
-    const at = 1_000_000;
-    expect(lastRunWords(null, at)).toBe("Not run yet.");
-    expect(lastRunWords(reportOf("automatic", at, []), at)).toMatch(/Nothing to clean up\.$/);
-    const done = reportOf("manual", at, [
-      entry("removed", 3.1 * 1024 ** 3),
-      entry("kept"),
-      entry("failed"),
-    ]);
-    expect(lastRunWords(done, at)).toMatch(/: 1 removed, 1 kept, 1 failed\. 3\.1 GB recovered\.$/);
-    expect(lastRunWords(reportOf("manual", at, [entry("kept")]), at)).toMatch(
-      /: 0 removed, 1 kept\.$/,
-    );
-  });
-
   it("offers the kept rule's days as a menu, a value between choices showing the one below", () => {
     expect(dayChoiceOf(null)).toBe("off");
     expect(dayChoiceOf(0)).toBe("0");
     expect(dayChoiceOf(10)).toBe("7");
     expect(daysOf("off")).toBeNull();
     expect(daysOf("14")).toBe(14);
-  });
-
-  it("tells the agent's card what a run removes", () => {
-    expect(rulesWords(DEFAULT_RULES)).toBe(
-      "Removes subagents' worktrees merged into their thread's branch once the thread is quiet an hour, unless they have uncommitted changes or commits on no branch. Branches and thread history stay.",
-    );
-    expect(rulesWords(kept)).toBe(
-      "Removes worktrees settling kept 7 days after their thread settled, unless they have uncommitted changes or commits on no branch. Branches and thread history stay.",
-    );
   });
 });

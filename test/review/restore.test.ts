@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import { restoreCard } from "../../src/review/restoring.ts";
 import { reviewService } from "../../src/review/service.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
+import { heldPoint } from "../domain/testing.ts";
 import type { Outside } from "../harness.ts";
 import {
   type Code,
@@ -82,8 +83,7 @@ describe("A restore", () => {
 
   it.effect("is refused when the branch moved and a turn began while it took its checkpoint", () =>
     Effect.gen(function* () {
-      const reached = yield* Deferred.make<void>();
-      const gate = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       let armed = false;
       const code = yield* afterOneTurn(
         () =>
@@ -96,7 +96,7 @@ describe("A restore", () => {
           gitWaits: (args) => {
             if (!armed || args[0] !== "commit-tree") return undefined;
             armed = false;
-            return Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate));
+            return wait;
           },
         },
       );
@@ -113,7 +113,7 @@ describe("A restore", () => {
       // Meanwhile the same files go onto another branch, and the agent starts a turn.
       git(code.folder, "switch", "--quiet", "-c", "elsewhere");
       yield* code.turn(code.agentKey, true);
-      yield* Deferred.succeed(gate, undefined);
+      yield* Deferred.succeed(release, undefined);
       const restored = yield* Fiber.join(restoring);
       assert.isTrue(existsSync(join(code.folder, "later.txt")));
       assert.match(String(restored), /THREAD_CHANGED|AGENT_WORKING/);
@@ -172,7 +172,9 @@ describe("A restore", () => {
           .filter((line) => line.kind === "context" || line.kind === kind)
           .map((line) => `${line.text}\n`)
           .join("");
-      const [shown] = code.quark.asked.at(-1)?.input.diffs ?? [];
+      const card = code.quark.asked.at(-1)?.input;
+      assert.strictEqual(card?.confirmLabel, "Undo");
+      const [shown] = card?.diffs ?? [];
       assert.deepStrictEqual(shown, { path: "a.txt", before: side("add"), after: side("del") });
       // That hunk, not the other: SECOND goes back to line 18, FIRST stays.
       assert.include(shown?.before ?? "", "SECOND\n");
@@ -206,6 +208,7 @@ describe("A restore", () => {
         { label: repository.title, value: "a.txt changes, later.txt goes" },
       ]);
       assert.strictEqual(quark.asked.at(-1)?.input.title, "Restore this thread’s files to Turn 1?");
+      assert.strictEqual(quark.asked.at(-1)?.input.confirmLabel, "Restore");
       assert.deepStrictEqual(
         (yield* quark.call(reviewService.history, { threadId: id })).map((each) => each.kind),
         ["turn", "before restore"],
@@ -263,19 +266,25 @@ describe("A restore's card", () => {
       path: `${name}.ts`,
       change: "changes" as const,
     }));
-    const card = restoreCard(
-      { kind: "repository", repository: "r1", point: 2 },
-      {
-        repositories: [{ repositoryId: "r1", repository: "app", files }],
-        untouched: ["api"],
-        revision: "x",
-      },
-    );
+    const review = {
+      repositories: [{ repositoryId: "r1", repository: "app", files }],
+      untouched: ["api"],
+      revision: "x",
+    };
+    const card = restoreCard({ kind: "repository", repository: "r1", point: 2 }, review);
     assert.deepStrictEqual(card.rows, [
       { label: "app", value: "a.ts changes, b.ts changes, c.ts changes, d.ts changes, and 1 more" },
       { label: "Left as they are", value: "api" },
     ]);
     assert.include(card.details?.items[0]?.body, "e.ts: changes");
+    assert.strictEqual(card.confirmLabel, "Restore");
+    const ofFile = {
+      kind: "file",
+      repository: "r1",
+      source: "a".repeat(40),
+      path: "a.ts",
+    } as const;
+    assert.strictEqual(restoreCard(ofFile, review).confirmLabel, "Undo");
   });
 
   it("is one Matter shows however many files differ, saying how many it leaves out", () => {
@@ -317,25 +326,5 @@ describe("A restore's card", () => {
     });
     assert.isTrue(shownByMatter(card));
     assert.strictEqual(card.details?.items[0]?.body, `${path}: changes`);
-  });
-
-  it("answers in the words its title asks: Undo for a file or a change, Restore for a point", () => {
-    const review = {
-      repositories: [{ repositoryId: "r1", repository: "app", files: [] }],
-      untouched: [],
-      revision: "x",
-    };
-    const label = (target: Parameters<typeof restoreCard>[0]) =>
-      restoreCard(target, review).confirmLabel;
-    assert.strictEqual(label({ kind: "thread", point: 2 }), "Restore");
-    assert.strictEqual(label({ kind: "repository", repository: "r1", point: 2 }), "Restore");
-    assert.strictEqual(
-      label({ kind: "file", repository: "r1", path: "a.ts", comparison: {} } as never),
-      "Undo",
-    );
-    assert.strictEqual(
-      label({ kind: "hunk", repository: "r1", path: "a.ts", comparison: {} } as never),
-      "Undo",
-    );
   });
 });
