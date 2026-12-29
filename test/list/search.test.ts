@@ -167,4 +167,25 @@ describe("Searching what was said", () => {
         assert.strictEqual(count, old.length + left.length + 3);
       }),
   );
+
+  it.effect("stops at the lines it answers from: a letter in every line sorts only those", () =>
+    Effect.gen(function* () {
+      const prepared = vi.spyOn(Database.prototype, "prepare");
+      yield* Effect.addFinalizer(() => Effect.sync(() => prepared.mockRestore()));
+      const { quark } = yield* withCode();
+      const said = prepared.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("MATCH"));
+      assert.lengthOf(said, 1);
+      const db = new Database(join(quark.dataDir, STORE_FILE), { readonly: true });
+      yield* Effect.addFinalizer(() => Effect.sync(() => db.close()));
+      const plan = db
+        .prepare<[string], { detail: string }>(`EXPLAIN QUERY PLAN ${said[0]}`)
+        .all('"t"*')
+        .map(({ detail }) => detail);
+      // SQLite sorts after it has the 400, never every line that matches.
+      const taken = plan.findIndex((step) => step.startsWith("SCAN (subquery"));
+      const sorts = plan.findIndex((step) => step.includes("TEMP B-TREE"));
+      assert.isAbove(taken, -1);
+      assert.isAbove(sorts, taken);
+    }),
+  );
 });
