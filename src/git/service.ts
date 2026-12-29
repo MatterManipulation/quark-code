@@ -43,7 +43,13 @@ import {
   PrRefreshWait,
   TemplateUnreadable,
 } from "../domain/prs/failures.ts";
-import { MERGE_METHOD_LABELS, MergeMethodSchema, PrState, PrStatus } from "../domain/prs/model.ts";
+import {
+  MERGE_METHOD_LABELS,
+  MergeMethodSchema,
+  PrBadge,
+  PrState,
+  PrStatus,
+} from "../domain/prs/model.ts";
 import {
   PushDiverged,
   PushFailed,
@@ -179,6 +185,8 @@ export const PrLive = Schema.Struct({
   readAt: Schema.NullOr(Schema.Finite),
   failure: Schema.NullOr(Failure),
   retryAt: Schema.optionalKey(Schema.Finite),
+  /** Its badge from a light read, only while `status` is null. */
+  badge: Schema.optionalKey(PrBadge),
 });
 export type PrLive = typeof PrLive.Type;
 

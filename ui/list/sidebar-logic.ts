@@ -216,7 +216,7 @@ export const prItemsOf = (
     const pr = shown.kept;
     if (pr === undefined) return [];
     const key = prKey(pr.ref);
-    const status = shown.live?.status ?? null;
+    const status = shown.live?.status ?? shown.live?.badge ?? null;
     return [
       {
         key,

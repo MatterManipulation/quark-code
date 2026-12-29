@@ -4,7 +4,12 @@
 // stopped, and the diff stats a list leaves out.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { searchPrs, searchQuery, statsOf } from "../../../src/domain/hosts/github-list.ts";
+import {
+  badgesOf,
+  searchPrs,
+  searchQuery,
+  statsOf,
+} from "../../../src/domain/hosts/github-list.ts";
 import type { ListAsk } from "../../../src/domain/prs/list.ts";
 import { githubCredential as credential, replay, type Sent } from "../testing.ts";
 
@@ -185,6 +190,39 @@ describe("GitHub's diff stats for listed rows", () => {
           [2, 1, 0],
         ],
       );
+    }),
+  );
+});
+
+describe("GitHub's badges for the background's light read", () => {
+  it.effect("reads each state in one request, each at its place, null for one it can't find", () =>
+    Effect.gen(function* () {
+      const pull = (state: string, isDraft = false) => ({
+        pullRequest: { title: `${state} one`, state, isDraft },
+      });
+      const data = {
+        p0: pull("OPEN"),
+        p1: null,
+        p2: pull("OPEN", true),
+        p3: pull("MERGED"),
+        p4: pull("CLOSED", true),
+      };
+      const errors = [{ type: "NOT_FOUND", path: ["p1"], message: "Could not resolve" }];
+      const { layer, sent } = replay({ [GRAPHQL]: { body: JSON.stringify({ data, errors }) } });
+      const repo = { host: "github.com", owner: ME, name: "review-sandbox" } as const;
+      const badges = yield* badgesOf(
+        credential,
+        [1, 2, 3, 4, 5].map((number) => ({ repo, number })),
+      ).pipe(Effect.provide(layer));
+      assert.deepStrictEqual(badges, [
+        { title: "OPEN one", state: "open" },
+        null,
+        { title: "OPEN one", state: "draft" },
+        { title: "MERGED one", state: "merged" },
+        { title: "CLOSED one", state: "closed" },
+      ]);
+      assert.lengthOf(sent, 1);
+      assert.include(JSON.stringify(sent[0]?.body), "{title state isDraft}");
     }),
   );
 });
