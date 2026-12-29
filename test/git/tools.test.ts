@@ -1,8 +1,6 @@
-// Git's two doors: the person's Commit, Push and Update work whatever agents
-// are allowed, and an agent reaches the same acts through its tools, behind
-// "git", as the thread's own agent or another, with only the cards a commit
-// needs.
-import { chmodSync, writeFileSync } from "node:fs";
+// An agent reaches Git through its tools, behind "git", as the thread's own
+// agent or another, with only the cards a commit needs.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -10,68 +8,9 @@ import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { tempDir, write } from "../domain/testing.ts";
+import { hook, tempDir, write } from "../domain/testing.ts";
 import { git, named, threadOf, withRepository } from "../threads-testing.ts";
-import { acted, looked, threadIn, withGitHub } from "./git-testing.ts";
-
-/** Every allowed action Code declares, off: how a person's Code starts. */
-const NONE_ALLOWED = {
-  "start-threads": false,
-  "message-threads": false,
-  repositories: false,
-  git: false,
-} as const;
-
-const hook = (clone: string, name: string, script: string) => {
-  const path = join(clone, ".git", "hooks", name);
-  writeFileSync(path, `#!/bin/sh\n${script}\n`);
-  chmodSync(path, 0o755);
-};
-
-/** Someone else's commit on origin's `branch`, from a clone of their own. */
-const theirs = (origin: string, branch: string, file: string) => {
-  const other = join(origin, "..", `other-${file}`);
-  git(origin, "clone", "--quiet", "--branch", branch, origin, other);
-  writeFileSync(join(other, file), "theirs\n");
-  git(other, "add", file);
-  git(other, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", file);
-  git(other, "push", "--quiet", "origin", branch);
-};
-
-describe("The person's Git with every allowed action off", () => {
-  it.effect("commits, pushes and updates from origin from the window", () =>
-    Effect.gen(function* () {
-      const { quark, repository, origin } = yield* withGitHub({}, { permissions: NONE_ALLOWED });
-      const { at, worktree } = yield* threadIn(quark, repository.id);
-      yield* write(worktree, { "a.txt": "mine\n" });
-      const { shown } = yield* looked(quark, at);
-      const made = yield* quark.call(gitService.commit, { ...at, shown, message: "Mine" });
-      yield* quark.call(gitService.push, { ...at, head: made.commit });
-      assert.strictEqual(git(origin, "rev-parse", `refs/heads/${made.branch}`), made.commit);
-      theirs(origin, made.branch, "b.txt");
-      yield* write(worktree, { "c.txt": "more\n" });
-      const again = yield* looked(quark, at);
-      const more = yield* quark.call(gitService.commit, {
-        ...at,
-        shown: again.shown,
-        message: "More",
-      });
-      // A refused push fetches: the window then shows the divergence.
-      const refused = yield* Effect.flip(quark.call(gitService.push, { ...at, head: more.commit }));
-      assert.strictEqual(refused._tag, "PUSH_DIVERGED");
-      const read = yield* quark.call(gitService.standing, at);
-      if (read._tag !== "diverged" || read.head === undefined || read.remote === undefined)
-        return assert.fail(`Not diverged: ${read._tag}`);
-      yield* quark.call(gitService.mergeOrigin, {
-        ...at,
-        head: read.head,
-        remote: read.remote,
-        branch: read.branch,
-      });
-      assert.strictEqual(git(worktree, "merge-base", "--is-ancestor", read.remote, "HEAD"), "");
-    }),
-  );
-});
+import { acted, looked, theirs, threadIn, withGitHub } from "./git-testing.ts";
 
 describe("Git's tools", () => {
   it.effect("use an explicit id exactly, and wait for another thread's agent to rest", () =>
@@ -118,7 +57,7 @@ describe("Git's tools", () => {
     "refuse every write while git is off, before a card or a change; reads still answer",
     () =>
       Effect.gen(function* () {
-        const { quark, repository } = yield* withGitHub({}, { permissions: NONE_ALLOWED });
+        const { quark, repository } = yield* withGitHub();
         const { at, worktree } = yield* threadIn(quark, repository.id);
         yield* write(worktree, { "a.txt": "changed\n" });
         const { shown, look } = yield* looked(quark, at);

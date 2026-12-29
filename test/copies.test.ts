@@ -29,13 +29,11 @@ import {
 import { write } from "./domain/testing.ts";
 import type { Outside } from "./harness.ts";
 import {
-  cloned,
   commit,
   folderOf,
   git,
-  originRepo,
+  libAdded,
   portOf,
-  setupEnded,
   start,
   startedThread,
   withRepository,
@@ -130,12 +128,7 @@ describe("Planning a subagent's copy", () => {
     Effect.gen(function* () {
       const { quark, repository } = yield* withRepository();
       const { id, membership } = yield* startedThread(quark, repository.id);
-      const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
-      const added = yield* quark.call(threadsService.addRepository, {
-        threadId: id,
-        repositoryId: lib.id,
-      });
-      yield* setupEnded(quark, id, added.id);
+      const { membership: added } = yield* libAdded(quark, id);
       git(folderOf(quark, id, added), "switch", "--quiet", "--orphan", "bare");
       const refused = yield* Effect.flip(planned(quark, id));
       assert.strictEqual(refused._tag as string, "COPY_NO_COMMIT");
@@ -153,12 +146,7 @@ describe("Opening a subagent's copy", () => {
     Effect.gen(function* () {
       const { quark, repository } = yield* withRepository();
       const { id, membership } = yield* startedThread(quark, repository.id);
-      const lib = yield* cloned(quark, yield* originRepo({ "LIB.md": "lib\n" }));
-      const added = yield* quark.call(threadsService.addRepository, {
-        threadId: id,
-        repositoryId: lib.id,
-      });
-      const second = yield* setupEnded(quark, id, added.id);
+      const { membership: second } = yield* libAdded(quark, id);
       const plan = yield* planned(quark, id);
       const { instructions } = yield* opened(quark, plan.copy);
       const rows = rowsOf(quark, plan.copy);

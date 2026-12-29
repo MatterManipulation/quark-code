@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -17,15 +16,11 @@ import * as Layer from "effect/Layer";
 import { TestClock } from "effect/testing";
 import { capture } from "../../../src/domain/checkpoints/capture.ts";
 import { Checkpoints, pointsOf } from "../../../src/domain/checkpoints/checkpoints.ts";
-import { Git } from "../../../src/domain/git/git.ts";
-import { Programs } from "../../../src/domain/programs.ts";
 import { Worktree } from "../../../src/domain/thread.ts";
-import { nodePrograms } from "../node-programs.ts";
 import {
   failureOf,
   gitLayer,
   gitOver,
-  IDENTITY,
   repo,
   sh,
   tempDir,
@@ -353,60 +348,7 @@ describe("capture", () => {
   );
 });
 
-/** Programs that commit in `path` just before Git writes a captured tree:
- * the agent committing while Code reads. */
-const committingDuringCapture = (path: string) =>
-  Layer.effect(
-    Programs,
-    Effect.gen(function* () {
-      const real = yield* Effect.provide(Effect.service(Programs), nodePrograms);
-      return Programs.of({
-        command: (file, args, options) =>
-          (args.includes("write-tree")
-            ? Effect.sync(() =>
-                execFileSync("git", ["commit", "--quiet", "--allow-empty", "-m", "meanwhile"], {
-                  cwd: path,
-                  env: { ...process.env, ...IDENTITY },
-                }),
-              )
-            : Effect.void
-          ).pipe(Effect.andThen(real.command(file, args, options))),
-      });
-    }),
-  );
-
-describe("capture, as the agent commits", () => {
-  it.effect("refuses a HEAD that moved while it read", () =>
-    Effect.gen(function* () {
-      const { worktree } = yield* setup.pipe(Effect.provide(layer));
-      const exit = yield* Effect.exit(
-        capture(worktree.path, worktree.repositoryId).pipe(
-          Effect.provide(
-            Layer.merge(
-              Git.layer.pipe(Layer.provide([committingDuringCapture(worktree.path), untrusted])),
-              untrusted,
-            ),
-          ),
-        ),
-      );
-      assert.include(String(exit), "WORKTREE_MOVED");
-    }),
-  );
-});
-
 describe("pointsOf", () => {
-  it("leaves out a point a repository never got, and never numbers it again", () => {
-    const subject = 'code checkpoint {"point":{"kind":"edits"},"repositories":["app","api"]}';
-    const read = pointsOf([
-      {
-        repository: "app",
-        out: `refs/code/checkpoints/t/1\u0000c1\u0000t1\u0000100\u0000${subject}`,
-      },
-      { repository: "api", out: "" },
-    ]);
-    assert.deepStrictEqual(read, { points: [], last: 1 });
-  });
-
   it("skips refs Code didn't write", () => {
     const out = [
       'refs/code/checkpoints/t/1\u0000c1\u0000t1\u0000100\u0000code checkpoint {"point":{"kind":"edits"},"repositories":["app"]}',

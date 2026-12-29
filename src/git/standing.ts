@@ -87,7 +87,8 @@ const against = (worktree: Worktree, head: string, branch: string, knownStart?: 
         } as const);
   });
 
-const withChanges = (
+/** Where a worktree at `head` with `files` changed stands. */
+const standingAt = (
   worktree: Worktree,
   local: boolean,
   head: string,
@@ -96,6 +97,11 @@ const withChanges = (
   knownStart?: string,
 ) =>
   Effect.gen(function* () {
+    if (files === 0) {
+      if (local) return { _tag: "local" } as const;
+      if (branch === null) return { _tag: "detached" } as const;
+      return yield* against(worktree, head, branch, knownStart);
+    }
     // Changes to commit, and commits of part of the work that wait to go:
     // Push is offered beside Commit.
     if (local || branch === null)
@@ -129,13 +135,8 @@ const look = (worktree: Worktree, local: boolean, now: Captured, knownStart?: st
       ["rev-parse", "--verify", "--end-of-options", `${now.head}^{tree}`],
       call,
     )).trim();
-    if (now.tree !== headTree) {
-      const files = yield* changedCount(worktree, headTree, now.tree);
-      return yield* withChanges(worktree, local, now.head, now.branch, files, knownStart);
-    }
-    if (local) return { _tag: "local" } as const;
-    if (now.branch === null) return { _tag: "detached" } as const;
-    return yield* against(worktree, now.head, now.branch, knownStart);
+    const files = now.tree === headTree ? 0 : yield* changedCount(worktree, headTree, now.tree);
+    return yield* standingAt(worktree, local, now.head, now.branch, files, knownStart);
   });
 
 /**
@@ -226,22 +227,15 @@ export const readStanding = (worktree: Worktree, local: boolean) =>
             branch: now.branch,
           };
         }
-        if (fast.files > 0)
-          return {
-            standing: yield* withChanges(
-              worktree,
-              local,
-              fast.head,
-              fast.branch,
-              fast.files,
-              prefetchedStart,
-            ),
-            branch: fast.branch,
-          };
-        if (local) return { standing: { _tag: "local" as const }, branch: fast.branch };
-        if (fast.branch === null) return { standing: { _tag: "detached" as const }, branch: null };
         return {
-          standing: yield* against(worktree, fast.head, fast.branch, prefetchedStart),
+          standing: yield* standingAt(
+            worktree,
+            local,
+            fast.head,
+            fast.branch,
+            fast.files,
+            prefetchedStart,
+          ),
           branch: fast.branch,
         };
       }),

@@ -12,7 +12,7 @@ import { asIs } from "../allowed.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
 import { Comparison, linesCut } from "../domain/diffs/shapes.ts";
 import { PrLane } from "../domain/prs/lane.ts";
-import { type PrRef, prKey, prPage } from "../domain/prs/model.ts";
+import { type PrRef, prPage } from "../domain/prs/model.ts";
 import { failureAt } from "../failure.ts";
 import { prHandlers } from "../prs/handlers.ts";
 import { PullRequests } from "../prs/prs.ts";
@@ -62,25 +62,15 @@ export const gitHandlers = Effect.gen(function* () {
     const { repository, read } = yield* acts.readAndKeep(input);
     const repo = hostRepo(repository);
     if (read._tag === "changes" && "pushed" in read && read.pushed !== undefined) {
-      const kept = yield* pulls.of(input.membershipId);
-      if (
-        kept !== null &&
-        (yield* statuses.state.get)[prKey(kept.ref)]?.status?.state !== "closed" &&
-        kept.branch === read.pushed.branch
-      ) {
+      if ((yield* acts.keptFrom(input.membershipId, read.pushed.branch)) !== null) {
         const { pushed: _pushed, ...changes } = read;
         return changes;
       }
       return { ...read, pushed: { ...read.pushed, host: repo?.host ?? null } };
     }
     if (read._tag !== "pushed") return read;
-    const kept = yield* pulls.of(input.membershipId);
-    if (
-      kept !== null &&
-      kept.branch === read.branch &&
-      (yield* statuses.state.get)[prKey(kept.ref)]?.status?.state !== "closed"
-    )
-      return pr(kept.ref, read.branch);
+    const kept = yield* acts.keptFrom(input.membershipId, read.branch);
+    if (kept !== null) return pr(kept.ref, read.branch);
     // Reads at the thread's events stay local; the window looks up on arrival and
     // when it comes back to the front, through the lane.
     if (!input.localOnly && repo !== null) {
@@ -93,9 +83,8 @@ export const gitHandlers = Effect.gen(function* () {
     return { ...read, host: repo?.host ?? null };
   });
 
-  /** Every present repository's standing, one after another: each takes the
-   * thread's lane for its own read alone, so other work in the lane goes
-   * between them rather than after all of them. */
+  /** Every present repository's standing, four at once, each in its own
+   * worktree's lane. */
   const readStandings = Effect.fn(function* ({
     threadId,
     localOnly,

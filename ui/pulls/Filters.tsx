@@ -7,7 +7,7 @@
 // and Host. Author and Labels search: the rows read lead, then what the
 // host finds as letters are typed (250 ms after the last). T3's Server and
 // Project filters become Repository: Code has one machine and its clones.
-import { useCall, useLive } from "@matter/sdk/window";
+import { useLive, useRead } from "@matter/sdk/window";
 import {
   ActionMenu,
   Button,
@@ -18,13 +18,14 @@ import {
   useActionMenu,
   usePopover,
 } from "@matter/ui";
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
 import { type ListSort, SORT_LABELS } from "../../src/domain/prs/list.ts";
 import { listService } from "../../src/prs/list-service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { Glyph } from "../pr/glyphs.tsx";
 import { labelColor } from "../pr/Pickers.tsx";
+import { useRested } from "../rested.ts";
 import {
   type AuthorFacet,
   authorChoices,
@@ -32,7 +33,7 @@ import {
   type LabelFacet,
   labelChoices,
 } from "./logic.ts";
-import type { PullsParams } from "./place.ts";
+import type { Change, PullsParams } from "./place.ts";
 
 /** T3's `OPTION_SEARCH_DEBOUNCE_MS`. */
 const SEARCH_WAIT_MS = 250;
@@ -68,7 +69,13 @@ const CHECKS = [
   ["failing", "Failing"],
 ] as const;
 
-type Change = (patch: Partial<PullsParams>) => void;
+const SORTS = (Object.keys(SORT_LABELS) as ListSort[]).map(
+  (value) => [value, SORT_LABELS[value]] as const,
+);
+const hostOptions = (hosts: readonly Host[]) => [
+  [undefined, "All"] as const,
+  ...hosts.map((each) => [each, hostName(each)] as const),
+];
 
 const choices = <V,>(
   options: readonly (readonly [V, string])[],
@@ -82,8 +89,21 @@ const choices = <V,>(
     onSelect: () => pick(value),
   }));
 
+/** The current choice's words, or the first's where it is none of them (a
+ * repository Code no longer has). */
 const labelOf = <V,>(options: readonly (readonly [V, string])[], current: V) =>
-  options.find(([value]) => value === current)?.[1] ?? "All";
+  (options.find(([value]) => value === current) ?? options[0])?.[1];
+
+const submenu = <V,>(
+  name: string,
+  options: readonly (readonly [V, string])[],
+  current: V,
+  pick: (value: V) => void,
+) => ({
+  kind: "submenu" as const,
+  label: `${name}: ${labelOf(options, current)}`,
+  groups: [choices(options, current, pick)],
+});
 
 /** T3's Sort menu: its seven orders. */
 export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
@@ -92,7 +112,7 @@ export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
     <>
       <Tooltip label={`Sort pull requests: ${SORT_LABELS[sort]}`}>
         <Button
-          icon={<Glyph name="sort" />}
+          icon={<Glyph name="order" />}
           aria-label={`Sort pull requests: ${SORT_LABELS[sort]}`}
           {...menu.button}
         >
@@ -102,18 +122,7 @@ export function SortMenu({ sort, change }: { sort: ListSort; change: Change }) {
       <ActionMenu
         menu={menu}
         label="Sort pull requests"
-        groups={
-          menu.open
-            ? [
-                (Object.keys(SORT_LABELS) as ListSort[]).map((value) => ({
-                  kind: "choice" as const,
-                  label: SORT_LABELS[value],
-                  checked: value === sort,
-                  onSelect: () => change({ sort: value }),
-                })),
-              ]
-            : []
-        }
+        groups={menu.open ? [choices(SORTS, sort, (value) => change({ sort: value }))] : []}
       />
     </>
   );
@@ -151,24 +160,7 @@ export function HostMenu({
         menu={menu}
         label="Filter by host"
         groups={
-          menu.open
-            ? [
-                [
-                  {
-                    kind: "choice",
-                    label: "All",
-                    checked: host === undefined,
-                    onSelect: () => change({ host: undefined }),
-                  },
-                  ...hosts.map((each) => ({
-                    kind: "choice" as const,
-                    label: hostName(each),
-                    checked: host === each,
-                    onSelect: () => change({ host: each }),
-                  })),
-                ],
-              ]
-            : []
+          menu.open ? [choices(hostOptions(hosts), host, (value) => change({ host: value }))] : []
         }
       />
     </>
@@ -272,7 +264,7 @@ function Picker({
   );
 }
 
-/** The choice the list is narrowed to, as stage 4's pickers mark it. */
+/** The choice the list is narrowed to, marked as the reviewer picker marks its own. */
 const Chosen = () => (
   <span className="code-pr-picker-check" role="img" aria-label="Chosen">
     <Glyph name="check" />
@@ -283,49 +275,20 @@ const Chosen = () => (
 const useHosted = (
   kind: "authors" | "labels",
   query: string,
-  scope: Pick<PullsParams, "host" | "repositoryId">,
+  { host, repositoryId }: Pick<PullsParams, "host" | "repositoryId">,
 ) => {
-  const options = useCall(listService.options);
-  const [found, setFound] = useState<{
-    readonly query: string;
-    readonly authors: readonly { login: string; name: string | null }[];
-    readonly labels: readonly { name: string; color: string | null }[];
-    readonly failed: boolean;
-  } | null>(null);
-  const { host, repositoryId } = scope;
-  useEffect(() => {
-    let current = true;
-    const asked = query.trim().slice(0, 100);
-    const timer = setTimeout(() => {
-      void options
-        .run({
-          kind,
-          query: asked,
-          ...(host === undefined ? {} : { host }),
-          ...(repositoryId === undefined ? {} : { repositoryId }),
-        })
-        .then((ran) => {
-          if (!current) return;
-          setFound(
-            ran.ok
-              ? {
-                  query: asked,
-                  authors: ran.value.authors,
-                  labels: ran.value.labels,
-                  failed: ran.value.failure !== null,
-                }
-              : { query: asked, authors: [], labels: [], failed: true },
-          );
-        });
-    }, SEARCH_WAIT_MS);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [kind, query, host, repositoryId, options.run]);
+  const asked = query.trim().slice(0, 100);
+  const rested = useRested(asked, SEARCH_WAIT_MS);
+  const read = useRead(listService.options, {
+    kind,
+    query: rested,
+    ...(host === undefined ? {} : { host }),
+    ...(repositoryId === undefined ? {} : { repositoryId }),
+  });
   // An answer for older words isn't shown: the list waits for the search to catch up.
-  const settled = found !== null && found.query === query.trim().slice(0, 100);
-  return { found: settled ? found : null, pending: !settled };
+  const pending = rested !== asked || read.kind === "loading";
+  const found = !pending && read.kind === "ready" ? read.value : null;
+  return { found, pending, failed: read.kind === "failed" || (found?.failure ?? null) !== null };
 };
 
 function AuthorPicker({
@@ -342,7 +305,7 @@ function AuthorPicker({
   close: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const { found, pending } = useHosted("authors", query, params);
+  const { found, pending, failed } = useHosted("authors", query, params);
   const shown = authorChoices(facets, found?.authors ?? [], query);
   return (
     <Picker
@@ -353,7 +316,7 @@ function AuthorPicker({
       setQuery={setQuery}
       searchLabel="Search authors"
       pending={pending}
-      failed={found?.failed === true}
+      failed={failed}
       failedLabel="Couldn't search authors on the host"
       emptyLabel="No authors found"
       empty={shown.length === 0}
@@ -412,7 +375,7 @@ function LabelPicker({
   close: () => void;
 }) {
   const [query, setQuery] = useState("");
-  const { found, pending } = useHosted("labels", query, params);
+  const { found, pending, failed } = useHosted("labels", query, params);
   const chosen = params.labels ?? [];
   const has = (name: string) => chosen.some((each) => each.toLowerCase() === name.toLowerCase());
   // The labels chosen always show, then the rows' that match, then the host's.
@@ -435,7 +398,7 @@ function LabelPicker({
       setQuery={setQuery}
       searchLabel="Search labels"
       pending={pending}
-      failed={found?.failed === true}
+      failed={failed}
       failedLabel="Couldn't search labels on the host"
       emptyLabel="No labels found"
       empty={shown.length === 0}
@@ -505,40 +468,17 @@ export function FiltersMenu({
   const phoneSet = count + (phone !== undefined && phone.sort !== "ready" ? 1 : 0);
   const state = params.state ?? "open";
   const involvement = params.involvement ?? "all";
-  const repository = repositories.find((each) => each.id === params.repositoryId);
   const groups: MenuGroups = !menu.open
     ? []
     : [
         ...(phone === undefined
           ? []
-          : [
-              [
-                {
-                  kind: "submenu" as const,
-                  label: `Sort: ${SORT_LABELS[phone.sort]}`,
-                  groups: [
-                    choices(
-                      (Object.keys(SORT_LABELS) as ListSort[]).map(
-                        (value) => [value, SORT_LABELS[value]] as const,
-                      ),
-                      phone.sort,
-                      (value) => change({ sort: value }),
-                    ),
-                  ],
-                },
-              ],
-            ]),
+          : [[submenu("Sort", SORTS, phone.sort, (value) => change({ sort: value }))]]),
         [
-          {
-            kind: "submenu",
-            label: `State: ${labelOf(STATES, state)}`,
-            groups: [choices(STATES, state, (value) => change({ state: value }))],
-          },
-          {
-            kind: "submenu",
-            label: `Involvement: ${labelOf(INVOLVEMENTS, involvement)}`,
-            groups: [choices(INVOLVEMENTS, involvement, (value) => change({ involvement: value }))],
-          },
+          submenu("State", STATES, state, (value) => change({ state: value })),
+          submenu("Involvement", INVOLVEMENTS, involvement, (value) =>
+            change({ involvement: value }),
+          ),
         ],
         [
           {
@@ -549,55 +489,23 @@ export function FiltersMenu({
             label: `Labels: ${(params.labels?.length ?? 0) === 0 ? "Any" : `${params.labels?.length} selected`}`,
             onSelect: () => setPicking("labels"),
           },
-          {
-            kind: "submenu",
-            label: `Draft: ${labelOf(DRAFTS, params.draft)}`,
-            groups: [choices(DRAFTS, params.draft, (value) => change({ draft: value }))],
-          },
-          {
-            kind: "submenu",
-            label: `Review: ${labelOf(REVIEWS, params.review)}`,
-            groups: [choices(REVIEWS, params.review, (value) => change({ review: value }))],
-          },
-          {
-            kind: "submenu",
-            label: `Checks: ${labelOf(CHECKS, params.checks)}`,
-            groups: [choices(CHECKS, params.checks, (value) => change({ checks: value }))],
-          },
+          submenu("Draft", DRAFTS, params.draft, (value) => change({ draft: value })),
+          submenu("Review", REVIEWS, params.review, (value) => change({ review: value })),
+          submenu("Checks", CHECKS, params.checks, (value) => change({ checks: value })),
         ],
         [
           ...(hosts.length > 1
-            ? [
-                {
-                  kind: "submenu" as const,
-                  label: `Host: ${params.host === undefined ? "All" : hostName(params.host)}`,
-                  groups: [
-                    choices(
-                      [
-                        [undefined, "All"] as const,
-                        ...hosts.map((each) => [each, hostName(each)] as const),
-                      ],
-                      params.host,
-                      (value) => change({ host: value }),
-                    ),
-                  ],
-                },
-              ]
+            ? [submenu("Host", hostOptions(hosts), params.host, (value) => change({ host: value }))]
             : []),
-          {
-            kind: "submenu",
-            label: `Repository: ${repository?.title ?? "All repositories"}`,
-            groups: [
-              choices(
-                [
-                  [undefined, "All repositories"] as const,
-                  ...repositories.map((each) => [each.id, each.title] as const),
-                ],
-                params.repositoryId,
-                (value) => change({ repositoryId: value }),
-              ),
+          submenu(
+            "Repository",
+            [
+              [undefined, "All repositories"] as const,
+              ...repositories.map((each) => [each.id, each.title] as const),
             ],
-          },
+            params.repositoryId,
+            (value) => change({ repositoryId: value }),
+          ),
         ],
         ...(phone === undefined ? [] : [[{ label: "Refresh", onSelect: phone.refresh }]]),
       ];

@@ -55,7 +55,7 @@ function Head({ row }: { row: HistoryRow }) {
   const now = useNow();
   return (
     <div className="code-history-head">
-      <span className="code-history-label" title={row.label}>
+      <span className="code-history-label code-truncate" title={row.label}>
         {row.label}
       </span>
       <time className="code-history-time" dateTime={new Date(row.at).toISOString()}>

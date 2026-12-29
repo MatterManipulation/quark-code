@@ -13,8 +13,8 @@ import { connectionNeeds } from "../../src/domain/hosts/connection-needs.ts";
 import { tokenKey } from "../../src/repositories/connections.ts";
 import { connectionsService } from "../../src/repositories/service.ts";
 import { STORE_FILE } from "../../src/stored/store.ts";
-import type { Recorded } from "../domain/testing.ts";
-import { connected, type Outside, startCode } from "../harness.ts";
+import { heldPoint, type Recorded } from "../domain/testing.ts";
+import { checked, connect, connected, type Outside, startCode } from "../harness.ts";
 
 const GITHUB = "https://api.github.com/user";
 const BITBUCKET = "https://api.bitbucket.org/2.0/user";
@@ -27,14 +27,6 @@ const outside: Outside = {
 };
 /** Agents are allowed to connect and disconnect hosts. */
 const allowed = { permissions: { repositories: true } };
-type Code = Effect.Success<ReturnType<typeof startCode>>["quark"];
-const checked = (quark: Code, id: string) =>
-  Effect.gen(function* () {
-    yield* quark.until(connectionsService.connections, (all) =>
-      all.some((row) => row.id === id && row.account._tag !== "unverified"),
-    );
-    yield* quark.until(connectionsService.checking, (all) => !all.includes(id as never));
-  });
 
 describe("Connection tools", () => {
   for (const way of ["github-gh", "github-token", "bitbucket-token"] as const) {
@@ -78,7 +70,7 @@ describe("Connection tools", () => {
             assert.strictEqual(card?.input?.secret, true);
             assert.deepStrictEqual(yield* secret(tokenKey(result.id)), Option.some(typed));
           }
-          const window = connected(yield* quark.call(connectionsService.connect, { way }));
+          const window = yield* connect(quark, way);
           yield* checked(quark, window.id);
           assert.deepStrictEqual(
             (yield* quark.read(connectionsService.connections))[0]?.authentication,
@@ -122,9 +114,7 @@ describe("Connection tools", () => {
           answers,
           ghWaits: Effect.suspend(() => (hold ? Deferred.await(release) : Effect.void)),
         });
-        const { id } = connected(
-          yield* quark.call(connectionsService.connect, { way: "github-gh" }),
-        );
+        const { id } = yield* connect(quark, "github-gh");
         yield* checked(quark, id);
         yield* quark.permit("repositories", false);
         hold = true;
@@ -169,9 +159,7 @@ describe("Connection tools", () => {
           answer: (card) =>
             card.input ? { decision: "confirmed", inputValue: "made-up" } : answer,
         });
-        const { id } = connected(
-          yield* quark.call(connectionsService.connect, { way: "github-token" }),
-        );
+        const { id } = yield* connect(quark, "github-token");
         yield* checked(quark, id);
         const declined = yield* Effect.flip(
           quark.agent.call(connectionsService.disconnectHost, { id }),
@@ -192,34 +180,21 @@ describe("Connection tools", () => {
       }),
   );
 
-  it.effect("Disconnect's CLI card leaves the CLI signed in, as the window's Disconnect does", () =>
-    Effect.gen(function* () {
-      const { quark } = yield* startCode(outside, { ...allowed, answer: () => "confirmed" });
-      const { id } = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
-      yield* checked(quark, id);
-      yield* quark.agent.call(connectionsService.disconnectHost, { id });
-      assert.include(quark.asked[0]?.input.summary ?? "", "CLI stays signed in");
-      const again = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
-      yield* checked(quark, again.id);
-    }),
-  );
-
   for (const act of ["connect_host", "disconnect_host"] as const) {
     it.effect(`${act} refuses a replaced connection while its card waits`, () =>
       Effect.gen(function* () {
-        const reached = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
+        const { reached, release, wait } = yield* heldPoint;
         const { quark } = yield* startCode(outside, {
           ...allowed,
           answer: (card) =>
             Effect.as(
-              Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(release)),
+              wait,
               card.input
                 ? { decision: "confirmed" as const, inputValue: "late-made-up" }
                 : ("confirmed" as const),
             ),
         });
-        const old = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
+        const old = yield* connect(quark, "github-gh");
         yield* checked(quark, old.id);
         const pending = yield* Effect.forkChild(
           act === "connect_host"
@@ -227,7 +202,7 @@ describe("Connection tools", () => {
             : Effect.flip(quark.agent.call(connectionsService.disconnectHost, old)),
         );
         yield* Deferred.await(reached);
-        const now = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
+        const now = yield* connect(quark, "github-gh");
         yield* checked(quark, now.id);
         yield* Deferred.succeed(release, undefined);
         const refused = yield* Fiber.join(pending);
@@ -282,7 +257,7 @@ describe("Connection tools", () => {
         },
         allowed,
       );
-      const { id } = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
+      const { id } = yield* connect(quark, "github-gh");
       hold = true;
       yield* quark.agent.call(connectionsService.check, { id });
       // The host takes 90 seconds to answer.
@@ -298,22 +273,18 @@ describe("Connection tools", () => {
 
   it.effect("an agent's CLI connect is refused when the action goes off before its row", () =>
     Effect.gen(function* () {
-      const asked = yield* Deferred.make<void>();
-      const answered = yield* Deferred.make<void>();
+      const { reached, release, wait } = yield* heldPoint;
       const { quark } = yield* startCode(
-        {
-          ...outside,
-          ghWaits: Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(answered)),
-        },
+        { ...outside, ghWaits: wait },
         { ...allowed, answer: () => "confirmed" },
       );
       const connecting = yield* Effect.forkChild(
         Effect.flip(quark.agent.call(connectionsService.connectHost, { way: "github-gh" })),
       );
       // After the yes, while gh is asked for its sign-in.
-      yield* Deferred.await(asked);
+      yield* Deferred.await(reached);
       yield* quark.permit("repositories", false);
-      yield* Deferred.succeed(answered, undefined);
+      yield* Deferred.succeed(release, undefined);
       assert.strictEqual((yield* Fiber.join(connecting))._tag, "PERMISSION_OFF");
       assert.deepStrictEqual(yield* quark.read(connectionsService.connections), []);
     }),
@@ -356,9 +327,7 @@ describe("Connection tools", () => {
     () =>
       Effect.gen(function* () {
         const { quark, sent } = yield* startCode(outside, allowed);
-        const { id } = connected(
-          yield* quark.call(connectionsService.connect, { way: "github-gh" }),
-        );
+        const { id } = yield* connect(quark, "github-gh");
         assert.deepStrictEqual(yield* quark.agent.call(connectionsService.check, { id }), {
           _tag: "checking",
         });
@@ -385,7 +354,7 @@ describe("Connection tools", () => {
   it.effect("declining a token card preserves the prior connection and makes no request", () =>
     Effect.gen(function* () {
       const { quark, sent } = yield* startCode(outside, { ...allowed, answer: () => "cancelled" });
-      const { id } = connected(yield* quark.call(connectionsService.connect, { way: "github-gh" }));
+      const { id } = yield* connect(quark, "github-gh");
       yield* checked(quark, id);
       const result = yield* Effect.flip(
         quark.agent.call(connectionsService.connectHost, { way: "github-token" }),

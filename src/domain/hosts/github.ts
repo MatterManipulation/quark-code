@@ -16,13 +16,13 @@ import {
   type PrBreakdown,
   type PrComment,
   type PrDetail,
+  PrLabel,
   type PrLabelCandidates,
   type PrReaction,
   type PrReactionContent,
   type PrReviewer,
   type PrReviewerCandidate,
   type PrReviewerCandidates,
-  type PrStanding,
   type PrThreadComment,
   type PrVerdict,
   type PrWorkflowRun,
@@ -35,8 +35,8 @@ import {
   type PrDiffFile,
   type PrFilesViewed,
   type PrFileViewedState,
-  type PrListedComment,
   type PrMention,
+  type PrPostedComment,
   type PrReference,
   type PrReviewPosition,
   type PrReviewPosted,
@@ -59,9 +59,24 @@ import {
   ReadHead,
 } from "../prs/model.ts";
 import { fileInPatch, fileOfListed, filesOfPatch } from "../prs/patch.ts";
-import { all, type Credential, refusedIn, send, sendRaw, type Viewed } from "./api.ts";
+import {
+  all,
+  type Credential,
+  graphqlRefused,
+  refusedIn,
+  send,
+  sendRaw,
+  type Viewed,
+} from "./api.ts";
 import { CODE_NEEDS } from "./connection-needs.ts";
-import { baseMoved, type HostFailure, HostRefused, NotOnHost, queueChanged } from "./failures.ts";
+import {
+  baseMoved,
+  type HostFailure,
+  HostRefused,
+  headMoved,
+  NotOnHost,
+  queueChanged,
+} from "./failures.ts";
 import type { Http } from "./http.ts";
 import type { HostRepo } from "./repo.ts";
 
@@ -577,23 +592,12 @@ export const findOpen = (
 // resolution (from T3's `ReviewThreads`).
 
 const DetailPull = Schema.Struct({
-  number: Schema.Int,
-  title: Schema.String,
-  body: Schema.NullOr(Schema.String),
-  state: Schema.Literals(["open", "closed"]),
-  draft: Schema.Boolean,
-  merged: Schema.Boolean,
-  mergeable: Schema.NullOr(Schema.Boolean),
-  mergeable_state: Schema.String,
+  ...Pull.fields,
   user: Author,
-  head: Schema.Struct({ sha: Schema.String, ref: Schema.String }),
-  base: Schema.Struct({ ref: Schema.String }),
   created_at: Schema.String,
   updated_at: Schema.String,
   merged_at: Schema.NullOr(Schema.String),
   closed_at: Schema.NullOr(Schema.String),
-  additions: Schema.optionalKey(Schema.Int),
-  deletions: Schema.optionalKey(Schema.Int),
   changed_files: Schema.optionalKey(Schema.Int),
   /** Armed auto-merge, by its method. */
   auto_merge: Schema.optionalKey(
@@ -601,15 +605,8 @@ const DetailPull = Schema.Struct({
       Schema.Struct({ merge_method: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
     ),
   ),
-  requested_reviewers: Schema.Array(User),
   requested_teams: Schema.Array(Schema.Struct({ slug: Schema.String, name: Schema.String })),
-  labels: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      color: Schema.NullOr(Schema.String),
-      description: Schema.NullOr(Schema.String),
-    }),
-  ),
+  labels: Schema.Array(PrLabel),
 });
 
 const VerdictReview = Schema.Struct({
@@ -639,6 +636,14 @@ const graphql = <A, I>(data: Schema.Codec<A, I>) =>
     data: Schema.optionalKey(Schema.NullOr(data)),
     errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
   });
+
+/** GraphQL's answer about one pull request: null where GitHub has none. */
+const ofPull = <A, I>(pull: Schema.Codec<A, I>) =>
+  graphql(
+    Schema.Struct({
+      repository: Schema.NullOr(Schema.Struct({ pullRequest: Schema.NullOr(pull) })),
+    }),
+  );
 
 const ViewerPermissions = graphql(
   Schema.Struct({
@@ -694,38 +699,30 @@ const VIEWER_PERMISSIONS =
 const VIEWER_PERMISSIONS_BEHIND =
   "query ViewerPermissions($owner:String!,$name:String!,$number:Int!,$headRef:String!){repository(owner:$owner,name:$name){mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerPermission pullRequest(number:$number){title state isDraft headRefOid headRefName baseRefName viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch headRepository{viewerPermission nameWithOwner} isCrossRepository maintainerCanModify isMergeQueueEnabled headRepositoryOwner{__typename} headRef{id} baseRef{compare(headRef:$headRef){behindBy}}}}}";
 
-const RequiredContexts = graphql(
+const RequiredContexts = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
-      Schema.Struct({
-        pullRequest: Schema.NullOr(
-          Schema.Struct({
-            commits: Schema.Struct({
-              nodes: Schema.Array(
-                Schema.Struct({
-                  commit: Schema.Struct({
-                    oid: Schema.String,
-                    statusCheckRollup: Schema.NullOr(
-                      Schema.Struct({
-                        contexts: Schema.Struct({
-                          nodes: Schema.Array(
-                            Schema.Struct({
-                              name: Schema.optionalKey(Schema.String),
-                              context: Schema.optionalKey(Schema.String),
-                              isRequired: Schema.optionalKey(Schema.Boolean),
-                            }),
-                          ),
-                        }),
-                      }),
-                    ),
-                  }),
+    commits: Schema.Struct({
+      nodes: Schema.Array(
+        Schema.Struct({
+          commit: Schema.Struct({
+            oid: Schema.String,
+            statusCheckRollup: Schema.NullOr(
+              Schema.Struct({
+                contexts: Schema.Struct({
+                  nodes: Schema.Array(
+                    Schema.Struct({
+                      name: Schema.optionalKey(Schema.String),
+                      context: Schema.optionalKey(Schema.String),
+                      isRequired: Schema.optionalKey(Schema.Boolean),
+                    }),
+                  ),
                 }),
-              ),
-            }),
+              }),
+            ),
           }),
-        ),
-      }),
-    ),
+        }),
+      ),
+    }),
   }),
 );
 
@@ -823,33 +820,25 @@ const threadCommentOf = (comment: typeof GraphThreadComment.Type): PrThreadComme
 
 const THREAD_COMMENT = `id author{__typename login ... on User{databaseId} ... on Bot{databaseId}} body createdAt url viewerCanUpdate reactionGroups{content viewerHasReacted reactors{totalCount}}`;
 
-const ReviewThreads = graphql(
+const ReviewThreads = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
-      Schema.Struct({
-        pullRequest: Schema.NullOr(
-          Schema.Struct({
-            /** The newest hundred of each, for their reactions and whether the viewer may edit them. */
-            comments: Schema.optionalKey(Schema.Struct({ nodes: Schema.Array(Said) })),
-            reviews: Schema.optionalKey(Schema.Struct({ nodes: Schema.Array(Said) })),
-            reviewThreads: Schema.Struct({
-              totalCount: Schema.Int,
-              nodes: Schema.Array(
-                Schema.Struct({
-                  id: Schema.String,
-                  isResolved: Schema.Boolean,
-                  isOutdated: Schema.Boolean,
-                  path: Schema.String,
-                  line: Schema.NullOr(Schema.Int),
-                  diffSide: Schema.Literals(["LEFT", "RIGHT"]),
-                  comments: ThreadComments,
-                }),
-              ),
-            }),
-          }),
-        ),
-      }),
-    ),
+    /** The newest hundred of each, for their reactions and whether the viewer may edit them. */
+    comments: Schema.optionalKey(Schema.Struct({ nodes: Schema.Array(Said) })),
+    reviews: Schema.optionalKey(Schema.Struct({ nodes: Schema.Array(Said) })),
+    reviewThreads: Schema.Struct({
+      totalCount: Schema.Int,
+      nodes: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          isResolved: Schema.Boolean,
+          isOutdated: Schema.Boolean,
+          path: Schema.String,
+          line: Schema.NullOr(Schema.Int),
+          diffSide: Schema.Literals(["LEFT", "RIGHT"]),
+          comments: ThreadComments,
+        }),
+      ),
+    }),
   }),
 );
 
@@ -879,57 +868,19 @@ const query = <A, I>(
     Effect.flatMap(({ body }) =>
       body.data != null
         ? Effect.succeed(body.data)
-        : Effect.fail(
-            refusedIn(
-              credential,
-              body.errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
-            ),
-          ),
+        : Effect.fail(graphqlRefused(credential, body.errors)),
     ),
   );
 
-/** What the viewer may do with the pull request, read now: T3's
- * `ViewerPermissions`, with the pull request's `state` and
- * `viewerCanUpdateBranch`, which T3 reads in its detail for update-branch;
- * with what the same read says of the pull request:
- * its title, whether it is open, its fork and its base's merge queue. */
+/** The viewer's standing (T3's `ViewerPermissions`) with what the same read says of the
+ * pull request, and with `headRef` how many commits the base is ahead of it. */
 export const standingReadOf = (
-  credential: Credential,
-  ref: PrRef,
-): Effect.Effect<StandingRead, HostFailure, Http> =>
-  Effect.map(standingRead(credential, ref), (read) => ({
-    standing: read.standing,
-    pull: {
-      title: read.title,
-      open: read.open,
-      state: read.state,
-      head: read.head,
-      headBranch: read.headBranch,
-      base: read.base,
-      fork: read.fork,
-      mergeQueue: read.mergeQueue,
-    },
-  }));
-
-/** The viewer's standing, and with `headRef` how many commits the base is ahead of it. */
-const standingRead = (
   credential: Credential,
   ref: PrRef,
   canMergeNow?: boolean,
   headRef?: string,
 ): Effect.Effect<
-  {
-    standing: PrStanding;
-    behindBy: number | null;
-    mergeQueue: boolean;
-    fork: PrDetail["fork"];
-    title: string;
-    open: boolean;
-    state: PrState;
-    head: ReadHead;
-    headBranch: string;
-    base: string;
-  },
+  Required<StandingRead> & { readonly behindBy: number | null },
   HostFailure,
   Http
 > =>
@@ -947,25 +898,26 @@ const standingRead = (
     const behindBy = pull.baseRef?.compare?.behindBy ?? null;
     return {
       behindBy,
-      title: pull.title,
-      open: pull.state === "OPEN",
-      state: (pull.state === "MERGED"
-        ? "merged"
-        : pull.state === "CLOSED"
-          ? "closed"
-          : pull.isDraft
-            ? "draft"
-            : "open") satisfies PrState as PrState,
-      head: ReadHead.make(pull.headRefOid),
-      headBranch: pull.headRefName,
-      base: pull.baseRefName,
-      mergeQueue: pull.isMergeQueueEnabled,
-      fork: pull.isCrossRepository
-        ? {
-            repository: pull.headRepository?.nameWithOwner ?? null,
-            maintainerEdits: pull.maintainerCanModify,
-          }
-        : null,
+      pull: {
+        title: pull.title,
+        state: (pull.state === "MERGED"
+          ? "merged"
+          : pull.state === "CLOSED"
+            ? "closed"
+            : pull.isDraft
+              ? "draft"
+              : "open") satisfies PrState as PrState,
+        head: ReadHead.make(pull.headRefOid),
+        headBranch: pull.headRefName,
+        base: pull.baseRefName,
+        mergeQueue: pull.isMergeQueueEnabled,
+        fork: pull.isCrossRepository
+          ? {
+              repository: pull.headRepository?.nameWithOwner ?? null,
+              maintainerEdits: pull.maintainerCanModify,
+            }
+          : null,
+      },
       standing: {
         permissions: gitHubViewerPermissions({
           canWrite: toCanWrite(repository.viewerPermission),
@@ -1001,12 +953,19 @@ const REVIEW_STATES: Readonly<Record<string, PrReviewer["verdict"]>> = {
   DISMISSED: "dismissed",
 };
 
-/** Each reviewer's latest submitted review, by account. */
+/** Each reviewer's latest decision, by account, or their latest comment where
+ * they made none: GitHub keeps a reply on a line as a review that comments,
+ * which leaves an approval, a request for changes or a dismissal as it was. */
 const latestReviews = (reviews: readonly VerdictReview[]) => {
   const latest = new Map<string, VerdictReview>();
-  for (const review of reviews)
-    if (review.user !== null && review.submitted_at !== undefined && review.state in REVIEW_STATES)
-      latest.set(String(review.user.id), review);
+  for (const review of reviews) {
+    if (review.user === null || review.submitted_at === undefined) continue;
+    if (!(review.state in REVIEW_STATES)) continue;
+    const id = String(review.user.id);
+    const kept = latest.get(id);
+    if (review.state === "COMMENTED" && kept !== undefined && kept.state !== "COMMENTED") continue;
+    latest.set(id, review);
+  }
   return latest;
 };
 
@@ -1042,7 +1001,11 @@ export const detailOf = (
     const pull = pullAnswer.body;
     const reviews = latestReviews(reviewList);
     const open = pull.state === "open" && !pull.merged;
-    const { standing, behindBy, mergeQueue, fork } = yield* standingRead(
+    const {
+      standing,
+      behindBy,
+      pull: { mergeQueue, fork },
+    } = yield* standingReadOf(
       credential,
       ref,
       pull.mergeable === true && ["clean", "has_hooks", "unstable"].includes(pull.mergeable_state),
@@ -1064,7 +1027,7 @@ export const detailOf = (
     const reviewed = [...reviews.values()].flatMap((review) =>
       review.user === null || requested.has(String(review.user.id)) ? [] : [review.user],
     );
-    const state = stateOf({ ...pull, head: pull.head, requested_reviewers: [] });
+    const state = stateOf(pull);
     const mergeability: PrDetail["mergeability"] =
       pull.mergeable === true ? "mergeable" : pull.mergeable === false ? "conflicting" : "unknown";
     return {
@@ -1283,38 +1246,22 @@ export const activityWith = (
     };
   }).pipe(Effect.withSpan("GitHub.activityOf"));
 
-/** What has been said and done on a pull request, read from GitHub now. */
-export const activityOf = (
-  credential: Credential,
-  ref: PrRef,
-  me: Account,
-): Effect.Effect<PrActivity, HostFailure, Http> =>
-  activityWith(credential, ref, Effect.succeed(me));
-
 // A pull request's diff stat by kind of file: T3's `PullRequestFileStats`,
 // five pages of a hundred files at most, and none past them.
 
-const FileStats = graphql(
+const FileStats = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
+    files: Schema.NullOr(
       Schema.Struct({
-        pullRequest: Schema.NullOr(
+        pageInfo: Schema.Struct({
+          hasNextPage: Schema.Boolean,
+          endCursor: Schema.NullOr(Schema.String),
+        }),
+        nodes: Schema.Array(
           Schema.Struct({
-            files: Schema.NullOr(
-              Schema.Struct({
-                pageInfo: Schema.Struct({
-                  hasNextPage: Schema.Boolean,
-                  endCursor: Schema.NullOr(Schema.String),
-                }),
-                nodes: Schema.Array(
-                  Schema.Struct({
-                    path: Schema.String,
-                    additions: Schema.Int,
-                    deletions: Schema.Int,
-                  }),
-                ),
-              }),
-            ),
+            path: Schema.String,
+            additions: Schema.Int,
+            deletions: Schema.Int,
           }),
         ),
       }),
@@ -1355,23 +1302,25 @@ export const breakdownOf = (
 // what only GraphQL does (an edit by node id, reactions, resolving).
 
 /** A GraphQL write: its `data`, or a refusal in GitHub's words. */
-const mutate = (credential: Credential, text: string, variables: Record<string, unknown>) =>
-  send(
-    credential,
-    "POST",
-    "/graphql",
-    Schema.Struct({
-      data: Schema.optionalKey(Schema.NullOr(Schema.Unknown)),
-      errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
-    }),
-    { query: text, variables },
-  ).pipe(
+const mutation = <A, I>(
+  credential: Credential,
+  text: string,
+  data: Schema.Codec<A, I>,
+  variables: Readonly<Record<string, unknown>>,
+) =>
+  send(credential, "POST", "/graphql", graphql(data), { query: text, variables }).pipe(
     Effect.flatMap(({ body }) =>
-      body.errors === undefined || body.errors.length === 0
-        ? Effect.void
-        : Effect.fail(refusedIn(credential, body.errors.map((each) => each.message).join("; "))),
+      body.data != null && (body.errors === undefined || body.errors.length === 0)
+        ? Effect.succeed(body.data)
+        : Effect.fail(graphqlRefused(credential, body.errors)),
     ),
   );
+
+const mutate = (
+  credential: Credential,
+  text: string,
+  variables: Readonly<Record<string, unknown>>,
+) => Effect.asVoid(mutation(credential, text, Schema.Unknown, variables));
 
 /** A new title or description: only the fields given change. */
 export const editPr = (
@@ -1391,7 +1340,6 @@ export const editPr = (
       : { maintainer_can_modify: change.maintainerEdits }),
   }).pipe(Effect.asVoid);
 
-/** A comment on the conversation. */
 /** Posts a conversation comment, answering its node id: the one edits and reactions name. */
 export const commentOn = (
   credential: Credential,
@@ -1554,24 +1502,13 @@ export const requestReviewers = (
     },
   ).pipe(Effect.asVoid);
 
-const RepositoryLabel = Schema.Struct({
-  name: Schema.String,
-  color: Schema.NullOr(Schema.String),
-  description: Schema.NullOr(Schema.String),
-});
-
 /** The repository's labels, its first hundred, each marked where `applied` has it. */
 export const labelCandidates = (
   credential: Credential,
   ref: PrRef,
   applied: ReadonlySet<string>,
 ): Effect.Effect<PrLabelCandidates, HostFailure, Http> =>
-  send(
-    credential,
-    "GET",
-    `${repoPath(ref.repo)}/labels?per_page=100`,
-    Schema.Array(RepositoryLabel),
-  ).pipe(
+  send(credential, "GET", `${repoPath(ref.repo)}/labels?per_page=100`, Schema.Array(PrLabel)).pipe(
     Effect.map(({ body, headers }) => ({
       candidates: body.map((label) => ({ ...label, applied: applied.has(label.name) })),
       truncated: /rel="next"/.test(headers.link ?? ""),
@@ -1768,24 +1705,16 @@ export const fileLinesOf = (
     ),
   );
 
-const FilesViewed = graphql(
+const FilesViewed = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
+    files: Schema.NullOr(
       Schema.Struct({
-        pullRequest: Schema.NullOr(
-          Schema.Struct({
-            files: Schema.NullOr(
-              Schema.Struct({
-                pageInfo: Schema.Struct({
-                  hasNextPage: Schema.Boolean,
-                  endCursor: Schema.NullOr(Schema.String),
-                }),
-                nodes: Schema.Array(
-                  Schema.Struct({ path: Schema.String, viewerViewedState: Schema.String }),
-                ),
-              }),
-            ),
-          }),
+        pageInfo: Schema.Struct({
+          hasNextPage: Schema.Boolean,
+          endCursor: Schema.NullOr(Schema.String),
+        }),
+        nodes: Schema.Array(
+          Schema.Struct({ path: Schema.String, viewerViewedState: Schema.String }),
         ),
       }),
     ),
@@ -1829,13 +1758,7 @@ export const filesViewedOf = (
     return { files, truncated: true };
   }).pipe(Effect.withSpan("GitHub.filesViewedOf"));
 
-const PullId = graphql(
-  Schema.Struct({
-    repository: Schema.NullOr(
-      Schema.Struct({ pullRequest: Schema.NullOr(Schema.Struct({ id: Schema.String })) }),
-    ),
-  }),
-);
+const PullId = ofPull(Schema.Struct({ id: Schema.String }));
 const PULL_ID =
   "query PullRequestId($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id}}}";
 
@@ -1921,7 +1844,7 @@ export const reviewCommentsOf = (
   credential: Credential,
   ref: PrRef,
   review: number,
-): Effect.Effect<readonly PrListedComment[], HostFailure, Http> =>
+): Effect.Effect<readonly PrPostedComment[], HostFailure, Http> =>
   send(
     credential,
     "GET",
@@ -1934,16 +1857,9 @@ export const reviewCommentsOf = (
   );
 
 const Replied = Schema.Struct({
-  data: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Struct({
-        addPullRequestReviewThreadReply: Schema.NullOr(
-          Schema.Struct({ comment: Schema.NullOr(Schema.Struct({ id: Schema.String })) }),
-        ),
-      }),
-    ),
+  addPullRequestReviewThreadReply: Schema.NullOr(
+    Schema.Struct({ comment: Schema.NullOr(Schema.Struct({ id: Schema.String })) }),
   ),
-  errors: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))),
 });
 
 /** A reply in a review thread, answering the new comment's node id. */
@@ -1952,21 +1868,17 @@ export const replyToThread = (
   thread: string,
   body: string,
 ): Effect.Effect<string, HostFailure, Http> =>
-  send(credential, "POST", "/graphql", Replied, {
-    query:
-      "mutation ReplyToThread($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}",
-    variables: { id: thread, body },
-  }).pipe(
-    Effect.flatMap(({ body: answer }) => {
-      const id = answer.data?.addPullRequestReviewThreadReply?.comment?.id;
-      return id !== undefined && (answer.errors?.length ?? 0) === 0
-        ? Effect.succeed(id)
-        : Effect.fail(
-            refusedIn(
-              credential,
-              answer.errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
-            ),
-          );
+  mutation(
+    credential,
+    "mutation ReplyToThread($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}",
+    Replied,
+    { id: thread, body },
+  ).pipe(
+    Effect.flatMap((data) => {
+      const id = data.addPullRequestReviewThreadReply?.comment?.id;
+      return id === undefined
+        ? Effect.fail(graphqlRefused(credential, undefined))
+        : Effect.succeed(id);
     }),
   );
 
@@ -2063,7 +1975,8 @@ const REFERENCE =
   "__typename ... on Issue{number title issueState:state} ... on PullRequest{number title pullRequestState:state}";
 
 /** Quotes typed words so GitHub can't read them as qualifiers that widen the search. */
-const searchPhrase = (text: string) => `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+export const searchPhrase = (text: string) =>
+  `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 
 const referenceOf = (node: typeof ReferenceNode.Type | null): PrReference | null => {
   if (node === null || node.number === undefined || node.title === undefined) return null;
@@ -2101,24 +2014,18 @@ export const referencesOf = (
   // GraphQL checks `$exact: Int!` even when `@include` skips the lookup.
   const exact = numbered > 0 && numbered <= 2_147_483_647;
   const titled = text === "" || /^\d+$/.test(text) ? [] : [`in:title ${searchPhrase(text)}`];
-  const read = (lookup: boolean) =>
-    query(
-      credential,
-      ref,
-      `query RepositoryReferences($owner:String!,$name:String!,$q:String!,$exact:Int!,$lookup:Boolean!){search(query:$q,type:ISSUE,first:20){nodes{${REFERENCE}}} repository(owner:$owner,name:$name) @include(if:$lookup){issueOrPullRequest(number:$exact){${REFERENCE}}}}`,
-      References,
-      {
-        q: [`repo:${ref.repo.owner}/${ref.repo.name}`, ...titled, "sort:updated-desc"].join(" "),
-        exact: lookup ? numbered : 0,
-        lookup,
-      },
-    );
-  return read(exact).pipe(
-    // A missing number fails the whole query, which would lose the search's answers.
-    Effect.catchIf(
-      () => exact,
-      () => read(false),
-    ),
+  return query(
+    credential,
+    ref,
+    `query RepositoryReferences($owner:String!,$name:String!,$q:String!,$exact:Int!,$lookup:Boolean!){search(query:$q,type:ISSUE,first:20){nodes{${REFERENCE}}} repository(owner:$owner,name:$name) @include(if:$lookup){issueOrPullRequest(number:$exact){${REFERENCE}}}}`,
+    References,
+    {
+      q: [`repo:${ref.repo.owner}/${ref.repo.name}`, ...titled, "sort:updated-desc"].join(" "),
+      exact: exact ? numbered : 0,
+      lookup: exact,
+    },
+  ).pipe(
+    // A missing number is null beside an error: the search's answers stand.
     Effect.map((data) => {
       const found = [data.repository?.issueOrPullRequest ?? null, ...data.search.nodes]
         .map(referenceOf)
@@ -2134,53 +2041,18 @@ export const referencesOf = (
 // person saw it. A merge, auto-merge, an update of the branch, a branch's
 // deletion and a fork's workflows are bound to the head the person saw.
 
-/** A refusal in GitHub's own sense that the head moved since it was read: 409, as its merge says. */
-const headMoved = () =>
-  new HostRefused({
-    host: "github.com",
-    status: 409,
-    said: "Its head moved since you reviewed it",
-  });
-
-const mutation = <A, I>(
-  credential: Credential,
-  text: string,
-  data: Schema.Codec<A, I>,
-  variables: Readonly<Record<string, unknown>>,
-) =>
-  send(credential, "POST", "/graphql", graphql(data), { query: text, variables }).pipe(
-    Effect.flatMap(({ body }) =>
-      body.data != null && (body.errors === undefined || body.errors.length === 0)
-        ? Effect.succeed(body.data)
-        : Effect.fail(
-            refusedIn(
-              credential,
-              body.errors?.map((each) => each.message).join("; ") ?? "GitHub answered nothing",
-            ),
-          ),
-    ),
-  );
-
-const ActionState = graphql(
+const ActionState = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
-      Schema.Struct({
-        pullRequest: Schema.NullOr(
-          Schema.Struct({
-            id: Schema.String,
-            headRefOid: Schema.String,
-            baseRefName: Schema.String,
-            isMergeQueueEnabled: Schema.Boolean,
-            mergeStateStatus: Schema.NullOr(Schema.String),
-            baseRef: Schema.NullOr(
-              Schema.Struct({ compare: Schema.NullOr(Schema.Struct({ behindBy: Schema.Int })) }),
-            ),
-            /** Asked only where the merge message is to lose agents' credits. */
-            viewerMergeBodyText: Schema.optionalKey(Schema.String),
-          }),
-        ),
-      }),
+    id: Schema.String,
+    headRefOid: Schema.String,
+    baseRefName: Schema.String,
+    isMergeQueueEnabled: Schema.Boolean,
+    mergeStateStatus: Schema.NullOr(Schema.String),
+    baseRef: Schema.NullOr(
+      Schema.Struct({ compare: Schema.NullOr(Schema.Struct({ behindBy: Schema.Int })) }),
     ),
+    /** Asked only where the merge message is to lose agents' credits. */
+    viewerMergeBodyText: Schema.optionalKey(Schema.String),
   }),
 );
 
@@ -2239,7 +2111,7 @@ export const mergePr = (
       ref,
       credits ? (method === "squash" ? "SQUASH" : "MERGE") : undefined,
     );
-    if (state.headRefOid !== reviewed) return yield* headMoved();
+    if (state.headRefOid !== reviewed) return yield* headMoved("github.com");
     // A retarget while the card waited: the base it shows is the one it merges into.
     if (state.baseRefName !== options.base) return yield* baseMoved("github.com");
     // The queue the card showed, or none: a merge never goes another way than shown.
@@ -2341,7 +2213,7 @@ export const updateBranch = (
 ): Effect.Effect<void, HostFailure, Http> =>
   Effect.gen(function* () {
     const state = yield* actionState(credential, ref);
-    if (state.headRefOid !== options.reviewed) return yield* headMoved();
+    if (state.headRefOid !== options.reviewed) return yield* headMoved("github.com");
     if (state.baseRef?.compare?.behindBy === 0) return;
     yield* mutation(
       credential,
@@ -2379,22 +2251,14 @@ export const revertPr = (
     return { repo: ref.repo, number: opened.number };
   }).pipe(Effect.withSpan("GitHub.revertPr"));
 
-const BranchToDelete = graphql(
+const BranchToDelete = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
-      Schema.Struct({
-        pullRequest: Schema.NullOr(
-          Schema.Struct({
-            state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
-            headRefName: Schema.String,
-            baseRefName: Schema.String,
-            headRefOid: Schema.String,
-            headRepository: Schema.NullOr(
-              Schema.Struct({ id: Schema.String, nameWithOwner: Schema.String }),
-            ),
-          }),
-        ),
-      }),
+    state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+    headRefName: Schema.String,
+    baseRefName: Schema.String,
+    headRefOid: Schema.String,
+    headRepository: Schema.NullOr(
+      Schema.Struct({ id: Schema.String, nameWithOwner: Schema.String }),
     ),
   }),
 );
@@ -2517,27 +2381,16 @@ type HeadNode = NonNullable<
   NonNullable<(typeof Heads.Type)["data"]>["repository"]
 >["pullRequests"]["nodes"][number];
 
-const ForkHead = graphql(
+const ForkHead = ofPull(
   Schema.Struct({
-    repository: Schema.NullOr(
-      Schema.Struct({
-        pullRequest: Schema.NullOr(
-          Schema.Struct({
-            state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
-            headRefName: Schema.String,
-            headRefOid: Schema.String,
-            isCrossRepository: Schema.Boolean,
-            headRepositoryOwner: Schema.NullOr(Schema.Struct({ login: Schema.String })),
-          }),
-        ),
-      }),
-    ),
+    state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
+    headRefName: Schema.String,
+    headRefOid: Schema.String,
+    isCrossRepository: Schema.Boolean,
+    headRepositoryOwner: Schema.NullOr(Schema.Struct({ login: Schema.String })),
   }),
 );
 
-/** Lets the fork's workflow runs on `reviewed` run: T3's approval, which
- * reads the head again before each run and approves only runs of that one
- * head, on that one fork's branch, of this pull request alone. */
 /** Approves the fork's runs on `reviewed` that `shown` names and that still
  * wait (null: every one that waits now), each after its head is read again;
  * a run that waits no more is skipped and answered, and one that wasn't
@@ -2566,7 +2419,7 @@ export const approveWorkflows = (
     const owner = first.headRepositoryOwner?.login;
     if (owner === undefined)
       return yield* refusedIn(credential, "GitHub doesn't say which fork its head is on");
-    if (first.headRefOid !== reviewed) return yield* headMoved();
+    if (first.headRefOid !== reviewed) return yield* headMoved("github.com");
     // The head is this pull request's alone: another of the fork's on the same commit would share its runs.
     const heads: HeadNode[] = [];
     let after: string | null = null;
@@ -2606,7 +2459,7 @@ export const approveWorkflows = (
         now.headRefName !== first.headRefName ||
         now.headRepositoryOwner?.login.toLowerCase() !== owner.toLowerCase()
       )
-        return yield* headMoved();
+        return yield* headMoved("github.com");
       const still = yield* awaitingApproval(credential, ref, reviewed, first.headRefName);
       if (!still.some((each) => each.id === run)) {
         skipped.push(run);

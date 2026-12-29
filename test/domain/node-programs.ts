@@ -1,5 +1,8 @@
 // Node's own processes as `Programs`, for tests: production binds `Programs`
 // to Matter's `Processes` (`src/domain/bindings.ts`).
+// Not over the kit's `testProcesses`: that never finishes closing while a
+// program still runs, as a setup nobody waits for does, and it starts programs
+// without ELECTRON_RUN_AS_NODE, so `process.execPath` would be Electron.
 import { spawn } from "node:child_process";
 import type * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -40,14 +43,7 @@ function endGroup(pid: number) {
 
 /** Reads `readable` into `queue` from the moment the program starts: Node
  * discards what a finished program printed that no one was reading yet. */
-function listen(
-  readable: NodeJS.ReadableStream | null,
-  queue: Queue.Queue<Uint8Array, Cause.Done>,
-) {
-  if (readable === null) {
-    Queue.endUnsafe(queue);
-    return;
-  }
+function listen(readable: NodeJS.ReadableStream, queue: Queue.Queue<Uint8Array, Cause.Done>) {
   readable.on("data", (chunk: Buffer) => Queue.offerUnsafe(queue, new Uint8Array(chunk)));
   readable.once("end", () => Queue.endUnsafe(queue));
   readable.once("close", () => Queue.endUnsafe(queue));

@@ -29,6 +29,8 @@ export interface ProgramOptions {
 export interface NotStarted {
   readonly _tag: string;
   readonly message: string;
+  /** Matter's own word for why, such as `COMMAND_NOT_FOUND`. */
+  readonly reason?: string;
 }
 
 export class Programs extends Context.Service<

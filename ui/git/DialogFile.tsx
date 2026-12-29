@@ -30,6 +30,7 @@ export function DialogFile({
 }) {
   const [layout] = useSetting(settings.diffLayout);
   const [wrap] = useSetting(settings.diffWrap);
+  const [colors] = useSetting(settings.diffColors);
   const [near, setNear] = useState(false);
   const read = useRead(gitService.file, near ? { ...at, from, to, file } : undefined);
   return (
@@ -51,6 +52,7 @@ export function DialogFile({
         again={read.again}
         layout={layout}
         wrap={wrap}
+        colors={colors}
         onNear={
           near
             ? undefined

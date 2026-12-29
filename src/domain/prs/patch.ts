@@ -4,10 +4,11 @@
 // pull request's whole diff, or a commit's), or GitHub's file list, whose
 // entries carry only their hunks. Each file keeps the blob its head names,
 // which a Viewed mark Code keeps holds for.
-import { hunksOf, isTestPath } from "../diffs/parse.ts";
+import { hunksOf } from "../diffs/parse.ts";
 import type { DiffLine, FileStatus, Hunk } from "../diffs/shapes.ts";
 import { unquoteGitPatchPath } from "../git/patch-path.ts";
 import type { PrDiffFile } from "./diff.ts";
+import { isTestPath } from "./file-kind.ts";
 
 const ENTRY = "diff --git ";
 
@@ -69,8 +70,9 @@ const kindOfModes = (modes: readonly (string | null)[], binary: boolean): PrDiff
         : "text";
 
 /** Header metadata for one file's section of a unified patch (reads only lines before `@@`). */
-const sectionHeader = (headerText: string) => {
-  const rows = headerText.split("\n");
+const sectionHeader = (section: string) => {
+  const hunkAt = section.indexOf("\n@@");
+  const rows = (hunkAt === -1 ? section : section.slice(0, hunkAt)).split("\n");
   const head = rows[0]?.slice(ENTRY.length) ?? "";
   const paths = headerPaths(head);
   let oldPath = paths?.[0] ?? null;
@@ -83,7 +85,6 @@ const sectionHeader = (headerText: string) => {
   let binary = false;
   for (let i = 1; i < rows.length; i += 1) {
     const row = rows[i] as string;
-    if (row.startsWith("@@")) break;
     if (row.startsWith("new file mode ")) {
       status = "added";
       newMode = row.slice(14).trim();
@@ -130,12 +131,7 @@ const sectionHeader = (headerText: string) => {
 const fileOf = (
   section: string,
   cut: boolean,
-  header = sectionHeader(
-    (() => {
-      const hunkAt = section.indexOf("\n@@");
-      return hunkAt === -1 ? section : section.slice(0, hunkAt);
-    })(),
-  ),
+  header = sectionHeader(section),
 ): PrDiffFile | null => {
   const { path, oldPath, status, oldMode, newMode, oldBlob, newBlob, binary } = header;
   if (path === null || path === "") return null;
@@ -157,18 +153,22 @@ const fileOf = (
   };
 };
 
+/** Each file's section of a unified patch, in the order the host wrote them. */
+function* sectionsOf(patch: string) {
+  let at = patch.startsWith(ENTRY) ? 0 : patch.indexOf(`\n${ENTRY}`) + 1;
+  if (at === 0 && !patch.startsWith(ENTRY)) return;
+  while (at < patch.length) {
+    const next = patch.indexOf(`\n${ENTRY}`, at);
+    const end = next === -1 ? patch.length : next + 1;
+    yield patch.slice(at, end);
+    at = end;
+  }
+}
+
 /** Each file of a unified patch, in the order the host wrote them. `cut`:
  * the host's answer stopped at Code's limit, so the last file is incomplete. */
 export const filesOfPatch = (patch: string, cut = false): PrDiffFile[] => {
-  const sections: string[] = [];
-  let at = patch.startsWith(ENTRY) ? 0 : patch.indexOf(`\n${ENTRY}`) + 1;
-  if (at === 0 && !patch.startsWith(ENTRY)) return [];
-  while (at < patch.length) {
-    const next = patch.indexOf(`\n${ENTRY}`, at);
-    sections.push(patch.slice(at, next === -1 ? patch.length : next + 1));
-    if (next === -1) break;
-    at = next + 1;
-  }
+  const sections = [...sectionsOf(patch)];
   return sections.flatMap((section, index) => {
     const file = fileOf(section, cut && index === sections.length - 1);
     if (file === null) return [];
@@ -179,17 +179,9 @@ export const filesOfPatch = (patch: string, cut = false): PrDiffFile[] => {
 /** One file's section of a whole patch, by its path on the new side (or the
  * old, for a deletion): scans section headers first and parses only the matching file. */
 export const fileInPatch = (patch: string, path: string): PrDiffFile | null => {
-  let at = patch.startsWith(ENTRY) ? 0 : patch.indexOf(`\n${ENTRY}`) + 1;
-  if (at === 0 && !patch.startsWith(ENTRY)) return null;
-  while (at < patch.length) {
-    const next = patch.indexOf(`\n${ENTRY}`, at);
-    const end = next === -1 ? patch.length : next + 1;
-    const hunkAt = patch.indexOf("\n@@", at);
-    const headerEnd = hunkAt !== -1 && hunkAt < end ? hunkAt : end;
-    const header = sectionHeader(patch.slice(at, headerEnd));
-    if (header.path === path) return fileOf(patch.slice(at, end), false, header);
-    if (next === -1) break;
-    at = next + 1;
+  for (const section of sectionsOf(patch)) {
+    const header = sectionHeader(section);
+    if (header.path === path) return fileOf(section, false, header);
   }
   return null;
 };
