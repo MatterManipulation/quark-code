@@ -207,35 +207,47 @@ const hunkOf = (row: Row | SplitRow): number | undefined =>
       ? row.hunk
       : (row.old?.hunk ?? row.new?.hunk);
 
-/** The changed lines of a row. */
-const changedOf = (row: Row | SplitRow): DiffLine[] =>
+/** The lines of a row. */
+export const linesOf = (row: Row | SplitRow): DiffLine[] =>
   row.kind === "fold"
     ? []
     : (row.kind === "line" ? [row.line] : [row.old?.line, row.new?.line]).filter(
-        (line, index, all): line is DiffLine =>
-          line !== undefined && line.kind !== "context" && all.indexOf(line) === index,
+        (line) => line !== undefined,
       );
 
-export type HunkRun<R> =
-  | { readonly hunk: number; readonly rows: R[]; readonly lines: DiffLine[] }
-  | { readonly hunk: undefined; readonly rows: R[] };
+export interface HunkRun<R> {
+  readonly hunk: number | undefined;
+  readonly rows: R[];
+}
 
-/** The rows in runs, one a hunk with its changed lines, so taking one back
- * is one place; the folds and unfolded lines between are runs of none. */
+/** The rows in runs, one a hunk, so taking one back is one place; the folds
+ * and unfolded lines between are runs of none. */
 export function hunkRuns<R extends Row | SplitRow>(rows: readonly R[]): HunkRun<R>[] {
   const runs: HunkRun<R>[] = [];
   for (const row of rows) {
     const hunk = hunkOf(row);
     const last = runs.at(-1);
-    if (last !== undefined && last.hunk === hunk) {
-      last.rows.push(row);
-      if (last.hunk !== undefined) last.lines.push(...changedOf(row));
-    } else
-      runs.push(
-        hunk === undefined ? { hunk, rows: [row] } : { hunk, rows: [row], lines: changedOf(row) },
-      );
+    if (last !== undefined && last.hunk === hunk) last.rows.push(row);
+    else runs.push({ hunk, rows: [row] });
   }
   return runs;
+}
+
+/** The rows in stretches of `size` of the diff's own. Unfolded lines aren't
+ * counted: they move no other row to another stretch, where what is typed on
+ * it would be lost. */
+export function stretchesOf<R extends Row | SplitRow>(rows: readonly R[], size: number): R[][] {
+  const stretches: R[][] = [[]];
+  let count = 0;
+  for (const row of rows) {
+    if (count === size) {
+      stretches.push([]);
+      count = 0;
+    }
+    stretches.at(-1)?.push(row);
+    if (hunkOf(row) !== undefined) count += 1;
+  }
+  return stretches;
 }
 
 /** Where a hunk's change is, as a person reads it: the lines it adds, or

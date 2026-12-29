@@ -3,17 +3,30 @@
 // each hunk's Undo where hunks can be taken back. On a compact page (`plain`)
 // a hunk's Undo is at its first line's end, and a line's number comments on it.
 import { Button, Tooltip } from "@matter/ui";
-import { Fragment, memo, type ReactNode, useMemo, useState } from "react";
-import type { DiffLine, Hunk } from "../../src/domain/diffs/shapes.ts";
+import {
+  createContext,
+  Fragment,
+  memo,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { DiffLine, FileDiff as FileLines, Hunk } from "../../src/domain/diffs/shapes.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import {
   atKey,
   changePlace,
   diffRows,
   drawnAts,
+  type HunkRun,
   hunkRuns,
   type LineAt,
   lineAt,
+  linesOf,
   type Picked,
   type Row,
   rowKey,
@@ -21,7 +34,9 @@ import {
   type SplitRow,
   splitKey,
   splitRows,
+  stretchesOf,
 } from "./diff-rows.ts";
+import { hasRealObserver, stretchPools, useNear } from "./FileDiff.tsx";
 import { highlight, languageOf, type Token } from "./highlight.ts";
 
 export type Layout = "stacked" | "split";
@@ -58,7 +73,20 @@ export interface Commenting {
   readonly threads?: ReadonlyMap<string, ReactNode>;
 }
 
+/** The lines a link names in a file under it: drawn wherever they are from the
+ * view, so they are there to be shown. */
+export const LinkedLines = createContext<(Picked & { readonly path: string }) | null>(null);
+
 const NOTHING_UNFOLDED: Unfolding["unfolded"] = {};
+
+const STRETCH = 100;
+const LINE_HEIGHT = 20;
+/** Whether a file is drawn in stretches, each as it nears the view: far from it
+ * the file is a few empty boxes, so it can stay. */
+export const isLong = (diff: FileLines | undefined): boolean =>
+  diff?.kind === "text" &&
+  diff.hunks.reduce((count, hunk) => count + hunk.lines.length, 0) > 4 * STRETCH &&
+  hasRealObserver();
 
 export const Lines = memo(function Lines({
   path,
@@ -82,7 +110,12 @@ export const Lines = memo(function Lines({
   const unfolded = unfolding?.unfolded ?? NOTHING_UNFOLDED;
   const rows = useMemo(() => diffRows(hunks, unfolded), [hunks, unfolded]);
   const split = useMemo(() => (layout === "split" ? splitRows(rows) : null), [layout, rows]);
-  const runs = useMemo(() => hunkRuns<Row | SplitRow>(split ?? rows), [split, rows]);
+  const stretches = useMemo(
+    () =>
+      isLong({ kind: "text", hunks }) ? stretchesOf<Row | SplitRow>(split ?? rows, STRETCH) : null,
+    [hunks, split, rows],
+  );
+  const linked = useContext(LinkedLines);
   const drawnHere = useMemo(() => drawnAts(rows), [rows]);
   const language = languageOf(path);
   const picked = commenting?.picked;
@@ -138,11 +171,13 @@ export const Lines = memo(function Lines({
       />
     );
   };
-  const undoButton = (run: (typeof runs)[number] | undefined) => {
-    if (run?.hunk === undefined || !undoHunk) return null;
-    const id = hunks[run.hunk]?.id;
-    const place = changePlace(run.lines);
-    return id === undefined ? null : (
+  const undoButton = (run: HunkRun<Row | SplitRow> | undefined) => {
+    const hunk = run?.hunk === undefined ? undefined : hunks[run.hunk];
+    // At the hunk's first line, not where a stretch goes on with it.
+    const first = run?.rows[0] && linesOf(run.rows[0])[0];
+    if (hunk === undefined || first !== hunk.lines[0] || !undoHunk) return null;
+    const place = changePlace(hunk.lines);
+    return (
       <Tooltip label="Undo these lines">
         <Button
           variant="ghost"
@@ -150,11 +185,50 @@ export const Lines = memo(function Lines({
           icon={<ChromeIcon name="undo" />}
           className="code-hunk-undo"
           aria-label={`Undo the change at ${place} of ${path}`}
-          onClick={() => undoHunk(id, place)}
+          onClick={() => undoHunk(hunk.id, place)}
         />
       </Tooltip>
     );
   };
+  const drawnRows = (some: readonly (Row | SplitRow)[]) =>
+    hunkRuns(some).map((run, index, runs) => {
+      if (run.hunk === undefined || undoHunk === undefined)
+        return run.rows.map((row) =>
+          row.kind === "fold" && !plain ? (
+            <div key={rowKey(row)} className="code-hunk-tools">
+              {fold(row)}
+              {undoButton(runs[index + 1])}
+            </div>
+          ) : (
+            drawn(row)
+          ),
+        );
+      if (plain)
+        return (
+          <div key={`hunk:${run.hunk}`} className="code-hunk">
+            {run.rows.map((row, at) => drawn(row, at === 0 ? undoButton(run) : null))}
+          </div>
+        );
+      const hasFold = runs[index - 1]?.rows.some((row) => row.kind === "fold");
+      const undo = undoButton(run);
+      return (
+        <div key={`hunk:${run.hunk}`} className="code-hunk">
+          {!hasFold && undo && <div className="code-hunk-tools">{undo}</div>}
+          {run.rows.map((row) => drawn(row))}
+        </div>
+      );
+    });
+  // Lines picked or talked on keep what is typed there. A link's are there to be
+  // shown, as is the stretch above them, which would move them once drawn.
+  const isLinked = (row: Row | SplitRow) =>
+    linked?.path === path &&
+    linesOf(row).some((line) => isPicked(linked, lineAt(line, linked.side)));
+  const isKept = (row: Row | SplitRow) =>
+    isLinked(row) ||
+    linesOf(row).some((line) => {
+      const at = lineAt(line);
+      return isPicked(picked, at) || (at !== null && threads?.has(atKey(at)) === true);
+    });
   const elsewhere = useMemo(() => {
     if (!threads || threads.size === 0) return [];
     const list: [string, ReactNode][] = [];
@@ -178,36 +252,78 @@ export const Lines = memo(function Lines({
         data-wrap={wrap || undefined}
         data-plain={plain || undefined}
       >
-        {runs.map((run, index) => {
-          if (run.hunk === undefined || undoHunk === undefined)
-            return run.rows.map((row) =>
-              row.kind === "fold" && !plain ? (
-                <div key={rowKey(row)} className="code-hunk-tools">
-                  {fold(row)}
-                  {undoButton(runs[index + 1])}
-                </div>
-              ) : (
-                drawn(row)
-              ),
-            );
-          if (plain)
-            return (
-              <div key={`hunk:${run.hunk}`} className="code-hunk">
-                {run.rows.map((row, at) => drawn(row, at === 0 ? undoButton(run) : null))}
-              </div>
-            );
-          const hasFold = runs[index - 1]?.rows.some((row) => row.kind === "fold");
-          return (
-            <div key={`hunk:${run.hunk}`} className="code-hunk">
-              {!hasFold && <div className="code-hunk-tools">{undoButton(run)}</div>}
-              {run.rows.map((row) => drawn(row))}
-            </div>
-          );
-        })}
+        {stretches === null ? (
+          drawnRows(split ?? rows)
+        ) : (
+          <>
+            {!wrap && <Widest rows={rows} layout={layout} />}
+            {Array.from(stretches.entries(), ([at, stretch]) => (
+              <Stretch
+                key={`${layout}:${at}`}
+                rows={stretch.length}
+                kept={stretch.some(isKept) || stretches[at + 1]?.some(isLinked) === true}
+                draw={() => drawnRows(stretch)}
+              />
+            ))}
+          </>
+        )}
       </div>
     </>
   );
 });
+
+/** Whether the focus, the caret or selected text is in it. */
+const isHeld = (element: HTMLElement) =>
+  element.contains(document.activeElement) ||
+  document.getSelection()?.containsNode(element, true) === true;
+
+/** A stretch of a long file: its rows while near the view or held, else the
+ * room they took, or about what they will. */
+function Stretch({ rows, kept, draw }: { rows: number; kept: boolean; draw: () => ReactNode }) {
+  const own = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState<number | null>(rows * LINE_HEIGHT);
+  useNear(
+    own,
+    (near, element) => {
+      const isDrawn = near || isHeld(element);
+      const { height } = element.getBoundingClientRect();
+      // Hidden with its tab it has no height, and stays as it was.
+      setAway((before) => (isDrawn ? null : height || before));
+    },
+    true,
+    stretchPools,
+  );
+  // In the window from the start, it is never seen empty.
+  useLayoutEffect(() => {
+    const at = own.current?.getBoundingClientRect();
+    if (at && at.bottom > 0 && at.top < window.innerHeight) setAway(null);
+  }, []);
+  // Selected text is copied whole: what of it isn't drawn is, first.
+  useEffect(() => {
+    const drawHeld = () => own.current && isHeld(own.current) && setAway(null);
+    document.addEventListener("copy", drawHeld);
+    return () => document.removeEventListener("copy", drawHeld);
+  }, []);
+  // The room is a box inside it: a browser holds the page still as lines above
+  // the view are drawn only while no box around the view changes its own size.
+  return <div ref={own}>{away === null || kept ? draw() : <div style={{ height: away }} />}</div>;
+}
+
+/** The widest line, with no height: a file that scrolls sideways is as wide
+ * whichever stretches are drawn. */
+function Widest({ rows, layout }: { rows: readonly Row[]; layout: Layout }) {
+  const texts = rows.map((row) => (row.kind === "line" ? row.line.text : ""));
+  const widest = texts.reduce((most, text) => (text.length > most.length ? text : most), "");
+  return (
+    <div className={`code-widest ${layout === "split" ? "code-pair" : ""}`} aria-hidden="true">
+      <div className="code-line">
+        <span />
+        {layout === "stacked" && <span />}
+        <code className="code-text">{widest}</code>
+      </div>
+    </div>
+  );
+}
 
 type Language = ReturnType<typeof languageOf>;
 type LineRow = Extract<Row, { kind: "line" }>;

@@ -201,7 +201,7 @@ export function FileDiff({
   );
 }
 
-const hasRealObserver = () =>
+export const hasRealObserver = () =>
   typeof IntersectionObserver === "function" &&
   typeof IntersectionObserver.prototype?.unobserve === "function";
 
@@ -221,11 +221,13 @@ interface SharedNearPool {
 }
 
 const nearPools = new WeakMap<typeof IntersectionObserver, SharedNearPool>();
+/** The stretches of long files (`Lines.tsx`). */
+export const stretchPools: typeof nearPools = new WeakMap();
 
-function observeNear(target: Element, listener: NearListener): () => void {
+function observeNear(target: Element, listener: NearListener, pools = nearPools): () => void {
   const Ctor = globalThis.IntersectionObserver;
   if (typeof Ctor !== "function") return () => {};
-  let pool = nearPools.get(Ctor);
+  let pool = pools.get(Ctor);
   if (pool === undefined) {
     const listeners = new Map<Element, NearListener>();
     const created: SharedNearPool = {
@@ -243,11 +245,12 @@ function observeNear(target: Element, listener: NearListener): () => void {
             }
           }
         },
-        { rootMargin: "900px 0px" },
+        // A scroller clips what it holds to its own view: a stretch counts as near past that too.
+        { rootMargin: "900px 0px", ...(pools === stretchPools && { scrollMargin: "900px 0px" }) },
       ),
     };
     pool = created;
-    nearPools.set(Ctor, pool);
+    pools.set(Ctor, pool);
   }
   pool.listeners.set(target, listener);
   pool.observing = target;
@@ -259,17 +262,18 @@ function observeNear(target: Element, listener: NearListener): () => void {
     if (typeof activePool.observer.unobserve === "function") activePool.observer.unobserve(target);
     if (activePool.listeners.size === 0) {
       activePool.observer.disconnect();
-      if (nearPools.get(Ctor) === activePool) nearPools.delete(Ctor);
+      if (pools.get(Ctor) === activePool) pools.delete(Ctor);
     }
   };
 }
 
 /** Calls `near` while the element is within a screen or so of the view,
  * with its height as last laid out. */
-function useNear(
+export function useNear(
   element: RefObject<HTMLElement | null>,
   near: ((near: boolean, element: HTMLElement, height?: number) => void) | undefined,
   unfolded: boolean,
+  pools = nearPools,
 ) {
   const onNear = useEffectEvent((value: boolean, height?: number) => {
     const target = element.current;
@@ -279,12 +283,12 @@ function useNear(
   useEffect(() => {
     const target = element.current;
     if (!watching || !target) return;
-    const stop = observeNear(target, (value, height) => onNear(value, height));
+    const stop = observeNear(target, (value, height) => onNear(value, height), pools);
     return () => {
       stop();
       onNear(false);
     };
-  }, [element, watching]);
+  }, [element, watching, pools]);
 }
 
 /** The first line of the new side a file's diff shows, where it has one. */

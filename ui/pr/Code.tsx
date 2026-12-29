@@ -37,6 +37,7 @@ import { settings } from "../../src/service.ts";
 import type { Failure } from "../../src/stored/repositories.ts";
 import { atKey, type LineAt, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
+import { isLong, LinkedLines } from "../diff/Lines.tsx";
 import {
   answerOf,
   currentPrAccess,
@@ -553,6 +554,7 @@ const CodeFile = memo(function CodeFile({
       folded={folded}
       onFold={handleFold}
       onNear={NOOP}
+      kept={isLong(shown.lines)}
       // A file whose long lines were cut has no unchanged lines to match them.
       {...(file.withheld || shown.status === "deleted" ? {} : { unfolding })}
       actions={viewedBox}
@@ -1114,7 +1116,12 @@ function CodeScope({
       timers.clear();
     };
   }, []);
+  const [linked, setLinked] = useState<(Picked & { readonly path: string }) | null>(null);
   const showLines = (path: string, range: LinkRange | null) => {
+    if (range !== null) {
+      const side = range.side === "left" ? "old" : "new";
+      setLinked({ path, side, from: range.start, to: range.end });
+    }
     let tries = 0;
     const schedule = (fn: () => void, ms: number) => {
       const id = setTimeout(() => {
@@ -1440,7 +1447,7 @@ function CodeScope({
           }}
           className="code-pr-code-scroll"
         >
-          {body}
+          <LinkedLines value={linked}>{body}</LinkedLines>
         </div>
         {treeOpen && files.length > 0 && (
           <aside className="code-pr-code-tree" aria-label={`Pull request #${ref.number} files`}>
