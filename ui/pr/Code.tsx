@@ -325,6 +325,7 @@ const CodeFile = memo(function CodeFile({
   ranges,
   picked: chosen,
   onPick,
+  reach,
   readable,
   layout,
   wrap,
@@ -346,6 +347,8 @@ const CodeFile = memo(function CodeFile({
   ranges: boolean;
   picked: Picked | null;
   onPick: (path: string, picked: Picked | null) => void;
+  /** The last line a link followed here names. */
+  reach: LineAt | undefined;
   readable: boolean;
   layout: "stacked" | "split";
   wrap: boolean;
@@ -507,6 +510,7 @@ const CodeFile = memo(function CodeFile({
       folded={folded}
       onFold={handleFold}
       onNear={NOOP}
+      reach={reach}
       // A file whose long lines were cut has no unchanged lines to match them.
       {...(file.withheld || shown.status === "deleted" ? {} : { unfolding })}
       actions={viewedBox}
@@ -1081,6 +1085,7 @@ function CodeScope({
       gone = true;
     };
   }, [hashing]);
+  const [linked, setLinked] = useState<{ path: string; reach: LineAt } | null>(null);
   const revealTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const timers = revealTimers.current;
@@ -1151,6 +1156,11 @@ function CodeScope({
     if (hideTests && ordered.some((file) => file.path === path && file.test)) setShownTest(path);
     setChoices((before) => new Map(before).set(path, false));
     revealed();
+    if (range !== null)
+      setLinked({
+        path,
+        reach: { side: range.side === "left" ? "old" : "new", line: range.end },
+      });
     showLines(path, range);
   });
   useEffect(() => {
@@ -1364,6 +1374,7 @@ function CodeScope({
             ranges={review.rangeComment === true}
             picked={draft?.path === file.path ? draft.picked : null}
             onPick={onPickFile}
+            reach={linked?.path === file.path ? linked.reach : undefined}
             readable={readable}
             layout={layout}
             wrap={wrap}

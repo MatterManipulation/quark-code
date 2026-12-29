@@ -10,10 +10,12 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
+import type { LineAt } from "./diff-rows.ts";
 import {
   type Commenting,
   type Layout,
@@ -54,6 +56,7 @@ export function FileDiff({
   sectionRef,
   foldedWhen,
   revealLine,
+  reach,
   colors = "red-green",
   file,
   diff,
@@ -82,6 +85,8 @@ export function FileDiff({
   /** Folds it when this turns true and unfolds it when false, as Viewed does. */
   foldedWhen?: boolean;
   revealLine?: number;
+  /** A line to draw a long file to at once, such as one a link names. */
+  reach?: LineAt | undefined;
   /** Added and removed lines in green and red, or blue and orange. */
   colors?: "red-green" | "blue-orange";
   file: DiffFile;
@@ -145,12 +150,19 @@ export function FileDiff({
       ? estimateHeight(diff.value)
       : null;
   const [away, setAway] = useState(room);
+  // Come to from below, its last lines are seen first: none may be missing.
+  const [fromBelow, setFromBelow] = useState(false);
+  const revealed = useMemo<LineAt | undefined>(
+    () => (revealLine === undefined ? undefined : { side: "new", line: revealLine }),
+    [revealLine],
+  );
   const keepsDrawn = commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
   useNear(
     section,
     onNear &&
       ((near, element) => {
         onNear(near, element);
+        setFromBelow(near && element.getBoundingClientRect().top < 0);
         // The focus stays where it is, drawn.
         const focused = !folded && element.contains(document.activeElement);
         // Its lines' height, or that of the room kept for them.
@@ -205,6 +217,8 @@ export function FileDiff({
               undoHunk={undoHunk}
               commenting={commenting}
               plain={plain}
+              whole={fromBelow}
+              reach={reach ?? revealed}
             />
           )}
           {after}
@@ -378,6 +392,8 @@ function FileBody({
   undoHunk,
   commenting,
   plain,
+  whole,
+  reach,
 }: {
   file: DiffFile;
   diff: Read<FileLines, Shown>;
@@ -388,6 +404,8 @@ function FileBody({
   undoHunk: UndoHunk | undefined;
   commenting: Commenting | undefined;
   plain: boolean;
+  whole: boolean;
+  reach: LineAt | undefined;
 }) {
   if (file.kind !== "text") return <p className="code-unshown">{UNDRAWN[file.kind]}</p>;
   if (diff.kind === "idle" || diff.kind === "loading")
@@ -418,6 +436,8 @@ function FileBody({
         undoHunk={undoHunk}
         commenting={commenting}
         plain={plain}
+        whole={whole}
+        reach={reach}
       />
     </>
   );
