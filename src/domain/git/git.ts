@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { inLane, makeLanes } from "../lanes.ts";
 import { type NotStarted, Programs } from "../programs.ts";
@@ -248,6 +249,10 @@ const KINDS: Readonly<
   push: { silence: Duration.minutes(5), timeout: Duration.minutes(10), interruptible: true },
 };
 
+/** Git commands run at once. Matter refuses a quark's 33rd program, and setups,
+ * scripts and `gh` need places too. */
+const AT_ONCE = 16;
+
 /** What each stream keeps at most, unless a call says less. */
 export const OUTPUT_LIMIT = 32 * 1024 * 1024;
 /** What of Git's error output a failure carries. */
@@ -453,6 +458,7 @@ export class Git extends Context.Service<
       const programs = yield* Programs;
       const trust = yield* Trust;
       const lanes = yield* makeLanes<string>();
+      const places = yield* Semaphore.make(AT_ONCE);
 
       const once = (args: readonly string[], call: GitCall, silence?: Duration.Input) =>
         Effect.scoped(
@@ -563,7 +569,9 @@ export class Git extends Context.Service<
                   ),
               });
         // The deadline still ends a write; its caller going away doesn't.
-        return kind.interruptible ? timed : Effect.uninterruptible(timed);
+        const whole = kind.interruptible ? timed : Effect.uninterruptible(timed);
+        // Its deadline begins once it has a place.
+        return places.withPermits(1)(whole);
       };
 
       const configCache = new Map<string, { readonly fingerprint: string; readonly ran: Ran }>();
