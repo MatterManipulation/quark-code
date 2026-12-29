@@ -9,7 +9,6 @@ import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef, useS
 import type { DiffFile, FileDiff as FileLines } from "../../src/domain/diffs/shapes.ts";
 import {
   type Commenting,
-  isTypedOn,
   type Layout,
   Lines,
   type Shown,
@@ -140,11 +139,15 @@ export function FileDiff({
       ? estimateHeight(diff.value)
       : null,
   );
+  const [fromBelow, setFromBelow] = useState(false);
+  const keepsDrawn = commenting?.picked != null || (commenting?.threads?.size ?? 0) > 0;
   useNear(
     section,
     onNear &&
       ((near, element, height) => {
         onNear(near, element);
+        // Come back to from below, its last lines are seen first: none may be missing.
+        if (near && away !== null) setFromBelow(element.getBoundingClientRect().top < 0);
         // The focus stays where it is, drawn.
         const focused = element.contains(document.activeElement);
         setAway((before) => {
@@ -155,7 +158,7 @@ export function FileDiff({
       }),
     !folded,
   );
-  const undrawn = away !== null && !isTypedOn(commenting) && !kept;
+  const undrawn = away !== null && !keepsDrawn && !kept;
   return (
     <section
       ref={section}
@@ -192,6 +195,7 @@ export function FileDiff({
               undoHunk={undoHunk}
               commenting={commenting}
               plain={plain}
+              whole={fromBelow || revealLine !== undefined}
             />
           )}
           {after}
@@ -221,13 +225,11 @@ interface SharedNearPool {
 }
 
 const nearPools = new WeakMap<typeof IntersectionObserver, SharedNearPool>();
-/** The stretches of long files (`Lines.tsx`). */
-export const stretchPools: typeof nearPools = new WeakMap();
 
-function observeNear(target: Element, listener: NearListener, pools = nearPools): () => void {
+function observeNear(target: Element, listener: NearListener): () => void {
   const Ctor = globalThis.IntersectionObserver;
   if (typeof Ctor !== "function") return () => {};
-  let pool = pools.get(Ctor);
+  let pool = nearPools.get(Ctor);
   if (pool === undefined) {
     const listeners = new Map<Element, NearListener>();
     const created: SharedNearPool = {
@@ -245,12 +247,11 @@ function observeNear(target: Element, listener: NearListener, pools = nearPools)
             }
           }
         },
-        // A scroller clips what it holds to its own view: a stretch counts as near past that too.
-        { rootMargin: "900px 0px", ...(pools === stretchPools && { scrollMargin: "900px 0px" }) },
+        { rootMargin: "900px 0px" },
       ),
     };
     pool = created;
-    pools.set(Ctor, pool);
+    nearPools.set(Ctor, pool);
   }
   pool.listeners.set(target, listener);
   pool.observing = target;
@@ -262,18 +263,17 @@ function observeNear(target: Element, listener: NearListener, pools = nearPools)
     if (typeof activePool.observer.unobserve === "function") activePool.observer.unobserve(target);
     if (activePool.listeners.size === 0) {
       activePool.observer.disconnect();
-      if (pools.get(Ctor) === activePool) pools.delete(Ctor);
+      if (nearPools.get(Ctor) === activePool) nearPools.delete(Ctor);
     }
   };
 }
 
 /** Calls `near` while the element is within a screen or so of the view,
  * with its height as last laid out. */
-export function useNear(
+function useNear(
   element: RefObject<HTMLElement | null>,
   near: ((near: boolean, element: HTMLElement, height?: number) => void) | undefined,
   unfolded: boolean,
-  pools = nearPools,
 ) {
   const onNear = useEffectEvent((value: boolean, height?: number) => {
     const target = element.current;
@@ -283,12 +283,12 @@ export function useNear(
   useEffect(() => {
     const target = element.current;
     if (!watching || !target) return;
-    const stop = observeNear(target, (value, height) => onNear(value, height), pools);
+    const stop = observeNear(target, (value, height) => onNear(value, height));
     return () => {
       stop();
       onNear(false);
     };
-  }, [element, watching, pools]);
+  }, [element, watching]);
 }
 
 /** The first line of the new side a file's diff shows, where it has one. */
@@ -401,6 +401,7 @@ function FileBody({
   undoHunk,
   commenting,
   plain,
+  whole,
 }: {
   file: DiffFile;
   diff: Read<FileLines, Shown>;
@@ -411,6 +412,7 @@ function FileBody({
   undoHunk: UndoHunk | undefined;
   commenting: Commenting | undefined;
   plain: boolean;
+  whole: boolean;
 }) {
   if (file.kind !== "text") return <p className="code-unshown">{UNDRAWN[file.kind]}</p>;
   if (diff.kind === "idle" || diff.kind === "loading")
@@ -441,6 +443,7 @@ function FileBody({
         undoHunk={undoHunk}
         commenting={commenting}
         plain={plain}
+        whole={whole}
       />
     </>
   );

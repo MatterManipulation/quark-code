@@ -37,7 +37,6 @@ import { settings } from "../../src/service.ts";
 import type { Failure } from "../../src/stored/repositories.ts";
 import { atKey, type LineAt, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
-import { isLong, LinkedLines } from "../diff/Lines.tsx";
 import {
   answerOf,
   currentPrAccess,
@@ -554,7 +553,6 @@ const CodeFile = memo(function CodeFile({
       folded={folded}
       onFold={handleFold}
       onNear={NOOP}
-      kept={isLong(shown.lines)}
       // A file whose long lines were cut has no unchanged lines to match them.
       {...(file.withheld || shown.status === "deleted" ? {} : { unfolding })}
       actions={viewedBox}
@@ -1116,12 +1114,7 @@ function CodeScope({
       timers.clear();
     };
   }, []);
-  const [linked, setLinked] = useState<(Picked & { readonly path: string }) | null>(null);
   const showLines = (path: string, range: LinkRange | null) => {
-    if (range !== null) {
-      const side = range.side === "left" ? "old" : "new";
-      setLinked({ path, side, from: range.start, to: range.end });
-    }
     let tries = 0;
     const schedule = (fn: () => void, ms: number) => {
       const id = setTimeout(() => {
@@ -1143,10 +1136,15 @@ function CodeScope({
               return line >= range.start && line <= range.end;
             });
       const first = rows[0];
-      if (first === undefined) {
+      // A long file's lines are drawn in steps: some of these may be in one to come.
+      const areComing =
+        range !== null &&
+        rows.length <= range.end - range.start &&
+        file?.querySelector(".code-lines-rest") != null;
+      if (first === undefined || areComing) {
         if (tries === 0 || range === null) file?.scrollIntoView({ block: "start" });
         tries += 1;
-        if ((file == null || range !== null) && tries < 60) schedule(look, 50);
+        if ((file == null || range !== null) && (tries < 60 || areComing)) schedule(look, 50);
         return;
       }
       first.scrollIntoView({ block: "center" });
@@ -1447,7 +1445,7 @@ function CodeScope({
           }}
           className="code-pr-code-scroll"
         >
-          <LinkedLines value={linked}>{body}</LinkedLines>
+          {body}
         </div>
         {treeOpen && files.length > 0 && (
           <aside className="code-pr-code-tree" aria-label={`Pull request #${ref.number} files`}>

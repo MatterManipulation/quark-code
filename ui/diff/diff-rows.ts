@@ -207,62 +207,35 @@ const hunkOf = (row: Row | SplitRow): number | undefined =>
       ? row.hunk
       : (row.old?.hunk ?? row.new?.hunk);
 
-/** The lines of a row. */
-export const linesOf = (row: Row | SplitRow): DiffLine[] =>
+/** The changed lines of a row. */
+const changedOf = (row: Row | SplitRow): DiffLine[] =>
   row.kind === "fold"
     ? []
     : (row.kind === "line" ? [row.line] : [row.old?.line, row.new?.line]).filter(
-        (line) => line !== undefined,
+        (line, index, all): line is DiffLine =>
+          line !== undefined && line.kind !== "context" && all.indexOf(line) === index,
       );
 
-export interface HunkRun<R> {
-  readonly hunk: number | undefined;
-  readonly rows: R[];
-}
+export type HunkRun<R> =
+  | { readonly hunk: number; readonly rows: R[]; readonly lines: DiffLine[] }
+  | { readonly hunk: undefined; readonly rows: R[] };
 
-/** The rows in runs, one a hunk, so taking one back is one place; the folds
- * and unfolded lines between are runs of none. */
+/** The rows in runs, one a hunk with its changed lines, so taking one back
+ * is one place; the folds and unfolded lines between are runs of none. */
 export function hunkRuns<R extends Row | SplitRow>(rows: readonly R[]): HunkRun<R>[] {
   const runs: HunkRun<R>[] = [];
   for (const row of rows) {
     const hunk = hunkOf(row);
     const last = runs.at(-1);
-    if (last !== undefined && last.hunk === hunk) last.rows.push(row);
-    else runs.push({ hunk, rows: [row] });
+    if (last !== undefined && last.hunk === hunk) {
+      last.rows.push(row);
+      if (last.hunk !== undefined) last.lines.push(...changedOf(row));
+    } else
+      runs.push(
+        hunk === undefined ? { hunk, rows: [row] } : { hunk, rows: [row], lines: changedOf(row) },
+      );
   }
   return runs;
-}
-
-/** A run of rows drawn as one, and which of its file's it is. */
-export interface RowStretch<R> {
-  readonly at: number;
-  readonly rows: R[];
-}
-
-/** The rows in stretches of `size` of the diff's own. Drawn again, a row stays
- * in the stretch it was in `before` and a new one joins the row above it,
- * however long that makes it: moved, a row would lose what is typed on it. */
-export function stretchesOf<R extends Row | SplitRow>(
-  rows: readonly R[],
-  size: number,
-  before: readonly RowStretch<R>[] | null,
-): RowStretch<R>[] {
-  const keyOf = (row: Row | SplitRow) => (row.kind === "line" ? rowKey(row) : splitKey(row));
-  const was = new Map(before?.flatMap(({ at, rows }) => rows.map((row) => [keyOf(row), at])));
-  const stretches: RowStretch<R>[] = [];
-  let count = 0;
-  for (const row of rows) {
-    const last = stretches.at(-1);
-    const at = last?.at ?? 0;
-    const next = before ? Math.max(at, was.get(keyOf(row)) ?? at) : at + Number(count === size);
-    if (last?.at === next) last.rows.push(row);
-    else {
-      stretches.push({ at: next, rows: [row] });
-      count = 0;
-    }
-    if (hunkOf(row) !== undefined) count += 1;
-  }
-  return stretches;
 }
 
 /** Where a hunk's change is, as a person reads it: the lines it adds, or

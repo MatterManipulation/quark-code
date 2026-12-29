@@ -1049,6 +1049,26 @@ test("a link into the pull request's own lines opens them in Code, not on GitHub
   expect(row?.getAttribute("data-revealed")).toBe("true");
 });
 
+test("a link to lines of a long file, still being drawn, shows them all", async () => {
+  const digest = createHash("sha256").update("src/long.ts").digest("hex");
+  const body = `See https://github.com/acme/app/pull/7/files#diff-${digest}R990-R1010`;
+  const file = codeFile(
+    "src/long.ts",
+    1,
+    Array.from({ length: 1_600 }, (_, at) => ["add", `line ${at + 1}`] as const),
+  );
+  const diff = { ...codePage, value: { ...codePage.value, files: [file] } };
+  Element.prototype.scrollIntoView ??= () => {};
+  const read = { ...activity(), comments: [comment("IC_9", "monalisa", 5, body)] };
+  const code = await setup({ ...codeStates, diff, shown: shown({}, read) });
+  const link = [...code.element.querySelectorAll("a")].find((each) =>
+    each.getAttribute("href")?.includes(`diff-${digest}`),
+  );
+  await act(async () => link?.click());
+  await wait(500);
+  expect(code.element.querySelectorAll("[data-revealed]")).toHaveLength(21);
+});
+
 const typeIn = (field: HTMLTextAreaElement | null | undefined, text: string) =>
   act(async () => {
     if (field == null) return;

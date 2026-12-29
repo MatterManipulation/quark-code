@@ -27,7 +27,6 @@ import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
 import { diffRows, type Picked, picked } from "../diff/diff-rows.ts";
 import { type Commenting, FileDiff, type Unfolding } from "../diff/FileDiff.tsx";
-import { isLong, LinkedLines } from "../diff/Lines.tsx";
 import { useThreadLocation } from "../thread/location.tsx";
 import { CountFiles } from "./ChangesDock.tsx";
 import { CommentBox } from "./CommentBox.tsx";
@@ -501,13 +500,13 @@ function ChangedFile({
       </Button>
     </Tooltip>
   );
-  const drawn = (
+  return (
     <FileDiff
       anchor={anchor}
       sectionRef={section}
       foldedWhen={requested ? false : viewed}
       // The file a link names stays drawn, so its line is there to be shown.
-      kept={requested || isLong(lines)}
+      kept={requested}
       revealLine={requested ? params.line : undefined}
       file={file}
       diff={read.kind !== "ready" && lines !== undefined ? { kind: "ready", value: lines } : read}
@@ -557,14 +556,6 @@ function ChangedFile({
         })
       }
     />
-  );
-  const line = requested ? params.line : undefined;
-  return (
-    <LinkedLines
-      value={line === undefined ? null : { path: file.path, side: "new", from: line, to: line }}
-    >
-      {drawn}
-    </LinkedLines>
   );
 }
 

@@ -117,11 +117,6 @@
 .code-lines[data-wrap] {
   width: auto;
 }
-.code-widest {
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
 .code-line {
   position: relative;
   display: grid;
