@@ -297,6 +297,15 @@ describe("in the hand", () => {
     await act(async () => needs?.click());
     expect(row("Fix the harbor")).toBeNull();
     expect(row("Move sign-in")).not.toBeNull();
+    // No step past a thread that isn't shown.
+    expect(itemsOf()).toEqual([]);
+    await act(async () => {
+      row("Move sign-in").dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(itemsOf()).toContain("Rename");
+    expect(itemsOf().filter((each) => each?.startsWith("Move"))).toEqual([]);
     await act(async () => needs?.click());
     expect(row("Fix the harbor")).not.toBeNull();
   });

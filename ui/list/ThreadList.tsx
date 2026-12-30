@@ -1330,7 +1330,8 @@ export function ThreadList({
   }).current;
 
   const row = (thread: Thread, section: Section) => {
-    const { up, down } = stepsFor(thread, section);
+    // Among those that need the person alone, a step could pass a row not shown.
+    const { up, down } = hand && needsOnly ? { up: null, down: null } : stepsFor(thread, section);
     const shown =
       thread.id === current && statusFor(thread)?.kind === "completed" ? null : statusFor(thread);
     const drag: RowDrag | null =
