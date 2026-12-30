@@ -9,6 +9,7 @@ import { repositoriesService } from "../../src/repositories/service.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { write } from "../domain/testing.ts";
+import { theirs } from "../git/git-testing.ts";
 import {
   type Code,
   commit,
@@ -34,7 +35,7 @@ describe("A listed thread", () => {
   // Fails if work that is only here goes unsaid, or a thread with none says something.
   it.effect("says what isn't on origin, by repository where it has several", () =>
     Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository();
+      const { quark, origin, repository } = yield* withRepository();
       const { id, membership } = yield* startedThread(quark, repository.id, "Fix the login");
       const folder = folderOf(quark, id, membership);
       assert.notProperty(yield* rowOf(quark, id), "notPushed");
@@ -49,6 +50,15 @@ describe("A listed thread", () => {
       yield* commit(folderOf(quark, id, second), { "d.txt": "d\n" });
       assert.deepStrictEqual((yield* rowOf(quark, id)).notPushed, [
         `${repository.title}: ${both}`,
+        `${lib.title}: 1 commit not pushed`,
+      ]);
+      yield* commit(folder, {});
+      const branch = git(folder, "branch", "--show-current");
+      git(origin, "branch", branch);
+      theirs(origin, branch, "e.txt");
+      git(folder, "fetch", "--quiet", "origin");
+      assert.deepStrictEqual((yield* rowOf(quark, id)).notPushed, [
+        `${repository.title}: diverged from origin`,
         `${lib.title}: 1 commit not pushed`,
       ]);
     }),
@@ -90,8 +100,8 @@ describe("A listed thread", () => {
   );
 
   // Fails if an agent has to open the thread for either, if a cut message
-  // doesn't show it is cut, if one from the turn before stands as the last, or
-  // if one agent that can't be read fails the list.
+  // doesn't show it is cut, if one from the turn before stands as the last, if
+  // it goes once the person saw it, or if one agent that can't be read fails the list.
   it.effect("says what it asks or why it failed, and the end of its last message", () =>
     Effect.gen(function* () {
       const refused = new Set<string>();
@@ -120,6 +130,9 @@ describe("A listed thread", () => {
       assert.strictEqual([...(ended.lastSaid ?? "")].length, 240);
       assert.match(ended.lastSaid ?? "", /^….*Long ago\. The lockfile is converted\.$/);
       assert.notProperty(ended, "waitingFor");
+      yield* quark.call(list.seen, { threadId: id });
+      const atRest = yield* rowOf(quark, id);
+      assert.deepStrictEqual([atRest.status, atRest.lastSaid], [null, ended.lastSaid]);
 
       const waiting: AgentState["waiting"] = [
         { id: "a1", kind: "approval", title: "Run npm install" },

@@ -342,6 +342,11 @@ describe("Pull request tools", () => {
       yield* quark.until(threadsService.threads, (all) =>
         all.some((each) => each.id === at.threadId && each.place._tag === "settled"),
       );
+      const { threads } = yield* quark.call(threadListService.listThreads, { settled: true });
+      assert.deepStrictEqual(
+        threads.map((each) => [each.id, each.unmergedPullRequests]),
+        [[at.threadId, undefined]],
+      );
     }),
   );
 
