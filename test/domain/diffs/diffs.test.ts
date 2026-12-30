@@ -150,6 +150,46 @@ describe("Diffs.hunks", () => {
     }).pipe(Effect.provide(configured)),
   );
 
+  // Fails if a file over 1 MB on either side, whose hunks no read by path gives
+  // and no Undo finds, is given them here, or its size is missed under an old name.
+  it.effect("leaves out a file over 1 MB, as it isn't drawn alone", () =>
+    Effect.gen(function* () {
+      const big = "line\n".repeat(210_000);
+      const { worktree } = yield* setup({
+        "a.txt": "one\n",
+        "grown.txt": big.slice(0, 1024 * 1024),
+        "lock.json": big,
+        "old [1].txt": `${big}moved\n`,
+      });
+      yield* sh(worktree.path, "mv", "old [1].txt", "new.txt");
+      yield* write(worktree.path, {
+        "a.txt": "two\n",
+        "grown.txt": `${big.slice(0, 1024 * 1024)}+`,
+        "lock.json": `${big}more\n`,
+        "new.txt": `${big}was moved\n`,
+      });
+      const diffs = yield* Diffs;
+      const comparison = yield* diffs.thread(worktree);
+      const files = yield* diffs.all(worktree, comparison, "shown");
+      const kinds = yield* Effect.forEach(files, (file) =>
+        Effect.map(diffs.file(worktree, comparison, file, "shown"), ({ kind }) => [
+          file.path,
+          kind,
+        ]),
+      );
+      assert.deepStrictEqual(kinds, [
+        ["a.txt", "text"],
+        ["grown.txt", "large"],
+        ["lock.json", "large"],
+        ["new.txt", "large"],
+      ]);
+      assert.deepStrictEqual(
+        [...(yield* diffs.hunks(worktree, comparison, files)).keys()],
+        ["a.txt"],
+      );
+    }).pipe(Effect.provide(configured)),
+  );
+
   // Fails if a file the list calls added is given the hunks of a rename.
   it.effect("leaves out a file Git pairs with another only among those asked", () =>
     Effect.gen(function* () {

@@ -182,8 +182,9 @@ export class Diffs extends Context.Service<
       file: DiffFile,
       whitespace: Whitespace,
     ) => Effect.Effect<FileDiff, GitFailure | GitInputInvalid>;
-    /** The hunks of text files the list gave, by path, all read by one Git
-     * command. One Git pairs otherwise among these alone is left out. */
+    /** The hunks of text files the list gave, by path, all read by one diff.
+     * Left out: one `file` calls large, and one Git pairs otherwise among
+     * these alone. */
     readonly hunks: (
       worktree: Worktree,
       comparison: Comparison,
@@ -309,10 +310,53 @@ export class Diffs extends Context.Service<
         };
       });
 
-      const sizeOf = (cwd: string, repository: string, side: string, path: string) =>
-        git
-          .run(["cat-file", "-s", `${side}:${path}`], { cwd, repository, ok: [128] })
-          .pipe(Effect.map((ran) => (ran.code === 0 ? Number(text(ran.stdout)) : 0)));
+      /** Each file's bytes on its larger side, by path: over `SHOWN_BYTES` it
+       * isn't drawn. */
+      const sizesOf = Effect.fn("Diffs.sizesOf")(function* (
+        worktree: Worktree,
+        comparison: Comparison,
+        files: readonly DiffFile[],
+      ) {
+        const sizesIn = (tree: string, paths: readonly string[]) =>
+          // With no path named, Git would list the tree's root.
+          paths.length === 0
+            ? Effect.succeed(new Map<string, number>())
+            : git
+                .read(
+                  [
+                    ...["ls-tree", "-z", "--long", "--end-of-options", tree, "--"],
+                    ...paths.map((path) => `:(literal)${path}`),
+                  ],
+                  { cwd: worktree.path, repository: worktree.repositoryId },
+                )
+                .pipe(
+                  Effect.map((out) => {
+                    const listed = out.matchAll(/ blob \w+ +(\d+)\t([^\0]+)\0/g);
+                    return new Map(
+                      Array.from(listed, ([, size, path = ""]) => [path, Number(size)]),
+                    );
+                  }),
+                );
+        const was = (file: DiffFile) => file.from ?? file.path;
+        const [before, after] = yield* git.inLook(
+          Effect.all(
+            [
+              sizesIn(comparison.from, files.filter(({ status }) => status !== "added").map(was)),
+              sizesIn(
+                comparison.to,
+                files.filter(({ status }) => status !== "deleted").map(({ path }) => path),
+              ),
+            ],
+            { concurrency: 2 },
+          ),
+        );
+        return new Map(
+          files.map((file) => [
+            file.path,
+            Math.max(before.get(was(file)) ?? 0, after.get(file.path) ?? 0),
+          ]),
+        );
+      });
 
       const file = Effect.fn("Diffs.file")(function* (
         worktree: Worktree,
@@ -323,28 +367,12 @@ export class Diffs extends Context.Service<
         const comparison = yield* checked(worktree, input);
         const { path } = found;
         if (found.kind !== "text") return { kind: found.kind } as const;
-        const cwd = worktree.path;
-        const repository = worktree.repositoryId;
-        const [oldSide = "", newSide = ""] = found.pair.split(">");
-        const oldAbsent = oldSide.split(":")[0] === "0";
-        const newAbsent = newSide.split(":")[0] === "0";
-        const [fromBytes, toBytes] = yield* git.inLook(
-          Effect.all(
-            [
-              oldAbsent
-                ? Effect.succeed(0)
-                : sizeOf(cwd, repository, comparison.from, found.from ?? path),
-              newAbsent ? Effect.succeed(0) : sizeOf(cwd, repository, comparison.to, path),
-            ],
-            { concurrency: 2 },
-          ),
-        );
-        const bytes = Math.max(fromBytes, toBytes);
+        const bytes = (yield* sizesOf(worktree, comparison, [found])).get(path) ?? 0;
         if (bytes > SHOWN_BYTES) return { kind: "large", bytes } as const;
         // Patch diff runs outside the size look so settings written since are checked fresh.
         const text = yield* git.read(fileDiffArgs(comparison, whitespace, path, found.from), {
-          cwd,
-          repository,
+          cwd: worktree.path,
+          repository: worktree.repositoryId,
         });
         const hunks = hunksOf(text);
         // Git prints nothing for sides that differ only in what it was told to ignore.
@@ -359,13 +387,15 @@ export class Diffs extends Context.Service<
         files: readonly DiffFile[],
       ) {
         const comparison = yield* checked(worktree, input);
+        const sizes = yield* sizesOf(worktree, comparison, files);
+        const drawn = files.filter((file) => (sizes.get(file.path) ?? 0) <= SHOWN_BYTES);
         // With no path named, Git would read the whole comparison.
-        if (files.length === 0) return new Map<string, readonly Hunk[]>();
-        const patch = yield* git.read(patchArgs(comparison, "shown", files), {
+        if (drawn.length === 0) return new Map<string, readonly Hunk[]>();
+        const patch = yield* git.read(patchArgs(comparison, "shown", drawn), {
           cwd: worktree.path,
           repository: worktree.repositoryId,
         });
-        const from = new Map(files.map((file) => [file.path, file.from]));
+        const from = new Map(drawn.map((file) => [file.path, file.from]));
         return new Map(
           filesOfPatch(patch).flatMap((file) =>
             file.lines.kind === "text" && from.get(file.path) === file.from
