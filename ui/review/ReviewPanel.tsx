@@ -540,7 +540,10 @@ function RepositoryRead({
   land(id: string, landed: Landed): void;
 }) {
   const [started, setStarted] = useState(active && turn);
-  const [readAt, setReadAt] = useState<string | undefined>(active && turn ? news : undefined);
+  // The news its last read followed, none until one runs since Changes opened:
+  // on a phone the conversation's row holds this read, so an answer there as
+  // Changes opens shows at once, and may be older than the worktree.
+  const [readAt, setReadAt] = useState<string>();
   const input = { threadId, membershipId };
   const read = useRead(reviewService.thread, active && started ? input : undefined);
   const { again } = read;
@@ -548,11 +551,13 @@ function RepositoryRead({
   const reading = active && (read.kind === "loading" || (started && read.kind === "idle"));
   const due = readAt !== news;
   useEffect(() => {
-    if (!active || !turn || reading || !due) return;
+    if (!active) return setReadAt(undefined);
+    if (reading && readAt === undefined) return setReadAt(news);
+    if (!turn || reading || !due) return;
+    if (!started) return setStarted(true);
     setReadAt(news);
-    if (started) again();
-    else setStarted(true);
-  }, [active, turn, reading, due, news, started, again]);
+    again();
+  }, [active, turn, reading, readAt, due, news, started, again]);
   const held = useReviewValue(reviewService.thread, input, read);
   const problem = read.kind === "failed" ? read.problem : undefined;
   // A defect's problem is made anew at each draw: its words say it moved.

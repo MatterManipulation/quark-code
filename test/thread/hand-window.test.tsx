@@ -93,7 +93,7 @@ async function open(
   }: {
     on?: On;
     hand?: boolean;
-    answer?: Record<string, Answer>;
+    answer?: Record<string, Answer | Promise<Answer>>;
     states?: Record<string, unknown>;
   } = {},
 ) {
@@ -389,24 +389,45 @@ const reads = (calls: readonly [string, unknown][]) =>
     )
     .map(([member]) => member);
 
-test("after the last answer a row says what changed; pressed, Changes opens on the same read", async () => {
+test("after the last answer a row says what changed; pressed, Changes shows it at once and reads anew", async () => {
+  // What Code's calls answer now, which an edit made elsewhere moves.
+  const answer: Record<string, Answer | Promise<Answer>> = {};
   const { element, calls, page, back, settle } = await open(
     { view: "thread", params: { id: A.id } },
-    rest,
+    { ...rest, answer },
   );
+  const press = async () => {
+    await act(async () => card(element)?.querySelector("button")?.click());
+    await settle();
+    expect(page()).toBe("panel");
+  };
+  const title = () => element.querySelector(".matter-end-panel")?.getAttribute("aria-label");
   expect(card(element)?.textContent).toBe("2 files changed+2");
   expect(reads(calls)).toEqual(["thread", "files"]);
-  await act(async () => card(element)?.querySelector("button")?.click());
-  await settle();
-  expect(page()).toBe("panel");
-  expect(element.querySelector(".matter-end-panel")?.getAttribute("aria-label")).toBe(
-    "2 files changed",
-  );
+  // A file is edited in a terminal, and Changes' own read takes a while.
+  let landed = (_: Answer) => {};
+  answer.thread = new Promise<Answer>((resolve) => {
+    landed = resolve;
+  });
+  const paths = ["src/scale.ts", "src/chart.ts", "src/axis.ts"];
+  answer.files = { ok: true, value: { files: paths.map(fileOf), next: null } };
+  await press();
+  expect(title()).toBe("2 files changed");
   expect(element.querySelectorAll(".code-file")).toHaveLength(2);
+  expect(reads(calls)).toEqual(["thread", "files", "thread"]);
+  const comparison = { repository: REPOSITORY, from: sha(1), to: sha(3) };
+  const shown = { _tag: "compared", comparison };
+  await act(async () => landed({ ok: true, value: [{ membershipId: "m00000000001", shown }] }));
+  await settle();
+  expect(title()).toBe("3 files changed");
+  expect(element.querySelectorAll(".code-file")).toHaveLength(3);
+  // Back, the row says the new numbers, with nothing more read.
   await back();
-  expect(card(element)).not.toBeNull();
-  // Neither Changes nor the way back read anything again.
-  expect(reads(calls)).toEqual(["thread", "files"]);
+  expect(card(element)?.textContent).toBe("3 files changed+3");
+  expect(reads(calls)).toEqual(["thread", "files", "thread", "files"]);
+  // Each opening reads once more; an unchanged comparison's files are not.
+  await press();
+  expect(reads(calls)).toEqual(["thread", "files", "thread", "files", "thread"]);
 });
 
 test("no row while a turn runs; the next is read once as it ends, with the conversation in sight", async () => {
