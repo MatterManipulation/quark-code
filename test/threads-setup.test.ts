@@ -1,7 +1,7 @@
 // A worktree's setup as the thread shows it: the repository's command run
 // only once trusted, a failure kept until Try again, a first message held for
 // a setup the repository waits for, and a setup Code was stopped in.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -157,11 +157,34 @@ describe("An agent's project scripts", () => {
     () =>
       Effect.gen(function* () {
         const { quark, membershipId, wait } = yield* waiting;
+        // A wait cut off before the hour would have answered that it still runs.
+        yield* TestClock.adjust(WAIT_MS - 1);
         yield* quark.call(threadsService.stopScript, { membershipId });
         const stopped = yield* Fiber.join(wait);
         assert.deepInclude(stopped, { name: "Hold", running: false, code: null, failure: null });
         assert.include(stopped.note, "stopped");
       }),
+  );
+
+  it.effect("says why a script didn't start, not that it was stopped", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository(
+        commands({ scripts: [{ name: "Port", command: "echo told" }] }),
+        { answer: () => "confirmed" },
+      );
+      yield* quark.call(repositoriesService.trust, { id: repository.id });
+      yield* quark.permit("change-threads", true);
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      // No program starts in a folder that is gone.
+      rmSync(folderOf(quark, id, membership), { recursive: true, force: true });
+      const ran = yield* quark.agent.call(threadsService.runProjectScript, {
+        threadId: id,
+        name: "Port",
+      });
+      assert.deepInclude(ran, { running: false, code: null });
+      assert.include(ran.failure, "start");
+      assert.isUndefined(ran.note);
+    }),
   );
 
   it.effect("answers at the hour that the script still runs; a cancelled wait leaves it too", () =>
