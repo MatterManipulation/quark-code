@@ -166,7 +166,8 @@ describe("Diffs.hunks", () => {
         "a.txt": "two\n",
         "grown.txt": `${big.slice(0, 1024 * 1024)}+`,
         "lock.json": `${big}more\n`,
-        "new.txt": `${big}was moved\n`,
+        // Over 1 MB under its old name alone.
+        "new.txt": big.slice(0, 1024 * 1024),
       });
       const diffs = yield* Diffs;
       const comparison = yield* diffs.thread(worktree);
