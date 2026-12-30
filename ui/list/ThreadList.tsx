@@ -15,7 +15,7 @@
 // Like T3, the shelves remember their folds. Working starts open.
 // In the hand it is a page of its own (`Layout.tsx`): what waits on the
 // person first, then the pinned, then the rest by when something last
-// happened in them, each row two lines (`HandLines.tsx`) held for its menu,
+// happened in them, each row in a finger's size (`HandLines.tsx`) held for its menu,
 // with no drag; the shelves with nothing in them aren't there.
 // With several computers running Code at one source, the list holds every
 // computer's threads (`computers.tsx`), each known by its key (its

@@ -217,7 +217,7 @@ const itemsOf = () =>
 
 describe("in the hand", () => {
   const hand = { hand: true };
-  /** The list as it reads, top to bottom: headings, and each row's two lines. */
+  /** The list as it reads, top to bottom: headings, and each row's lines. */
   const reads = (element: HTMLElement) =>
     [...element.querySelectorAll<HTMLElement>(".code-group, [data-row]")].map((each) =>
       each.hasAttribute("data-row")
@@ -243,29 +243,23 @@ describe("in the hand", () => {
     );
     expect(reads(element)).toEqual([
       "Needs you",
-      ["Move sign-in3m", "Asks for your approval"],
-      ["Upgrade the library3m", "Stopped: 3 tests failed"],
+      ["matter+1Approval", "Move sign-in", "Asks for your approval"],
+      ["matter+1Failed", "Upgrade the library", "3 tests failed"],
       "Pinned",
-      ["Kept3m", "matter +1"],
+      // Its agent isn't known yet: its repository's letter stands in its place.
+      ["Mmatter+13m", "Kept"],
       "Recent",
-      ["Fix the harbor3m", "matter +1 · Claude Opus 5.6"],
-      ["Old3h", "matter +1"],
+      ["matter+13m", "Fix the harbor"],
+      ["Mmatter+13h", "Old"],
     ]);
   });
 
-  test("a finished thread not looked at says Done to a screen reader and by its weight, with no sign", async () => {
-    const { row } = await list([A], { turns: { [A.agentKey]: { _tag: "done", at: NOW } } }, hand);
-    const done = row("Fix the harbor");
-    expect(done.getAttribute("aria-label")).toContain("Done");
-    expect(done.hasAttribute("data-unseen")).toBe(true);
-    expect(done.textContent).not.toContain("Done");
-    expect(done.querySelector("svg")).toBeNull();
-  });
-
-  test("its pull request is said in words", async () => {
+  test("a row leads with its agent's logo, says Done in words and its pull request by number", async () => {
     const { row } = await list(
       [A],
       {
+        agents: { [A.agentKey]: agent() },
+        turns: { [A.agentKey]: { _tag: "done", at: NOW } },
         pullRequests: {
           mrepo0000000: {
             ref: { repo: { host: "github.com", owner: "acme", name: "matter" }, number: 12 },
@@ -276,7 +270,42 @@ describe("in the hand", () => {
       },
       hand,
     );
-    expect(row("Fix the harbor").textContent).toBe("Fix the harbor3mmatter +1 · Pull request 12");
+    const done = row("Fix the harbor");
+    expect([...done.children].map((line) => line.textContent)).toEqual([
+      "matter+1Done",
+      "Fix the harbor12",
+    ]);
+    expect(done.querySelector(".code-hand-where > :first-child")?.getAttribute("aria-label")).toBe(
+      "Claude",
+    );
+    expect(done.querySelector('[data-status="done"] svg')).not.toBeNull();
+    expect(done.querySelector('.code-trow-pr[role="img"]')?.getAttribute("aria-label")).toContain(
+      "PR #12",
+    );
+    // Nothing on it is a finger's to miss: its acts are in its menu.
+    expect(done.querySelector("button")).toBeNull();
+  });
+
+  test("at work its time says so; waiting and setting up keep their word", async () => {
+    const waits = thread("tthreadbbbbb", "Slow queries");
+    const { row } = await list(
+      [A, waits],
+      {
+        agents: {
+          [A.agentKey]: agent({ standing: "working", running: true }),
+          [waits.agentKey]: agent({ standing: "waiting", running: true }),
+        },
+        turns: {
+          [A.agentKey]: { _tag: "at", standing: "working", since: NOW - 64 * 60_000 },
+          [waits.agentKey]: { _tag: "at", standing: "waiting", since: NOW - 65 * 60_000 },
+        },
+      },
+      hand,
+    );
+    const said = (title: string) => row(title).querySelector(".code-hand-state")?.textContent;
+    expect(said("Fix the harbor")).toBe(" 1h 4m");
+    expect(row("Fix the harbor").getAttribute("aria-label")).toContain("Working");
+    expect(said("Slow queries")).toBe("Waiting 1h 5m");
   });
 
   test("the other places are in the list's …, and New thread is the bar's act", async () => {

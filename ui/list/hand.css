@@ -1,5 +1,5 @@
-/* The list in the hand (`HandLines.tsx`): rows edge to edge, each its title
-   and one line; quiet headings between the groups. */
+/* The list in the hand (`HandLines.tsx`): the desktop's rows in a finger's
+   size, edge to edge; quiet headings between the groups. */
 [data-hand] :scope .code-threads {
   padding: 0;
 }
@@ -26,12 +26,17 @@
 [data-hand] :scope .code-threads .code-trow .code-trow-surface {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   height: auto;
   min-height: var(--matter-row-tall);
-  padding: 8px var(--matter-gutter);
+  padding: 11px var(--matter-gutter);
   border-radius: 0;
+}
+[data-hand] :scope .code-threads .code-trow[data-variant="slim"] .code-trow-surface {
+  min-height: var(--matter-row);
+  padding-block: 6px;
 }
 [data-hand] :scope .code-threads .code-trow-surface:hover:not(:active) {
   background: none;
@@ -39,58 +44,75 @@
 .code-hand-line {
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: 100%;
+  gap: 10px;
   min-width: 0;
 }
-.code-hand-under,
-.code-hand-time {
+.code-hand-where {
+  gap: 7px;
+}
+.code-hand-line,
+.code-hand-line > .code-trow-pr {
+  font-size: var(--matter-size-caption);
+}
+.code-hand-where,
+.code-hand-says {
   color: var(--matter-text-secondary);
 }
-.code-hand-under {
-  font-size: var(--matter-size-small);
-}
-.code-hand-time {
-  flex: none;
-  font-size: var(--matter-size-caption);
-  font-variant-numeric: tabular-nums;
-}
-.code-hand-says {
-  flex: 1 1 0;
+/* Its computer's name gives way first, then its repository's. */
+.code-hand-repository {
+  flex: 0 1 auto;
   min-width: 0;
 }
-.code-hand-under > :is(svg, .code-hand-pr, .code-glyph) {
-  flex: none;
+.code-hand-computer {
+  flex: 0 1000 auto;
+  min-width: 40px;
 }
-.code-hand-under :is(svg, .code-glyph) {
-  width: 18px;
-  height: 18px;
+.code-hand-computer::before {
+  content: "·";
+  margin-inline-end: 7px;
 }
-.code-hand-pr {
+.code-hand-line > :is(.code-trow-engine, .code-repo-none),
+.code-hand-line > :is(.code-trow-engine, .code-repo-none) svg {
+  width: 16px;
+  height: 16px;
+}
+.code-hand-state {
   display: inline-flex;
-  color: var(--code-pr-tone);
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: 6px;
 }
-/* A thread not looked at since it finished stands out by its weight. */
+.code-hand-line > .code-trow-pr > .code-glyph {
+  width: 14px;
+  height: 14px;
+}
+.code-hand-state > .code-trow-status[data-status="woke"] {
+  color: var(--matter-warn);
+}
+.code-hand-says {
+  font-size: var(--matter-size-small);
+}
+.code-hand-says .code-trow-asks {
+  color: inherit;
+}
 [data-hand] :scope .code-threads .code-trow .code-trow-surface .code-trow-title {
   font-size: var(--matter-size-body);
   font-weight: 500;
   color: var(--matter-text);
 }
-[data-hand] :scope .code-threads .code-trow .code-trow-surface[data-unseen] .code-trow-title {
-  font-weight: 650;
+[data-hand] :scope .code-threads .code-trow[data-variant="slim"] .code-trow-title {
+  font-weight: 400;
+  color: var(--matter-text-secondary);
+}
+/* What is new, or waits on the person, stands out from the rest. */
+[data-hand]
+  :scope
+  .code-threads
+  .code-trow[data-variant="card"]
+  .code-trow-surface:not([data-recede])
+  .code-trow-title {
+  font-weight: 620;
   color: var(--matter-text-strong);
-}
-.code-hand-under:is([data-status="approval"], [data-status="setup"]) {
-  color: var(--matter-warn);
-}
-.code-hand-under[data-status="failed"] {
-  color: var(--matter-danger);
-}
-.code-hand-under:is([data-status="input"], [data-status="plan"]) > svg {
-  color: var(--matter-hue-6);
-}
-.code-hand-under .code-trow-asks {
-  color: inherit;
 }
 [data-hand] :scope .code-threads .code-trow-rename {
   inset: 4px 8px auto;

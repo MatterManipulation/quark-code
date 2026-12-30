@@ -11,8 +11,8 @@
 // reads, acts and press are that computer's; the list knows it by its key
 // (`rowKey`), and every row has its computer's icon beside its agent's. On a
 // compact page a card row is its title and one line, and a shelf's is its
-// title alone (`phone.css`); in the hand every row is two lines
-// (`HandLines.tsx`), held for its menu, with no control of its own. While
+// title alone (`phone.css`); in the hand it is the desktop's row in a finger's
+// size (`HandLines.tsx`), held for its menu, with no control of its own. While
 // its computer is away it is as last read and quiet, and opens, but takes no
 // act: no drag, sweep or pick, no menu, quick control, unpin or rename.
 import type { Navigate } from "@matter/sdk/window";
@@ -165,10 +165,6 @@ function VerbBadge({ verb }: { verb: DropVerb }) {
     </span>
   );
 }
-
-/** The model a thread runs on, by its name; its engine where that is only "default". */
-const modelNamed = (model: string | null, engine: string) =>
-  model === null || model.toLowerCase() === "default" ? engine : model;
 
 interface RowProps {
   thread: Thread;
@@ -539,9 +535,10 @@ export const Row = memo(function Row({
       top={top}
       sign={top === null ? null : TOP_GLYPHS[top.kind]}
       repositories={repositories}
-      runsOn={agent?._tag === "open" ? modelNamed(agent.model, runsOn(agent)) : ""}
+      engine={engineMark}
       prs={prs}
       computer={computer}
+      put={variant === "slim"}
     />
   ) : compact && variant === "card" ? (
     <>
