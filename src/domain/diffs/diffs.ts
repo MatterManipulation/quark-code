@@ -11,6 +11,7 @@ import { CodedError } from "../coded.ts";
 import type { GitFailure } from "../git/failures.ts";
 import { Git, text } from "../git/git.ts";
 import { isTestPath } from "../prs/file-kind.ts";
+import { filesOfPatch } from "../prs/patch.ts";
 import { GitInputInvalid, objectId, type Worktree } from "../thread.ts";
 import { startRef } from "../worktrees/start.ts";
 import { authoredPaths, brought } from "./authored.ts";
@@ -28,6 +29,7 @@ import {
   Comparison,
   type DiffFile,
   type FileDiff,
+  type Hunk,
   PAGE,
   SHOWN_BYTES,
   type Whitespace,
@@ -54,26 +56,36 @@ const blobsDiffer = (pair: string) => {
   return before !== after;
 };
 
-/** How one file's hunks are read, the one way for whoever reads them: what
- * the panel draws and what an Undo is planned from are the same diff, so a
- * hunk's id is found in both or neither. */
-export const fileDiffArgs = (
+/** How files' hunks are read, the one way for whoever reads them: what the
+ * panel draws, what an agent's list holds and what an Undo is planned from
+ * are the same diff, so a hunk's id is found in all or none. */
+const patchArgs = (
   comparison: Comparison,
   whitespace: Whitespace,
-  path: string,
-  renamedFrom: string | null,
+  files: readonly Pick<DiffFile, "path" | "from">[],
 ) => [
   "diff",
   "-U3",
+  // Whatever the person's Git puts before a path, `filesOfPatch` reads these.
+  "--src-prefix=a/",
+  "--dst-prefix=b/",
   ...FLAGS,
   ...IGNORING[whitespace],
   "--end-of-options",
   comparison.from,
   comparison.to,
   "--",
-  ...(renamedFrom ? [`:(literal)${renamedFrom}`] : []),
-  `:(literal)${path}`,
+  ...files.flatMap(({ path, from }) => [
+    ...(from ? [`:(literal)${from}`] : []),
+    `:(literal)${path}`,
+  ]),
 ];
+export const fileDiffArgs = (
+  comparison: Comparison,
+  whitespace: Whitespace,
+  path: string,
+  renamedFrom: string | null,
+) => patchArgs(comparison, whitespace, [{ path, from: renamedFrom }]);
 
 /** `git log -z --format=%H%x00%ct%x00%s` read into commits: each record is
  * three NUL-separated fields, and records are NUL-separated too. */
@@ -170,6 +182,13 @@ export class Diffs extends Context.Service<
       file: DiffFile,
       whitespace: Whitespace,
     ) => Effect.Effect<FileDiff, GitFailure | GitInputInvalid>;
+    /** The hunks of text files the list gave, by path, all read by one Git
+     * command. One Git pairs otherwise among these alone is left out. */
+    readonly hunks: (
+      worktree: Worktree,
+      comparison: Comparison,
+      files: readonly DiffFile[],
+    ) => Effect.Effect<ReadonlyMap<string, readonly Hunk[]>, GitFailure | GitInputInvalid>;
     /** Lines `from` to `to` (from 1) of a file on one side of the
      * comparison, by its path there: unchanged context to unfold, or the
      * lines a comment is on. */
@@ -334,6 +353,28 @@ export class Diffs extends Context.Service<
         return { kind: "text", hunks } as const;
       });
 
+      const hunks = Effect.fn("Diffs.hunks")(function* (
+        worktree: Worktree,
+        input: Comparison,
+        files: readonly DiffFile[],
+      ) {
+        const comparison = yield* checked(worktree, input);
+        // With no path named, Git would read the whole comparison.
+        if (files.length === 0) return new Map<string, readonly Hunk[]>();
+        const patch = yield* git.read(patchArgs(comparison, "shown", files), {
+          cwd: worktree.path,
+          repository: worktree.repositoryId,
+        });
+        const from = new Map(files.map((file) => [file.path, file.from]));
+        return new Map(
+          filesOfPatch(patch).flatMap((file) =>
+            file.lines.kind === "text" && from.get(file.path) === file.from
+              ? [[file.path, file.lines.hunks] as const]
+              : [],
+          ),
+        );
+      });
+
       const lines = Effect.fn("Diffs.lines")(function* (
         worktree: Worktree,
         input: Comparison,
@@ -445,7 +486,7 @@ export class Diffs extends Context.Service<
         );
       });
 
-      return Diffs.of({ thread, commits, commit, all, files, file, lines });
+      return Diffs.of({ thread, commits, commit, all, files, file, hunks, lines });
     }),
   );
 }

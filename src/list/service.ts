@@ -155,7 +155,15 @@ export const ThreadDiff = Schema.Union([
         repository: Schema.String,
         comparison: Schema.NullOr(Comparison),
         /** None when its worktree isn't there, or Git couldn't compare it. */
-        files: Schema.NullOr(Schema.Array(DiffFile)),
+        files: Schema.NullOr(
+          Schema.Array(
+            Schema.Struct({
+              ...DiffFile.fields,
+              /** As `file` gives it; null: left out, to read by its path. */
+              diff: Schema.NullOr(Schema.String),
+            }),
+          ),
+        ),
         /** Why there are none: not made yet, removed, or Git's failure. */
         why: Schema.NullOr(Schema.String),
         /** More files than one answer holds. */
@@ -362,7 +370,7 @@ export const threadListService = defineService("thread-list", {
       ),
       path: Schema.optionalKey(
         Schema.String.check(Schema.isMaxCodePoints(4096)).annotate({
-          description: "File patch. Give repositoryId.",
+          description: "One file's diff. Give repositoryId.",
         }),
       ),
       after: Schema.optionalKey(
@@ -390,7 +398,7 @@ export const threadListService = defineService("thread-list", {
     tool: {
       title: "Read a Code thread's diff",
       description:
-        "Reads changed files or a patch. Use the file pair for a line comment and comparison for restores.",
+        "Lists changed files, small ones with their diff; where diff is null, read that file by its path. Use the file pair for a line comment and comparison for restores.",
       read: true,
     },
   },
