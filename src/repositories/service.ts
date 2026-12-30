@@ -183,12 +183,11 @@ export class RepositoriesChanged extends CodedError<RepositoriesChanged>()("REPO
   guidance: "Add the list again to review it as it is now.",
 }) {}
 
-export const AddResult = Schema.Union([
-  Schema.TaggedStruct("added", { id: RepositoryId }),
-  Schema.TaggedStruct("already", { id: RepositoryId }),
-  Schema.TaggedStruct("refused", { code: Schema.String, reason: Schema.String }),
-]);
-export type AddResult = typeof AddResult.Type;
+/** An agent waited on a first clone that was cancelled: its repository goes with it. */
+export class FirstCloneCancelled extends CodedError<FirstCloneCancelled>()(
+  "FIRST_CLONE_CANCELLED",
+  { message: "Its clone was cancelled, so it isn't in Code any more." },
+) {}
 
 export const RepositoryListed = Schema.Struct({
   id: RepositoryId,
@@ -213,6 +212,21 @@ export const RepositoryListed = Schema.Struct({
   ]),
 });
 export type RepositoryListed = typeof RepositoryListed.Type;
+
+export const AddResult = Schema.Union([
+  Schema.TaggedStruct("added", {
+    id: RepositoryId,
+    /** As its first clone left it, or as far as it got. */
+    repository: Schema.optionalKey(RepositoryListed),
+    /** In place of `repository` once the answer's rows are full: its state
+     * alone, the first with how to read the rest. */
+    state: Schema.optionalKey(Schema.String),
+    nextStep: Schema.optionalKey(Schema.String),
+  }),
+  Schema.TaggedStruct("already", { id: RepositoryId }),
+  Schema.TaggedStruct("refused", { code: Schema.String, reason: Schema.String }),
+]);
+export type AddResult = typeof AddResult.Type;
 
 const id = {
   id: RepositoryId.annotate({ description: "From list_repositories." }),
@@ -270,6 +284,7 @@ export const repositoriesService = defineService("repositories", {
   /** What the one sync lane is doing and what waits for it; empty at rest. */
   progress: Schema.Array(RepositoryProgress),
   add: {
+    timeout: "1 hour",
     input: {
       sources: Schema.Array(
         Schema.String.check(Schema.isMinCodePoints(1), Schema.isMaxCodePoints(2_000)),
@@ -284,7 +299,7 @@ export const repositoriesService = defineService("repositories", {
     permission: "repositories",
     tool: {
       title: "Add repositories",
-      description: "Adds Git sources after approval. Follow clones with list_repositories.",
+      description: "Adds Git sources after approval, and answers once the clones it starts end.",
       outside: true,
       asks: true,
     },
@@ -338,16 +353,18 @@ export const repositoriesService = defineService("repositories", {
   retry: { input: id, errors: [RepositoryNotFound, RepositoryBusy, NoRemote, StoreFailed] },
   refresh: {
     input: id,
-    output: Schema.Union([
-      Schema.TaggedStruct("queued", {}),
-      Schema.TaggedStruct("recent", {
-        at: Schema.Finite.annotate({ description: "When it was fetched or tried, epoch ms." }),
-      }),
-    ]),
-    errors: [RepositoryNotFound, RepositoryBusy, NoRemote, StoreFailed],
+    timeout: "1 hour",
+    output: Schema.Struct({
+      /** False: fetched or tried under a minute ago, or this fetch failed or
+       * still goes on, as the row's state says. */
+      fetched: Schema.Boolean,
+      repository: RepositoryListed,
+    }),
+    errors: [RepositoryNotFound, FirstCloneCancelled, NoRemote, StoreFailed],
     tool: {
       title: "Refresh a repository",
-      description: "Queues a fetch and fast-forward of a clean clone. Check list_repositories.",
+      description:
+        "Fetches and fast-forwards a clean clone, at most once a minute, and answers with where it stands.",
       read: true,
       outside: true,
     },

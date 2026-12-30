@@ -1,9 +1,10 @@
 // The sync lane: one Git network operation at a time in a repository, and one
 // that runs is never cut short for another. Turns come in two classes. What a
 // person, a thread or an agent's call waits on (`waited`) runs beside other
-// repositories' turns, a few at once. What nobody waits on (`queued`: an
-// agent's list of first clones, the background's fetches) starts only while
-// nothing else runs. Within a class, turns go in the order asked.
+// repositories' turns, a few at once. What gives way to that (`queued`: an
+// agent's list of first clones, though its call waits too, and the background's
+// fetches) starts only while nothing else runs. Within a class, turns go in the
+// order asked.
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";

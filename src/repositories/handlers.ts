@@ -23,13 +23,14 @@ import { exists, Paths } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
 import { Copies } from "../threads/copies.ts";
 import { Threads } from "../threads/threads.ts";
-import { addingCard, type Planned, refusedOf, toAdd } from "./adding.ts";
+import { addingCard, type Planned, refusedOf, toAdd, withinAnswer } from "./adding.ts";
 import { holds, onlyHere, stillKept } from "./only-here.ts";
 import { Repositories } from "./repositories.ts";
 import {
   type AddResult,
   AlreadyCloned,
   CommandsInvalid,
+  FirstCloneCancelled,
   RepositoriesChanged,
   RepositoryBusy,
   RepositoryChanged,
@@ -174,7 +175,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* whenAllowed(quark, "repositories", agent)(repositories.add(repository));
         // Its first clone is its first sync; one Code is stopped before is the lane's next.
-        // The person's own Add is waited on; an agent's list goes after what anyone waits on.
+        // The person's own Add is waited on; an agent's list goes after that, though its call waits too.
         yield* syncing.start(
           repository.id,
           Effect.flatMap(syncing.synced(repository), agent ? sync.fetchLater : sync.fetchNow),
@@ -187,6 +188,59 @@ export const repositoriesHandlers = Effect.gen(function* () {
   const retry = Effect.fn(function* ({ id }: { id: RepositoryId }) {
     const repository = yield* remote(yield* repositories.find(id));
     yield* start(id, Effect.flatMap(syncing.synced(repository), sync.fetchNow));
+  });
+
+  /** Repositories as an agent reads them: where each clone stands now. */
+  const listed = Effect.fn(function* (chosen: readonly Repository[]) {
+    const [records, progress] = yield* Effect.all([syncing.records.get, syncing.progress.get]);
+    return yield* Effect.forEach(chosen, (repository) =>
+      Effect.map(exists(paths.clone(repository.id)), (cloned): RepositoryListed => {
+        const record = records[repository.id];
+        const live = progress.find((each) => each.repositoryId === repository.id);
+        // Where the files stand is the sync record's, as the window draws it.
+        const files = cloned ? record?.files : undefined;
+        return {
+          defaultBranch: files?.defaultBranch ?? null,
+          commit: files?.commit ?? null,
+          files: files?.files ?? null,
+          id: repository.id,
+          title: repository.title,
+          source: repository.source._tag === "remote" ? repository.source.url : null,
+          folder: cloned ? paths.clone(repository.id) : null,
+          fetchedAt: record?.fetchedAt ?? null,
+          state:
+            live === undefined
+              ? record?.failure != null
+                ? {
+                    _tag: "failed",
+                    code: record.failure.code,
+                    reason: record.failure.output.slice(0, 8_000),
+                  }
+                : cloned
+                  ? { _tag: "cloned" }
+                  : { _tag: "queued", position: null }
+              : live.stage._tag === "waiting"
+                ? { _tag: "queued", position: progress.indexOf(live) + 1 }
+                : cloned
+                  ? { _tag: "fetching", progress: live.stage }
+                  : { _tag: "cloning", progress: live.stage },
+        };
+      }),
+    );
+  });
+
+  /** Waits for the work asked for on each, which goes on when this stops
+   * first: at its limit, or with the call. */
+  const settled = (ids: readonly RepositoryId[]) =>
+    Effect.forEach(ids, syncing.settled, { discard: true }).pipe(Effect.timeoutOption(SYNC_WAIT));
+
+  /** One repository's row after such a wait. */
+  const waited = Effect.fn(function* (id: RepositoryId) {
+    // Looked at first: a cancelled clone's row goes a moment after its work ends.
+    if ((yield* syncing.cancelled(id)) && !(yield* exists(paths.clone(id))))
+      return yield* new FirstCloneCancelled();
+    const [row] = yield* listed([yield* repositories.find(id)]);
+    return row ?? (yield* new RepositoryNotFound());
   });
 
   /** The Repositories page's Trust: the settings and hooks card
@@ -467,7 +521,7 @@ export const repositoriesHandlers = Effect.gen(function* () {
         // In order, each as the card left it; a source given twice is added
         // once. One that fails here (its folder went, the store, the action
         // turned off) is refused in its place: the answer says how far it got.
-        return yield* Effect.forEach(planned, (each) =>
+        const answered = yield* Effect.forEach(planned, (each) =>
           each._tag === "refused"
             ? Effect.succeed<AddResult>(each)
             : repositories.all.pipe(
@@ -486,47 +540,22 @@ export const repositoriesHandlers = Effect.gen(function* () {
                 Effect.catch((failure) => Effect.succeed<AddResult>(refusedOf(failure))),
               ),
         );
+        yield* settled(answered.flatMap((each) => (each._tag === "added" ? [each.id] : [])));
+        const results = yield* Effect.forEach(answered, (each) =>
+          each._tag !== "added"
+            ? Effect.succeed(each)
+            : waited(each.id).pipe(
+                Effect.map((repository): AddResult => ({ ...each, repository })),
+                Effect.catch((failure) => Effect.succeed<AddResult>(refusedOf(failure))),
+              ),
+        );
+        return withinAnswer(results);
       }),
       listRepositories: Effect.fn(function* ({ after }) {
         const all = yield* repositories.all;
         const at = after === undefined ? 0 : all.findIndex((each) => each.id === after);
         if (at < 0) return yield* new RepositoryNotFound();
-        const [records, progress] = yield* Effect.all([syncing.records.get, syncing.progress.get]);
-        const rows: RepositoryListed[] = [];
-        for (const repository of all.slice(at)) {
-          const record = records[repository.id];
-          const live = progress.find((each) => each.repositoryId === repository.id);
-          const folder = paths.clone(repository.id);
-          const cloned = yield* exists(folder);
-          // Where the files stand is the sync record's, as the window draws it.
-          const files = cloned ? record?.files : undefined;
-          rows.push({
-            defaultBranch: files?.defaultBranch ?? null,
-            commit: files?.commit ?? null,
-            files: files?.files ?? null,
-            id: repository.id,
-            title: repository.title,
-            source: repository.source._tag === "remote" ? repository.source.url : null,
-            folder: cloned ? folder : null,
-            fetchedAt: record?.fetchedAt ?? null,
-            state:
-              live === undefined
-                ? record?.failure != null
-                  ? {
-                      _tag: "failed",
-                      code: record.failure.code,
-                      reason: record.failure.output.slice(0, 8_000),
-                    }
-                  : cloned
-                    ? { _tag: "cloned" }
-                    : { _tag: "queued", position: null }
-                : live.stage._tag === "waiting"
-                  ? { _tag: "queued", position: progress.indexOf(live) + 1 }
-                  : cloned
-                    ? { _tag: "fetching", progress: live.stage }
-                    : { _tag: "cloning", progress: live.stage },
-          });
-        }
+        const rows = yield* listed(all.slice(at));
         const end = fitting(rows, 0, 12 * 1024);
         return { repositories: rows.slice(0, end), next: rows[end]?.id ?? null };
       }),
@@ -537,10 +566,12 @@ export const repositoriesHandlers = Effect.gen(function* () {
       retry,
       // An agent's Refresh is paced: fetched or tried under a minute ago, it fetches nothing.
       refresh: Effect.fn(function* (input) {
-        const at = yield* sync.triedAt(input.id);
-        if (at !== null) return { _tag: "recent", at } as const;
-        yield* retry(input);
-        return { _tag: "queued" } as const;
+        const recent = (yield* sync.triedAt(input.id)) !== null;
+        // A fetch or clone of it already under way is waited for as its own.
+        if (!recent) yield* Effect.catchTag(retry(input), "REPOSITORY_BUSY", () => Effect.void);
+        yield* settled([input.id]);
+        const repository = yield* waited(input.id);
+        return { fetched: !recent && repository.state._tag === "cloned", repository };
       }),
       fetchAhead: Effect.fn(function* ({ ids }) {
         const chosen = (yield* repositories.all).filter((each) => ids.includes(each.id));
@@ -588,3 +619,6 @@ export const repositoriesHandlers = Effect.gen(function* () {
 
 /** What a clone's folder is renamed to as its removal begins. */
 const REMOVED = ".removed-";
+
+/** How long an agent's Add or Refresh waits, within the hour its call has. */
+const SYNC_WAIT = "55 minutes";
