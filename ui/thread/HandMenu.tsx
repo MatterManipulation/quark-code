@@ -40,7 +40,12 @@ export const tabRows = (
     ...fixedTabs(thread, prs.length).map((tab) => ({
       tab,
       label: tab === "pr" ? prTabLabel(prs) : tab === "files" ? "Files" : "Changes",
-      icon: tab === "pr" ? ("share" as const) : ("folder" as const),
+      icon:
+        tab === "pr"
+          ? ("share" as const)
+          : tab === "changes"
+            ? ("fileDiff" as const)
+            : ("folder" as const),
     })),
     ...held.items.map((item) => ({
       tab: heldTab(item),

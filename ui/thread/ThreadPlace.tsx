@@ -307,7 +307,7 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
               )
         }
         // What the head's glyph opens on a phone: Changes, else the folder.
-        reviewIcon={(shownThread?.repositories.length ?? 0) > 0 ? "file" : "folder"}
+        reviewIcon={(shownThread?.repositories.length ?? 0) > 0 ? "fileDiff" : "folder"}
         reviewLabel={
           shownThread === undefined
             ? undefined
