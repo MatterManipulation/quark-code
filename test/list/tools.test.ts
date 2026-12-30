@@ -31,8 +31,7 @@ describe("An agent's tools", () => {
       const working = yield* startedThread(quark, repository.id, "Fix the login");
       const scratch = yield* start(quark, null, "Notes");
       yield* quark.call(threadListService.settle, { threadId: scratch });
-      const { engines, ...listed } = yield* quark.call(threadListService.listThreads, {});
-      assert.isDefined(engines);
+      const listed = yield* quark.call(threadListService.listThreads, {});
       assert.deepStrictEqual(listed, {
         threads: [
           {

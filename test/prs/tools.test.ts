@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
+import { threadListService } from "../../src/list/service.ts";
 import { prService } from "../../src/prs/service.ts";
 import { prToolsService } from "../../src/prs/tools-service.ts";
 import { threadsService } from "../../src/threads/service.ts";
@@ -207,6 +208,10 @@ describe("Pull request tools", () => {
       const commit = git(worktree, "rev-parse", "HEAD");
       yield* acted(quark.agent.call(gitToolsService.push, { ...at, head: commit }));
       yield* acted(quark.agent.call(gitToolsService.openPullRequest, { ...at, head: commit }));
+      // Fails if an agent has to open the thread to learn it has one.
+      const { threads } = yield* quark.agent.call(threadListService.listThreads, {});
+      assert.lengthOf(threads[0]?.unmergedPullRequests ?? [], 1);
+      assert.notProperty(threads[0], "notPushed");
       assert.strictEqual(drafts, 1);
       assert.deepInclude(sent.find((each) => each.method === "POST")?.body, {
         title: "Repair login",
@@ -336,6 +341,11 @@ describe("Pull request tools", () => {
       yield* quark.until(gitService.pullRequests, (all) => all[at.membershipId]?.mergedAt != null);
       yield* quark.until(threadsService.threads, (all) =>
         all.some((each) => each.id === at.threadId && each.place._tag === "settled"),
+      );
+      const { threads } = yield* quark.call(threadListService.listThreads, { settled: true });
+      assert.deepStrictEqual(
+        threads.map((each) => [each.id, each.unmergedPullRequests]),
+        [[at.threadId, undefined]],
       );
     }),
   );
