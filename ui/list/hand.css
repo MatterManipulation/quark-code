@@ -1,118 +1,99 @@
-/* The list in the hand (`HandLines.tsx`): the desktop's rows in a finger's
-   size, edge to edge; quiet headings between the groups. */
+/* The list in the hand: the desktop's rows in a finger's size, edge to edge,
+   everything on them in its place. */
 [data-hand] :scope .code-threads {
   padding: 0;
 }
 [data-hand] :scope .code-threads .code-thread-list {
   gap: 0;
 }
-.code-group {
-  padding: 16px var(--matter-gutter) 4px;
-  list-style: none;
-}
-.code-group:first-child {
-  padding-top: 4px;
-}
-.code-group h2,
 [data-hand] :scope .code-threads .code-search-heading {
   margin: 0;
   font-size: var(--matter-size-caption);
   font-weight: 500;
   color: var(--matter-text-secondary);
 }
+.code-hand-needs {
+  margin-block: -8px -4px;
+  padding-inline: var(--matter-gutter);
+}
+.code-hand-needs > .code-places-needs {
+  appearance: none;
+  min-height: var(--matter-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--matter-accent);
+  font: inherit;
+  font-size: var(--matter-size-small);
+  font-weight: 500;
+}
+.code-hand-needs > .code-places-needs[aria-pressed="true"] {
+  font-weight: 650;
+}
 [data-hand] :scope .code-threads .code-trow {
   padding: 0;
 }
-[data-hand] :scope .code-threads .code-trow .code-trow-surface {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: center;
-  gap: 4px;
+[data-hand] :scope .code-threads .code-trow[data-variant="card"] .code-trow-surface {
   height: auto;
-  min-height: var(--matter-row-tall);
-  padding: 11px var(--matter-gutter);
+  padding: 12px var(--matter-gutter);
   border-radius: 0;
 }
 [data-hand] :scope .code-threads .code-trow[data-variant="slim"] .code-trow-surface {
-  min-height: var(--matter-row);
-  padding-block: 6px;
+  height: var(--matter-row);
+  padding: 0 var(--matter-gutter);
+  border-radius: 0;
 }
 [data-hand] :scope .code-threads .code-trow-surface:hover:not(:active) {
   background: none;
 }
-.code-hand-line {
-  display: flex;
-  align-items: center;
+[data-hand] :scope .code-threads :is(.code-trow-line1, .code-trow-line3) {
+  gap: 8px;
+  height: 20px;
+}
+[data-hand] :scope .code-threads .code-trow-line2 {
   gap: 10px;
-  min-width: 0;
+  margin-top: 3px;
 }
-.code-hand-where {
-  gap: 7px;
+[data-hand] :scope .code-threads .code-trow-line3 {
+  margin-top: 3px;
 }
-.code-hand-line,
-.code-hand-line > .code-trow-pr {
-  font-size: var(--matter-size-caption);
-}
-.code-hand-where,
-.code-hand-says {
-  color: var(--matter-text-secondary);
-}
-/* Its computer's name gives way first, then its repository's. */
-.code-hand-repository {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.code-hand-computer {
-  flex: 0 1000 auto;
-  min-width: 40px;
-}
-.code-hand-computer::before {
-  content: "·";
-  margin-inline-end: 7px;
-}
-.code-hand-line > :is(.code-trow-engine, .code-repo-none),
-.code-hand-line > :is(.code-trow-engine, .code-repo-none) svg {
-  width: 16px;
-  height: 16px;
-}
-.code-hand-state {
-  display: inline-flex;
-  flex: none;
-  margin-inline-start: auto;
-  padding-inline-start: 6px;
-}
-.code-hand-line > .code-trow-pr > .code-glyph {
-  width: 14px;
-  height: 14px;
-}
-.code-hand-state > .code-trow-status[data-status="woke"] {
-  color: var(--matter-warn);
-}
-.code-hand-says {
-  font-size: var(--matter-size-small);
-}
-.code-hand-says .code-trow-asks {
-  color: inherit;
-}
-[data-hand] :scope .code-threads .code-trow .code-trow-surface .code-trow-title {
-  font-size: var(--matter-size-body);
-  font-weight: 500;
-  color: var(--matter-text);
-}
-[data-hand] :scope .code-threads .code-trow[data-variant="slim"] .code-trow-title {
-  font-weight: 400;
-  color: var(--matter-text-secondary);
-}
-/* What is new, or waits on the person, stands out from the rest. */
 [data-hand]
   :scope
   .code-threads
-  .code-trow[data-variant="card"]
-  .code-trow-surface:not([data-recede])
-  .code-trow-title {
-  font-weight: 620;
-  color: var(--matter-text-strong);
+  :is(
+    .code-trow-where,
+    .code-trow-line3,
+    .code-trow-slot,
+    .code-trow-status,
+    .code-trow-woke,
+    .code-trow-pr
+  ) {
+  font-size: var(--matter-size-caption);
+}
+[data-hand] :scope .code-threads .code-trow .code-trow-title {
+  font-size: var(--matter-size-body);
+  line-height: 1.35;
+}
+[data-hand] :scope .code-threads .code-trow-marks {
+  gap: 8px;
+  color: var(--matter-text-secondary);
+  opacity: 1;
+}
+[data-hand]
+  :scope
+  .code-threads
+  :is(.code-trow-marks svg, .code-trow-worktree-icon, .code-repo-none, .code-trow-woke > svg) {
+  width: 16px;
+  height: 16px;
+}
+[data-hand] :scope .code-threads :is(.code-trow-pr, .code-trow-pin, .code-trow-wake) > .code-glyph {
+  width: 14px;
+  height: 14px;
+}
+[data-hand] :scope .code-threads .code-repo-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 10.5px;
 }
 [data-hand] :scope .code-threads .code-trow-rename {
   inset: 4px 8px auto;

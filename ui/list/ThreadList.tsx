@@ -13,10 +13,9 @@
 // come from Matter and this run's observations, never from storage; pin,
 // snooze and settle remain the person's saved choices.
 // Like T3, the shelves remember their folds. Working starts open.
-// In the hand it is a page of its own (`Layout.tsx`): what waits on the
-// person first, then the pinned, then the rest by when something last
-// happened in them, each row in a finger's size (`HandLines.tsx`) held for its menu,
-// with no drag; the shelves with nothing in them aren't there.
+// In the hand it is a page of its own (`Layout.tsx`) in the same order, each
+// row held for its menu, with no drag; Needs you is over the rows while
+// something waits, and Settled isn't there with nothing in it.
 // With several computers running Code at one source, the list holds every
 // computer's threads (`computers.tsx`), each known by its key (its
 // computer's `on` and its ID, `rowKey`); a row is drawn under its
@@ -116,7 +115,6 @@ import {
   latestUndo,
   marksUnread,
   nextListTick,
-  restingAt,
   SETTLED_FIRST,
   SETTLED_PAGE,
   sectionsOf,
@@ -178,13 +176,6 @@ function useClock(threads: readonly Thread[], also: number) {
   }, [next]);
   return now;
 }
-
-/** A phone's groups, as their headings name them. */
-const GROUPS = {
-  "needs-group": "Needs you",
-  "pinned-group": "Pinned",
-  "recent-group": "Recent",
-} as const;
 
 /** A drag under way: the thread, where it came from, where it would go,
  * and how far each row is moved to make room. */
@@ -808,63 +799,38 @@ export function ThreadList({
     );
     return top !== null && NEEDS_YOU.has(top.kind);
   });
-  /** A phone's groups: what waits on the person is in none of the others. */
-  const calm = (rows: readonly Thread[]) => rows.filter((thread) => !needingYou.includes(thread));
-  const handPinned = hand ? calm(pinned) : [];
-  const handRecent = hand
-    ? calm([...active, ...working]).toSorted((a, b) => restingAt(b) - restingAt(a))
-    : [];
-  const visible = hand
-    ? [...needingYou, ...handPinned, ...handRecent, ...shownSnoozed, ...listedSettled]
-    : needsOnly
-      ? needingYou
-      : [...pinned, ...active, ...shownWorking, ...shownSnoozed, ...listedSettled];
+  const visible = needsOnly
+    ? needingYou
+    : [...pinned, ...active, ...shownWorking, ...shownSnoozed, ...listedSettled];
   const order = visible.map((thread) => thread.id);
-  /** Rows each in their own section, whatever group draws them. */
-  const placed = (rows: readonly Thread[]): ListItem[] =>
-    rows.map(({ id }) => ({ kind: "thread", id, section: sectionOf.get(id) ?? "active" }));
-  const group = (name: Marker, rows: readonly Thread[]) =>
-    rows.length === 0 ? [] : [marker(name), ...placed(rows)];
-  const shelved = (shelf: "snoozed" | "settled", all: number, rows: readonly Thread[]) =>
-    all === 0 ? [] : [marker(`${shelf}-header`), ...rowsOf(shelf, rows)];
   const items: readonly ListItem[] =
     threads.length === 0
       ? []
-      : hand
-        ? [
-            ...group("needs-group", needingYou),
-            ...group("pinned-group", handPinned),
-            // Alone, the threads need no name over them.
-            ...(needingYou.length + handPinned.length === 0
-              ? placed(handRecent)
-              : group("recent-group", handRecent)),
-            ...shelved("snoozed", snoozed.length, shownSnoozed),
-            ...shelved("settled", settled.length, listedSettled),
+      : needsOnly
+        ? needingYou.map((thread) => ({
+            kind: "thread",
+            id: thread.id,
+            section: thread.place._tag === "pinned" ? "pinned" : "active",
+          }))
+        : [
+            marker("pinned-header"),
+            ...rowsOf("pinned", pinned),
+            marker("pinned-divider"),
+            marker("active-placeholder"),
+            ...rowsOf("active", active),
+            ...(working.length > 0
+              ? [marker("working-header"), ...rowsOf("working", shownWorking)]
+              : []),
+            ...(snoozed.length > 0
+              ? [marker("snoozed-header"), ...rowsOf("snoozed", shownSnoozed)]
+              : []),
+            // In the hand nothing is dropped there.
+            ...(hand && settled.length === 0
+              ? []
+              : [marker("settled-header"), marker("settled-placeholder")]),
+            ...rowsOf("settled", listedSettled),
             ...(hiddenSettled > 0 ? [marker("settled-more")] : []),
-          ]
-        : needsOnly
-          ? needingYou.map((thread) => ({
-              kind: "thread",
-              id: thread.id,
-              section: thread.place._tag === "pinned" ? "pinned" : "active",
-            }))
-          : [
-              marker("pinned-header"),
-              ...rowsOf("pinned", pinned),
-              marker("pinned-divider"),
-              marker("active-placeholder"),
-              ...rowsOf("active", active),
-              ...(working.length > 0
-                ? [marker("working-header"), ...rowsOf("working", shownWorking)]
-                : []),
-              ...(snoozed.length > 0
-                ? [marker("snoozed-header"), ...rowsOf("snoozed", shownSnoozed)]
-                : []),
-              marker("settled-header"),
-              marker("settled-placeholder"),
-              ...rowsOf("settled", listedSettled),
-              ...(hiddenSettled > 0 ? [marker("settled-more")] : []),
-            ];
+          ];
   /** A row of a computer that is away: not picked, swept, acted on or gone on to. */
   const isAway = (id: ThreadId) => held.get(id)?.computer.away === true;
   /** Read before an act parks `ids` (settles or snoozes them), and called
@@ -1364,8 +1330,7 @@ export function ThreadList({
   }).current;
 
   const row = (thread: Thread, section: Section) => {
-    // A phone lists by time: there is no place up or down to go to.
-    const { up, down } = hand ? { up: null, down: null } : stepsFor(thread, section);
+    const { up, down } = stepsFor(thread, section);
     const shown =
       thread.id === current && statusFor(thread)?.kind === "completed" ? null : statusFor(thread);
     const drag: RowDrag | null =
@@ -1435,14 +1400,6 @@ export function ThreadList({
     }
     const shift = shiftOf(itemKey(item));
     switch (item.marker) {
-      case "needs-group":
-      case "pinned-group":
-      case "recent-group":
-        return (
-          <li key={item.marker} className="code-group" data-marker={item.marker}>
-            <h2>{GROUPS[item.marker]}</h2>
-          </li>
-        );
       case "pinned-header":
         return (
           <DragLabel
@@ -1666,7 +1623,7 @@ export function ThreadList({
     </Tooltip>
   );
 
-  // On a phone, Needs you is a word in the places' row.
+  // On a phone, Needs you is a word over the rows.
   const needsYouWords = (needsOnly || needingYou.length > 0) && (
     <button
       type="button"
@@ -1748,6 +1705,9 @@ export function ThreadList({
             {typeof places === "function" ? places(needsYouWords) : places}
           </header>
         )}
+        {hand && searching === "" && needsYouWords !== false && (
+          <header className="code-hand-needs">{needsYouWords}</header>
+        )}
         <CallsOn computers={computers} calls={calls} />
         <ThreadShortcuts
           current={seeingId}
@@ -1773,7 +1733,7 @@ export function ThreadList({
           ) : (
             <ListState className="code-threads-empty">No threads yet</ListState>
           ))
-        ) : needsOnly && !hand && needingYou.length === 0 && searching === "" ? (
+        ) : needsOnly && needingYou.length === 0 && searching === "" ? (
           <ListState className="code-threads-empty">Nothing waits on you</ListState>
         ) : searching !== "" ? (
           <SearchResults

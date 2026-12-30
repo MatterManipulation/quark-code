@@ -18,12 +18,8 @@ import type { Shown } from "./thread-list-state.ts";
 export type Section = "pinned" | "active" | "working" | "snoozed" | "settled";
 
 /** The list's markers: Pinned's and Active's drag labels, the empty
- * sections' drop boxes, the shelves' headings and Settled's Show more; and a
- * phone's groups. */
+ * sections' drop boxes, the shelves' headings and Settled's Show more. */
 export type Marker =
-  | "needs-group"
-  | "pinned-group"
-  | "recent-group"
   | "pinned-header"
   | "pinned-divider"
   | "active-placeholder"

@@ -12,7 +12,7 @@
 // (`rowKey`), and every row has its computer's icon beside its agent's. On a
 // compact page a card row is its title and one line, and a shelf's is its
 // title alone (`phone.css`); in the hand it is the desktop's row in a finger's
-// size (`HandLines.tsx`), held for its menu, with no control of its own. While
+// size (`hand.css`), held for its menu, with no control of its own. While
 // its computer is away it is as last read and quiet, and opens, but takes no
 // act: no drag, sweep or pick, no menu, quick control, unpin or rename.
 import type { Navigate } from "@matter/sdk/window";
@@ -57,7 +57,6 @@ import { MiddleTruncate } from "../middle.tsx";
 import type { views } from "../views.ts";
 import type { Computer } from "./computers.tsx";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
-import { HandLines } from "./HandLines.tsx";
 import { HoverCard, useHoverCard } from "./HoverCard.tsx";
 import { PrGlyph, RelativeAge, RepoMark, WaitingTitle, WakeAt, WorkingDuration } from "./marks.tsx";
 import { startsGesture } from "./pointer.ts";
@@ -251,8 +250,10 @@ export const Row = memo(function Row({
 }: RowProps) {
   const { report } = handlers;
   const { away } = computer;
-  const compact = useCompact();
   const hand = useInHand();
+  const compact = useCompact() && !hand;
+  /** Its pin and Woke are said, not pressed. */
+  const still = away || hand;
   // Another computer's thread opens on that computer, through the kit.
   const there = useNavigate<typeof views>();
   const navigate: Navigate<typeof views> = computer.own
@@ -322,6 +323,8 @@ export const Row = memo(function Row({
   const working = isWorking(agent);
   /** It waits on the person's answer or approval: its line 3 says what. */
   const asking = top?.kind === "input" || top?.kind === "approval";
+  /** Why it failed, on line 3 where no hover card can say it. */
+  const why = hand && top?.kind === "failed" ? top.why : undefined;
   const snoozable = canSnooze(top);
   const acts: RowActs = {
     ...callsOf(thread),
@@ -401,7 +404,7 @@ export const Row = memo(function Row({
   };
 
   const pin =
-    place._tag !== "pinned" || (drag?.lifted === true && drag.verb !== null) ? null : away ? (
+    place._tag !== "pinned" || (drag?.lifted === true && drag.verb !== null) ? null : still ? (
       <span className="code-trow-pin">
         <Glyph name="pin" />
       </span>
@@ -425,7 +428,7 @@ export const Row = memo(function Row({
     );
 
   const woke =
-    top?.kind !== "woke" ? null : away ? (
+    top?.kind !== "woke" ? null : still ? (
       <span className="code-trow-woke">
         <Glyph name="alarm" />
         Woke
@@ -449,19 +452,18 @@ export const Row = memo(function Row({
       </Tooltip>
     );
 
-  const quick =
-    away || hand ? null : (
-      <QuickActions
-        thread={shown}
-        variant={variant}
-        working={working}
-        current={current}
-        acts={acts}
-        onSweep={onSweep}
-        onMenu={setSnoozeOpen}
-        snoozable={snoozable}
-      />
-    );
+  const quick = still ? null : (
+    <QuickActions
+      thread={shown}
+      variant={variant}
+      working={working}
+      current={current}
+      acts={acts}
+      onSweep={onSweep}
+      onMenu={setSnoozeOpen}
+      snoozable={snoozable}
+    />
+  );
 
   /** The slot: what the row says at rest, and the quick controls in its
    * place while the row is reached for. */
@@ -528,128 +530,121 @@ export const Row = memo(function Row({
     </span>
   );
 
-  const body = hand ? (
-    <HandLines
-      thread={shown}
-      title={title}
-      top={top}
-      sign={top === null ? null : TOP_GLYPHS[top.kind]}
-      repositories={repositories}
-      engine={engineMark}
-      prs={prs}
-      computer={computer}
-      put={variant === "slim"}
-    />
-  ) : compact && variant === "card" ? (
-    <>
-      <span className="code-trow-line1">
-        {top?.kind === "working" && <span className="code-trow-live" aria-hidden="true" />}
-        {title}
-        {pin}
-        {slot(status)}
-      </span>
-      <span className="code-trow-line2">
-        <span className="code-trow-where">
-          {firstRepository === undefined ? (
-            <span className="code-trow-repository">No repository</span>
-          ) : (
-            <MiddleTruncate
-              text={firstRepository}
-              className="code-trow-repository"
-              // Beside a branch it keeps a little over half the line at the narrowest.
-              {...(branch === null && !asking ? {} : { room: 120 })}
-            />
-          )}
-          {repositories.length > 1 && (
-            <span className="code-trow-more">+{repositories.length - 1}</span>
-          )}
-          {asking ? (
-            <WaitingTitle agentKey={thread.agentKey} />
-          ) : branch === null ? null : (
-            <span className="code-trow-on" role="img" aria-label={worktreeLabel ?? branch}>
-              {branches.length === 1 ? <MiddleTruncate text={branch} /> : branch}
-            </span>
-          )}
+  const body =
+    compact && variant === "card" ? (
+      <>
+        <span className="code-trow-line1">
+          {top?.kind === "working" && <span className="code-trow-live" aria-hidden="true" />}
+          {title}
+          {pin}
+          {slot(status)}
         </span>
-        {prBadge}
-        {marks}
-      </span>
-    </>
-  ) : variant === "card" ? (
-    <>
-      <span className="code-trow-line1">
-        {firstRepository === undefined ? (
-          <Icon name="folder" className="code-repo-none" />
-        ) : (
-          <RepoMark title={firstRepository} />
-        )}
-        {pin}
-        <span className="code-trow-where">
-          {firstRepository === undefined ? (
-            <span className="code-trow-repository">No repository</span>
-          ) : (
-            <MiddleTruncate text={firstRepository} className="code-trow-repository" />
-          )}
-          {repositories.length > 1 && (
-            <span className="code-trow-more">+{repositories.length - 1}</span>
-          )}
-        </span>
-        {slot(status)}
-      </span>
-      <span className="code-trow-line2">
-        {title}
-        {branch === null && prBadge === null && !asking && marks}
-      </span>
-      {(branch !== null || prBadge !== null || asking) && (
-        <span className="code-trow-line3">
-          {asking ? (
-            // What it waits on, where the branch was: the branch is in the hover card.
-            <span className="code-trow-branch">
+        <span className="code-trow-line2">
+          <span className="code-trow-where">
+            {firstRepository === undefined ? (
+              <span className="code-trow-repository">No repository</span>
+            ) : (
+              <MiddleTruncate
+                text={firstRepository}
+                className="code-trow-repository"
+                // Beside a branch it keeps a little over half the line at the narrowest.
+                {...(branch === null && !asking ? {} : { room: 120 })}
+              />
+            )}
+            {repositories.length > 1 && (
+              <span className="code-trow-more">+{repositories.length - 1}</span>
+            )}
+            {asking ? (
               <WaitingTitle agentKey={thread.agentKey} />
-            </span>
-          ) : branch === null ? (
-            <span className="code-trow-branch" />
-          ) : (
-            <span className="code-trow-branch">
-              {worktreeLabel !== null && (
-                <Tooltip label={worktreeLabel} side="top">
-                  <span className="code-trow-worktree" role="img" aria-label={worktreeLabel}>
-                    <Icon name="folder" className="code-trow-worktree-icon" />
-                  </span>
-                </Tooltip>
-              )}
-              {branches.length === 1 ? <MiddleTruncate text={branch} /> : <span>{branch}</span>}
-            </span>
-          )}
+            ) : branch === null ? null : (
+              <span className="code-trow-on" role="img" aria-label={worktreeLabel ?? branch}>
+                {branches.length === 1 ? <MiddleTruncate text={branch} /> : branch}
+              </span>
+            )}
+          </span>
           {prBadge}
           {marks}
         </span>
-      )}
-    </>
-  ) : (
-    <>
-      {!compact && (
-        <span className="code-trow-mark">
+      </>
+    ) : variant === "card" ? (
+      <>
+        <span className="code-trow-line1">
           {firstRepository === undefined ? (
             <Icon name="folder" className="code-repo-none" />
           ) : (
             <RepoMark title={firstRepository} />
           )}
+          {pin}
+          <span className="code-trow-where">
+            {firstRepository === undefined ? (
+              <span className="code-trow-repository">No repository</span>
+            ) : (
+              <MiddleTruncate text={firstRepository} className="code-trow-repository" />
+            )}
+            {repositories.length > 1 && (
+              <span className="code-trow-more">+{repositories.length - 1}</span>
+            )}
+          </span>
+          {slot(status)}
         </span>
-      )}
-      {title}
-      {computerMark !== null && <span className="code-trow-marks">{computerMark}</span>}
-      {pin}
-      {/* No badge on a slim row, as T3's: its hover card names its pull requests. */}
-      {slot(
-        place._tag === "snoozed" ? (
-          <WakeAt until={place.until} />
-        ) : (
-          <RelativeAge at={restingAt(thread)} className="code-trow-time" />
-        ),
-      )}
-    </>
-  );
+        <span className="code-trow-line2">
+          {title}
+          {branch === null && prBadge === null && !asking && why === undefined && marks}
+        </span>
+        {(branch !== null || prBadge !== null || asking || why !== undefined) && (
+          <span className="code-trow-line3">
+            {why !== undefined ? (
+              <span className="code-trow-branch">
+                <span>{why}</span>
+              </span>
+            ) : asking ? (
+              // What it waits on, where the branch was: the branch is in the hover card.
+              <span className="code-trow-branch">
+                <WaitingTitle agentKey={thread.agentKey} />
+              </span>
+            ) : branch === null ? (
+              <span className="code-trow-branch" />
+            ) : (
+              <span className="code-trow-branch">
+                {worktreeLabel !== null && (
+                  <Tooltip label={worktreeLabel} side="top">
+                    <span className="code-trow-worktree" role="img" aria-label={worktreeLabel}>
+                      <Icon name="folder" className="code-trow-worktree-icon" />
+                    </span>
+                  </Tooltip>
+                )}
+                {branches.length === 1 ? <MiddleTruncate text={branch} /> : <span>{branch}</span>}
+              </span>
+            )}
+            {prBadge}
+            {marks}
+          </span>
+        )}
+      </>
+    ) : (
+      <>
+        {!compact && (
+          <span className="code-trow-mark">
+            {firstRepository === undefined ? (
+              <Icon name="folder" className="code-repo-none" />
+            ) : (
+              <RepoMark title={firstRepository} />
+            )}
+          </span>
+        )}
+        {title}
+        {computerMark !== null && <span className="code-trow-marks">{computerMark}</span>}
+        {pin}
+        {/* No badge on a slim row, as T3's: its hover card names its pull requests. */}
+        {slot(
+          place._tag === "snoozed" ? (
+            <WakeAt until={place.until} />
+          ) : (
+            <RelativeAge at={restingAt(thread)} className="code-trow-time" />
+          ),
+        )}
+      </>
+    );
 
   return (
     <li
@@ -741,7 +736,12 @@ export const Row = memo(function Row({
         menu={menu}
         label={set?.label ?? `More for ${thread.title}`}
         name={thread.title}
-        detail={[firstRepository, branch].filter(Boolean).join(" · ") || undefined}
+        // Its computer too in the hand, where no hover names the icon.
+        detail={
+          [firstRepository, branch, hand && computer.said ? computer.name : null]
+            .filter(Boolean)
+            .join(" · ") || undefined
+        }
         // Built only while it shows: a closed menu draws nothing.
         groups={
           !menu.open

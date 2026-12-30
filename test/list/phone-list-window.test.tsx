@@ -217,46 +217,47 @@ const itemsOf = () =>
 
 describe("in the hand", () => {
   const hand = { hand: true };
-  /** The list as it reads, top to bottom: headings, and each row's lines. */
+  /** The list as it reads, top to bottom: shelves, and each row's lines. */
   const reads = (element: HTMLElement) =>
-    [...element.querySelectorAll<HTMLElement>(".code-group, [data-row]")].map((each) =>
+    [...element.querySelectorAll<HTMLElement>(".code-shelf, [data-row]")].map((each) =>
       each.hasAttribute("data-row")
         ? [...each.children].map((line) => line.textContent)
         : each.textContent,
     );
 
-  test("what waits on the person comes first, saying what for, then the rest by time", async () => {
+  test("its threads are in the desktop's order, each row the desktop's, a failed one saying why", async () => {
     const asks = thread("tthreadbbbbb", "Move sign-in", { order: 3 });
     const failed = thread("tthreadccccc", "Upgrade the library", { order: 4 });
-    const old = thread("tthreadddddd", "Old", { order: 0, activeAt: NOW - 3 * 3_600_000 });
+    const works = thread("tthreadddddd", "Slow queries", { order: 0 });
     const pinned = thread("tthreadeeeee", "Kept", { place: { _tag: "pinned" }, order: 5 });
-    const { element } = await list(
-      [old, A, asks, failed, pinned],
-      {
-        agents: {
-          [A.agentKey]: agent({ model: "Claude Opus 5.6" }),
-          [asks.agentKey]: agent({ standing: "approval" }),
-          [failed.agentKey]: agent({ problem: "3 tests failed" }),
-        },
+    const threads = [works, A, asks, failed, pinned];
+    const states = {
+      agents: {
+        [asks.agentKey]: agent({ standing: "approval" }),
+        [failed.agentKey]: agent({ problem: "3 tests failed" }),
+        [works.agentKey]: agent({ standing: "working", running: true }),
       },
-      hand,
-    );
-    expect(reads(element)).toEqual([
-      "Needs you",
-      ["matter+1Approval", "Move sign-in", "Asks for your approval"],
-      ["matter+1Failed", "Upgrade the library", "3 tests failed"],
-      "Pinned",
-      // Its agent isn't known yet: its repository's letter stands in its place.
-      ["Mmatter+13m", "Kept"],
-      "Recent",
-      ["matter+13m", "Fix the harbor"],
-      ["Mmatter+13h", "Old"],
+      turns: { [works.agentKey]: { _tag: "at", standing: "working", since: NOW - 64 * 60_000 } },
+    };
+    const phone = await list(threads, states, hand);
+    expect(reads(phone.element)).toEqual([
+      ["Mmatter+13m", "Kept", "code/fix"],
+      ["Mmatter+13m", "Fix the harbor", "code/fix"],
+      ["Mmatter+1Approval", "Move sign-in", ""],
+      ["Mmatter+1Failed", "Upgrade the library", "3 tests failed"],
+      "Working1",
+      ["Mmatter+1Working 1h 4m", "Slow queries", "code/fix"],
     ]);
+    const titles = (element: HTMLElement) =>
+      [...element.querySelectorAll("[data-row] .code-trow-title")].map((each) => each.textContent);
+    const desk = await list(threads, states, { compact: false });
+    expect(titles(phone.element)).toEqual(titles(desk.element));
   });
 
-  test("a row leads with its agent's logo, says Done in words and its pull request by number", async () => {
+  test("a row has its pull request and its agent's logo, and nothing a finger can miss", async () => {
+    const pinned = { ...A, place: { _tag: "pinned" } } as Thread;
     const { row } = await list(
-      [A],
+      [pinned],
       {
         agents: { [A.agentKey]: agent() },
         turns: { [A.agentKey]: { _tag: "done", at: NOW } },
@@ -272,40 +273,32 @@ describe("in the hand", () => {
     );
     const done = row("Fix the harbor");
     expect([...done.children].map((line) => line.textContent)).toEqual([
-      "matter+1Done",
-      "Fix the harbor12",
+      "Mmatter+1Done",
+      "Fix the harbor",
+      "code/fix12",
     ]);
-    expect(done.querySelector(".code-hand-where > :first-child")?.getAttribute("aria-label")).toBe(
-      "Claude",
-    );
-    expect(done.querySelector('[data-status="done"] svg')).not.toBeNull();
-    expect(done.querySelector('.code-trow-pr[role="img"]')?.getAttribute("aria-label")).toContain(
-      "PR #12",
-    );
-    // Nothing on it is a finger's to miss: its acts are in its menu.
+    expect(done.querySelector('.code-trow-line3 .code-trow-engine[role="img"]')).not.toBeNull();
+    // Its pin is said, not pressed: its acts are in its menu.
+    expect(done.querySelector(".code-trow-pin svg")).not.toBeNull();
     expect(done.querySelector("button")).toBeNull();
   });
 
-  test("at work its time says so; waiting and setting up keep their word", async () => {
-    const waits = thread("tthreadbbbbb", "Slow queries");
-    const { row } = await list(
-      [A, waits],
-      {
-        agents: {
-          [A.agentKey]: agent({ standing: "working", running: true }),
-          [waits.agentKey]: agent({ standing: "waiting", running: true }),
-        },
-        turns: {
-          [A.agentKey]: { _tag: "at", standing: "working", since: NOW - 64 * 60_000 },
-          [waits.agentKey]: { _tag: "at", standing: "waiting", since: NOW - 65 * 60_000 },
-        },
-      },
+  test("Needs you is over the rows while something waits, and leaves only those", async () => {
+    const calm = await list([A], {}, hand);
+    expect(calm.element.querySelector(".code-hand-needs")).toBeNull();
+    const asks = thread("tthreadbbbbb", "Move sign-in", { order: 3 });
+    const { element, row } = await list(
+      [A, asks],
+      { agents: { [asks.agentKey]: agent({ standing: "input" }) } },
       hand,
     );
-    const said = (title: string) => row(title).querySelector(".code-hand-state")?.textContent;
-    expect(said("Fix the harbor")).toBe(" 1h 4m");
-    expect(row("Fix the harbor").getAttribute("aria-label")).toContain("Working");
-    expect(said("Slow queries")).toBe("Waiting 1h 5m");
+    const needs = element.querySelector<HTMLButtonElement>(".code-hand-needs button");
+    expect(needs?.textContent).toBe("Needs you 1");
+    await act(async () => needs?.click());
+    expect(row("Fix the harbor")).toBeNull();
+    expect(row("Move sign-in")).not.toBeNull();
+    await act(async () => needs?.click());
+    expect(row("Fix the harbor")).not.toBeNull();
   });
 
   test("the other places are in the list's …, and New thread is the bar's act", async () => {
@@ -330,7 +323,11 @@ describe("in the hand", () => {
   });
 
   test("a tap opens the thread; held, the row opens its menu, headed by the thread", async () => {
-    const { element, row, went } = await list([A], {}, hand);
+    const { element, row, went } = await list(
+      [A, thread("tthreadbbbbb", "Second", { order: 2 })],
+      {},
+      hand,
+    );
     await act(async () => row("Fix the harbor").click());
     expect(went()).toEqual([["thread", { id: A.id }]]);
     expect(button(element, "More for Fix the harbor")?.hasAttribute("data-unseen")).toBe(true);
@@ -340,9 +337,9 @@ describe("in the hand", () => {
       );
     });
     expect(menuOf()).toBe("More for Fix the harbor");
-    // By time, no thread moves up or down.
+    // The order is the desktop's: a thread moves in it from here too.
     expect(itemsOf()).toContain("Settle");
-    expect(itemsOf()).not.toContain("Move down");
+    expect(itemsOf()).toContain("Move down");
   });
 
   test("with no threads one line says what goes there, and nothing settled shows no heading", async () => {
