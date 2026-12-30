@@ -5,7 +5,7 @@
 import { gluonKey } from "@matter/sdk";
 import { testClient, testFrame } from "@matter/testing";
 import type { MenuGroups } from "@matter/ui";
-import { act, Suspense } from "react";
+import { act, type ReactNode, Suspense } from "react";
 import { expect, test, vi } from "vitest";
 import ui from "../../ui/index.tsx";
 import { typeInto } from "../mounted.tsx";
@@ -14,7 +14,12 @@ import { type Answer, backend, button, drawn, PAGE_STATES, ref } from "./window-
 vi.mock("@matter/ui", async (original) => ({
   ...(await original<typeof import("@matter/ui")>()),
   NewConversation: ({ label }: { label: string }) => <textarea aria-label={label} />,
-  AgentConversation: () => <p>The conversation</p>,
+  AgentConversation: ({ after }: { after?: ReactNode }) => (
+    <>
+      <p>The conversation</p>
+      {after}
+    </>
+  ),
 }));
 Element.prototype.scrollIntoView = () => {};
 
@@ -80,7 +85,17 @@ type On = "list" | "thread" | "panel";
 
 async function open(
   at: { view: string; params: object },
-  { on = "thread", answer = {} }: { on?: On; answer?: Record<string, Answer> } = {},
+  {
+    on = "thread",
+    hand = true,
+    answer = {},
+    states = {},
+  }: {
+    on?: On;
+    hand?: boolean;
+    answer?: Record<string, Answer>;
+    states?: Record<string, unknown>;
+  } = {},
 ) {
   const code = backend((member) => answer[member] ?? { ok: true, value: answers[member] ?? [] });
   for (const [member, value] of Object.entries({
@@ -103,9 +118,10 @@ async function open(
     handedOff: [],
     editor: "none",
     localChanges: 0,
+    ...states,
   }))
     await code.set(member, value);
-  const frame = testFrame({ hand: true, endPanel: on === "panel" });
+  const frame = testFrame({ hand, endPanel: on === "panel" });
   const window = await drawn(
     code.port,
     () => frame.wrap(<Suspense>{ui.View && <ui.View client={testClient()} />}</Suspense>),
@@ -349,4 +365,98 @@ test("a thread deleted or settled from its … leaves the person at the list; on
   await choose(frame.actions().more, "Settle");
   await settle();
   expect(page()).toBe("thread");
+});
+
+const agentOf = (running: boolean) => ({
+  [A.agentKey]: {
+    _tag: "open",
+    engine: "claude",
+    running,
+    standing: null,
+    model: null,
+    problem: null,
+  },
+});
+const rest = { states: { agents: agentOf(false) } };
+const card = (element: HTMLElement) => element.querySelector(".code-changed-card");
+/** What Changes' own calls were asked: each repository's comparison, then its files. */
+const reads = (calls: readonly [string, unknown][]) =>
+  calls
+    .filter(
+      ([member, input]) =>
+        member === "files" ||
+        (member === "thread" && (input as { membershipId?: string }).membershipId !== undefined),
+    )
+    .map(([member]) => member);
+
+test("after the last answer a row says what changed; pressed, Changes opens on the same read", async () => {
+  const { element, calls, page, back, settle } = await open(
+    { view: "thread", params: { id: A.id } },
+    rest,
+  );
+  expect(card(element)?.textContent).toBe("2 files changed+2");
+  expect(reads(calls)).toEqual(["thread", "files"]);
+  await act(async () => card(element)?.querySelector("button")?.click());
+  await settle();
+  expect(page()).toBe("panel");
+  expect(element.querySelector(".matter-end-panel")?.getAttribute("aria-label")).toBe(
+    "2 files changed",
+  );
+  expect(element.querySelectorAll(".code-file")).toHaveLength(2);
+  await back();
+  expect(card(element)).not.toBeNull();
+  // Neither Changes nor the way back read anything again.
+  expect(reads(calls)).toEqual(["thread", "files"]);
+});
+
+test("no row while a turn runs; the next is read once as it ends, with the conversation in sight", async () => {
+  const { element, calls, set, back, settle, page, navigate } = await open(
+    { view: "thread", params: { id: A.id } },
+    { states: { agents: agentOf(true) } },
+  );
+  expect(card(element)).toBeNull();
+  expect(reads(calls)).toEqual([]);
+  await set("agents", agentOf(false));
+  await settle();
+  expect(card(element)).not.toBeNull();
+  await set("agents", agentOf(true));
+  expect(card(element)).toBeNull();
+  // It ends with the person at the list: read once they are back.
+  await back();
+  await set("agents", agentOf(false));
+  await settle();
+  expect(page()).toBe("list");
+  expect(reads(calls)).toEqual(["thread", "files"]);
+  await act(async () => element.querySelector<HTMLElement>("[data-row]")?.click());
+  await settle();
+  expect(card(element)).not.toBeNull();
+  expect(reads(calls)).toEqual(["thread", "files", "thread"]);
+  // Opened again in the middle of a turn, it reads nothing.
+  await set("agents", agentOf(true));
+  await navigate({ view: "thread", params: { id: B.id } });
+  await settle();
+  await navigate({ view: "thread", params: { id: A.id } });
+  await settle();
+  expect(element.textContent).toContain("The conversation");
+  expect(reads(calls)).toEqual(["thread", "files", "thread"]);
+});
+
+test("no row where nothing changed, where the read failed, or at a desk", async () => {
+  const at = { view: "thread", params: { id: A.id } };
+  const same = [{ membershipId: "m00000000001", shown: { _tag: "unchanged" } }];
+  const failed = { ok: false, error: { code: "NO", message: "Git stopped." } } as const;
+  for (const [how, reading] of [
+    [{ ...rest, answer: { thread: { ok: true, value: same } } }, ["thread"]],
+    [{ ...rest, answer: { files: failed } }, ["thread", "files"]],
+  ] as const) {
+    const { element, calls, gone } = await open(at, how);
+    expect(element.textContent).toContain("The conversation");
+    expect(card(element)).toBeNull();
+    // Nothing tries again by itself.
+    expect(reads(calls)).toEqual(reading);
+    await gone();
+  }
+  const desk = await open(at, { ...rest, hand: false });
+  expect(desk.element.textContent).toContain("The conversation");
+  expect(card(desk.element)).toBeNull();
 });

@@ -86,6 +86,13 @@
   font-size: var(--matter-size-small);
 }
 
+/* What the thread changed, after its last answer. */
+.code-changed-card {
+  overflow: hidden;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius);
+}
+
 /* A tree's rows, in Files and in Go to a file. */
 [data-hand] :scope :is(.code-files-row, .code-tree-row) {
   min-height: var(--matter-row);
