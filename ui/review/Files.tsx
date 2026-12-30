@@ -290,7 +290,18 @@ function FilePage({
       </p>
     );
   const { files, next } = page;
-  if (after === undefined && files.length === 0)
+  // One that left the listing (put back, renamed) stays in its place, in path order.
+  const left = Object.values(begun).flatMap((on) =>
+    on === undefined || files.some((file) => file.path === on.file.path) ? [] : [on],
+  );
+  const rows = left.reduce<readonly Begun[]>(
+    (all, on) => {
+      const next = all.findIndex(({ file }) => file.path > on.file.path);
+      return all.toSpliced(next < 0 ? all.length : next, 0, on);
+    },
+    shownFiles(files, view.hideTests, target).shown.map((file) => ({ file, comparison })),
+  );
+  if (after === undefined && files.length + left.length === 0)
     return (
       <ListState>
         {target === undefined ? nothing : "That file has no changes in this comparison."}
@@ -304,10 +315,10 @@ function FilePage({
         !files.some((file) => file.path === target) && (
           <ListState>That file has no changes in this comparison.</ListState>
         )}
-      {shownFiles(files, view.hideTests, target).shown.map((now, at) => {
-        const kept = begun[now.path];
+      {rows.map((now, at) => {
+        const kept = begun[now.file.path];
         const { file, comparison: on } =
-          kept !== undefined && kept.file.pair !== now.pair ? kept : { file: now, comparison };
+          kept !== undefined && kept.file.pair !== now.file.pair ? kept : now;
         return (
           <ChangedFile
             key={`${file.path}:${file.pair}`}

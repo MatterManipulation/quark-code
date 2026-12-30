@@ -1191,6 +1191,46 @@ test("in the hand a pull request out of sight isn't followed, and is again as it
   expect(list.listening("live")).toBe(0);
 });
 
+const written = {
+  guide: {
+    headSha: HEAD,
+    generatedAt: at(1),
+    writer: { engine: "claude", model: "Opus" },
+    stops: [
+      {
+        title: "The login",
+        summary: "It checks the password first.",
+        attention: null,
+        excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
+        files: [],
+        notes: [],
+        questions: [],
+      },
+    ],
+  },
+  run: null,
+  currentHeadSha: HEAD,
+};
+
+test("in the hand a pull request's Code and Guide out of sight follow nothing, and keep what they had", async () => {
+  for (const [prTab, reads, words, diff] of [
+    ["code", ["diff", "viewed"], "src/words.ts", codePage],
+    // Its tour follows the diff until it has the stop's files: here, not yet.
+    ["guide", ["guide", "diff"], "It checks the password first.", null],
+  ] as const) {
+    const states = { ...codeStates, guide: written, diff };
+    const code = await setup(states, thread, () => null, { prTab }, "hand");
+    const follows = () => reads.map((read) => code.listening(read) > 0);
+    expect(follows()).toEqual([true, true]);
+    await act(async () => code.frame.setEndPanel(false));
+    expect(follows()).toEqual([false, false]);
+    expect(code.element.textContent).toContain(words);
+    await act(async () => code.frame.setEndPanel(true));
+    expect(follows()).toEqual([true, true]);
+    await code.gone();
+  }
+});
+
 test("a comment not sent is there again once the thread's pull request is left and opened", async () => {
   const code = await setup({ pullRequests: twoPrs }, two);
   const opens = () =>
@@ -1211,26 +1251,7 @@ test("from Guide on a picked commit, opening a file goes to Code on every commit
   const code = await setup(
     {
       ...codeStates,
-      guide: {
-        guide: {
-          headSha: HEAD,
-          generatedAt: at(1),
-          writer: { engine: "claude", model: "Opus" },
-          stops: [
-            {
-              title: "The login",
-              summary: "It checks the password first.",
-              attention: null,
-              excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
-              files: [],
-              notes: [],
-              questions: [],
-            },
-          ],
-        },
-        run: null,
-        currentHeadSha: HEAD,
-      },
+      guide: written,
       diff: {
         value: { files: [], next: null, withheldPart: false, withheldReadable: false },
         readAt: 1,

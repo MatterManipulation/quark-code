@@ -1139,7 +1139,7 @@ export function PrDetail({
             {mounted.has("guide") && (
               <div className="code-pr-body-tab" hidden={current !== "guide"}>
                 <GuideTab
-                  active={current === "guide"}
+                  active={current === "guide" && !covered}
                   write={guideWrite}
                   onOpenFile={openFile}
                   onFinishReview={canReview ? openReview : null}
@@ -1154,7 +1154,7 @@ export function PrDetail({
                   fallback={<ListState tone="loading">Loading pull request diff…</ListState>}
                 >
                   <CodeTab
-                    active={current === "code"}
+                    active={current === "code" && !covered}
                     reveal={reveal}
                     revealed={clearReveal}
                     openReview={openReview}

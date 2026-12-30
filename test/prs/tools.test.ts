@@ -14,6 +14,7 @@ import { gitService } from "../../src/git/service.ts";
 import { gitToolsService } from "../../src/git/tools-service.ts";
 import { prService } from "../../src/prs/service.ts";
 import { prToolsService } from "../../src/prs/tools-service.ts";
+import { reviewService } from "../../src/review/service.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { fixture, heldPoint, offScreen, write } from "../domain/testing.ts";
 import {
@@ -130,6 +131,32 @@ describe("The person's pull requests with every allowed action off", () => {
         sha: PR_HEAD,
         merge_method: "squash",
       });
+    }),
+  );
+
+  it.effect("a merge has the thread's changes read again, once what it merged is fetched", () =>
+    Effect.gen(function* () {
+      const { quark, at, origin } = yield* withPr(merges());
+      yield* readUntil(quark, (state) => state === "open");
+      const changes = Effect.gen(function* () {
+        const [section] = yield* quark.call(reviewService.thread, at);
+        if (section?.shown._tag !== "compared") throw new Error("not compared");
+        const { comparison } = section.shown;
+        const { files } = yield* quark.call(reviewService.files, {
+          threadId: at.threadId,
+          comparison,
+          whitespace: "shown",
+        });
+        return files.map((file) => file.path);
+      });
+      const checked = Effect.map(quark.read(reviewService.checked), (all) => all[at.threadId] ?? 0);
+      assert.deepStrictEqual(yield* changes, ["a.txt"]);
+      const before = yield* checked;
+      // What GitHub does as it merges: the branch's commits are main's.
+      git(origin, "update-ref", "refs/heads/main", "refs/heads/code/fix-login");
+      yield* quark.call(prService.merge, { ...at, head: PR_HEAD, method: "merge", auto: false });
+      assert.isAbove(yield* checked, before);
+      assert.deepStrictEqual(yield* changes, []);
     }),
   );
 });
