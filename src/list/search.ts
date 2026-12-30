@@ -46,6 +46,9 @@ export class Search extends Context.Service<
   Search,
   {
     readonly find: (query: string) => Effect.Effect<readonly Found[], StoreFailed>;
+    /** The last message in the thread, the person's or its agent's, as its
+     * last ended turn left it; none before one ends. */
+    readonly lastSaid: (thread: Thread) => Effect.Effect<string | undefined, StoreFailed>;
   }
 >()("@matter/code/Search") {
   static readonly layer = Layer.effect(
@@ -74,6 +77,9 @@ export class Search extends Context.Service<
                  WHERE s.line_search MATCH ?
              ) WHERE nth = 1
            ) ORDER BY l.at DESC`,
+      );
+      const last = store.prepare<[string], { text: string }>(
+        "SELECT text FROM lines WHERE agent_key = ? ORDER BY id DESC LIMIT 1",
       );
       /** One reading into the index at a time. */
       const lane = yield* Semaphore.make(1);
@@ -148,6 +154,11 @@ export class Search extends Context.Service<
       );
 
       return Search.of({
+        lastSaid: ({ agentKey }) =>
+          Effect.andThen(
+            caughtUp,
+            store.read((db) => db.get(last, agentKey)?.text),
+          ),
         find: (query) =>
           Effect.gen(function* () {
             yield* caughtUp;
