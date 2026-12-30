@@ -11,13 +11,6 @@ import { Layout } from "../../ui/Layout.tsx";
 import { typeInto } from "../mounted.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
 
-/** The page in the hand: the kit's test frame has no word for it yet. */
-const held = vi.hoisted(() => ({ hand: false }));
-vi.mock("@matter/ui", async (original) => ({
-  ...(await original<typeof import("@matter/ui")>()),
-  useInHand: () => held.hand,
-}));
-
 const NOW = Date.now();
 const member = (n: number, worktree: object) => ({
   id: `mrepo000000${n}`,
@@ -73,8 +66,7 @@ async function list(
     ...states,
   }))
     await code.set(key, value);
-  held.hand = hand;
-  const frame = testFrame({ compact });
+  const frame = testFrame({ compact, hand });
   const layout = (
     <Layout place={{ view: "worktrees", params: {} }} client={testClient()}>
       <p>The page</p>
@@ -297,9 +289,10 @@ describe("in the hand", () => {
       "Repositories",
     ]);
     const [pulls] = places ?? [];
+    const { dock } = actions();
     await act(async () => {
       if (pulls !== undefined && "onSelect" in pulls) pulls.onSelect();
-      actions().dock?.onSelect();
+      dock?.onSelect();
     });
     expect(went()).toEqual([
       ["pulls", {}],

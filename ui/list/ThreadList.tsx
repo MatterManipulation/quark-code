@@ -130,10 +130,6 @@ import "./list.css";
 import "./phone.css";
 import "./hand.css";
 
-/** Whether Needs you is on, for this window: each page's list starts as
- * the last one was left. Nothing is stored. */
-let needsOnlyKept = false;
-
 /** What a row says when it waits on the person (Needs you): an approval,
  * a question, its setup, a plan to read, a failure, or a snooze that woke. */
 const NEEDS_YOU: ReadonlySet<string> = new Set([
@@ -401,6 +397,8 @@ export function ThreadList({
   navigate,
   picked: pickedHere = () => {},
   places,
+  needsOnly,
+  keepNeedsOnly,
 }: {
   current: ThreadId | undefined;
   /** The thread the person is looking at: the open one, but none while a
@@ -415,6 +413,10 @@ export function ThreadList({
   /** Code's places: at the foot's start, before the undo notice; on a compact
    * page one row over the list, Needs you among them. */
   places?: ReactNode | ((needsYou: ReactNode) => ReactNode);
+  /** Needs you: the list shows only the threads waiting on the person. The
+   * window keeps it, since a desk draws the list anew for each view. */
+  needsOnly: boolean;
+  keepNeedsOnly: (on: boolean) => void;
 }) {
   const scroller = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -531,17 +533,13 @@ export function ThreadList({
   const compact = useCompact();
   const hand = useInHand();
   const sizes = compact ? COMPACT_SIZES : SIZES;
-  /** Needs you: the list shows only the threads waiting on the person.
-   * Each page draws the list anew; the filter stays on through them. */
-  const [needsOnly, setNeedsOnlyHere] = useState(() => needsOnlyKept);
   const setNeedsOnly = (on: boolean) => {
     const showing = new Set(needingYou.map(({ id }) => id));
     setSelection(({ picked, anchor }) => ({
       picked: new Set([...picked].filter((id) => showing.has(id))),
       anchor: anchor !== null && showing.has(anchor) ? anchor : null,
     }));
-    needsOnlyKept = on;
-    setNeedsOnlyHere(on);
+    keepNeedsOnly(on);
   };
   const searching = query.trim();
   const [problem, setProblem] = useState<Problem>();

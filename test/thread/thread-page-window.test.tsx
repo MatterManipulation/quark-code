@@ -12,7 +12,7 @@ import { threadListService } from "../../src/list/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import type { ThreadParams } from "../../ui/thread/location-shape.ts";
-import { mounted } from "../mounted.tsx";
+import { mounted, typeInto } from "../mounted.tsx";
 import { type Answer, backend as codeBackend, PAGE_STATES, setLive } from "./window-testing.tsx";
 
 vi.mock("../../ui/details/ThreadDetails.tsx", () => ({ ThreadDetails: () => null }));
@@ -155,6 +155,7 @@ async function drawn(
     element,
     navigationRequests: win.navigationRequests,
     show: (id: string) => act(async () => win.navigate({ view: "thread", params: { id } })),
+    start: () => act(async () => win.navigate({ view: "start", params: {} })),
     showParams: (params: { id: typeof A.id; panel: "files" | "changes" }) =>
       act(async () => win.navigate({ view: "thread", params })),
   };
@@ -186,6 +187,40 @@ test("a hold still running for one thread keeps none in the next from starting",
   expect(
     code.calls.filter(([member]) => member === "hold").map(([, input]) => input),
   ).toMatchObject([{ threadId: A.id }, { threadId: B.id }]);
+});
+
+// Fails if rows picked, or words searched, in one view still hold in the next.
+test("on a desk another view lets the picked rows and the search go, and keeps Needs you", async () => {
+  const code = backend(quiet);
+  await code.set("agents", {
+    [A.agentKey]: {
+      _tag: "open",
+      engine: "claude",
+      running: false,
+      standing: "input",
+      model: null,
+      problem: null,
+    },
+  });
+  const page = await drawn(code.run);
+  const { element } = page;
+  const pickedRows = () => element.querySelectorAll("[data-row][data-picked]").length;
+  const search = () =>
+    element.querySelector<HTMLInputElement>('input[aria-label="Search threads"]');
+  for (const row of [...element.querySelectorAll("[data-row]")].slice(0, 2))
+    await act(
+      async () => void row.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })),
+    );
+  expect(pickedRows()).toBe(2);
+  await page.start();
+  expect(pickedRows()).toBe(0);
+  await typeInto(search(), "D");
+  await page.show(A.id);
+  expect(search()?.value).toBe("");
+  const needs = () => element.querySelector<HTMLButtonElement>(".code-needs-you");
+  await act(async () => needs()?.click());
+  await page.start();
+  expect(needs()?.getAttribute("aria-pressed")).toBe("true");
 });
 
 // Fails if the sidebar is drawn anew for each thread, or the panel isn't.

@@ -44,5 +44,5 @@ export function usePlaceCalls({
       unsettle: () => void unsettle.run({ threadId }).then(report),
     };
   };
-  return { callsOf, problem: settle.problem ?? move.problem };
+  return { callsOf, problem: settle.problem ?? move.problem ?? unsettle.problem };
 }

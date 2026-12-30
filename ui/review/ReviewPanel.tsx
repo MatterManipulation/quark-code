@@ -6,6 +6,7 @@ import { useLive, useRead, useSetting } from "@matter/sdk/window";
 import {
   Button,
   ListState,
+  type MenuEntry,
   MenuField,
   ProblemNotice,
   Segmented,
@@ -217,7 +218,10 @@ export function ReviewPanel({
         {compact && front && optionsSlot !== null && createPortal(optionsBox, optionsSlot)}
         {/* In the hand both are in the page's "…". */}
         {hand && front && (
-          <WindowActions
+          <HandActions
+            thread={thread}
+            trees={trees}
+            goToFile={goToFile}
             more={[
               [
                 {
@@ -291,6 +295,49 @@ export function ReviewPanel({
   );
 }
 
+/** Go to a file, for each repository whose tree of files can open: its words
+ * name the repository where the thread has several. */
+function useGoToFiles(thread: Thread, trees: readonly string[]) {
+  const titles = useLive(repositoriesService.repositories);
+  const names = thread.repositories.map(
+    (each) => titles.find((row) => row.id === each.repositoryId)?.title ?? "",
+  );
+  const prefix = sharedPrefix(names);
+  return thread.repositories.flatMap(({ id }, at) =>
+    trees.includes(id)
+      ? [
+          {
+            id,
+            label:
+              names.length > 1
+                ? `Go to a file in ${splitName(names[at] ?? "", prefix).own}`
+                : "Go to a file",
+          },
+        ]
+      : [],
+  );
+}
+
+/** In the hand, Changes' own "…": Go to a file, then `more`. */
+function HandActions({
+  thread,
+  trees,
+  goToFile,
+  more,
+}: {
+  thread: Thread;
+  trees: readonly string[];
+  goToFile(id: string): void;
+  more: readonly (readonly MenuEntry[])[];
+}) {
+  const files = useGoToFiles(thread, trees).map(({ id, label }) => ({
+    id,
+    label,
+    onSelect: () => goToFile(id),
+  }));
+  return <WindowActions more={[...(files.length === 0 ? [] : [files]), ...more]} />;
+}
+
 /** On a compact page, the Go to a file buttons inside the View popover:
  * subscribes to repository titles only while the popover is actually open. */
 function CompactGoToFiles({
@@ -304,31 +351,17 @@ function CompactGoToFiles({
   tree: string | null;
   goToFile(id: string): void;
 }) {
-  const titles = useLive(repositoriesService.repositories);
-  const names = thread.repositories.map(
-    (each) => titles.find((row) => row.id === each.repositoryId)?.title ?? "",
-  );
-  const prefix = sharedPrefix(names);
-  return (
-    <>
-      {thread.repositories.map(
-        (each, at) =>
-          trees.includes(each.id) && (
-            <button
-              key={each.id}
-              type="button"
-              className="code-review-go"
-              aria-expanded={tree === each.id}
-              onClick={() => goToFile(each.id)}
-            >
-              {thread.repositories.length > 1
-                ? `Go to a file in ${splitName(names[at] ?? "", prefix).own}`
-                : "Go to a file"}
-            </button>
-          ),
-      )}
-    </>
-  );
+  return useGoToFiles(thread, trees).map(({ id, label }) => (
+    <button
+      key={id}
+      type="button"
+      className="code-review-go"
+      aria-expanded={tree === id}
+      onClick={() => goToFile(id)}
+    >
+      {label}
+    </button>
+  ));
 }
 
 /** Which changes the panel shows: a menu, since the scopes outgrow a row. */

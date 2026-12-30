@@ -40,10 +40,11 @@ type At = LayoutProps<typeof views>["place"];
  * on a phone the place comes over the list. */
 function Side({ at, client }: { at: At; client: QuarkClient }) {
   const navigate = useNavigate<typeof views>();
-  const { picked, collapsed } = useSidebar();
+  const { picked, collapsed, endPanelCollapsed } = useSidebar();
   const compact = useCompact();
   const hand = useInHand();
   const more = useActionMenu();
+  const [needsOnly, setNeedsOnly] = useState(false);
   const thread = useFrameLink((said) => said.thread);
   const deleting = useFrameLink((said) => said.deleting);
   const pick: Navigate<typeof views> = (to, params) => {
@@ -75,9 +76,13 @@ function Side({ at, client }: { at: At; client: QuarkClient }) {
       )}
       <div className="code-side">
         <ThreadList
+          // At a desk each view starts the list anew: nothing picked, nothing searched.
+          key={hand ? "hand" : at.view}
+          needsOnly={needsOnly}
+          keepNeedsOnly={setNeedsOnly}
           // On a phone the list is a page of its own: no thread is open beside it.
           current={hand ? undefined : open}
-          seeing={hand && !collapsed ? undefined : open}
+          seeing={hand && !(collapsed && endPanelCollapsed) ? undefined : open}
           opened={thread}
           starting={place === "start"}
           navigate={pick}

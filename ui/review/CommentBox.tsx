@@ -54,7 +54,8 @@ export function CommentBox({
   // In the hand it is a sheet, over the keyboard.
   if (hand)
     return (
-      <ModalBackdrop onClose={close} label="Cancel" dismissible={!send.busy}>
+      // Words in it are let go by Cancel alone, not by Back or a press beside it.
+      <ModalBackdrop onClose={close} label="Cancel" dismissible={!send.busy && !text.trim()}>
         <ModalPanel
           as="form"
           width="medium"

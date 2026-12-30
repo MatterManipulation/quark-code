@@ -5,7 +5,7 @@
 // and a working timer that ticks each
 // second on its own, so the list isn't drawn again for it, and stops while
 // the window is hidden.
-import { useAgentConversation, useNow } from "@matter/ui";
+import { useAgentConversation, useInHand, useNow, useWindowInSight } from "@matter/ui";
 import { useEffect, useState } from "react";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 import { durationLabel, type PrTone, relativeLabel } from "./sidebar-logic.ts";
@@ -50,10 +50,14 @@ export function WaitingTitle({ agentKey, meanwhile }: { agentKey: string; meanwh
   );
 }
 
-/** The time since `since`, again each second while the window shows. */
+/** The time since `since`, again each second while the window shows, and on a
+ * phone while its page does. */
 export function WorkingDuration({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
+  const inSight = useWindowInSight();
+  const covered = useInHand() && !inSight;
   useEffect(() => {
+    if (covered) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       setNow(Date.now());
@@ -69,7 +73,7 @@ export function WorkingDuration({ since }: { since: number }) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, []);
+  }, [covered]);
   return <span aria-hidden="true"> {durationLabel(now - since)}</span>;
 }
 

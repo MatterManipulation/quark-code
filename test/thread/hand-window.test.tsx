@@ -2,50 +2,21 @@
 // Code in the hand, as a whole window: a thread's own "…", its panel as pages
 // with no strip of tabs, the files as rows, a comment in a sheet, and New
 // thread with its message first.
+import { gluonKey } from "@matter/sdk";
 import { testClient, testFrame } from "@matter/testing";
 import type { MenuGroups } from "@matter/ui";
 import { act, Suspense } from "react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import ui from "../../ui/index.tsx";
 import { typeInto } from "../mounted.tsx";
-import { backend, button, drawn, PAGE_STATES } from "./window-testing.tsx";
+import { type Answer, backend, button, drawn, PAGE_STATES, ref } from "./window-testing.tsx";
 
-const sides = vi.hoisted(() => ({
-  picked: 0,
-  shown: 0,
-  /** What each page's "…" was given, the last first. */
-  menus: [] as unknown[],
+vi.mock("@matter/ui", async (original) => ({
+  ...(await original<typeof import("@matter/ui")>()),
+  NewConversation: ({ label }: { label: string }) => <textarea aria-label={label} />,
+  AgentConversation: () => <p>The conversation</p>,
 }));
-vi.mock("@matter/ui", async (original) => {
-  const real = await original<typeof import("@matter/ui")>();
-  return {
-    ...real,
-    useInHand: () => true,
-    // Matter's pages, which a test's frame has none of: the panel is up.
-    useSidebar: () => ({
-      collapsed: true,
-      endPanelCollapsed: false,
-      showEndPanel: () => {
-        sides.shown += 1;
-      },
-      picked: () => {
-        sides.picked += 1;
-      },
-    }),
-    WindowActions: ({ more }: { more: unknown }) => {
-      sides.menus.unshift(more);
-      return null;
-    },
-    NewConversation: ({ label }: { label: string }) => <textarea aria-label={label} />,
-    AgentConversation: () => <p>The conversation</p>,
-  };
-});
 Element.prototype.scrollIntoView = () => {};
-beforeEach(() => {
-  sides.picked = 0;
-  sides.shown = 0;
-  sides.menus = [];
-});
 
 const REPOSITORY = "r00000000001";
 const sha = (n: number) => n.toString(16).padStart(40, "0");
@@ -104,8 +75,14 @@ const answers: Record<string, unknown> = {
   localChanges: 0,
 };
 
-async function open(at: { view: string; params: object }) {
-  const code = backend((member) => ({ ok: true, value: answers[member] ?? [] }));
+/** Which of the window's pages the person is on. */
+type On = "list" | "thread" | "panel";
+
+async function open(
+  at: { view: string; params: object },
+  { on = "thread", answer = {} }: { on?: On; answer?: Record<string, Answer> } = {},
+) {
+  const code = backend((member) => answer[member] ?? { ok: true, value: answers[member] ?? [] });
   for (const [member, value] of Object.entries({
     ...PAGE_STATES,
     threads: [A, B],
@@ -128,7 +105,7 @@ async function open(at: { view: string; params: object }) {
     localChanges: 0,
   }))
     await code.set(member, value);
-  const frame = testFrame({ compact: true });
+  const frame = testFrame({ hand: true, endPanel: on === "panel" });
   const window = await drawn(
     code.port,
     () => frame.wrap(<Suspense>{ui.View && <ui.View client={testClient()} />}</Suspense>),
@@ -136,8 +113,30 @@ async function open(at: { view: string; params: object }) {
     true,
     { at },
   );
-  for (let i = 0; i < 6; i++) await act(async () => {});
-  return { ...code, ...window, frame };
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await act(async () => {});
+  };
+  await settle();
+  const { element } = window;
+  /** The page in front: the others are inert. */
+  const page = (): On =>
+    element.querySelector(".matter-end-panel:not([inert])")
+      ? "panel"
+      : element.querySelector(".matter-sidebar:not([inert])")
+        ? "list"
+        : "thread";
+  // From the list, as the person goes there: its first row, or New thread.
+  if (on === "thread")
+    await act(async () => {
+      if (at.view === "start") frame.actions().dock?.onSelect();
+      else element.querySelector<HTMLElement>("[data-row]")?.click();
+    });
+  await settle();
+  const back = async () => {
+    await act(async () => void frame.back());
+    await settle();
+  };
+  return { ...code, ...window, frame, page, back, settle };
 }
 const labels = (groups: MenuGroups) => groups.map((group) => group.map(({ label }) => label));
 const choose = (groups: MenuGroups, label: string) =>
@@ -146,21 +145,16 @@ const choose = (groups: MenuGroups, label: string) =>
     if (row === undefined || !("onSelect" in row)) throw new Error(`No ${label}`);
     row.onSelect();
   });
-/** The "…" that has a row called `label`, as it is now. */
-const menuWith = (label: string) => {
-  const found = (sides.menus as MenuGroups[]).find((groups) =>
-    groups.some((group) => group.some((each) => each.label === label)),
-  );
-  if (found === undefined) throw new Error(`No menu has ${label}`);
-  return found;
-};
 const field = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector);
 
 test("Changes is a page named by its files, which are rows, the first unfolded; no strip of tabs", async () => {
-  const { element } = await open({
-    view: "thread",
-    params: { id: A.id, panel: "changes" },
-  });
+  const { element } = await open(
+    {
+      view: "thread",
+      params: { id: A.id, panel: "changes" },
+    },
+    { on: "panel" },
+  );
   expect(element.querySelector('[role="tablist"]')).toBeNull();
   expect(element.querySelector(".matter-end-panel")?.getAttribute("aria-label")).toBe(
     "2 files changed",
@@ -176,10 +170,13 @@ test("Changes is a page named by its files, which are rows, the first unfolded; 
 });
 
 test("a line pressed asks for the comment in a sheet, which sends it to the agent", async () => {
-  const { element, calls } = await open({
-    view: "thread",
-    params: { id: A.id, panel: "changes" },
-  });
+  const { element, calls } = await open(
+    {
+      view: "thread",
+      params: { id: A.id, panel: "changes" },
+    },
+    { on: "panel" },
+  );
   await act(async () => button(element, "Comment on line 5")?.click());
   const sheet = field<HTMLElement>('[role="dialog"]');
   expect(sheet?.querySelector("h2")?.textContent).toBe("Comment on line 5");
@@ -192,12 +189,15 @@ test("a line pressed asks for the comment in a sheet, which sends it to the agen
 });
 
 test("a link to another thread puts the panel's page away; another tab of the same thread doesn't", async () => {
-  const window = await open({ view: "thread", params: { id: A.id, panel: "changes" } });
-  await window.navigate({ view: "thread", params: { id: A.id, panel: "files" } });
-  expect(sides.picked).toBe(0);
+  const { navigate, page } = await open(
+    { view: "thread", params: { id: A.id, panel: "changes" } },
+    { on: "panel" },
+  );
+  await navigate({ view: "thread", params: { id: A.id, panel: "files" } });
+  expect(page()).toBe("panel");
   // Fails if thread B opens under the changes that were up for thread A.
-  await window.navigate({ view: "thread", params: { id: B.id } });
-  expect(sides.picked).toBe(1);
+  await navigate({ view: "thread", params: { id: B.id } });
+  expect(page()).toBe("thread");
 });
 
 test("New thread has its message focused and where it works as a chip, whose sheet a pick closes", async () => {
@@ -216,8 +216,8 @@ test("New thread has its message focused and where it works as a chip, whose she
 });
 
 test("the thread's … holds what the panel has and what is done to the thread, renamed in a sheet", async () => {
-  const { calls } = await open({ view: "thread", params: { id: A.id } });
-  const groups = menuWith("Rename");
+  const { calls, frame } = await open({ view: "thread", params: { id: A.id } });
+  const groups = frame.actions().more;
   expect(labels(groups)).toEqual([
     ["Files", "Terminal", "Details"],
     ["Rename", "Pin", "Settle", "Snooze"],
@@ -229,4 +229,103 @@ test("the thread's … holds what the panel has and what is done to the thread, 
   await typeInto(name, "Fix the login page");
   await act(async () => button(document.body, "Rename")?.click());
   expect(calls).toContainEqual(["rename", { threadId: A.id, title: "Fix the login page" }]);
+});
+
+const DONE = { [A.agentKey]: { _tag: "done", at: 1 } };
+const changes = { view: "thread", params: { id: A.id, panel: "changes" } };
+const held = (shown: number) => ({
+  [A.id]: {
+    items: [ref("tab", "page")],
+    shown: { key: gluonKey(ref("tab", "page")), run: "r", count: shown },
+  },
+});
+
+test("Back keeps a comment with words in it, and closes an empty one", async () => {
+  const { element, back, page } = await open(changes, { on: "panel" });
+  await act(async () => button(element, "Comment on line 5")?.click());
+  const words = () => field<HTMLTextAreaElement>('[role="dialog"] textarea');
+  await typeInto(words(), "Why not a hook?");
+  await back();
+  expect(words()?.value).toBe("Why not a hook?");
+  await typeInto(words(), "");
+  await back();
+  expect(words()).toBeNull();
+  expect(page()).toBe("panel");
+});
+
+test("a reply that ends under Changes or the list is unread until its conversation shows", async () => {
+  const { calls, set, back, settle, page } = await open(changes, { on: "panel" });
+  const seen = () => calls.filter(([member]) => member === "seen");
+  await set("turns", DONE);
+  await settle();
+  expect(seen()).toEqual([]);
+  await back();
+  expect(page()).toBe("thread");
+  expect(seen()).toEqual([["seen", { threadId: A.id }]]);
+});
+
+test("what an agent shows opens over its conversation, and moves nobody off the list or Changes", async () => {
+  const over = await open({ view: "thread", params: { id: A.id } });
+  await over.set("holds", held(1));
+  await over.settle();
+  expect(over.page()).toBe("panel");
+  await over.gone();
+
+  const away = await open({ view: "thread", params: { id: A.id } }, { on: "list" });
+  await away.set("holds", held(1));
+  await away.settle();
+  expect(away.page()).toBe("list");
+  // It is there once they open the thread.
+  await act(async () => away.element.querySelector<HTMLElement>("[data-row]")?.click());
+  expect(away.page()).toBe("thread");
+  expect(labels(away.frame.actions().more)[0]).toContain("page");
+  await away.gone();
+
+  const reading = await open(changes, { on: "panel" });
+  await reading.set("holds", held(1));
+  await reading.settle();
+  expect(reading.element.querySelector(".matter-end-panel")?.getAttribute("aria-label")).toBe(
+    "2 files changed",
+  );
+});
+
+test("an Un-settle the thread's … couldn't do says why", async () => {
+  const { element, frame, set, settle } = await open(
+    { view: "thread", params: { id: A.id } },
+    { answer: { unsettle: { ok: false, error: { code: "NO", message: "It can't come back." } } } },
+  );
+  await set("threads", [{ ...A, place: { _tag: "settled", at: 1, reason: "byHand" } }, B]);
+  await choose(frame.actions().more, "Un-settle");
+  await settle();
+  expect(element.querySelector(".matter-sidebar-main")?.textContent).toContain(
+    "It can't come back.",
+  );
+});
+
+test("after Files, the head's glyph is Changes again and Files is in the … once", async () => {
+  const { element, frame, back, page } = await open({ view: "thread", params: { id: A.id } });
+  await choose(frame.actions().more, "Files");
+  expect(page()).toBe("panel");
+  const panel = () => element.querySelector(".matter-end-panel")?.getAttribute("aria-label");
+  expect(panel()).toBe("Files");
+  await back();
+  expect(page()).toBe("thread");
+  expect(panel()).toMatch(/changed|Changes/);
+  expect(
+    labels(frame.actions().more)
+      .flat()
+      .filter((label) => label === "Files"),
+  ).toEqual(["Files"]);
+});
+
+test("with more files than a glance holds, Changes' … goes to one", async () => {
+  const many = ["a", "b", "c", "d", "e", "f", "g"].map((name) => fileOf(`src/${name}.ts`));
+  const { element, frame } = await open(changes, {
+    on: "panel",
+    answer: { files: { ok: true, value: { files: many, next: null } } },
+  });
+  const tree = () => element.querySelector<HTMLElement>(".code-tree-opened");
+  expect(tree()?.hidden).toBe(true);
+  await choose(frame.actions().more, "Go to a file");
+  expect(tree()?.hidden).toBe(false);
 });

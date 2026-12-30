@@ -98,8 +98,8 @@ export function ThreadMenu({
   });
   const more: MenuGroups = [
     [
-      // Changes is the head's own glyph, which Matter lists too.
-      ...tabRows(thread, held, prs, "changes", (tab) => {
+      // The first tab is the head's own glyph, which Matter lists too.
+      ...tabRows(thread, held, prs, fixedTabs(thread)[0] ?? null, (tab) => {
         open(tab);
         showEndPanel();
       }),

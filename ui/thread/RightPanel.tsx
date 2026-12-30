@@ -87,15 +87,26 @@ export function RightPanel({
 }) {
   const prs = usePullRequests(thread);
   const numbers = prs.map(({ kept }) => kept.ref.number);
-  const showing = tabShown(thread, held, tab, prs.length);
-  const front = showing === null ? undefined : heldOf(held, showing);
-  const has = thread.repositories.length > 0;
-  const first = has ? "changes" : "files";
-  useComingForward(held, forward);
-  const compact = useCompact();
+  const asked = tabShown(thread, held, tab, prs.length);
+  const { endPanelCollapsed } = useSidebar();
   // In the hand the page's head names the tab in front, and the others are in
   // its "…", after what the tab itself puts there.
   const hand = useInHand();
+  // There the panel put away goes back to its first tab, which the head's
+  // glyph opens; its page keeps what it drew until it is next in sight.
+  const [showing, setShowing] = useState(asked);
+  if (showing !== asked && !(hand && endPanelCollapsed)) setShowing(asked);
+  const front = showing === null ? undefined : heldOf(held, showing);
+  const has = thread.repositories.length > 0;
+  const first = has ? "changes" : "files";
+  const toFirst = useEffectEvent(() => {
+    if (hand && asked !== first) pick(first);
+  });
+  useEffect(() => {
+    if (endPanelCollapsed) toFirst();
+  }, [endPanelCollapsed]);
+  useComingForward(held, forward, showing === "add");
+  const compact = useCompact();
   const changes = useHoldChanges();
   const rows: ContextType<typeof PanelRows> = hand
     ? [
@@ -245,9 +256,12 @@ function ChangesLine() {
  * thread holds, and the panel with it: one an agent showed, or one the
  * person just added. A show is Code's event (`shown`: the item and a count
  * only a show advances, in one run of Code, which starts with none); a
- * removal is none, and the window's clock is never read. */
-function useComingForward(held: Held, forward: (tab: PanelTab) => void) {
-  const { showEndPanel } = useSidebar();
+ * removal is none, and the window's clock is never read. In the hand it moves
+ * the person only from the conversation, or from Add, which asked for it
+ * (`adding`): elsewhere the item is a row of the thread's "…". */
+function useComingForward(held: Held, forward: (tab: PanelTab) => void, adding: boolean) {
+  const { collapsed, endPanelCollapsed, showEndPanel } = useSidebar();
+  const hand = useInHand();
   // The latest show as the panel first read it: what was shown before stays.
   const seen = useRef(held.shown);
   const heard = useEffectEvent((shown: Shown | null) => {
@@ -258,6 +272,7 @@ function useComingForward(held: Held, forward: (tab: PanelTab) => void) {
     if (!isNew) return;
     // An item shown and let go before the panel heard it isn't there to show.
     if (!held.items.some((item) => heldKey(item) === shown.key)) return;
+    if (hand && !(collapsed && (endPanelCollapsed || adding))) return;
     forward(`held:${shown.key}`);
     showEndPanel();
   });
