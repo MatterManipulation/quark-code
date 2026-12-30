@@ -165,7 +165,7 @@ async function setup(
   shownThread: Thread = thread,
   answer: (member: string, input: unknown) => unknown = () => null,
   start: Partial<ThreadParams> = {},
-  compact = false,
+  compact: boolean | "hand" = false,
 ) {
   const code = backend(async (member, input) => ({
     ok: true,
@@ -207,7 +207,7 @@ async function setup(
       </ThreadLocation.Provider>
     );
   }
-  const frame = testFrame({ compact, endPanel: true });
+  const frame = testFrame({ compact: compact !== false, hand: compact === "hand", endPanel: true });
   // On a phone the pull request is in the thread's end panel, which the frame shows or puts away.
   const window = await drawn(
     code.port,
@@ -1174,6 +1174,37 @@ test("on a phone, with the thread's panel put away, its pull request's acts leav
   await act(async () => code.frame.setEndPanel(true));
   expect(threadMenu).toContain("Copy link");
   expect(button(document.body, "Write a comment")).toBeDefined();
+});
+
+test("in the hand a pull request out of sight isn't followed, and is again as it comes back", async () => {
+  const code = await setup({}, thread, () => null, {}, "hand");
+  expect([code.listening("live"), code.listening("shown")]).toEqual([1, 1]);
+  await act(async () => code.frame.setEndPanel(false));
+  expect([code.listening("live"), code.listening("shown")]).toEqual([0, 0]);
+  await act(async () => code.frame.setEndPanel(true));
+  expect([code.listening("live"), code.listening("shown")]).toEqual([1, 1]);
+  expect(code.element.querySelector(".code-pr-hold")).not.toBeNull();
+  await code.gone();
+  const list = await setup({ pullRequests: twoPrs }, two, () => null, {}, "hand");
+  expect(list.listening("live")).toBe(2);
+  await act(async () => list.frame.setEndPanel(false));
+  expect(list.listening("live")).toBe(0);
+});
+
+test("a comment not sent is there again once the thread's pull request is left and opened", async () => {
+  const code = await setup({ pullRequests: twoPrs }, two);
+  const opens = () =>
+    act(async () => code.element.querySelector<HTMLElement>(".code-pr-row")?.click());
+  const field = () =>
+    code.element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on this pull request"]',
+    );
+  await opens();
+  await typeInto(field(), "Not yet sent");
+  await act(async () => button(code.element, "Back to this thread's pull requests")?.click());
+  expect(field()).toBeNull();
+  await opens();
+  expect(field()?.value).toBe("Not yet sent");
 });
 
 test("from Guide on a picked commit, opening a file goes to Code on every commit in one move of the thread's place", async () => {

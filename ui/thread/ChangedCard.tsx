@@ -1,7 +1,8 @@
 // On a phone, what the thread has changed, as one row after the last answer,
 // which opens Changes. It makes and holds Changes' own calls, so both show one
-// answer: read as the thread opens and after each turn, with the conversation
-// in sight. While it reads, or can't, there is no row.
+// answer: read as the thread opens, after each turn and each check of its
+// worktrees (a commit, a merge, a restore), with the conversation in sight.
+// While it reads, or can't, there is no row.
 import { useRead, useSetting } from "@matter/sdk/window";
 import { HandRow, Icon, useInHand, useSidebar, useWindowInSight } from "@matter/ui";
 import { useCallback, useEffect, useState } from "react";
@@ -9,7 +10,7 @@ import { reviewService } from "../../src/review/service.ts";
 import { settings } from "../../src/service.ts";
 import type { Membership, Thread } from "../../src/stored/threads.ts";
 import { Lines } from "../git/Mark.tsx";
-import { useReviewValue } from "../review/reading.ts";
+import { useReviewValue, useThreadMoves } from "../review/reading.ts";
 import { filesWords, statOf } from "../review/stat.ts";
 import { useStat } from "../review/use-stat.ts";
 import { Part, useCountsArrived } from "./arrived.tsx";
@@ -20,21 +21,26 @@ type Counted = Readonly<Record<string, typeof NOTHING | null>>;
 
 /** Hands up one repository's count, null while it isn't known. It draws nothing. */
 function Count(props: {
+  thread: Thread;
   input: { threadId: Thread["id"]; membershipId: Membership["id"] };
   resting: boolean;
   report: (counted: Counted) => void;
 }) {
-  const { input, resting, report } = props;
+  const { thread, input, resting, report } = props;
   const inSight = useWindowInSight();
   const [held, setHeld] = useState<"none" | "read" | "old">("none");
-  if (held === "read" && !resting) setHeld("old");
+  const moves = useThreadMoves(thread);
+  const [readAt, setReadAt] = useState(moves);
+  if (held === "read" && (!resting || readAt !== moves)) setHeld("old");
   const read = useRead(reviewService.thread, held === "none" ? undefined : input);
   const { again } = read;
+  const reading = read.kind === "loading";
   useEffect(() => {
-    if (!resting || !inSight || held === "read") return;
+    if (!resting || !inSight || held === "read" || reading) return;
     setHeld("read");
+    setReadAt(moves);
     if (held === "old") again();
-  }, [resting, inSight, held, again]);
+  }, [resting, inSight, held, reading, moves, again]);
   const kept = useReviewValue(reviewService.thread, input, read)?.[0]?.shown;
   const shown = held === "none" ? undefined : kept;
   const [hidden] = useSetting(settings.diffWhitespace);
@@ -51,7 +57,8 @@ function Count(props: {
 }
 
 /** The row, once every repository is counted and something changed, and what counts them. */
-export function useChangedCard({ id: threadId, repositories }: Thread, resting: boolean) {
+export function useChangedCard(thread: Thread, resting: boolean) {
+  const { id: threadId, repositories } = thread;
   const hand = useInHand();
   const { showEndPanel } = useSidebar();
   const { change } = useThreadLocation();
@@ -78,7 +85,7 @@ export function useChangedCard({ id: threadId, repositories }: Thread, resting: 
     />
   );
   const counts = repositories.map(({ id: membershipId }) => (
-    <Count key={membershipId} {...{ input: { threadId, membershipId }, resting, report }} />
+    <Count key={membershipId} {...{ thread, input: { threadId, membershipId }, resting, report }} />
   ));
   return { card, counts: <Part waits={useCountsArrived}>{counts}</Part> };
 }

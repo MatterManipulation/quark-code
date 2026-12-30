@@ -246,6 +246,23 @@ test("a comment being written survives edits and is sent on the comparison now o
   expect(box(page.section("a.ts"))).toBeNull();
 });
 
+test("a comment being written stays as the agent edits its file, on the lines it was begun on", async () => {
+  const page = await open();
+  await page.press("a.ts", "Comment on line 5");
+  const field = box(page.section("a.ts")) as HTMLTextAreaElement;
+  await typed(field, "Why?");
+  const begun = { comparison: comparison(), pair: pairOf("a.ts") };
+  await page.edit("a.ts");
+  expect(box(page.section("a.ts"))).toBe(field);
+  expect(field.value).toBe("Why?");
+  expect(page.section("a.ts").textContent).toContain("new 0");
+  await page.press("a.ts", "Send");
+  expect(page.last("comment")).toMatchObject({ path: "a.ts", text: "Why?", ...begun });
+  // Sent, the file is as the agent left it.
+  expect(box(page.section("a.ts"))).toBeNull();
+  expect(page.section("a.ts").textContent).toContain("new 1");
+});
+
 test("the agent's answer on a line shows at once, a reply being written kept", async () => {
   const asked = {
     id: "lfirst000001",

@@ -225,6 +225,12 @@ interface Viewing {
   reread(): void;
 }
 
+/** A file as it was shown when a comment on its lines was begun. */
+interface Begun {
+  readonly file: DiffFile;
+  readonly comparison: Comparison;
+}
+
 /** A page of a comparison's files, and the next once the person asks. */
 function FilePage({
   threadId,
@@ -260,6 +266,13 @@ function FilePage({
       : undefined;
   const [more, setMore] = useState(false);
   const hand = useInHand();
+  // A file being commented on stays as it was begun on until its box closes:
+  // the agent's edit would take the box, and the lines it is about, away.
+  const [begun, setBegun] = useState<Readonly<Record<string, Begun | undefined>>>({});
+  const begin = useCallback(
+    (path: string, on: Begun | undefined) => setBegun((all) => ({ ...all, [path]: on })),
+    [],
+  );
   const keptPage = useReviewValue(reviewService.files, input, read);
   const inPlace = useHeld(read);
   const page = keptPage ?? inPlace;
@@ -291,21 +304,27 @@ function FilePage({
         !files.some((file) => file.path === target) && (
           <ListState>That file has no changes in this comparison.</ListState>
         )}
-      {shownFiles(files, view.hideTests, target).shown.map((file, at) => (
-        <ChangedFile
-          key={`${file.path}:${file.pair}`}
-          // In the hand the files are rows, the first unfolded.
-          startsFolded={hand && (at > 0 || after !== undefined)}
-          anchor={anchorOf(membershipId, file.path)}
-          viewed={viewing.isViewed(file)}
-          reread={viewing.reread}
-          threadId={threadId}
-          membershipId={membershipId}
-          comparison={comparison}
-          file={file}
-          view={view}
-        />
-      ))}
+      {shownFiles(files, view.hideTests, target).shown.map((now, at) => {
+        const kept = begun[now.path];
+        const { file, comparison: on } =
+          kept !== undefined && kept.file.pair !== now.pair ? kept : { file: now, comparison };
+        return (
+          <ChangedFile
+            key={`${file.path}:${file.pair}`}
+            // In the hand the files are rows, the first unfolded.
+            startsFolded={hand && (at > 0 || after !== undefined)}
+            anchor={anchorOf(membershipId, file.path)}
+            viewed={viewing.isViewed(file)}
+            reread={viewing.reread}
+            threadId={threadId}
+            membershipId={membershipId}
+            comparison={on}
+            file={file}
+            view={view}
+            begin={begin}
+          />
+        );
+      })}
       {next !== null &&
         (more || (target !== undefined && target > next) ? (
           <FilePage
@@ -353,6 +372,7 @@ const ChangedFile = memo(function ChangedFile({
   comparison,
   file,
   view,
+  begin,
 }: {
   anchor: string;
   startsFolded: boolean;
@@ -365,6 +385,8 @@ const ChangedFile = memo(function ChangedFile({
   comparison: Comparison;
   file: DiffFile;
   view: View;
+  /** Keeps the file as it is shown now, or lets it go. */
+  begin(path: string, on: Begun | undefined): void;
 }) {
   const { params, change } = useThreadLocation();
   const compact = useCompact();
@@ -432,6 +454,13 @@ const ChangedFile = memo(function ChangedFile({
   const opening = useOpenFile(threadId, membershipId, file.path);
   const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
   const [chosen, setPicked] = useState<Picked | null>(null);
+  const writing = chosen !== null;
+  const beginNow = useEffectEvent(() => begin(file.path, { file, comparison }));
+  useEffect(() => {
+    if (!writing) return;
+    beginNow();
+    return () => begin(file.path, undefined);
+  }, [writing, begin, file.path]);
   const conversations = useLineThreads();
   const { path, from, pair } = file;
   const { repository } = comparison;

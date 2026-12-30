@@ -8,7 +8,6 @@ import {
   ActionMenu,
   Button,
   ListState,
-  type MenuGroups,
   ProblemNotice,
   SearchField,
   TextField,
@@ -274,22 +273,16 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
   };
   const kept = compact ? (shown?.filter(isKept) ?? []) : [];
   const inUse = compact ? (shown?.filter((row) => !isKept(row)) ?? []) : [];
-  const acts: MenuGroups = [
-    [
-      // Only Refresh waits while the list is read.
-      {
-        label: "Refresh",
-        icon: "reload",
-        disabled: list.kind === "loading" ? "Reading the worktrees…" : false,
-        onSelect: list.again,
-      },
-      {
-        label: "Cleanup settings",
-        icon: "settings",
-        onSelect: () => void client.openSettings("storage"),
-      },
-    ],
-  ];
+  const refresh = {
+    label: "Refresh",
+    // It alone waits while the list is read.
+    disabled: list.kind === "loading" ? "Reading the worktrees…" : false,
+    onSelect: list.again,
+  };
+  const cleanup = {
+    label: "Cleanup settings",
+    onSelect: () => void client.openSettings("storage"),
+  };
   return (
     <Frame
       name="Worktrees"
@@ -326,7 +319,16 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
         )
       }
     >
-      {hand && <WindowActions more={acts} />}
+      {hand && (
+        <WindowActions
+          more={[
+            [
+              { ...refresh, icon: "reload" },
+              { ...cleanup, icon: "settings" },
+            ],
+          ]}
+        />
+      )}
       {compact ? (
         <WindowDock label="Search worktrees">
           <SearchField
@@ -346,7 +348,7 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
                 aria-label="More"
                 active={more.open}
               />
-              <ActionMenu menu={more} label="More" groups={more.open ? acts : []} />
+              <ActionMenu menu={more} label="More" groups={more.open ? [[refresh, cleanup]] : []} />
             </>
           )}
         </WindowDock>

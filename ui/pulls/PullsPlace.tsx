@@ -69,7 +69,7 @@ import { PrDetail } from "../pr/PrDetail.tsx";
 import { DIFF_ASKS } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { CompactMenu, FiltersMenu, HostMenu, INVOLVEMENTS, SortMenu, STATES } from "./Filters.tsx";
-import { commentDrafts, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
+import { commentDraftOf, keepList, keepScroll, keptList, takeScroll } from "./kept.ts";
 import {
   closing,
   codeAt,
@@ -1218,7 +1218,6 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     replace(url === active ? { ...next, ...unmax } : next);
   };
   const activeKey = activeRef === null ? null : prKey(activeRef);
-  const draftKey = activeKey === null ? null : `${computer?.on ?? ""}\0${activeKey}`;
   const activeRow =
     activeKey === null ? undefined : rows.find((entry) => prKey(entry.ref) === activeKey);
   const toggleLabel = whole ? "Show beside the list" : "Fill the window";
@@ -1243,7 +1242,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     />
   );
   const detail =
-    activeRef !== null && active !== undefined && draftKey !== null ? (
+    activeRef !== null && active !== undefined && activeKey !== null ? (
       <PrDetail
         key={active}
         page={{
@@ -1260,13 +1259,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           openCode: (commit) => change({ ...codeAt(commit), ...unmax }),
           openThread: (id) => navigate("thread", { id }),
           whole,
-          commentDraft: {
-            initial: commentDrafts.get(draftKey) ?? "",
-            keep: (body) => {
-              if (body.length === 0) commentDrafts.delete(draftKey);
-              else commentDrafts.set(draftKey, body);
-            },
-          },
+          commentDraft: commentDraftOf(computer?.on, activeKey),
         }}
         kept={{
           ref: activeRef,

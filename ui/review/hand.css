@@ -53,27 +53,27 @@
   line-height: 22px;
 }
 /* The line's own number, once: where it is now, or was. */
-[data-hand] :scope .code-lines[data-layout="stacked"] .code-line {
+[data-hand] :scope .code-lines[data-plain][data-layout="stacked"] .code-line {
   grid-template-columns: 40px minmax(0, 1fr);
 }
-[data-hand] :scope .code-lines[data-layout="stacked"] .code-number-press {
+[data-hand] :scope .code-lines[data-plain][data-layout="stacked"] .code-number-press {
   grid-column: 1;
 }
 [data-hand]
   :scope
-  .code-lines[data-layout="stacked"]
+  .code-lines[data-plain][data-layout="stacked"]
   :is(.code-number:empty, .code-line[data-kind="context"] .code-number:first-child) {
   display: none;
 }
-[data-hand] :scope .code-lines[data-layout="stacked"] .code-number {
+[data-hand] :scope .code-lines[data-plain][data-layout="stacked"] .code-number {
   grid-column: 1;
   padding-right: 10px;
   font-size: 11.5px;
 }
-[data-hand] :scope .code-lines[data-layout="stacked"] .code-text::before {
+[data-hand] :scope .code-lines[data-plain][data-layout="stacked"] .code-text::before {
   content: none;
 }
-[data-hand] :scope .code-lines[data-wrap][data-layout="stacked"] .code-text {
+[data-hand] :scope .code-lines[data-plain][data-wrap][data-layout="stacked"] .code-text {
   padding-left: 0;
   text-indent: 0;
 }

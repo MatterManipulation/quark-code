@@ -280,6 +280,19 @@ test("a reply that ends under Changes or the list is unread until its conversati
   expect(seen()).toEqual([["seen", { threadId: A.id }]]);
 });
 
+test("a reply that ends while another window covers Code's is unread until its conversation shows", async () => {
+  const { calls, set, settle, frame, page } = await open({ view: "thread", params: { id: A.id } });
+  const seen = () => calls.filter(([member]) => member === "seen");
+  expect(page()).toBe("thread");
+  await act(async () => frame.setInSight(false));
+  await set("turns", DONE);
+  await settle();
+  expect(seen()).toEqual([]);
+  await act(async () => frame.setInSight(true));
+  await settle();
+  expect(seen()).toEqual([["seen", { threadId: A.id }]]);
+});
+
 test("what an agent shows opens over its conversation, and moves nobody off the list or Changes", async () => {
   const over = await open({ view: "thread", params: { id: A.id } });
   await over.set("holds", held(1));
@@ -460,6 +473,30 @@ test("no row while a turn runs; the next is read once as it ends, with the conve
   await settle();
   expect(element.textContent).toContain("The conversation");
   expect(reads(calls)).toEqual(["thread", "files", "thread"]);
+});
+
+test("the row says what is left once Code checked the worktrees again, as after a merge or a restore", async () => {
+  const answer: Record<string, Answer> = {};
+  const { element, calls, set, settle } = await open(
+    { view: "thread", params: { id: A.id } },
+    { ...rest, answer },
+  );
+  expect(card(element)?.textContent).toBe("2 files changed+2");
+  // One file is restored: another comparison, with one file in it.
+  const comparison = { repository: REPOSITORY, from: sha(1), to: sha(3) };
+  const shown = { _tag: "compared", comparison };
+  answer.thread = { ok: true, value: [{ membershipId: "m00000000001", shown }] };
+  answer.files = { ok: true, value: { files: [fileOf("src/scale.ts")], next: null } };
+  await set("checked", { [A.id]: 1 });
+  await settle();
+  expect(card(element)?.textContent).toBe("1 file changed+1");
+  // Then it is merged: nothing of the thread's own is left.
+  const same = [{ membershipId: "m00000000001", shown: { _tag: "unchanged" } }];
+  answer.thread = { ok: true, value: same };
+  await set("checked", { [A.id]: 2 });
+  await settle();
+  expect(card(element)).toBeNull();
+  expect(reads(calls)).toEqual(["thread", "files", "thread", "files", "thread"]);
 });
 
 test("no row where nothing changed, where the read failed, or at a desk", async () => {

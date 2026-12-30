@@ -9,7 +9,7 @@
 // T3's link, unlink and dragging a row into the message box don't come: a
 // thread's pull requests are its branches'.
 import { useLive, useRead } from "@matter/sdk/window";
-import { ListState, relativeTime, Tooltip, useNow } from "@matter/ui";
+import { ListState, relativeTime, Tooltip, useInHand, useNow, useWindowInSight } from "@matter/ui";
 import { useRef } from "react";
 import { prKey } from "../../src/domain/prs/model.ts";
 import type { PrLive } from "../../src/git/service.ts";
@@ -78,7 +78,10 @@ function Row({
   const now = useNow();
   // A row on screen holds its pull request on the lane, as the details card's does:
   // read at the shown pace, the hold shared with any other reader of it.
-  useRead(prService.live, at);
+  // In the hand it stays drawn behind the conversation, and holds nothing there.
+  const inSight = useWindowInSight();
+  const covered = useInHand() && !inSight;
+  useRead(prService.live, covered ? undefined : at);
   const status = live?.status ?? null;
   const state = kept.mergedAt !== null ? "merged" : (status?.state ?? "open");
   const title = status?.title ?? kept.summary?.title ?? kept.branch;

@@ -14,6 +14,7 @@ import {
   useCompact,
   useInHand,
   useSidebar,
+  useWindowInSight,
   WindowActions,
 } from "@matter/ui";
 import { type ReactNode, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -38,7 +39,7 @@ type At = LayoutProps<typeof views>["place"];
 /** The sidebar, drawn inside the layout so each pick in it says so: on a
  * narrow window its drawer is put away and the focus goes on to the page, and
  * on a phone the place comes over the list. */
-function Side({ at, client }: { at: At; client: QuarkClient }) {
+function Side({ at, client, inSight }: { at: At; client: QuarkClient; inSight: boolean }) {
   const navigate = useNavigate<typeof views>();
   const { picked, collapsed, endPanelCollapsed } = useSidebar();
   const compact = useCompact();
@@ -82,7 +83,7 @@ function Side({ at, client }: { at: At; client: QuarkClient }) {
           keepNeedsOnly={setNeedsOnly}
           // On a phone the list is a page of its own: no thread is open beside it.
           current={hand ? undefined : open}
-          seeing={hand && !(collapsed && endPanelCollapsed) ? undefined : open}
+          seeing={hand && !(inSight && collapsed && endPanelCollapsed) ? undefined : open}
           opened={thread}
           starting={place === "start"}
           navigate={pick}
@@ -184,10 +185,12 @@ function Sides({ place, client, children }: LayoutProps<typeof views>) {
   const label = useFrameLink((said) => said.label);
   const icon = useFrameLink((said) => said.icon);
   const width = useFrameLink((said) => said.width);
+  // The window's own: inside the layout, the list's page says its own sight.
+  const inSight = useWindowInSight();
   return (
     <SidebarLayout
       width={SIDEBAR_WIDTH}
-      sidebar={<Side at={place} client={client} />}
+      sidebar={<Side at={place} client={client} inSight={inSight} />}
       endPanel={beside ? <Panel /> : undefined}
       endPanelLabel={label}
       endPanelIcon={icon}
