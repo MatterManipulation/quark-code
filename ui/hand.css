@@ -86,6 +86,11 @@
   font-size: var(--matter-size-small);
 }
 
+/* A tree's rows, in Files and in Go to a file. */
+[data-hand] :scope :is(.code-files-row, .code-tree-row) {
+  min-height: var(--matter-row);
+}
+
 /* The thread's details: the card is the sheet, with no box of its own. */
 .code-details[data-mode="hand"],
 .code-details[data-mode="hand"] .code-details-card {

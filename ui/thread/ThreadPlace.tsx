@@ -15,7 +15,7 @@ import {
   useRead,
   useWindowName,
 } from "@matter/sdk/window";
-import { Button, ListState, ProblemNotice, useInHand } from "@matter/ui";
+import { Button, ListState, ProblemNotice, useInHand, useSidebar } from "@matter/ui";
 import {
   Fragment,
   type ReactNode,
@@ -106,6 +106,14 @@ function NavigateAfterDelete({
     if (next === undefined) navigate("start", {});
     else navigate("thread", { id: next.id });
   }, [next, navigate]);
+  return null;
+}
+
+/** In the hand, the way on from a deleted thread is the list. */
+function ListAfterDelete() {
+  const { showList } = useSidebar();
+  const leave = useEffectEvent(showList);
+  useEffect(() => leave(), []);
   return null;
 }
 
@@ -274,10 +282,12 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
   );
   return (
     <>
-      {/* On a phone the page says the thread is gone; Back is the list. */}
-      {deletedHere === key && !hand && (
-        <NavigateAfterDelete currentId={params.id} navigate={navigate} />
-      )}
+      {deletedHere === key &&
+        (hand ? (
+          <ListAfterDelete />
+        ) : (
+          <NavigateAfterDelete currentId={params.id} navigate={navigate} />
+        ))}
       <Frame
         thread={shownThread}
         review={
@@ -296,6 +306,8 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
                 />,
               )
         }
+        // What the head's glyph opens on a phone: Changes, else the folder.
+        reviewIcon={(shownThread?.repositories.length ?? 0) > 0 ? "file" : "folder"}
         reviewLabel={
           shownThread === undefined
             ? undefined

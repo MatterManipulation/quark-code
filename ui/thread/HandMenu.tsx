@@ -81,15 +81,15 @@ export function ThreadMenu({
   details: () => void;
   terminal: ReturnType<typeof useTerminalToggle>;
 }) {
-  const { showEndPanel } = useSidebar();
+  const { showEndPanel, showList } = useSidebar();
   const lead = actNow(useActLink("lead"));
   const prs = usePullRequests(thread).map(({ kept }) => kept.ref.number);
   const agent = useLive(threadsService.agents, (all) => all[thread.agentKey]);
   const turn = useLive(threadListService.turns, (all) => all[thread.agentKey]);
   const deleting = useContext(DeletedHere);
   const rename = useCall(threadListService.rename);
-  // Put away, the thread stays shown: Back is the list.
-  const { callsOf, problem } = usePlaceCalls({ forward: () => () => {} });
+  // Put away, it leaves the person at the list.
+  const { callsOf, problem } = usePlaceCalls({ forward: () => showList });
   const [asking, setAsking] = useState<"name" | "snooze" | null>(null);
   const acts = callsOf(thread);
   const offs = offsOf({

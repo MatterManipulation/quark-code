@@ -4,7 +4,7 @@
 // that is away answers nothing it hadn't, and the list is the way out of its page.
 
 import { useComputer, useWindowName } from "@matter/sdk/window";
-import { ListState, useCompact, useInHand } from "@matter/ui";
+import { type IconName, ListState, useCompact, useInHand } from "@matter/ui";
 import { type ReactElement, type ReactNode, Suspense, useContext, useLayoutEffect } from "react";
 import type { Thread } from "../src/stored/threads.ts";
 import { threadsService } from "../src/threads/service.ts";
@@ -60,6 +60,7 @@ export function Frame({
   thread,
   review = null,
   reviewLabel = "Changes",
+  reviewIcon,
   reviewWidth = REVIEW_WIDTH,
   stage = false,
   head,
@@ -75,6 +76,8 @@ export function Frame({
   review?: ReactElement | null;
   /** What the panel is called. */
   reviewLabel?: string;
+  /** The glyph a phone's head has for it. */
+  reviewIcon?: IconName | undefined;
   /** How wide the panel starts. */
   reviewWidth?: number;
   /** A place that is the whole stage, as a thread is, scrolling inside itself. */
@@ -89,8 +92,15 @@ export function Frame({
   const compact = useCompact();
   const link = useContext(FrameLink);
   useLayoutEffect(
-    () => link.say({ panel: review, label: reviewLabel, width: reviewWidth, thread }),
-    [link, review, reviewLabel, reviewWidth, thread],
+    () =>
+      link.say({
+        panel: review,
+        label: reviewLabel,
+        icon: reviewIcon,
+        width: reviewWidth,
+        thread,
+      }),
+    [link, review, reviewLabel, reviewIcon, reviewWidth, thread],
   );
   useLayoutEffect(() => () => link.say(NOTHING_SAID), [link]);
   const drawn = (

@@ -10,7 +10,16 @@
 }
 [data-hand] :scope .code-right[data-compact] .code-review .code-file-head {
   min-height: 48px;
-  background: var(--matter-window);
+  background: none;
+}
+/* An unfolded file's row stays over its lines as they scroll. */
+[data-hand]
+  :scope
+  .code-right[data-compact]
+  .code-review
+  .code-file:not([data-folded])
+  .code-file-head {
+  background: var(--matter-raised);
 }
 [data-hand] :scope .code-file-path[data-plain] {
   align-items: center;

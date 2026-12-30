@@ -328,4 +328,25 @@ test("with more files than a glance holds, Changes' … goes to one", async () =
   expect(tree()?.hidden).toBe(true);
   await choose(frame.actions().more, "Go to a file");
   expect(tree()?.hidden).toBe(false);
+  // The one picked unfolds.
+  await act(async () => tree()?.querySelector<HTMLElement>('[data-path="src/e.ts"]')?.click());
+  expect(button(element, "Fold src/e.ts")).toBeDefined();
+});
+
+test("a thread deleted or settled from its … leaves the person at the list; one that failed doesn't", async () => {
+  for (const act_ of ["Delete…", "Settle"]) {
+    const { frame, page, settle, gone } = await open({ view: "thread", params: { id: A.id } });
+    await choose(frame.actions().more, act_);
+    await settle();
+    expect(page()).toBe("list");
+    await gone();
+  }
+  const failed = { ok: false, error: { code: "NO", message: "It is at work." } } as const;
+  const { frame, page, settle } = await open(
+    { view: "thread", params: { id: A.id } },
+    { answer: { settle: failed } },
+  );
+  await choose(frame.actions().more, "Settle");
+  await settle();
+  expect(page()).toBe("thread");
 });

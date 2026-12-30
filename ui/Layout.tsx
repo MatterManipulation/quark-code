@@ -182,6 +182,7 @@ export function Layout({ place, client, children }: LayoutProps<typeof views>) {
 function Sides({ place, client, children }: LayoutProps<typeof views>) {
   const beside = useFrameLink((said) => said.panel !== null);
   const label = useFrameLink((said) => said.label);
+  const icon = useFrameLink((said) => said.icon);
   const width = useFrameLink((said) => said.width);
   return (
     <SidebarLayout
@@ -189,6 +190,7 @@ function Sides({ place, client, children }: LayoutProps<typeof views>) {
       sidebar={<Side at={place} client={client} />}
       endPanel={beside ? <Panel /> : undefined}
       endPanelLabel={label}
+      endPanelIcon={icon}
       endPanelWidth={width}
     >
       <ShowsThePlace at={place} />

@@ -1,6 +1,7 @@
 // What the place in the window says to the frame around it, which stays while
 // places change (`Layout.tsx`): the panel beside it, the thread it read for
 // itself, and how that thread's page deletes it. One for a window.
+import type { IconName } from "@matter/ui";
 import {
   type ContextType,
   createContext,
@@ -16,6 +17,8 @@ interface Said {
    * pull requests opened from their list. */
   readonly panel: ReactNode;
   readonly label: string;
+  /** The glyph a phone's head has for the panel; none is Matter's own. */
+  readonly icon: IconName | undefined;
   /** How wide the panel starts. */
   readonly width: number;
   /** The thread shown, as its page read it. */
@@ -26,6 +29,7 @@ interface Said {
 export const NOTHING_SAID: Said = {
   panel: null,
   label: "",
+  icon: undefined,
   width: 0,
   thread: undefined,
   deleting: null,

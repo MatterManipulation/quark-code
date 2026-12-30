@@ -85,7 +85,8 @@ export function FileDiff({
   sectionRef?: RefObject<HTMLElement | null>;
   /** Folds it when this turns true and unfolds it when false, as Viewed does. */
   foldedWhen?: boolean;
-  /** Folded until the person unfolds it: a file further down a phone's list. */
+  /** Folded until the person unfolds it, or this turns false as they go to it:
+   * a file further down a phone's list. */
   startsFolded?: boolean;
   revealLine?: number;
   /** A line to draw a long file to at once, such as one a link names. */
@@ -137,6 +138,11 @@ export function FileDiff({
     foldedFor.current = foldedWhen;
     setFolded(foldedWhen);
   }, [foldedWhen]);
+  const waited = useRef(startsFolded);
+  useEffect(() => {
+    if (waited.current && !startsFolded) setFolded(false);
+    waited.current = startsFolded;
+  }, [startsFolded]);
   useEffect(() => {
     if (revealLine !== undefined) setFolded(false);
   }, [revealLine]);
