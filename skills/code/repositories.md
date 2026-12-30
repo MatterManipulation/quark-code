@@ -4,7 +4,7 @@ Code keeps its own clone of each repository and fetches it in the background. `l
 
 A clone only fast-forwards. When its files say the remote's branch was rewritten, they are the old branch's: if the question needs the current files, ask the person to Clone again (`clone_repository_again`, on their card).
 
-`refresh` fetches one now when `fetchedAt` is too old for the question. It answers with its row once the fetch ends, and fetches at most once a minute a repository: inside that minute `fetched` is false.
+`refresh` fetches one now when `fetchedAt` is too old for the question. It answers with its row once the fetch ends. Under a minute after the last try it fetches nothing, and `recent` is when that was.
 
 ## Adding
 

@@ -355,9 +355,14 @@ export const repositoriesService = defineService("repositories", {
     input: id,
     timeout: "1 hour",
     output: Schema.Struct({
-      /** False: fetched or tried under a minute ago, or this fetch failed or
+      /** False: nothing was fetched now (`recent`), or this fetch failed or
        * still goes on, as the row's state says. */
       fetched: Schema.Boolean,
+      recent: Schema.optionalKey(
+        Schema.Finite.annotate({
+          description: "Nothing was fetched now: it was last tried then, epoch ms.",
+        }),
+      ),
       repository: RepositoryListed,
     }),
     errors: [RepositoryNotFound, FirstCloneCancelled, NoRemote, StoreFailed],

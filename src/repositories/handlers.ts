@@ -566,12 +566,14 @@ export const repositoriesHandlers = Effect.gen(function* () {
       retry,
       // An agent's Refresh is paced: fetched or tried under a minute ago, it fetches nothing.
       refresh: Effect.fn(function* (input) {
-        const recent = (yield* sync.triedAt(input.id)) !== null;
         // A fetch or clone of it already under way is waited for as its own.
-        if (!recent) yield* Effect.catchTag(retry(input), "REPOSITORY_BUSY", () => Effect.void);
+        const recent = (yield* syncing.busy(input.id)) ? null : yield* sync.triedAt(input.id);
+        if (recent === null)
+          yield* Effect.catchTag(retry(input), "REPOSITORY_BUSY", () => Effect.void);
         yield* settled([input.id]);
         const repository = yield* waited(input.id);
-        return { fetched: !recent && repository.state._tag === "cloned", repository };
+        if (recent !== null) return { fetched: false, recent, repository };
+        return { fetched: repository.state._tag === "cloned", repository };
       }),
       fetchAhead: Effect.fn(function* ({ ids }) {
         const chosen = (yield* repositories.all).filter((each) => ids.includes(each.id));
