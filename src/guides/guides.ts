@@ -246,12 +246,25 @@ export class Guides extends Context.Service<
         return { guide, run: current.get(key)?.run ?? null, currentHeadSha } satisfies GuideRead;
       });
 
+      /** Where a pull request's guide shows: its thread's PR tab, while it has one. */
+      const guidePlace = (ref: PrRef) =>
+        Effect.map(targets.threadOf(ref), (thread) =>
+          thread === null
+            ? undefined
+            : Palette.open(views.thread, {
+                id: thread.thread,
+                panel: "pr",
+                prTab: "guide",
+                ...(thread.several ? { pr: thread.membership } : {}),
+              }),
+        );
+
       /** Tells the person how a run ended, unless a window shows that guide. */
       const tell = (at: Located, detail: PrDetail, failure: string | null) =>
         Effect.gen(function* () {
           if (((yield* Ref.get(shownNow)).get(prKey(at.ref)) ?? 0) > 0) return;
           const named = detail.title.trim() || `${repoSlug(at.ref.repo)} #${at.ref.number}`;
-          const thread = yield* targets.threadOf(at.ref);
+          const place = yield* guidePlace(at.ref);
           yield* person.notify({
             title: failure === null ? "Review guide ready" : "Review guide failed",
             body: cutTo(
@@ -259,16 +272,7 @@ export class Guides extends Context.Service<
               NOTIFICATION_LIMITS.bodyChars,
             ),
             key: cutTo(`guide:${prKey(at.ref)}`, NOTIFICATION_LIMITS.keyChars),
-            ...(thread === null
-              ? {}
-              : {
-                  place: Palette.open(views.thread, {
-                    id: thread.thread,
-                    panel: "pr",
-                    prTab: "guide",
-                    ...(thread.several ? { pr: thread.membership } : {}),
-                  }),
-                }),
+            ...(place ? { place } : {}),
           });
         }).pipe(
           Effect.catchCause((cause) =>
@@ -374,6 +378,7 @@ export class Guides extends Context.Service<
                     }),
                 );
                 const writer = chosen.writer;
+                const opens = yield* guidePlace(ref);
                 // Its conversation goes once the run has read its last words.
                 const agent = yield* Effect.acquireRelease(
                   agents.open({
@@ -386,6 +391,7 @@ export class Guides extends Context.Service<
                     // live): the prompt stays T3's, and this says how to answer.
                     instructions: WRITER_INSTRUCTIONS,
                     place: "Code",
+                    ...(opens ? { opens } : {}),
                     ...(writer === null
                       ? {}
                       : { engine: writer.engine, choices: targetChoices(writer) }),

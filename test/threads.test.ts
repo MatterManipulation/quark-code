@@ -135,6 +135,8 @@ describe("Starting a thread", () => {
       ]);
       assert.isTrue(existsSync(join(quark.dataDir, "t", id)));
       const agent = quark.agents.opened.find((each) => each.key === thread.agentKey);
+      // Matter opens its conversation there, before any window has drawn it.
+      assert.deepStrictEqual(agent?.opens, { kind: "place", view: "thread", params: { id } });
       assert.include(agent?.instructions, "It has no Git repository");
       // Another agent's message, which Matter names, is the person's request in effect.
       assert.include(agent?.instructions, "a request from an agent working for the same person");
