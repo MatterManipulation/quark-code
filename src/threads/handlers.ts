@@ -25,6 +25,7 @@ import { exists, Paths, somethingAt } from "../stored/paths.ts";
 import type { Repository } from "../stored/repositories.ts";
 import type { Membership, Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "./agents.ts";
+import { WAIT_MS } from "./conversation.ts";
 import { enginesFor } from "./engines.ts";
 import { FirstMessages } from "./first-message.ts";
 import { deletable, Listed, type Present, settlingOf } from "./listed.ts";
@@ -74,6 +75,9 @@ const scriptMembershipOf = (thread: Thread, repositoryId: RepositoryId | undefin
       : undefined
     : thread.repositories.find((membership) => membership.repositoryId === repositoryId);
 
+/** How long a server has to say its address, or fail, before its start is answered. */
+const SERVER_STARTS = "5 seconds";
+const STOPPED = "It was stopped before it finished, so it has no exit code.";
 const scriptNextStep =
   "Use read_thread and look at the worktree's scriptRun for its status and output tail.";
 
@@ -161,11 +165,11 @@ export const threadsHandlers = Effect.gen(function* () {
 
   const runScript = Effect.fn(function* (membershipId: MembershipId, name: string, guard: Guard) {
     const { thread } = yield* threads.membership(membershipId);
-    yield* threads.lane(thread.id)(
+    return yield* threads.lane(thread.id)(
       Effect.gen(function* () {
         const found = yield* listed.present(membershipId);
         if (found === undefined) return yield* new WorktreeGone();
-        yield* scripts.start(membershipId, found.worktree, name, guard);
+        return yield* scripts.start(membershipId, found.worktree, name, guard);
       }),
     );
   });
@@ -465,12 +469,24 @@ export const threadsHandlers = Effect.gen(function* () {
         return yield* worktrees.scripts(found.worktree);
       }),
       scriptRuns: scripts.state,
-      runScript: ({ membershipId, name }) => runScript(membershipId, name, asIs),
+      runScript: ({ membershipId, name }) => Effect.asVoid(runScript(membershipId, name, asIs)),
       stopScript: ({ membershipId }) => stopInThread(membershipId, scripts.stop(membershipId)),
       runProjectScript: Effect.fn(function* (input) {
         const membershipId = yield* scriptMembership(input);
-        yield* runScript(membershipId, input.name, whenAllowed(quark, "change-threads", true));
-        return { started: true as const, nextStep: scriptNextStep };
+        const ended = yield* runScript(
+          membershipId,
+          input.name,
+          whenAllowed(quark, "change-threads", true),
+        );
+        // The script goes on past this wait, and past a cancelled call.
+        const run = yield* Effect.timeoutOption(ended, input.background ? SERVER_STARTS : WAIT_MS);
+        if (Option.isNone(run)) {
+          const now = (yield* scripts.state.get)[membershipId];
+          if (now === undefined) return yield* new WorktreeGone();
+          return { ...now, note: scriptNextStep };
+        }
+        const { code, failure } = run.value;
+        return code === null && failure === null ? { ...run.value, note: STOPPED } : run.value;
       }),
       stopProjectScript: Effect.fn(function* (input) {
         const membershipId = yield* scriptMembership(input);

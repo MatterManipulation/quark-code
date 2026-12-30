@@ -497,8 +497,20 @@ export const threadsService = defineService("threads", {
   /** Stops the script running in the worktree, and all it started. */
   stopScript: { input: membership, errors: [MembershipNotFound, StoreFailed] },
   runProjectScript: {
-    input: projectScriptInput,
-    output: Schema.Struct({ started: Schema.Literal(true), nextStep: Schema.String }),
+    timeout: "1 hour",
+    input: {
+      ...projectScriptInput,
+      background: Schema.optionalKey(
+        Schema.Boolean.annotate({
+          description: "For a server or watcher: answers after five seconds and leaves it running.",
+        }),
+      ),
+    },
+    output: Schema.Struct({
+      ...ScriptRun.fields,
+      /** What a run without an exit code means for the caller. */
+      note: Schema.optionalKey(Schema.String),
+    }),
     errors: [
       ...projectScriptFailures,
       WorktreeGone,
@@ -511,7 +523,7 @@ export const threadsService = defineService("threads", {
       title: "Run a project script",
       describes: true,
       description:
-        "Runs a trusted worktree script with its PORT. Read its output and exit with read_thread.",
+        "Runs a trusted worktree script with its PORT and answers with its exit code and output's tail.",
     },
   },
   stopProjectScript: {
