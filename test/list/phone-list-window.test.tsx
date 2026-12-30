@@ -3,13 +3,20 @@
 // the rows, which scrolls away with them (Threads, Needs you, Pull requests,
 // and More holding Worktrees and Repositories); a row its title and one line;
 // the strip of icons gone, Undo still there.
-import { testFrame } from "@matter/testing";
+import { testClient, testFrame } from "@matter/testing";
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { Thread } from "../../src/stored/threads.ts";
-import { Frame } from "../../ui/Frame.tsx";
+import { Layout } from "../../ui/Layout.tsx";
 import { typeInto } from "../mounted.tsx";
 import { backend, button, drawn } from "../thread/window-testing.tsx";
+
+/** The page in the hand: the kit's test frame has no word for it yet. */
+const held = vi.hoisted(() => ({ hand: false }));
+vi.mock("@matter/ui", async (original) => ({
+  ...(await original<typeof import("@matter/ui")>()),
+  useInHand: () => held.hand,
+}));
 
 const NOW = Date.now();
 const member = (n: number, worktree: object) => ({
@@ -50,7 +57,7 @@ afterEach(() => {
 async function list(
   threads: readonly Thread[],
   states: Record<string, unknown> = {},
-  compact = true,
+  { compact = true, hand = false }: { compact?: boolean; hand?: boolean } = {},
 ) {
   const code = backend(() => ({ ok: true, value: [] }));
   for (const [key, value] of Object.entries({
@@ -66,19 +73,20 @@ async function list(
     ...states,
   }))
     await code.set(key, value);
-  const went: unknown[] = [];
+  held.hand = hand;
   const frame = testFrame({ compact });
-  const window = await drawn(code.port, () =>
-    frame.wrap(
-      <Frame at={{ place: "worktrees" }} navigate={(...to) => void went.push(to)}>
-        <p>The page</p>
-      </Frame>,
-    ),
+  const layout = (
+    <Layout place={{ view: "worktrees", params: {} }} client={testClient()}>
+      <p>The page</p>
+    </Layout>
   );
-  const { element } = window;
+  const window = await drawn(code.port, () => frame.wrap(layout));
+  const { element, navigationRequests } = window;
+  /** Where the list took the window, in order. */
+  const went = () => navigationRequests.map(({ view, params }) => [view, params]);
   const row = (title: string) =>
     element.querySelector<HTMLElement>(`[data-row][aria-label^="${title}"]`) as HTMLElement;
-  return { ...code, ...window, went, row };
+  return { ...code, ...window, went, row, actions: () => frame.actions() };
 }
 /** What a row's lines say, each without what is only for hearing. */
 const lines = (row: HTMLElement) =>
@@ -101,7 +109,7 @@ test("one row of places: Threads, Pull requests, and More holding Worktrees and 
   ).toEqual(["Threads", "Pull requests", "More places"]);
   expect(places?.querySelector("[aria-current]")?.textContent).toBe("Threads");
   await act(async () => button(places as HTMLElement, "Pull requests")?.click());
-  expect(went).toEqual([["pulls", {}]]);
+  expect(went()).toEqual([["pulls", {}]]);
   await act(async () => button(places as HTMLElement, "More places")?.click());
   const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
   expect(items().map((each) => each.querySelector(".matter-action-label")?.textContent)).toEqual([
@@ -109,7 +117,7 @@ test("one row of places: Threads, Pull requests, and More holding Worktrees and 
     "Repositories",
   ]);
   await act(async () => items()[0]?.click());
-  expect(went).toEqual([
+  expect(went()).toEqual([
     ["pulls", {}],
     ["worktrees", {}],
   ]);
@@ -209,142 +217,136 @@ test("Undo has its line over the dock while there is something to take back", as
   expect(element.querySelector(".code-sidebar-foot .code-undo-button")).not.toBeNull();
 });
 
-/** A finger on a row, in order: what a phone's browser sends for it. */
-const finger = (row: HTMLElement) => {
-  const send = (type: string, x = 40, y = 60) =>
-    act(async () => {
-      row.dispatchEvent(
-        Object.assign(
-          new MouseEvent(type, {
-            bubbles: true,
-            cancelable: true,
-            clientX: x,
-            clientY: y,
-            button: 0,
-            buttons: 1,
-          }),
-          { pointerType: "touch", pointerId: 7, isPrimary: true },
-        ),
-      );
-    });
-  return { send, hold: (ms: number) => act(async () => void vi.advanceTimersByTime(ms)) };
-};
-const rowsOf = () =>
-  [...document.querySelectorAll('[role="menuitem"] .matter-action-label')].map(
+const menuOf = () => document.querySelector('[role="menu"]')?.getAttribute("aria-label");
+const itemsOf = () =>
+  [...document.querySelectorAll('[role^="menuitem"] .matter-action-label')].map(
     (each) => each.textContent,
   );
-const menuOf = () => document.querySelector('[role="menu"]')?.getAttribute("aria-label");
 
-describe("on a compact page a row has no …", () => {
-  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
-  afterEach(() => void vi.useRealTimers());
+describe("in the hand", () => {
+  const hand = { hand: true };
+  /** The list as it reads, top to bottom: headings, and each row's two lines. */
+  const reads = (element: HTMLElement) =>
+    [...element.querySelectorAll<HTMLElement>(".code-group, [data-row]")].map((each) =>
+      each.hasAttribute("data-row")
+        ? [...each.children].map((line) => line.textContent)
+        : each.textContent,
+    );
 
-  test("its button is there for a screen reader and the keys alone, and opens the same menu", async () => {
-    const { element } = await list([A]);
-    const more = button(element, "More for Fix the harbor");
-    expect(more?.hasAttribute("data-unseen")).toBe(true);
-    await act(async () => more?.click());
-    expect(menuOf()).toBe("More for Fix the harbor");
+  test("what waits on the person comes first, saying what for, then the rest by time", async () => {
+    const asks = thread("tthreadbbbbb", "Move sign-in", { order: 3 });
+    const failed = thread("tthreadccccc", "Upgrade the library", { order: 4 });
+    const old = thread("tthreadddddd", "Old", { order: 0, activeAt: NOW - 3 * 3_600_000 });
+    const pinned = thread("tthreadeeeee", "Kept", { place: { _tag: "pinned" }, order: 5 });
+    const { element } = await list(
+      [old, A, asks, failed, pinned],
+      {
+        agents: {
+          [A.agentKey]: agent({ model: "Claude Opus 5.6" }),
+          [asks.agentKey]: agent({ standing: "approval" }),
+          [failed.agentKey]: agent({ problem: "3 tests failed" }),
+        },
+      },
+      hand,
+    );
+    expect(reads(element)).toEqual([
+      "Needs you",
+      ["Move sign-in3m", "Asks for your approval"],
+      ["Upgrade the library3m", "Stopped: 3 tests failed"],
+      "Pinned",
+      ["Kept3m", "matter +1"],
+      "Recent",
+      ["Fix the harbor3m", "matter +1 · Claude Opus 5.6"],
+      ["Old3h", "matter +1"],
+    ]);
   });
 
-  test("held, it opens its menu where the finger is, and opens no thread as the finger lifts", async () => {
-    const { element, row, went } = await list([A]);
-    const { send, hold } = finger(row("Fix the harbor"));
-    await send("pointerdown", 40, 60);
-    await hold(400);
-    expect(menuOf()).toBeUndefined();
-    await hold(300);
-    expect(menuOf()).toBe("More for Fix the harbor");
-    await send("pointerup");
-    await send("click");
-    expect(went).toEqual([]);
-    expect(menuOf()).toBe("More for Fix the harbor");
-    // The same menu as the …'s.
-    const held = rowsOf();
-    await send("pointerdown", 40, 200);
-    await act(async () => button(element, "More for Fix the harbor")?.click());
-    expect(rowsOf()).toEqual(held);
-    expect(held).toContain("Settle thread");
+  test("a finished thread not looked at says Done to a screen reader and by its weight, with no sign", async () => {
+    const { row } = await list([A], { turns: { [A.agentKey]: { _tag: "done", at: NOW } } }, hand);
+    const done = row("Fix the harbor");
+    expect(done.getAttribute("aria-label")).toContain("Done");
+    expect(done.hasAttribute("data-unseen")).toBe(true);
+    expect(done.textContent).not.toContain("Done");
+    expect(done.querySelector("svg")).toBeNull();
   });
 
-  test("where the browser says a hold itself, as Android's does, it opens once", async () => {
-    const { row } = await list([A]);
-    const { send, hold } = finger(row("Fix the harbor"));
-    await send("pointerdown");
-    await send("contextmenu");
-    expect(menuOf()).toBe("More for Fix the harbor");
-    // The finger, moved on, drags no row under its menu.
-    await act(async () => {
-      document.dispatchEvent(
-        Object.assign(
-          new MouseEvent("pointermove", { bubbles: true, clientX: 40, clientY: 160, buttons: 1 }),
-          {
-            pointerType: "touch",
-            pointerId: 7,
+  test("its pull request is said in words", async () => {
+    const { row } = await list(
+      [A],
+      {
+        pullRequests: {
+          mrepo0000000: {
+            ref: { repo: { host: "github.com", owner: "acme", name: "matter" }, number: 12 },
+            branch: "code/fix",
+            mergedAt: null,
           },
-        ),
-      );
-    });
-    expect(document.querySelector("[data-lifted]")).toBeNull();
+        },
+      },
+      hand,
+    );
+    expect(row("Fix the harbor").textContent).toBe("Fix the harbor3mmatter +1 · Pull request 12");
+  });
+
+  test("the other places are in the list's …, and New thread is the bar's act", async () => {
+    const { element, actions, went } = await list([A], {}, hand);
+    expect(element.querySelector(".code-places, .code-sidebar-foot")).toBeNull();
+    const [places] = actions().more;
+    expect(places?.map(({ label }) => label)).toEqual([
+      "Pull requests",
+      "Worktrees",
+      "Repositories",
+    ]);
+    const [pulls] = places ?? [];
     await act(async () => {
-      document.activeElement?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-      );
+      if (pulls !== undefined && "onSelect" in pulls) pulls.onSelect();
+      actions().dock?.onSelect();
     });
-    await hold(2000);
-    expect(menuOf()).toBeUndefined();
+    expect(went()).toEqual([
+      ["pulls", {}],
+      ["start", {}],
+    ]);
   });
 
-  test.each([
-    ["a tap", ["pointerup", "click"], [["thread", { id: A.id }]]],
-    ["a scroll the browser takes", ["pointercancel"], []],
-  ] as const)("%s opens no menu", async (_name, then, opens) => {
-    const { row, went } = await list([A]);
-    const { send, hold } = finger(row("Fix the harbor"));
-    await send("pointerdown");
-    for (const each of then) await send(each);
-    await hold(2000);
-    expect(menuOf()).toBeUndefined();
-    expect(went).toEqual(opens);
-  });
-
-  test("a finger that moves opens no menu", async () => {
-    const { row } = await list([A]);
-    const { send, hold } = finger(row("Fix the harbor"));
-    await send("pointerdown", 40, 60);
-    await send("pointermove", 40, 75);
-    await hold(2000);
-    expect(menuOf()).toBeUndefined();
-  });
-
-  test("under a finger on a wide page too, as a tablet's", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query.includes("pointer: coarse"),
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
-    const { element, row } = await list([A], {}, false);
+  test("a tap opens the thread; held, the row opens its menu, headed by the thread", async () => {
+    const { element, row, went } = await list([A], {}, hand);
+    await act(async () => row("Fix the harbor").click());
+    expect(went()).toEqual([["thread", { id: A.id }]]);
     expect(button(element, "More for Fix the harbor")?.hasAttribute("data-unseen")).toBe(true);
-    const { send, hold } = finger(row("Fix the harbor"));
-    await send("pointerdown");
-    await hold(700);
-    expect(menuOf()).toBe("More for Fix the harbor");
-    vi.unstubAllGlobals();
-  });
-
-  test("on a computer its … stays, and a mouse held opens nothing", async () => {
-    const { element, row } = await list([A], {}, false);
-    expect(button(element, "More for Fix the harbor")?.hasAttribute("data-unseen")).toBe(false);
     await act(async () => {
       row("Fix the harbor").dispatchEvent(
-        Object.assign(new MouseEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }), {
-          pointerType: "mouse",
-          pointerId: 1,
-          isPrimary: true,
-        }),
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
       );
-      vi.advanceTimersByTime(2000);
     });
-    expect(menuOf()).toBeUndefined();
+    expect(menuOf()).toBe("More for Fix the harbor");
+    // By time, no thread moves up or down.
+    expect(itemsOf()).toContain("Settle");
+    expect(itemsOf()).not.toContain("Move down");
   });
+
+  test("with no threads one line says what goes there, and nothing settled shows no heading", async () => {
+    const none = await list([], {}, hand);
+    expect(none.element.querySelector(".code-threads")?.textContent).toContain(
+      "The threads you start show here.",
+    );
+    const { element } = await list([A], {}, hand);
+    expect(element.querySelector(".code-shelf")).toBeNull();
+  });
+});
+
+test("on a computer a row's … stays, and a mouse held opens nothing", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { element, row } = await list([A], {}, { compact: false });
+  expect(button(element, "More for Fix the harbor")?.hasAttribute("data-unseen")).toBe(false);
+  await act(async () => {
+    row("Fix the harbor").dispatchEvent(
+      Object.assign(new MouseEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }), {
+        pointerType: "mouse",
+        pointerId: 1,
+        isPrimary: true,
+      }),
+    );
+    vi.advanceTimersByTime(2000);
+  });
+  expect(menuOf()).toBeUndefined();
+  vi.useRealTimers();
 });

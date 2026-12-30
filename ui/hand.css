@@ -1,0 +1,139 @@
+/* Code in the hand, where a page's own file has no rules for it: lists edge
+   to edge with no box round them, sizes Matter's. */
+[data-hand]
+  :scope
+  .code-main:has(> :is(.code-repos[data-phone], .code-wt-groups, .code-hand-none)) {
+  gap: 0;
+  padding: 0 0 16px;
+}
+[data-hand] :scope :is(.code-wt-rows, .code-pulls-phone-rows) {
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+}
+[data-hand] :scope .code-main h2.code-wt-head,
+[data-hand] :scope .code-pulls-column[data-phone] .code-pulls-group-head {
+  margin: 0;
+  padding: 16px var(--matter-gutter) 4px;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+  color: var(--matter-text-secondary);
+}
+[data-hand] :scope section:first-child > :is(.code-wt-head, .code-pulls-group-head) {
+  padding-top: 4px;
+}
+[data-hand] :scope .code-pulls-column[data-phone] .code-pulls-body {
+  padding: 0 0 16px;
+}
+[data-hand] :scope .code-wt-groups {
+  gap: 0;
+}
+[data-hand] :scope :is(.code-wt-open, .code-pulls-phone-button) {
+  justify-content: center;
+  gap: 2px;
+  min-height: var(--matter-row-tall);
+  padding: 8px var(--matter-gutter);
+}
+[data-hand] :scope .code-wt-line {
+  padding-inline-end: var(--matter-gutter);
+}
+[data-hand] :scope .code-wt-open {
+  padding-inline-end: 0;
+}
+[data-hand] :scope :is(.code-wt-title, .code-pulls-phone-title, .code-row-title) {
+  font-size: var(--matter-size-body);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--matter-text);
+}
+[data-hand]
+  :scope
+  :is(
+    .code-wt-why,
+    .code-wt-meta,
+    .code-wt-count,
+    .code-pulls-phone-state,
+    .code-pulls-phone-meta,
+    .code-row-source,
+    .code-row-status
+  ) {
+  font-size: var(--matter-size-small);
+  line-height: 1.35;
+}
+[data-hand] :scope .code-repos[data-phone] .code-row {
+  min-height: var(--matter-row-tall);
+  padding: 8px 4px 8px var(--matter-gutter);
+  border: 0;
+}
+/* Nothing there yet: one line, where the first row would be. */
+[data-hand] :scope .code-hand-none {
+  margin: 0;
+  padding: 12px var(--matter-gutter);
+  font-size: var(--matter-size-small);
+  color: var(--matter-text-secondary);
+}
+[data-hand] :scope .code-pulls-empty {
+  align-items: flex-start;
+  max-width: none;
+  margin: 0;
+  padding: 12px var(--matter-gutter);
+  text-align: start;
+}
+[data-hand] :scope .code-pulls-empty-mark {
+  display: none;
+}
+[data-hand] :scope :is(.code-pulls-empty-title, .code-pulls-empty-line) {
+  font-size: var(--matter-size-small);
+}
+
+/* The thread's details: the card is the sheet, with no box of its own. */
+.code-details[data-mode="hand"],
+.code-details[data-mode="hand"] .code-details-card {
+  position: static;
+  width: auto;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: var(--matter-size-body);
+}
+.code-details[data-mode="hand"]
+  :is(.code-details-row, .code-details-short, .code-details-more, .code-details-git) {
+  min-height: var(--matter-row);
+  padding-inline: 0;
+}
+
+/* Commit and Create pull request: what goes is rows, not boxes. */
+[data-hand] :scope .code-git-summary {
+  padding: 0;
+  border: 0;
+  font-size: var(--matter-size-small);
+}
+[data-hand] :scope .code-git-files {
+  gap: 0;
+  max-height: none;
+}
+[data-hand] :scope .code-git-file {
+  align-items: flex-start;
+  gap: 12px;
+}
+[data-hand] :scope .code-git-file > input {
+  margin-top: 16px;
+}
+[data-hand] :scope .code-git-file > .code-file,
+[data-hand] :scope .code-git-file .code-file-head {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+[data-hand] :scope .code-git-file .code-file-head {
+  position: static;
+  min-height: 48px;
+  padding: 0;
+}
+[data-hand] :scope .code-git-new-branch {
+  min-height: var(--matter-target);
+  font-size: var(--matter-size-small);
+}

@@ -171,6 +171,7 @@ export function RepositoryRow({
       className="code-row"
       id={`repository-${row.id}`}
       aria-current={current ? "true" : undefined}
+      {...menu.target}
     >
       <div className="code-row-main">
         <div className="code-row-text">
@@ -213,7 +214,13 @@ export function RepositoryRow({
               busy={retry.busy || folder.busy || remove.busy}
             />
           </Tooltip>
-          <ActionMenu menu={menu} label={`More for ${row.title}`} groups={groups} />
+          <ActionMenu
+            menu={menu}
+            label={`More for ${row.title}`}
+            name={row.title}
+            detail={hostLabelOf(row)}
+            groups={groups}
+          />
         </div>
       </div>
       <Working state={state} />

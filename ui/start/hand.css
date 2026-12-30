@@ -1,0 +1,83 @@
+/* New thread in the hand: the message's box at the thumb, what it works in as
+   chips over it, and the room above for what was just started. */
+[data-hand] :scope .code-main:has(> .code-hand-start) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+[data-hand] :scope .code-hand-start {
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0;
+  padding: 0 0 8px;
+}
+.code-hand-start > :is(.code-start-chips, .code-start-box) {
+  flex: none;
+}
+.code-hand-start > .code-start-box {
+  padding: 0 12px;
+}
+.code-start-chips {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.code-start-chips > * {
+  flex: none;
+  width: auto;
+  max-width: 60vw;
+}
+.code-start-chips button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--matter-border-subtle);
+  border-radius: var(--matter-radius-pill);
+  background: transparent;
+  color: var(--matter-text);
+  font-size: var(--matter-size-small);
+}
+.code-start-chips .code-from-word {
+  display: none;
+}
+.code-start-chips .code-also {
+  margin: 0;
+}
+
+/* A choice's sheet: its rows edge to edge. */
+.code-hand-sheet :is(.code-from-list, .code-start-rows, .code-also-list) {
+  display: block;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+}
+.code-hand-sheet :is(.code-from-list, .code-also-list) button,
+.code-hand-sheet .code-start-row-pick {
+  width: 100%;
+  min-height: var(--matter-row);
+  padding-inline: 0;
+  font-size: var(--matter-size-body);
+}
+.code-hand-sheet .code-start-row[data-picked] {
+  background: none;
+}
+.code-hand-sheet .code-start-row-clone {
+  border-top: 0;
+}
+.code-hand-sheet :is(.code-from-none, .code-also-description, .code-also-empty) {
+  margin: 0 0 8px;
+  font-size: var(--matter-size-small);
+  color: var(--matter-text-secondary);
+}
+.code-hand-sheet .code-also-heading {
+  padding-inline: 0;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+.code-hand-sheet .code-start-address > :last-child {
+  display: none;
+}

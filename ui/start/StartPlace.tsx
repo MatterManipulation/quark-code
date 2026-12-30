@@ -19,6 +19,8 @@ import {
   TextField,
   Tooltip,
   useCompact,
+  useInHand,
+  useSidebar,
 } from "@matter/ui";
 import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { threadListService } from "../../src/list/service.ts";
@@ -30,6 +32,7 @@ import { type EngineChoice, type Started, threadsService } from "../../src/threa
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { Frame } from "../Frame.tsx";
 import { problemOf } from "../failure.ts";
+import { HandSheet } from "../HandSheet.tsx";
 import { StatusMark } from "../list/ThreadStatus.tsx";
 import { shownOf } from "../list/thread-list-state.ts";
 import { isBusy, isCloned, stateOf } from "../repositories/repository-state.ts";
@@ -37,9 +40,10 @@ import type { Asked } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { AlsoStartOn } from "./AlsoStartOn.tsx";
 import { FromBranch, FromProblem } from "./FromBranch.tsx";
-import { Repositories, RepositoryRows } from "./Repositories.tsx";
+import { Repositories, RepositoryChip, RepositoryRows } from "./Repositories.tsx";
 import { goneWords, useStartBranch } from "./start-branch.ts";
 import "./phone.css";
+import "./hand.css";
 import {
   cloneWords,
   fannedOut,
@@ -68,9 +72,8 @@ const ASKS: Asked = [
  * and the agents picked on one computer never follow the window to another,
  * whose start reads its own. */
 export function StartPlace(props: PlaceProps<typeof views, "start">) {
-  const navigate = useNavigate<typeof views>();
   return (
-    <Frame at={{ place: "start" }} navigate={navigate} asks={ASKS}>
+    <Frame name="New thread" asks={ASKS}>
       <StartPage {...props} />
     </Frame>
   );
@@ -164,6 +167,7 @@ function JustStarted({
 function StartPage({ params }: PlaceProps<typeof views, "start">) {
   const navigate = useNavigate<typeof views>();
   const compact = useCompact();
+  const hand = useInHand();
   const repositories = useLive(repositoriesService.repositories);
   const records = useLive(repositoriesService.syncRecords);
   const progress = useLive(repositoriesService.progress);
@@ -384,43 +388,55 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
     </>
   );
   // Matter's box, and under it where the thread starts from and other models.
+  const messageBox = (
+    <div className="code-start-box" onInput={onWrite}>
+      <NewConversation
+        ref={box}
+        draft={DRAFT}
+        {...(lastTarget === null ? {} : { engine: lastTarget.engine, choices: lastTarget.choices })}
+        label="The first message"
+        placeholder="What should the agent do?"
+        onSend={send}
+      />
+    </div>
+  );
+  const alsoOn = (
+    <AlsoStartOn
+      engines={offered}
+      picked={more}
+      targets={extra}
+      empty={
+        engines.kind === "failed" ? engines.problem.message : "Reading what your agents offer…"
+      }
+      toggle={(key) => {
+        const next = new Set(more);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        setMore(next);
+      }}
+    />
+  );
   const boxAndMore = (
     <>
-      <div className="code-start-box" onInput={onWrite}>
-        <NewConversation
-          ref={box}
-          draft={DRAFT}
-          {...(lastTarget === null
-            ? {}
-            : { engine: lastTarget.engine, choices: lastTarget.choices })}
-          label="The first message"
-          placeholder="What should the agent do?"
-          onSend={send}
-        />
-      </div>
+      {messageBox}
       {/* T3's draft toolbar: where the thread starts from, under the box.
           Several start from their default branches: From is the one repository's. */}
       <div className="code-start-more">
         {from.picker !== undefined && also.length === 0 && (
           <FromBranch size="sm" {...from.picker} />
         )}
-        <AlsoStartOn
-          engines={offered}
-          picked={more}
-          targets={extra}
-          empty={
-            engines.kind === "failed" ? engines.problem.message : "Reading what your agents offer…"
-          }
-          toggle={(key) => {
-            const next = new Set(more);
-            if (next.has(key)) next.delete(key);
-            else next.add(key);
-            setMore(next);
-          }}
-        />
+        {alsoOn}
       </div>
     </>
   );
+  // In the hand the message comes first: the box has the keyboard as the page
+  // comes over the list.
+  const page = useRef<HTMLDivElement>(null);
+  const { collapsed: overList } = useSidebar();
+  useEffect(() => {
+    if (hand && overList)
+      page.current?.querySelector<HTMLElement>(".code-start-box textarea")?.focus();
+  }, [hand, overList]);
   // A send that adds rows brings them into view: they are the list's top.
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -429,6 +445,47 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
   const justStarted = last.length > 0 && (
     <JustStarted last={last} offered={offered} navigate={navigate} />
   );
+  const cloneRow = (first: () => void) => (
+    <li className="code-start-row">
+      <button
+        ref={cloneButton}
+        type="button"
+        className="code-start-row-pick code-start-row-clone"
+        aria-expanded={false}
+        aria-controls="code-start-address"
+        onClick={() => {
+          first();
+          setShowClone(true);
+        }}
+      >
+        <Icon name="add" />
+        <span className="code-start-row-name">Clone repository…</span>
+      </button>
+    </li>
+  );
+  if (hand)
+    return (
+      <div ref={page} className="code-start code-hand-start">
+        <div ref={scroller} className="code-start-scroll">
+          {justStarted}
+        </div>
+        <div className="code-start-notices">{notices}</div>
+        {/* Where it works and what else runs it, over the box: each opens a sheet. */}
+        <div className="code-start-chips">
+          <RunOn draft={DRAFT} />
+          <RepositoryChip choices={choices} picked={pickedIds} onChange={pick} clone={cloneRow} />
+          {from.picker !== undefined && also.length === 0 && <FromBranch {...from.picker} />}
+          {alsoOn}
+        </div>
+        {messageBox}
+        {showClone && (
+          <HandSheet title="Clone a repository" close={closeClone} held={clone.busy}>
+            {addressForm}
+            <ProblemNotice problem={clone.problem} />
+          </HandSheet>
+        )}
+      </div>
+    );
   if (compact)
     return (
       <div className="code-start" data-phone="">
@@ -445,23 +502,7 @@ function StartPage({ params }: PlaceProps<typeof views, "start">) {
             choices={choices}
             picked={pickedIds}
             onChange={pick}
-            clone={
-              showClone ? null : (
-                <li className="code-start-row">
-                  <button
-                    ref={cloneButton}
-                    type="button"
-                    className="code-start-row-pick code-start-row-clone"
-                    aria-expanded={false}
-                    aria-controls="code-start-address"
-                    onClick={() => setShowClone(true)}
-                  >
-                    <Icon name="add" />
-                    <span className="code-start-row-name">Clone repository…</span>
-                  </button>
-                </li>
-              )
-            }
+            clone={showClone ? null : cloneRow(() => {})}
           />
         </div>
         {/* They give way, scrolling inside themselves: the box stays on screen. */}

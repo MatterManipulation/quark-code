@@ -15,17 +15,20 @@ import {
   useRead,
   useWindowName,
 } from "@matter/sdk/window";
-import { Button, ListState, ProblemNotice } from "@matter/ui";
+import { Button, ListState, ProblemNotice, useInHand } from "@matter/ui";
 import {
   Fragment,
+  type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { holdsService } from "../../src/around/holds-service.ts";
 import { gitService } from "../../src/git/service.ts";
@@ -41,10 +44,12 @@ import { ClientContext } from "../client.ts";
 import { ThreadDetails } from "../details/ThreadDetails.tsx";
 import { Frame, Framed } from "../Frame.tsx";
 import type { ShownFile } from "../files/FilesPanel.tsx";
+import { FrameLink } from "../frame-link.ts";
 import { ActLink, makeActLink } from "../git/act-link.ts";
 import { prOnBranchNow } from "../git/button.ts";
 import { answerOf, threadReads, useForgetDeletedThreads, useKeptValue } from "../kept-reads.ts";
 import { sectionsOf, shownOf } from "../list/thread-list-state.ts";
+import { changesName } from "../review/ReviewPanel.tsx";
 import type { views } from "../views.ts";
 import { Part, THREAD_ASKS, useShellArrived } from "./arrived.tsx";
 import { Chat, type ShowFile } from "./Chat.tsx";
@@ -58,11 +63,8 @@ import { SetupPanel } from "./SetupPanel.tsx";
 import { TerminalDrawer } from "./TerminalDrawer.tsx";
 
 export function ThreadPlace(props: PlaceProps<typeof views, "thread">) {
-  const navigate = useNavigate<typeof views>();
   return (
     <Framed
-      at={{ threadId: props.params.id }}
-      navigate={navigate}
       asks={props.params.panel === "pr" ? [...THREAD_ASKS, prService.handedOff] : THREAD_ASKS}
     >
       <ThreadPage {...props} />
@@ -130,6 +132,7 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
   const on = useComputer()?.on;
   const key = `${on}/${params.id}`;
   const navigate = useNavigate<typeof views>();
+  const hand = useInHand();
   useShellArrived();
   const listed = useLive(threadsService.threads, (rows) =>
     rows.find((each) => each.id === params.id),
@@ -251,80 +254,103 @@ function ThreadPage({ params, client }: PlaceProps<typeof views, "thread">) {
     () => (inThread ? { busy: deleteBusy, run: runDelete, gone: markGone } : null),
     [inThread, deleteBusy, runDelete, markGone],
   );
+  const files = useSyncExternalStore(acts.subscribe, () => acts.get().files);
   const locationValue = useMemo(() => ({ params, change }), [params, change]);
-  return (
+  // The list deletes the open thread through this page.
+  const link = useContext(FrameLink);
+  useLayoutEffect(() => link.say({ deleting: deleteHere }), [link, deleteHere]);
+  const shownThread = inThread ? thread : undefined;
+  /** What the page's body and its panel each draw in: the frame draws the panel. */
+  const within = (part: ReactNode) => (
     <ThreadLocation.Provider value={locationValue}>
       <DeletedHere.Provider value={deleteHere}>
-        {deletedHere === key && <NavigateAfterDelete currentId={params.id} navigate={navigate} />}
         <ClientContext.Provider value={client}>
-          <RemoteFiles thread={inThread ? thread : undefined} client={client}>
-            <ActLink.Provider value={acts}>
-              <Frame
-                at={inThread ? { thread } : { threadId: params.id }}
-                navigate={navigate}
-                review={
-                  inThread ? (
-                    <ThreadPanel
-                      key={key}
-                      thread={thread}
-                      client={client}
-                      hold={panelHold}
-                      held={held}
-                      tab={tab}
-                      pick={show}
-                      shown={shown}
-                    />
-                  ) : undefined
-                }
-                reviewLabel={inThread ? panelLabel(thread, held, tab, prNumbers) : undefined}
-              >
-                {inThread ? (
-                  <Fragment key={key}>
-                    <ProblemNotice
-                      problem={
-                        deleting !== key || remove.problem?.code === "DECLINED"
-                          ? undefined
-                          : remove.problem
-                      }
-                    />
-                    <SetupPanel thread={thread} />
-                    <div className="code-chat">
-                      <ThreadDetails thread={thread} client={client} />
-                      <Chat
-                        thread={thread}
-                        client={client}
-                        opening={open}
-                        reopen={() => void run({ threadId: thread.id })}
-                        showFile={showFile}
-                        panel={{
-                          held,
-                          tab,
-                          pick: show,
-                          hold: (gluon) => panelHold.current?.(gluon),
-                        }}
-                      />
-                    </div>
-                    <Part>
-                      <TerminalDrawer thread={thread} />
-                    </Part>
-                  </Fragment>
-                ) : (
-                  <NotShown
-                    currentId={params.id}
-                    reading={thread === undefined && !gone && past.kind === "loading"}
-                    failed={
-                      thread === undefined && !gone && past.kind === "failed" ? past : undefined
-                    }
-                    gone={thread === undefined}
-                    navigate={navigate}
-                  />
-                )}
-              </Frame>
-            </ActLink.Provider>
+          <RemoteFiles thread={shownThread} client={client}>
+            <ActLink.Provider value={acts}>{part}</ActLink.Provider>
           </RemoteFiles>
         </ClientContext.Provider>
       </DeletedHere.Provider>
     </ThreadLocation.Provider>
+  );
+  return (
+    <>
+      {/* On a phone the page says the thread is gone; Back is the list. */}
+      {deletedHere === key && !hand && (
+        <NavigateAfterDelete currentId={params.id} navigate={navigate} />
+      )}
+      <Frame
+        thread={shownThread}
+        review={
+          shownThread === undefined
+            ? null
+            : within(
+                <ThreadPanel
+                  key={key}
+                  thread={shownThread}
+                  client={client}
+                  hold={panelHold}
+                  held={held}
+                  tab={tab}
+                  pick={show}
+                  shown={shown}
+                />,
+              )
+        }
+        reviewLabel={
+          shownThread === undefined
+            ? undefined
+            : panelLabel(
+                shownThread,
+                held,
+                tab,
+                prNumbers,
+                hand ? changesName(params.comparison ?? "thread", files) : undefined,
+              )
+        }
+      >
+        {within(
+          shownThread !== undefined ? (
+            <Fragment key={key}>
+              <ProblemNotice
+                problem={
+                  deleting !== key || remove.problem?.code === "DECLINED"
+                    ? undefined
+                    : remove.problem
+                }
+              />
+              <SetupPanel thread={shownThread} />
+              <div className="code-chat">
+                <ThreadDetails thread={shownThread} client={client} held={held} pick={show} />
+                <Chat
+                  thread={shownThread}
+                  client={client}
+                  opening={open}
+                  reopen={() => void run({ threadId: shownThread.id })}
+                  showFile={showFile}
+                  panel={{
+                    held,
+                    tab,
+                    pick: show,
+                    hold: (gluon) => panelHold.current?.(gluon),
+                  }}
+                />
+              </div>
+              <Part>
+                <TerminalDrawer thread={shownThread} />
+              </Part>
+            </Fragment>
+          ) : (
+            <NotShown
+              currentId={params.id}
+              reading={thread === undefined && !gone && past.kind === "loading"}
+              failed={thread === undefined && !gone && past.kind === "failed" ? past : undefined}
+              gone={thread === undefined}
+              navigate={navigate}
+            />
+          ),
+        )}
+      </Frame>
+    </>
   );
 }
 

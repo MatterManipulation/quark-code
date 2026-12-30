@@ -36,13 +36,8 @@ const ASKS: Asked = [
 const CODE_ASKS: Asked = [...ASKS, ...DIFF_ASKS];
 
 export function PullPlace(props: PlaceProps<typeof views, "pull">) {
-  const navigate = useNavigate<typeof views>();
   return (
-    <Framed
-      at={{ place: "pulls" }}
-      navigate={navigate}
-      asks={props.params.tab === "code" ? CODE_ASKS : ASKS}
-    >
+    <Framed asks={props.params.tab === "code" ? CODE_ASKS : ASKS}>
       <PullPage {...props} />
     </Framed>
   );
@@ -80,7 +75,7 @@ function PullPage({ params, client }: PlaceProps<typeof views, "pull">) {
   useWindowName(ref === null ? undefined : `${repository} · #${ref.number}`);
   if (away || ref === null)
     return (
-      <Frame at={{ place: "pulls" }} navigate={navigate}>
+      <Frame>
         <ListState tone="loading">Opening the pull request…</ListState>
       </Frame>
     );
@@ -95,7 +90,7 @@ function PullPage({ params, client }: PlaceProps<typeof views, "pull">) {
     );
   return (
     <ClientContext value={client}>
-      <Frame at={{ place: "pulls" }} navigate={navigate} stage>
+      <Frame stage>
         <div className="code-pulls-beside">
           <PrDetail
             key={params.page}

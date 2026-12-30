@@ -16,6 +16,7 @@ import {
   SearchField,
   Tooltip,
   useActionMenu,
+  useInHand,
   usePopover,
 } from "@matter/ui";
 import { type RefObject, useLayoutEffect, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import { type Host, hostName } from "../../src/domain/hosts/repo.ts";
 import { type ListSort, SORT_LABELS } from "../../src/domain/prs/list.ts";
 import { listService } from "../../src/prs/list-service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
+import { HandSheet } from "../HandSheet.tsx";
 import { Glyph } from "../pr/glyphs.tsx";
 import { labelColor } from "../pr/Pickers.tsx";
 import { useRested } from "../rested.ts";
@@ -225,7 +227,8 @@ function Picker({
   children: React.ReactNode[];
 }) {
   const popover = useRef<HTMLDivElement>(null);
-  usePopover([anchor, popover], true, close, () => {
+  const hand = useInHand();
+  usePopover([anchor, popover], !hand, close, () => {
     close();
     (anchor.current as HTMLElement | null)?.focus();
   });
@@ -237,14 +240,8 @@ function Picker({
     if (node && column)
       setEnd(node.getBoundingClientRect().right > column.getBoundingClientRect().right);
   }, []);
-  return (
-    <div
-      ref={popover}
-      data-end={end || undefined}
-      className="code-pr-picker-pop code-pulls-picker"
-      role="dialog"
-      aria-label={label}
-    >
+  const found = (
+    <>
       <SearchField
         autoFocus
         label={searchLabel}
@@ -260,6 +257,23 @@ function Picker({
           </p>
         )}
       </div>
+    </>
+  );
+  if (hand)
+    return (
+      <HandSheet title={label} close={close}>
+        {found}
+      </HandSheet>
+    );
+  return (
+    <div
+      ref={popover}
+      data-end={end || undefined}
+      className="code-pr-picker-pop code-pulls-picker"
+      role="dialog"
+      aria-label={label}
+    >
+      {found}
     </div>
   );
 }

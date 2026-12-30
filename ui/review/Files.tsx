@@ -3,7 +3,7 @@
 // page shown, and picking a file in it takes the view to that file. On a
 // desktop the tree is in the bar's file chooser; on a phone, in the options.
 import { useCall, useRead } from "@matter/sdk/window";
-import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
+import { Button, ListState, ProblemNotice, Tooltip, useCompact, useInHand } from "@matter/ui";
 import {
   createContext,
   memo,
@@ -259,6 +259,7 @@ function FilePage({
       ? params.file
       : undefined;
   const [more, setMore] = useState(false);
+  const hand = useInHand();
   const keptPage = useReviewValue(reviewService.files, input, read);
   const inPlace = useHeld(read);
   const page = keptPage ?? inPlace;
@@ -290,9 +291,11 @@ function FilePage({
         !files.some((file) => file.path === target) && (
           <ListState>That file has no changes in this comparison.</ListState>
         )}
-      {shownFiles(files, view.hideTests, target).shown.map((file) => (
+      {shownFiles(files, view.hideTests, target).shown.map((file, at) => (
         <ChangedFile
           key={`${file.path}:${file.pair}`}
+          // In the hand the files are rows, the first unfolded.
+          startsFolded={hand && (at > 0 || after !== undefined)}
           anchor={anchorOf(membershipId, file.path)}
           viewed={viewing.isViewed(file)}
           reread={viewing.reread}
@@ -342,6 +345,7 @@ const sameFile = <P extends { readonly file: DiffFile; readonly comparison: Comp
  * draw to the next, so an edit elsewhere draws none of them again. */
 const ChangedFile = memo(function ChangedFile({
   anchor,
+  startsFolded,
   viewed,
   reread,
   threadId,
@@ -351,6 +355,7 @@ const ChangedFile = memo(function ChangedFile({
   view,
 }: {
   anchor: string;
+  startsFolded: boolean;
   /** The worktree the file is in now, which its path opens in. */
   membershipId: MembershipId;
   viewed: boolean;
@@ -503,6 +508,7 @@ const ChangedFile = memo(function ChangedFile({
       anchor={anchor}
       sectionRef={section}
       foldedWhen={requested ? false : viewed}
+      startsFolded={startsFolded && !requested}
       // The file a link names stays drawn, so its line is there to be shown.
       kept={requested}
       revealLine={requested ? params.line : undefined}

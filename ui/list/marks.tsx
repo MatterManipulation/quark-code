@@ -37,15 +37,17 @@ export function PrGlyph({ tone }: { tone: PrTone }) {
 
 /** What a waiting agent asks, in its own short words: the title of the
  * first question or approval it waits on, read from its conversation only
- * while it waits. Nothing until the conversation is read. */
-export function WaitingTitle({ agentKey }: { agentKey: string }) {
+ * while it waits. Until the conversation is read, `meanwhile`, else nothing. */
+export function WaitingTitle({ agentKey, meanwhile }: { agentKey: string; meanwhile?: string }) {
   const { journal } = useAgentConversation(agentKey);
   const title = journal?.state.waiting[0]?.title;
   return title ? (
     <span className="code-trow-asks code-truncate" title={title}>
       {title}
     </span>
-  ) : null;
+  ) : (
+    meanwhile
+  );
 }
 
 /** The time since `since`, again each second while the window shows. */

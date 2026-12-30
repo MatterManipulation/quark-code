@@ -15,29 +15,6 @@ import type { ThreadParams } from "../../ui/thread/location-shape.ts";
 import { mounted } from "../mounted.tsx";
 import { type Answer, backend as codeBackend, PAGE_STATES, setLive } from "./window-testing.tsx";
 
-vi.mock("../../ui/Frame.tsx", async () => {
-  const { ThreadList } = await import("../../ui/list/ThreadList.tsx");
-  return {
-    Framed: ({ children }: { children: ReactNode }) => children,
-    Frame: ({
-      children,
-      review,
-      at,
-      navigate,
-    }: {
-      children: ReactNode;
-      review?: ReactNode;
-      at?: { thread?: Thread };
-      navigate: Parameters<typeof ThreadList>[0]["navigate"];
-    }) => (
-      <div>
-        <ThreadList current={at?.thread?.id} opened={at?.thread} navigate={navigate} />
-        <aside>{review}</aside>
-        {children}
-      </div>
-    ),
-  };
-});
 vi.mock("../../ui/details/ThreadDetails.tsx", () => ({ ThreadDetails: () => null }));
 vi.mock("../../ui/git/GitButton.tsx", () => ({ GitButton: () => null }));
 vi.mock("../../ui/thread/Scripts.tsx", () => ({

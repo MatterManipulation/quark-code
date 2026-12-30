@@ -1,8 +1,9 @@
 // The branch on origin a worktree starts from, beside its repository: the
 // default until the person picks another. Matter's popover owns placement,
 // keys and focus return; past a few branches it opens on a search.
-import { Button, Icon, ProblemNotice, SearchField, usePopoverMenu } from "@matter/ui";
+import { Button, Icon, ProblemNotice, SearchField } from "@matter/ui";
 import { useEffect, useRef, useState } from "react";
+import { Choice, useChoice } from "./choice.tsx";
 
 /** Past this many branches, the menu opens on a search. */
 const SEARCHED_FROM = 8;
@@ -47,7 +48,7 @@ export function FromBranch({
   size?: "sm";
   onChange(branch: string): void;
 }) {
-  const { open, setOpen, wrap, trigger, close, onKeyDown } = usePopoverMenu(waiting);
+  const { hand, open, setOpen, wrap, trigger, close, onKeyDown } = useChoice(waiting);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -55,8 +56,9 @@ export function FromBranch({
   // Opened on its search, after Matter's popover lit the current branch.
   useEffect(() => {
     if (!open) return setQuery("");
-    if (searched) search.current?.focus({ preventScroll: true });
-  }, [open, searched]);
+    // In the hand a focus would raise the keyboard over the list.
+    if (searched && !hand) search.current?.focus({ preventScroll: true });
+  }, [open, searched, hand]);
   const found = matching(branches, query);
   // The chosen branch is always drawn: after the others, when it is past them.
   const chosen = found.indexOf(value);
@@ -82,7 +84,7 @@ export function FromBranch({
         <Icon name="chevronDown" className="matter-menu-chevron" />
       </button>
       {open && (
-        <div className="matter-menu code-from-menu">
+        <Choice hand={hand} title="Start from" className="code-from-menu" close={close}>
           {searched && (
             <SearchField
               ref={search}
@@ -97,7 +99,7 @@ export function FromBranch({
               onKeyDown={(event) => {
                 if (event.key !== "ArrowDown" && event.key !== "Enter") return;
                 event.preventDefault();
-                const first = wrap.current?.querySelector<HTMLElement>(".code-from-list > button");
+                const first = list.current?.querySelector<HTMLElement>(":scope > button");
                 if (event.key === "Enter") first?.click();
                 else first?.focus();
               }}
@@ -148,7 +150,7 @@ export function FromBranch({
               {more.toLocaleString()} more. Type to narrow them.
             </p>
           )}
-        </div>
+        </Choice>
       )}
     </span>
   );

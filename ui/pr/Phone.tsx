@@ -11,11 +11,20 @@ import {
   Icon,
   type MenuGroups,
   ModalBackdrop,
+  useInHand,
   useSidebar,
   WindowActions,
   type WindowLead,
 } from "@matter/ui";
-import { type ReactNode, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { PrDetail } from "../../src/domain/prs/detail.ts";
 import {
   type Check,
@@ -30,6 +39,8 @@ import { prService } from "../../src/prs/service.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { keepTabIn } from "../details/ThreadDetails.tsx";
 import { watchLineOf } from "../git/button.ts";
+import { HandSheet } from "../HandSheet.tsx";
+import { PanelRows } from "../thread/HandMenu.tsx";
 import {
   ApproveWorkflows,
   AUTO_MERGE_WORDS,
@@ -219,6 +230,9 @@ export function PhoneActs({
 }) {
   const { detail, acts } = usePrScope();
   const inThread = thread !== undefined;
+  const hand = useInHand();
+  // In a thread, the page's other tabs come after them.
+  const rows = useContext(PanelRows);
   // A thread's panel put away keeps the pull request drawn: its acts go with it.
   const { endPanelCollapsed } = useSidebar();
   const shown = !inThread || !endPanelCollapsed;
@@ -287,7 +301,7 @@ export function PhoneActs({
   // In a thread, said to its title's menu only as what it shows changes.
   const latest = useRef(groups);
   latest.current = groups;
-  const published = shown && inThread ? shownOf(groups) : null;
+  const published = shown && inThread && !hand ? shownOf(groups) : null;
   useEffect(() => {
     if (published === null) return;
     setThreadActs(callingLatest(latest.current, latest));
@@ -297,7 +311,11 @@ export function PhoneActs({
   const showing = asked !== null && !moved ? asked : null;
   return (
     <>
-      {!inThread && <WindowActions more={groups} />}
+      {hand ? (
+        <WindowActions more={[...groups, ...rows] as MenuGroups} />
+      ) : (
+        !inThread && <WindowActions more={groups} />
+      )}
       <Composer
         reviewAsked={reviewAsked}
         dock={{ lead, shown }}
@@ -455,6 +473,7 @@ export function DetailsSheet({
   close: () => void;
 }) {
   const { ref, detail, acts } = usePrScope();
+  const hand = useInHand();
   const card = useRef<HTMLDivElement>(null);
   const [said, setSaid] = useState<string | null>(null);
   useEffect(() => card.current?.focus({ preventScroll: true }), []);
@@ -462,6 +481,76 @@ export function DetailsSheet({
   const behind = detail.behindBy ?? 0;
   const freshness = freshnessOf(detail);
   const files = detail.changedFiles;
+  const facts = (
+    <>
+      <div className="code-details-row code-pr-sheet-row">
+        <Glyph name="userRound" />
+        <span className="code-pr-sheet-words">
+          <Actor pr={ref} actor={detail.author} />, updated <When at={detail.updatedAt} />
+        </span>
+      </div>
+      {(ordered !== null || showsApprove) && (
+        <Folding
+          icon={
+            checksState !== null ? <ChecksGlyph state={checksState} /> : <Glyph name="circleDot" />
+          }
+          words={ordered === null ? "Checks" : checksSummary(ordered)}
+        >
+          {showsApprove && <ApproveWorkflows detail={detail} acts={acts} />}
+          {ordered !== null && <CheckList checks={ordered} stale={checksStale} refresh={refresh} />}
+        </Folding>
+      )}
+      <Folding
+        icon={<Glyph name="commit" />}
+        words={
+          behind > 0
+            ? `Into ${detail.base}, ${behind.toLocaleString()} ${behind === 1 ? "commit" : "commits"} behind`
+            : `Into ${detail.base}`
+        }
+      >
+        {freshness !== null && <p className="code-pr-muted">{freshness}</p>}
+        <UpdateButtons detail={detail} acts={acts} />
+        <span className="code-pr-sheet-branch">
+          From{" "}
+          <Copyable
+            value={detail.headBranch}
+            copyLabel="Copy pull request branch"
+            copiedLabel="Branch name copied"
+          />
+        </span>
+      </Folding>
+      {files !== null && (
+        <div className="code-details-row code-pr-sheet-row">
+          <Glyph name="fileDiff" />
+          <span className="code-pr-sheet-words">
+            {files.toLocaleString()} {files === 1 ? "file" : "files"}
+          </span>
+          {detail.additions !== null && detail.deletions !== null && (
+            <BreakdownStat
+              additions={detail.additions}
+              deletions={detail.deletions}
+              breakdown={breakdown}
+            />
+          )}
+        </div>
+      )}
+      <section className="code-pr-meta-rows code-pr-sheet-meta">
+        <ReviewersRow onSaid={setSaid} />
+        <LabelsRow onSaid={setSaid} />
+        {said !== null && (
+          <p className="code-pr-said" role="status">
+            {said}
+          </p>
+        )}
+      </section>
+    </>
+  );
+  if (hand)
+    return (
+      <HandSheet title="Details" close={close}>
+        {facts}
+      </HandSheet>
+    );
   // Matter's scrim, over the window's body as its dialogs are; Escape and Back close it.
   return (
     <ModalBackdrop onClose={close} label="Close pull request details">
@@ -492,72 +581,7 @@ export function DetailsSheet({
               onClick={close}
             />
           </div>
-          <div className="code-details-row code-pr-sheet-row">
-            <Glyph name="userRound" />
-            <span className="code-pr-sheet-words">
-              <Actor pr={ref} actor={detail.author} />, updated <When at={detail.updatedAt} />
-            </span>
-          </div>
-          {(ordered !== null || showsApprove) && (
-            <Folding
-              icon={
-                checksState !== null ? (
-                  <ChecksGlyph state={checksState} />
-                ) : (
-                  <Glyph name="circleDot" />
-                )
-              }
-              words={ordered === null ? "Checks" : checksSummary(ordered)}
-            >
-              {showsApprove && <ApproveWorkflows detail={detail} acts={acts} />}
-              {ordered !== null && (
-                <CheckList checks={ordered} stale={checksStale} refresh={refresh} />
-              )}
-            </Folding>
-          )}
-          <Folding
-            icon={<Glyph name="commit" />}
-            words={
-              behind > 0
-                ? `Into ${detail.base}, ${behind.toLocaleString()} ${behind === 1 ? "commit" : "commits"} behind`
-                : `Into ${detail.base}`
-            }
-          >
-            {freshness !== null && <p className="code-pr-muted">{freshness}</p>}
-            <UpdateButtons detail={detail} acts={acts} />
-            <span className="code-pr-sheet-branch">
-              From{" "}
-              <Copyable
-                value={detail.headBranch}
-                copyLabel="Copy pull request branch"
-                copiedLabel="Branch name copied"
-              />
-            </span>
-          </Folding>
-          {files !== null && (
-            <div className="code-details-row code-pr-sheet-row">
-              <Glyph name="fileDiff" />
-              <span className="code-pr-sheet-words">
-                {files.toLocaleString()} {files === 1 ? "file" : "files"}
-              </span>
-              {detail.additions !== null && detail.deletions !== null && (
-                <BreakdownStat
-                  additions={detail.additions}
-                  deletions={detail.deletions}
-                  breakdown={breakdown}
-                />
-              )}
-            </div>
-          )}
-          <section className="code-pr-meta-rows code-pr-sheet-meta">
-            <ReviewersRow onSaid={setSaid} />
-            <LabelsRow onSaid={setSaid} />
-            {said !== null && (
-              <p className="code-pr-said" role="status">
-                {said}
-              </p>
-            )}
-          </section>
+          {facts}
         </div>
       </div>
     </ModalBackdrop>

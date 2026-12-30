@@ -6,6 +6,7 @@
 import { Icon, SearchField, usePopoverMenu } from "@matter/ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
+import { Choice } from "./choice.tsx";
 
 /** Past this many repositories, the menu opens on a search. */
 const SEARCHED_FROM = 8;
@@ -265,6 +266,52 @@ export function RepositoryRows<Id extends string>({
         </li>
         {clone}
       </ul>
+    </>
+  );
+}
+
+/** In the hand, the repositories picked as a chip over the box: a press opens
+ * the rows in a sheet, where one picked closes it, and one added beside the
+ * others keeps it open. */
+export function RepositoryChip<Id extends string>({
+  choices,
+  picked,
+  onChange,
+  clone,
+}: Omit<Parameters<typeof RepositoryRows<Id>>[0], "clone"> & {
+  /** Clone repository…'s row, whose press puts the sheet away first. */
+  clone: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const titles = picked.flatMap((id) => choices.find((each) => each.id === id)?.title ?? []);
+  const words = repositoriesWords(titles);
+  return (
+    <>
+      <button
+        type="button"
+        className="matter-field matter-menu-button"
+        aria-label={`Repository: ${words}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <span className="matter-menu-value">{words}</span>
+        <Icon name="chevronDown" className="matter-menu-chevron" />
+      </button>
+      {open && (
+        <Choice hand title="Work in" className="" close={() => setOpen(false)}>
+          <RepositoryRows
+            choices={choices}
+            picked={picked}
+            onChange={(next) => {
+              onChange(next);
+              // One alone, or none, is the choice made.
+              if (next.length < 2 && picked.length < 2) setOpen(false);
+            }}
+            clone={clone(() => setOpen(false))}
+          />
+        </Choice>
+      )}
     </>
   );
 }

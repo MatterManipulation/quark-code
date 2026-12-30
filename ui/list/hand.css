@@ -1,0 +1,151 @@
+/* The list in the hand (`HandLines.tsx`): rows edge to edge, each its title
+   and one line; quiet headings between the groups. */
+[data-hand] :scope .code-threads {
+  padding: 0;
+}
+[data-hand] :scope .code-threads .code-thread-list {
+  gap: 0;
+}
+.code-group {
+  padding: 16px var(--matter-gutter) 4px;
+  list-style: none;
+}
+.code-group:first-child {
+  padding-top: 4px;
+}
+.code-group h2,
+[data-hand] :scope .code-threads .code-search-heading {
+  margin: 0;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+  color: var(--matter-text-secondary);
+}
+[data-hand] :scope .code-threads .code-trow {
+  padding: 0;
+}
+[data-hand] :scope .code-threads .code-trow .code-trow-surface {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  min-height: var(--matter-row-tall);
+  padding: 8px var(--matter-gutter);
+  border-radius: 0;
+}
+[data-hand] :scope .code-threads .code-trow-surface:hover:not(:active) {
+  background: none;
+}
+.code-hand-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+.code-hand-under,
+.code-hand-time {
+  color: var(--matter-text-secondary);
+}
+.code-hand-under {
+  font-size: var(--matter-size-small);
+}
+.code-hand-time {
+  flex: none;
+  font-size: var(--matter-size-caption);
+  font-variant-numeric: tabular-nums;
+}
+.code-hand-says {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.code-hand-under > :is(svg, .code-hand-pr, .code-glyph) {
+  flex: none;
+}
+.code-hand-under :is(svg, .code-glyph) {
+  width: 18px;
+  height: 18px;
+}
+.code-hand-pr {
+  display: inline-flex;
+  color: var(--code-pr-tone);
+}
+/* A thread not looked at since it finished stands out by its weight. */
+[data-hand] :scope .code-threads .code-trow .code-trow-surface .code-trow-title {
+  font-size: var(--matter-size-body);
+  font-weight: 500;
+  color: var(--matter-text);
+}
+[data-hand] :scope .code-threads .code-trow .code-trow-surface[data-unseen] .code-trow-title {
+  font-weight: 650;
+  color: var(--matter-text-strong);
+}
+.code-hand-under:is([data-status="approval"], [data-status="setup"]) {
+  color: var(--matter-warn);
+}
+.code-hand-under[data-status="failed"] {
+  color: var(--matter-danger);
+}
+.code-hand-under:is([data-status="input"], [data-status="plan"]) > svg {
+  color: var(--matter-hue-6);
+}
+.code-hand-under .code-trow-asks {
+  color: inherit;
+}
+[data-hand] :scope .code-threads .code-trow-rename {
+  inset: 4px 8px auto;
+  padding: 4px 7px;
+  font-size: var(--matter-size-body);
+}
+
+/* What is put away: its heading folds it. */
+[data-hand] :scope .code-threads .code-shelf {
+  height: var(--matter-row);
+  margin: 8px 0 0;
+}
+[data-hand] :scope .code-threads :is(.code-shelf-button, .code-more) {
+  height: 100%;
+  min-height: var(--matter-target);
+  padding-inline: var(--matter-gutter);
+  border-radius: 0;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+[data-hand] :scope .code-threads .code-threads-none {
+  padding: 12px var(--matter-gutter);
+  text-align: start;
+  font-size: var(--matter-size-small);
+}
+
+/* What a search found, as the same rows. */
+[data-hand] :scope .code-threads .code-search-heading {
+  padding: 16px var(--matter-gutter) 4px;
+}
+[data-hand] :scope .code-threads .code-search-row {
+  min-height: var(--matter-row-tall);
+  padding: 8px var(--matter-gutter);
+  border-radius: 0;
+}
+[data-hand] :scope .code-threads .code-search-mark {
+  display: none;
+}
+[data-hand] :scope .code-threads .code-search-title {
+  font-size: var(--matter-size-body);
+}
+[data-hand] :scope .code-threads .code-search-match {
+  font-size: var(--matter-size-small);
+}
+[data-hand] :scope .code-threads .code-search-time {
+  width: auto;
+  font-size: var(--matter-size-caption);
+}
+
+/* What was just done, over the bar. */
+[data-hand] :scope .code-threads ~ .code-sidebar-foot {
+  padding-inline: var(--matter-gutter);
+}
+[data-hand] :scope .code-threads ~ .code-sidebar-foot .code-undo {
+  height: var(--matter-target);
+  font-size: var(--matter-size-small);
+  line-height: var(--matter-target);
+}

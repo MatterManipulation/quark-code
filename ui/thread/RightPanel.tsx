@@ -15,13 +15,17 @@ import {
   GluonBox,
   Icon,
   ListState,
+  type MenuGroups,
   ProblemNotice,
   Tooltip,
   useActionMenu,
   useCompact,
+  useInHand,
   useSidebar,
+  WindowActions,
 } from "@matter/ui";
 import {
+  type ContextType,
   type KeyboardEvent,
   type ReactNode,
   useEffect,
@@ -45,6 +49,7 @@ import { PrPanel, usePullRequests } from "../pr/PrPanel.tsx";
 import { ChangesOptionsSlot, ReviewPanel, SCOPES } from "../review/ReviewPanel.tsx";
 import { AddBeside } from "./AddBeside.tsx";
 import { Part, useChangesArrived } from "./arrived.tsx";
+import { PanelRows, tabRows } from "./HandMenu.tsx";
 import { useHoldChanges } from "./hold-changes.tsx";
 import { useThreadParam } from "./location.tsx";
 import {
@@ -88,6 +93,32 @@ export function RightPanel({
   const first = has ? "changes" : "files";
   useComingForward(held, forward);
   const compact = useCompact();
+  // In the hand the page's head names the tab in front, and the others are in
+  // its "…", after what the tab itself puts there.
+  const hand = useInHand();
+  const changes = useHoldChanges();
+  const rows: ContextType<typeof PanelRows> = hand
+    ? [
+        ...(front === undefined
+          ? []
+          : [
+              [
+                {
+                  label: "Remove from the thread",
+                  icon: "close" as const,
+                  onSelect: () => {
+                    pick(afterLettingGo(thread, held, heldTab(front), prs.length));
+                    changes.letGo(heldKey(front), heldTitle(front));
+                  },
+                },
+              ],
+            ]),
+        [
+          ...tabRows(thread, held, numbers, showing, pick),
+          { label: "Add beside the thread", icon: "add", onSelect: () => pick("add") },
+        ],
+      ]
+    : [];
   // Files reads its folder once first shown, then stays drawn behind the
   // other tabs, keeping its folders open.
   const [filesShown, setFilesShown] = useState(showing === "files");
@@ -97,71 +128,79 @@ export function RightPanel({
   // And where Files puts its hidden files' button.
   const [filesSlot, setFilesSlot] = useState<HTMLElement | null>(null);
   return (
-    <div className="code-right" data-compact={compact || undefined}>
-      <Strip
-        thread={thread}
-        held={held}
-        showing={showing}
-        pick={pick}
-        prs={numbers}
-        optionsSlot={compact && has ? setOptionsSlot : undefined}
-        filesSlot={compact ? setFilesSlot : undefined}
-      />
-      <ChangesLine />
-      {has && (
-        <div className="code-right-body" hidden={showing !== "changes"}>
-          <Part
-            waits={useChangesArrived}
-            fallback={<ListState tone="loading">Opening Changes…</ListState>}
-          >
-            <ChangesOptionsSlot.Provider value={optionsSlot}>
-              <ReviewPanel thread={thread} front={showing === "changes"} />
-            </ChangesOptionsSlot.Provider>
-          </Part>
-        </div>
-      )}
-      {showing === "pr" && (
-        <div className="code-right-body">
-          <PrPanel thread={thread} />
-        </div>
-      )}
-      {filesShown && (
-        <div className="code-right-body" hidden={showing !== "files"}>
-          <FilesPanel
+    <PanelRows.Provider value={rows}>
+      <div className="code-right" data-compact={compact || undefined}>
+        {hand ? (
+          (showing === null || showing === "add" || front !== undefined) && (
+            <WindowActions more={rows as MenuGroups} />
+          )
+        ) : (
+          <Strip
             thread={thread}
-            shown={showing === "files" ? shown : null}
-            front={showing === "files"}
-            endSlot={filesSlot}
+            held={held}
+            showing={showing}
+            pick={pick}
+            prs={numbers}
+            optionsSlot={compact && has ? setOptionsSlot : undefined}
+            filesSlot={compact ? setFilesSlot : undefined}
           />
-        </div>
-      )}
-      {showing === "add" && (
-        <div className="code-right-body code-right-scrolls">
-          <Part fallback={<ListState tone="loading">Looking for what can go beside…</ListState>}>
-            <AddBeside thread={thread} held={held} />
-          </Part>
-        </div>
-      )}
-      {showing === null && (
-        <div className="code-right-body code-right-scrolls">
-          <div className="code-gone">
-            <ListState className="code-gone-line">
-              That item isn't beside this thread any more.
-            </ListState>
-            <Button onClick={() => pick(first)}>Show {LABELS[first]}</Button>
+        )}
+        <ChangesLine />
+        {has && (
+          <div className="code-right-body" hidden={showing !== "changes"}>
+            <Part
+              waits={useChangesArrived}
+              fallback={<ListState tone="loading">Opening Changes…</ListState>}
+            >
+              <ChangesOptionsSlot.Provider value={optionsSlot}>
+                <ReviewPanel thread={thread} front={showing === "changes"} />
+              </ChangesOptionsSlot.Provider>
+            </Part>
           </div>
-        </div>
-      )}
-      {front !== undefined && (
-        <section className="code-right-body code-held" aria-label={heldTitle(front)}>
-          {isVideo(front) ? (
-            <VideoCard key={heldTab(front)} path={front.video} />
-          ) : (
-            <GluonBox key={heldTab(front)} gluon={front} fill />
-          )}
-        </section>
-      )}
-    </div>
+        )}
+        {showing === "pr" && (
+          <div className="code-right-body">
+            <PrPanel thread={thread} />
+          </div>
+        )}
+        {filesShown && (
+          <div className="code-right-body" hidden={showing !== "files"}>
+            <FilesPanel
+              thread={thread}
+              shown={showing === "files" ? shown : null}
+              front={showing === "files"}
+              endSlot={filesSlot}
+            />
+          </div>
+        )}
+        {showing === "add" && (
+          <div className="code-right-body code-right-scrolls">
+            <Part fallback={<ListState tone="loading">Looking for what can go beside…</ListState>}>
+              <AddBeside thread={thread} held={held} />
+            </Part>
+          </div>
+        )}
+        {showing === null && (
+          <div className="code-right-body code-right-scrolls">
+            <div className="code-gone">
+              <ListState className="code-gone-line">
+                That item isn't beside this thread any more.
+              </ListState>
+              <Button onClick={() => pick(first)}>Show {LABELS[first]}</Button>
+            </div>
+          </div>
+        )}
+        {front !== undefined && (
+          <section className="code-right-body code-held" aria-label={heldTitle(front)}>
+            {isVideo(front) ? (
+              <VideoCard key={heldTab(front)} path={front.video} />
+            ) : (
+              <GluonBox key={heldTab(front)} gluon={front} fill />
+            )}
+          </section>
+        )}
+      </div>
+    </PanelRows.Provider>
   );
 }
 

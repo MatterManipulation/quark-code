@@ -31,6 +31,7 @@ import {
 } from "@matter/ui";
 import {
   type ReactNode,
+  type Ref,
   type RefObject,
   Suspense,
   useCallback,
@@ -53,6 +54,7 @@ import { hostOf } from "../../src/stored/repositories.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
 import { ClientContext } from "../client.ts";
 import { Frame, Framed, Waits } from "../Frame.tsx";
+import { useFrameLink } from "../frame-link.ts";
 import {
   answerOf,
   followRevision,
@@ -793,6 +795,21 @@ function Column({
   );
 }
 
+/** Keeps `box` to the element drawn last: the strip and the detail are drawn
+ * in the page or in the panel beside it, and the frame takes the panel away a
+ * moment after the page has drawn its own. */
+const useBox = <T extends HTMLElement>(box: RefObject<T | null>) =>
+  useCallback(
+    (element: T | null) => {
+      if (element === null) return;
+      box.current = element;
+      return () => {
+        if (box.current === element) box.current = null;
+      };
+    },
+    [box],
+  );
+
 /** Known scrollable containers inside `PrDetail`: avoids walking every node
  * of a large diff when reparenting `detailHost`. */
 const DETAIL_SCROLLERS =
@@ -877,12 +894,14 @@ function DesktopEffects({
   focusStrip: RefObject<"toggle" | "active" | null>;
 }) {
   const { endPanelCollapsed, showEndPanel } = useSidebar();
+  // The frame has the panel a moment after the page gives it: none to show before.
+  const given = useFrameLink((said) => said.panel !== null);
   const revealed = useRef(0);
   useLayoutEffect(() => {
-    if (!showBeside || revealEnd === 0 || revealEnd === revealed.current) return;
+    if (!showBeside || !given || revealEnd === 0 || revealEnd === revealed.current) return;
     revealed.current = revealEnd;
     showEndPanel();
-  }, [revealEnd, showBeside, showEndPanel]);
+  }, [revealEnd, showBeside, given, showEndPanel]);
   useEffect(() => {
     if (showBeside && endPanelCollapsed) return;
     if (focusStrip.current !== null) {
@@ -952,7 +971,7 @@ function PullsStrip({
   closeTab,
   toggle,
 }: {
-  stripRef?: RefObject<HTMLDivElement | null>;
+  stripRef: Ref<HTMLDivElement>;
   opened: readonly string[];
   active: string | undefined;
   activeRef: PrRef | null;
@@ -1034,11 +1053,8 @@ function PullsStrip({
 }
 
 export function PullsPlace(props: PlaceProps<typeof views, "pulls">) {
-  const navigate = useNavigate<typeof views>();
   return (
     <Framed
-      at={{ place: "pulls" }}
-      navigate={navigate}
       asks={[
         connectionsService.connections,
         ...(props.params.active === undefined ? [] : [prService.handedOff]),
@@ -1150,6 +1166,8 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const stripRef = useRef<HTMLDivElement>(null);
   const listBox = useRef<HTMLDivElement>(null);
   const detailBox = useRef<HTMLElement>(null);
+  const inStrip = useBox(stripRef);
+  const inDetail = useBox(detailBox);
   const openedFrom = useRef<string | null>(null);
   const focusDetail = useRef(false);
   const focusBack = useRef<string | null>(null);
@@ -1206,7 +1224,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
   const toggleLabel = whole ? "Show beside the list" : "Fill the window";
   const strip = (
     <PullsStrip
-      stripRef={stripRef}
+      stripRef={inStrip}
       opened={opened}
       active={active}
       activeRef={activeRef}
@@ -1295,7 +1313,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     />
   );
   const desktopBeside = !showBeside ? undefined : (
-    <section ref={detailBox} className="code-pulls-beside" aria-label="Pull request" tabIndex={-1}>
+    <section ref={inDetail} className="code-pulls-beside" aria-label="Pull request" tabIndex={-1}>
       {strip}
       <DetailSlot host={detailHost} saved={savedDetail} />
     </section>
@@ -1309,8 +1327,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     <ClientContext value={client}>
       {!compact ? (
         <Frame
-          at={{ place: "pulls" }}
-          navigate={navigate}
+          name="Pull requests"
           stage
           {...(desktopBeside === undefined
             ? {}
@@ -1342,7 +1359,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
             </div>
             {whole && (
               <section
-                ref={detailBox}
+                ref={inDetail}
                 className="code-pulls-stage-detail"
                 aria-label="Pull request"
                 tabIndex={-1}
@@ -1355,7 +1372,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
           {createPortal(<Suspense fallback={<Waits />}>{detail}</Suspense>, detailHost)}
         </Frame>
       ) : (
-        <Frame at={{ place: "pulls" }} navigate={navigate} stage>
+        <Frame name="Pull requests" stage>
           {column}
         </Frame>
       )}

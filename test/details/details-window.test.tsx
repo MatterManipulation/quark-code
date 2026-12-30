@@ -11,6 +11,7 @@ import type { MenuAction } from "@matter/ui";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { gitService } from "../../src/git/service.ts";
+import { NOTHING_HELD } from "../../src/stored/holds.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { ThreadDetails } from "../../ui/details/ThreadDetails.tsx";
 import { ActLink, makeActLink } from "../../ui/git/act-link.ts";
@@ -136,7 +137,12 @@ async function page({
     <ActLink.Provider value={acts}>
       <main className="code-stage">
         <div className="code-chat">
-          <ThreadDetails thread={thread} client={testClient()} />
+          <ThreadDetails
+            thread={thread}
+            client={testClient()}
+            held={NOTHING_HELD}
+            pick={() => {}}
+          />
           <p>Conversation</p>
         </div>
       </main>

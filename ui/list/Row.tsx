@@ -11,7 +11,8 @@
 // reads, acts and press are that computer's; the list knows it by its key
 // (`rowKey`), and every row has its computer's icon beside its agent's. On a
 // compact page a card row is its title and one line, and a shelf's is its
-// title alone (`phone.css`). While
+// title alone (`phone.css`); in the hand every row is two lines
+// (`HandLines.tsx`), held for its menu, with no control of its own. While
 // its computer is away it is as last read and quiet, and opens, but takes no
 // act: no drag, sweep or pick, no menu, quick control, unpin or rename.
 import type { Navigate } from "@matter/sdk/window";
@@ -30,7 +31,7 @@ import {
   Tooltip,
   useActionMenu,
   useCompact,
-  useFinger,
+  useInHand,
   useRename,
 } from "@matter/ui";
 import {
@@ -56,10 +57,11 @@ import { MiddleTruncate } from "../middle.tsx";
 import type { views } from "../views.ts";
 import type { Computer } from "./computers.tsx";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
+import { HandLines } from "./HandLines.tsx";
 import { HoverCard, useHoverCard } from "./HoverCard.tsx";
-import { useHold } from "./hold.ts";
 import { PrGlyph, RelativeAge, RepoMark, WaitingTitle, WakeAt, WorkingDuration } from "./marks.tsx";
 import { startsGesture } from "./pointer.ts";
+import { RenameDialog } from "./RenameDialog.tsx";
 import { QuickActions, type RowActs, type SweepAct, threadMenu } from "./row-actions.tsx";
 import { SnoozeDialog } from "./SnoozeDialog.tsx";
 import { type Press, pressOf } from "./selection.ts";
@@ -164,6 +166,10 @@ function VerbBadge({ verb }: { verb: DropVerb }) {
   );
 }
 
+/** The model a thread runs on, by its name; its engine where that is only "default". */
+const modelNamed = (model: string | null, engine: string) =>
+  model === null || model.toLowerCase() === "default" ? engine : model;
+
 interface RowProps {
   thread: Thread;
   /** Its key in the list: its thread's ID on its computer. */
@@ -250,6 +256,7 @@ export const Row = memo(function Row({
   const { report } = handlers;
   const { away } = computer;
   const compact = useCompact();
+  const hand = useInHand();
   // Another computer's thread opens on that computer, through the kit.
   const there = useNavigate<typeof views>();
   const navigate: Navigate<typeof views> = computer.own
@@ -294,12 +301,10 @@ export const Row = memo(function Row({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   /** Snooze's Custom… asks for its time. */
   const [snoozingUntil, setSnoozingUntil] = useState(false);
+  /** In the hand a name is typed in a sheet. */
+  const [naming, setNaming] = useState(false);
   const busy = remove.busy || deletingHere;
   const menu = useActionMenu({ disabled: busy || away });
-  // Under a finger the row is held for its menu: its … is a screen reader's
-  // and the keys' alone.
-  const finger = useFinger();
-  const hold = useHold();
   const renaming = useRename({
     name: thread.title,
     label: `Title of ${thread.title}`,
@@ -448,18 +453,19 @@ export const Row = memo(function Row({
       </Tooltip>
     );
 
-  const quick = away ? null : (
-    <QuickActions
-      thread={shown}
-      variant={variant}
-      working={working}
-      current={current}
-      acts={acts}
-      onSweep={onSweep}
-      onMenu={setSnoozeOpen}
-      snoozable={snoozable}
-    />
-  );
+  const quick =
+    away || hand ? null : (
+      <QuickActions
+        thread={shown}
+        variant={variant}
+        working={working}
+        current={current}
+        acts={acts}
+        onSweep={onSweep}
+        onMenu={setSnoozeOpen}
+        snoozable={snoozable}
+      />
+    );
 
   /** The slot: what the row says at rest, and the quick controls in its
    * place while the row is reached for. */
@@ -526,117 +532,127 @@ export const Row = memo(function Row({
     </span>
   );
 
-  const body =
-    compact && variant === "card" ? (
-      <>
-        <span className="code-trow-line1">
-          {top?.kind === "working" && <span className="code-trow-live" aria-hidden="true" />}
-          {title}
-          {pin}
-          {slot(status)}
+  const body = hand ? (
+    <HandLines
+      thread={shown}
+      title={title}
+      top={top}
+      sign={top === null ? null : TOP_GLYPHS[top.kind]}
+      repositories={repositories}
+      runsOn={agent?._tag === "open" ? modelNamed(agent.model, runsOn(agent)) : ""}
+      prs={prs}
+      computer={computer}
+    />
+  ) : compact && variant === "card" ? (
+    <>
+      <span className="code-trow-line1">
+        {top?.kind === "working" && <span className="code-trow-live" aria-hidden="true" />}
+        {title}
+        {pin}
+        {slot(status)}
+      </span>
+      <span className="code-trow-line2">
+        <span className="code-trow-where">
+          {firstRepository === undefined ? (
+            <span className="code-trow-repository">No repository</span>
+          ) : (
+            <MiddleTruncate
+              text={firstRepository}
+              className="code-trow-repository"
+              // Beside a branch it keeps a little over half the line at the narrowest.
+              {...(branch === null && !asking ? {} : { room: 120 })}
+            />
+          )}
+          {repositories.length > 1 && (
+            <span className="code-trow-more">+{repositories.length - 1}</span>
+          )}
+          {asking ? (
+            <WaitingTitle agentKey={thread.agentKey} />
+          ) : branch === null ? null : (
+            <span className="code-trow-on" role="img" aria-label={worktreeLabel ?? branch}>
+              {branches.length === 1 ? <MiddleTruncate text={branch} /> : branch}
+            </span>
+          )}
         </span>
-        <span className="code-trow-line2">
-          <span className="code-trow-where">
-            {firstRepository === undefined ? (
-              <span className="code-trow-repository">No repository</span>
-            ) : (
-              <MiddleTruncate
-                text={firstRepository}
-                className="code-trow-repository"
-                // Beside a branch it keeps a little over half the line at the narrowest.
-                {...(branch === null && !asking ? {} : { room: 120 })}
-              />
-            )}
-            {repositories.length > 1 && (
-              <span className="code-trow-more">+{repositories.length - 1}</span>
-            )}
-            {asking ? (
+        {prBadge}
+        {marks}
+      </span>
+    </>
+  ) : variant === "card" ? (
+    <>
+      <span className="code-trow-line1">
+        {firstRepository === undefined ? (
+          <Icon name="folder" className="code-repo-none" />
+        ) : (
+          <RepoMark title={firstRepository} />
+        )}
+        {pin}
+        <span className="code-trow-where">
+          {firstRepository === undefined ? (
+            <span className="code-trow-repository">No repository</span>
+          ) : (
+            <MiddleTruncate text={firstRepository} className="code-trow-repository" />
+          )}
+          {repositories.length > 1 && (
+            <span className="code-trow-more">+{repositories.length - 1}</span>
+          )}
+        </span>
+        {slot(status)}
+      </span>
+      <span className="code-trow-line2">
+        {title}
+        {branch === null && prBadge === null && !asking && marks}
+      </span>
+      {(branch !== null || prBadge !== null || asking) && (
+        <span className="code-trow-line3">
+          {asking ? (
+            // What it waits on, where the branch was: the branch is in the hover card.
+            <span className="code-trow-branch">
               <WaitingTitle agentKey={thread.agentKey} />
-            ) : branch === null ? null : (
-              <span className="code-trow-on" role="img" aria-label={worktreeLabel ?? branch}>
-                {branches.length === 1 ? <MiddleTruncate text={branch} /> : branch}
-              </span>
-            )}
-          </span>
+            </span>
+          ) : branch === null ? (
+            <span className="code-trow-branch" />
+          ) : (
+            <span className="code-trow-branch">
+              {worktreeLabel !== null && (
+                <Tooltip label={worktreeLabel} side="top">
+                  <span className="code-trow-worktree" role="img" aria-label={worktreeLabel}>
+                    <Icon name="folder" className="code-trow-worktree-icon" />
+                  </span>
+                </Tooltip>
+              )}
+              {branches.length === 1 ? <MiddleTruncate text={branch} /> : <span>{branch}</span>}
+            </span>
+          )}
           {prBadge}
           {marks}
         </span>
-      </>
-    ) : variant === "card" ? (
-      <>
-        <span className="code-trow-line1">
+      )}
+    </>
+  ) : (
+    <>
+      {!compact && (
+        <span className="code-trow-mark">
           {firstRepository === undefined ? (
             <Icon name="folder" className="code-repo-none" />
           ) : (
             <RepoMark title={firstRepository} />
           )}
-          {pin}
-          <span className="code-trow-where">
-            {firstRepository === undefined ? (
-              <span className="code-trow-repository">No repository</span>
-            ) : (
-              <MiddleTruncate text={firstRepository} className="code-trow-repository" />
-            )}
-            {repositories.length > 1 && (
-              <span className="code-trow-more">+{repositories.length - 1}</span>
-            )}
-          </span>
-          {slot(status)}
         </span>
-        <span className="code-trow-line2">
-          {title}
-          {branch === null && prBadge === null && !asking && marks}
-        </span>
-        {(branch !== null || prBadge !== null || asking) && (
-          <span className="code-trow-line3">
-            {asking ? (
-              // What it waits on, where the branch was: the branch is in the hover card.
-              <span className="code-trow-branch">
-                <WaitingTitle agentKey={thread.agentKey} />
-              </span>
-            ) : branch === null ? (
-              <span className="code-trow-branch" />
-            ) : (
-              <span className="code-trow-branch">
-                {worktreeLabel !== null && (
-                  <Tooltip label={worktreeLabel} side="top">
-                    <span className="code-trow-worktree" role="img" aria-label={worktreeLabel}>
-                      <Icon name="folder" className="code-trow-worktree-icon" />
-                    </span>
-                  </Tooltip>
-                )}
-                {branches.length === 1 ? <MiddleTruncate text={branch} /> : <span>{branch}</span>}
-              </span>
-            )}
-            {prBadge}
-            {marks}
-          </span>
-        )}
-      </>
-    ) : (
-      <>
-        {!compact && (
-          <span className="code-trow-mark">
-            {firstRepository === undefined ? (
-              <Icon name="folder" className="code-repo-none" />
-            ) : (
-              <RepoMark title={firstRepository} />
-            )}
-          </span>
-        )}
-        {title}
-        {computerMark !== null && <span className="code-trow-marks">{computerMark}</span>}
-        {pin}
-        {/* No badge on a slim row, as T3's: its hover card names its pull requests. */}
-        {slot(
-          place._tag === "snoozed" ? (
-            <WakeAt until={place.until} />
-          ) : (
-            <RelativeAge at={restingAt(thread)} className="code-trow-time" />
-          ),
-        )}
-      </>
-    );
+      )}
+      {title}
+      {computerMark !== null && <span className="code-trow-marks">{computerMark}</span>}
+      {pin}
+      {/* No badge on a slim row, as T3's: its hover card names its pull requests. */}
+      {slot(
+        place._tag === "snoozed" ? (
+          <WakeAt until={place.until} />
+        ) : (
+          <RelativeAge at={restingAt(thread)} className="code-trow-time" />
+        ),
+      )}
+    </>
+  );
 
   return (
     <li
@@ -662,22 +678,17 @@ export const Row = memo(function Row({
         aria-label={accessible}
         aria-current={current ? "page" : undefined}
         aria-describedby={picked ? pickedNote : undefined}
+        data-unseen={(hand && top?.kind === "done") || undefined}
         {...hover.trigger}
-        onContextMenu={(event) => {
-          hold.stop();
-          menu.target.onContextMenu(event);
-        }}
+        onContextMenu={menu.target.onContextMenu}
+        onTouchStart={menu.target.onTouchStart}
         onKeyDown={onKeyDown}
         onClick={onClick}
         onDoubleClick={(event) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           startRename();
         }}
-        onPointerMove={hold.move}
-        onPointerUp={hold.stop}
-        onPointerCancel={hold.stop}
         onPointerDown={(event) => {
-          if (!away) hold.start(event);
           if (draggable && !away && !renaming.editing && startsGesture(event.nativeEvent))
             handlers.dragPress(rowKey, section, event.nativeEvent);
         }}
@@ -691,7 +702,7 @@ export const Row = memo(function Row({
             size="sm"
             variant="ghost"
             className="code-trow-more-button"
-            data-unseen={compact || finger || undefined}
+            data-unseen={hand || undefined}
             icon={<ChromeIcon name="more" />}
             aria-label={`More for ${thread.title}`}
             active={menu.open}
@@ -704,6 +715,13 @@ export const Row = memo(function Row({
           what={thread.title}
           onClose={() => setSnoozingUntil(false)}
           onSnooze={acts.snooze}
+        />
+      )}
+      {naming && (
+        <RenameDialog
+          title={thread.title}
+          onClose={() => setNaming(false)}
+          onRename={(title) => void rename.run({ threadId, title }).then(report)}
         />
       )}
       {renaming.field}
@@ -725,6 +743,8 @@ export const Row = memo(function Row({
       <ActionMenu
         menu={menu}
         label={set?.label ?? `More for ${thread.title}`}
+        name={thread.title}
+        detail={[firstRepository, branch].filter(Boolean).join(" · ") || undefined}
         // Built only while it shows: a closed menu draws nothing.
         groups={
           !menu.open
@@ -736,8 +756,11 @@ export const Row = memo(function Row({
                 snoozable,
                 current,
                 now: Date.now(),
+                hand,
                 acts,
-                naming: renaming.entries,
+                naming: hand
+                  ? [{ ...byHand, onSelect: () => setNaming(true) }, byAgent]
+                  : renaming.entries,
                 steps,
                 titleOf,
                 prs: handlers.kept(rowKey),
