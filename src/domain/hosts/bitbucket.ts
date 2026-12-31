@@ -119,7 +119,10 @@ const statusState = (state: string): Check["state"] =>
         ? "pending"
         : "unknown";
 
-export const stateOf = (pull: Pull): PrStatus["state"] =>
+export const stateOf = (pull: {
+  readonly state: Pull["state"];
+  readonly draft?: boolean;
+}): PrStatus["state"] =>
   pull.state === "MERGED"
     ? "merged"
     : pull.state === "OPEN"
@@ -518,7 +521,7 @@ export const detailOf = (
       [readPullAndStats, gitMergeability(credential, ref), standingOf(credential, ref)],
       { concurrency: 3 },
     );
-    const state = stateOf({ ...pull, participants: [] });
+    const state = stateOf(pull);
     return {
       ref,
       title: pull.title,

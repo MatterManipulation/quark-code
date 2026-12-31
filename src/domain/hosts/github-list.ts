@@ -21,7 +21,7 @@ import {
   type ListFilters,
   type ReviewDecision,
 } from "../prs/list.ts";
-import type { PrBadge, PrRef } from "../prs/model.ts";
+import type { PrLight, PrRef } from "../prs/model.ts";
 import { type Answer, type Credential, graphqlRefused, send } from "./api.ts";
 import type { HostFailure } from "./failures.ts";
 import { searchPhrase } from "./github.ts";
@@ -445,28 +445,73 @@ export const statsOf = (
 /** So many pull requests' badges in one request: a search page's rows. */
 export const BADGES_PER_REQUEST = SEARCH_MAX_ROWS;
 
+/** How many of a head's checks are in each state. */
+const StateCounts = Schema.NullOr(
+  Schema.Array(Schema.Struct({ state: Schema.String, count: Schema.Int })),
+);
+const HeadChecks = Nodes(
+  Schema.Struct({
+    commit: Schema.Struct({
+      oid: Schema.String,
+      statusCheckRollup: Schema.NullOr(
+        Schema.Struct({
+          state: Schema.String,
+          contexts: Schema.Struct({
+            checkRunCountsByState: StateCounts,
+            statusContextCountsByState: StateCounts,
+          }),
+        }),
+      ),
+    }),
+  }),
+);
+const RUNNING = new Set(["EXPECTED", "IN_PROGRESS", "PENDING", "QUEUED", "WAITING"]);
+
+/** The head and how its checks stand. GitHub may call them failed at the first
+ * failure, so whether any still runs is asked of the counts, as its CLI does. */
+const checksMark = (commits: typeof HeadChecks.Type) =>
+  nodesOf(commits).map(({ commit: { oid, statusCheckRollup: rollup } }) => [
+    oid,
+    rollup?.state,
+    [
+      ...(rollup?.contexts.checkRunCountsByState ?? []),
+      ...(rollup?.contexts.statusContextCountsByState ?? []),
+    ].some(({ state, count }) => count > 0 && RUNNING.has(state)),
+  ]);
+
 /** The badges of up to `BADGES_PER_REQUEST` pull requests in one request,
- * each at its place in `refs`; null for one GitHub can't find. */
+ * each with its mark at its place in `refs`; null for one GitHub can't find. */
 export const badgesOf = (
   credential: Credential,
   refs: readonly PrRef[],
-): Effect.Effect<readonly (PrBadge | null)[], HostFailure, Http> =>
+): Effect.Effect<readonly (PrLight | null)[], HostFailure, Http> =>
   aliased(
     credential,
     "PullRequestBadges",
     refs,
-    "title state isDraft",
+    "title state isDraft updatedAt commits(last:1){nodes{commit{oid statusCheckRollup{state contexts{checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}",
     Schema.Struct({
       title: Schema.String,
       state: Schema.Literals(["OPEN", "CLOSED", "MERGED"]),
       isDraft: Schema.Boolean,
+      updatedAt: Schema.String,
+      commits: HeadChecks,
     }),
   ).pipe(
     Effect.map((pulls) =>
-      pulls.map((pull): PrBadge | null => {
+      pulls.map((pull): PrLight | null => {
         if (pull === null) return null;
         const state = ({ OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const)[pull.state];
-        return { title: pull.title, state: state === "open" && pull.isDraft ? "draft" : state };
+        return {
+          title: pull.title,
+          state: state === "open" && pull.isDraft ? "draft" : state,
+          mark: JSON.stringify([
+            pull.state,
+            pull.isDraft,
+            pull.updatedAt,
+            ...checksMark(pull.commits),
+          ]),
+        };
       }),
     ),
     Effect.withSpan("GitHub.badgesOf"),

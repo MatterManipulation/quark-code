@@ -67,8 +67,11 @@ function nodeCommand(file: string, args: readonly string[], options?: ProgramOpt
         env,
         detached: !isWindows,
         windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       });
+      // A program may end before it has read it all.
+      child.stdin.on("error", () => {});
+      child.stdin.end(options?.input);
       listen(child.stdout, stdout);
       listen(child.stderr, stderr);
       const closed = Deferred.makeUnsafe<Ended>();
