@@ -241,7 +241,7 @@ export class RepoSync extends Context.Service<
       repository: Synced,
     ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
     /** The same in a queued turn, after everything someone waits on: an
-     * agent's list of repositories to add, which answers once queued. */
+     * agent's list of repositories to add, however long it waits for them. */
     readonly fetchLater: (
       repository: Synced,
     ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An agent adding or refreshing a repository is answered once the clone or fetch ends, with the commit it is at or why it failed. A long list still goes behind what you add or start.
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
 - A Bitbucket pull request left open takes under a third of the requests it did, so Bitbucket no longer stops answering Code within the hour. A push, a merge or a new comment still shows within a minute or two; an edited or deleted comment, or a resolved conversation, can take about six.

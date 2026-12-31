@@ -1,11 +1,12 @@
 // Agent repository tools use the window's path and real local Git, with the
 // clone held only to observe what the call answers before the lane finishes.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { threadListService } from "../../src/list/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { RepositoryId } from "../../src/stored/ids.ts";
@@ -13,21 +14,67 @@ import { threadsService } from "../../src/threads/service.ts";
 import { heldPoint, tempDir } from "../domain/testing.ts";
 import { startCode } from "../harness.ts";
 import {
+  type Code,
   cloned,
+  commit,
   folderOf,
+  git,
   originRepo,
   setupEnded,
   start,
   threadOf,
   withCode,
+  withRepository,
 } from "../threads-testing.ts";
 
 /** The person, with agents allowed to add repositories, answering every card. */
 const allowing = { permissions: { repositories: true }, answer: () => "confirmed" as const };
 
+/** Holds each Git command `named` until its source or folder is let go. */
+const gates = (named: "clone" | "fetch") => {
+  const held = new Map<string, Deferred.Deferred<void>>();
+  const entered: string[] = [];
+  const hold = (source: string) =>
+    Effect.map(Deferred.make<void>(), (gate) => void held.set(source, gate));
+  const letGo = (source: string) => {
+    const gate = held.get(source);
+    return gate === undefined ? Effect.void : Deferred.succeed(gate, undefined);
+  };
+  const gitWaits = (args: readonly string[]) => {
+    if (args[0] !== named) return undefined;
+    const source = named === "clone" ? (args.at(-2) ?? "") : "fetch";
+    entered.push(source);
+    const gate = held.get(source);
+    return gate === undefined ? undefined : Deferred.await(gate);
+  };
+  /** Once `source`'s command is held: until then real Git runs before it,
+   * which a clock moved on would time out. */
+  const reached = (source: string) =>
+    Effect.promise(async () => {
+      while (!entered.includes(source)) await new Promise((done) => setTimeout(done, 5));
+    });
+  return { hold, letGo, entered, reached, gitWaits };
+};
+
+/** Moves the clock a minute at a time until `call` answers: never past its
+ * hour, whenever its own wait began. */
+const untilAnswered = <A, E>(call: Fiber.Fiber<A, E>) =>
+  Effect.gen(function* () {
+    while (call.pollUnsafe() === undefined) {
+      yield* TestClock.adjust("1 minute");
+      yield* Effect.promise(() => new Promise((done) => setTimeout(done, 5)));
+    }
+    return yield* Fiber.join(call);
+  });
+
+/** Long enough for a call just made to reach its wait. */
+const moment = Effect.promise(() => new Promise((done) => setTimeout(done, 100)));
+
+const quiet = (quark: Code) => quark.until(repositoriesService.progress, (all) => all.length === 0);
+
 describe("An agent adding repositories", () => {
   it.effect(
-    "asks once for only what it adds, saying what is in Code already; the clone is queued",
+    "asks once for only what it adds, saying what is in Code already, and answers with the clone",
     () =>
       Effect.gen(function* () {
         const old = yield* originRepo();
@@ -42,7 +89,13 @@ describe("An agent adding repositories", () => {
         );
         const existing = yield* cloned(quark, old);
         held = true;
-        const result = yield* quark.agent.call(repositoriesService.add, { sources: [old, fresh] });
+        const adding = yield* Effect.forkChild(
+          quark.agent.call(repositoriesService.add, { sources: [old, fresh] }),
+        );
+        yield* quark.until(repositoriesService.progress, (all) => all.length === 1);
+        assert.isUndefined(adding.pollUnsafe());
+        yield* Deferred.succeed(release, undefined);
+        const result = yield* Fiber.join(adding);
         assert.deepStrictEqual(result[0], { _tag: "already", id: existing.id });
         assert.strictEqual(result[1]?._tag, "added");
         assert.lengthOf(quark.asked, 1);
@@ -53,18 +106,15 @@ describe("An agent adding repositories", () => {
           [fresh],
         );
         assert.include(card?.summary ?? "", "1 is already in Code.");
-        const id = result[1]?._tag === "added" ? result[1].id : undefined;
-        assert.isDefined(id);
-        assert.isFalse(existsSync(join(quark.dataDir, "c", id ?? "")));
-        yield* Deferred.succeed(release, undefined);
-        yield* quark.until(
-          repositoriesService.syncRecords,
-          (rows) => rows[id ?? ""]?.fetchedAt != null,
+        // Its row, as list_repositories gives it.
+        const row = result[1]?._tag === "added" ? result[1].repository : undefined;
+        assert.deepStrictEqual(
+          row,
+          (yield* quark.agent.call(repositoriesService.listRepositories, {})).repositories[1],
         );
-        assert.strictEqual(
-          readFileSync(join(quark.dataDir, "c", id ?? "", "README.md"), "utf8"),
-          "fresh\n",
-        );
+        assert.deepStrictEqual(row?.state, { _tag: "cloned" });
+        assert.strictEqual(row?.commit, git(fresh, "rev-parse", "HEAD"));
+        assert.strictEqual(readFileSync(join(row?.folder ?? "", "README.md"), "utf8"), "fresh\n");
       }),
   );
 
@@ -189,10 +239,8 @@ describe("An agent adding repositories", () => {
           },
           allowing,
         );
-        const result = yield* quark.agent.call(repositoriesService.add, { sources });
-        assert.deepStrictEqual(
-          result.map((row) => row._tag),
-          ["added", "added", "added"],
+        const adding = yield* Effect.forkChild(
+          quark.agent.call(repositoriesService.add, { sources }),
         );
         yield* quark.until(
           repositoriesService.progress,
@@ -211,12 +259,11 @@ describe("An agent adding repositories", () => {
         );
         assert.deepStrictEqual(entered, [sources[0]]);
         yield* Deferred.succeed(release, undefined);
-        yield* quark.until(
-          repositoriesService.syncRecords,
-          (all) => Object.values(all).filter((row) => row.fetchedAt != null).length === 3,
+        assert.deepStrictEqual(
+          (yield* Fiber.join(adding)).map((row) => row._tag === "added" && row.repository?.state),
+          [{ _tag: "cloned" }, { _tag: "cloned" }, { _tag: "cloned" }],
         );
         assert.deepStrictEqual(entered, sources);
-        yield* quark.until(repositoriesService.progress, (all) => all.length === 0);
         const done = yield* quark.agent.call(repositoriesService.listRepositories, {});
         assert.deepStrictEqual(
           done.repositories.map((row) => row.state._tag),
@@ -226,6 +273,127 @@ describe("An agent adding repositories", () => {
           done.repositories.every((row) => row.folder !== null && row.fetchedAt !== null),
         );
       }),
+  );
+
+  it.effect("a list it waits for still goes behind what the person adds meanwhile", () =>
+    Effect.gen(function* () {
+      const [first, second, persons] = [
+        yield* originRepo({ "README.md": "first\n" }),
+        yield* originRepo({ "README.md": "second\n" }),
+        yield* originRepo({ "README.md": "the person's\n" }),
+      ];
+      const { hold, letGo, entered, gitWaits } = gates("clone");
+      yield* Effect.forEach([first, persons], hold);
+      const { quark } = yield* startCode({ gitWaits }, allowing);
+      const adding = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.add, { sources: [first, second] }),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 2);
+      const { id } = yield* quark.call(repositoriesService.clone, { source: persons });
+      yield* quark.until(repositoriesService.progress, (all) =>
+        all.some((each) => each.repositoryId === id && each.stage._tag !== "waiting"),
+      );
+      yield* letGo(first);
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 2);
+      // The first ended, and the wait is on the second now: it keeps its place.
+      yield* moment;
+      assert.deepStrictEqual(entered, [first, persons]);
+      yield* letGo(persons);
+      assert.isTrue((yield* Fiber.join(adding)).every((row) => row._tag === "added"));
+      assert.deepStrictEqual(entered, [first, persons, second]);
+    }),
+  );
+
+  it.effect("answers within its hour with what still goes, and the clones go on", () =>
+    Effect.gen(function* () {
+      const sources = yield* Effect.forEach(["first", "second"], (name) =>
+        originRepo({ "README.md": `${name}\n` }),
+      );
+      const { hold, letGo, reached, gitWaits } = gates("clone");
+      yield* Effect.forEach(sources, hold);
+      const { quark } = yield* startCode({ gitWaits }, allowing);
+      const adding = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.add, { sources }),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 2);
+      yield* reached(sources[0] ?? "");
+      const result = yield* untilAnswered(adding);
+      assert.deepStrictEqual(
+        result.map((row) => row._tag === "added" && row.repository?.state._tag),
+        ["cloning", "queued"],
+      );
+      yield* Effect.forEach(sources, letGo);
+      yield* quiet(quark);
+      const { repositories } = yield* quark.agent.call(repositoriesService.listRepositories, {});
+      assert.isTrue(repositories.every((row) => row.state._tag === "cloned"));
+    }),
+  );
+
+  it.effect("a call cancelled while it waits leaves its clones going", () =>
+    Effect.gen(function* () {
+      const sources = yield* Effect.forEach(["first", "second"], (name) =>
+        originRepo({ "README.md": `${name}\n` }),
+      );
+      const { hold, letGo, gitWaits } = gates("clone");
+      yield* Effect.forEach(sources, hold);
+      const { quark } = yield* startCode({ gitWaits }, allowing);
+      const adding = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.add, { sources }),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 2);
+      yield* moment;
+      yield* Fiber.interrupt(adding);
+      yield* Effect.forEach(sources, letGo);
+      yield* quiet(quark);
+      const { repositories } = yield* quark.agent.call(repositoriesService.listRepositories, {});
+      assert.deepStrictEqual(
+        repositories.map((row) => row.state._tag),
+        ["cloned", "cloned"],
+      );
+    }),
+  );
+
+  it.effect("one removed, cancelled or failed meanwhile is said of its own row only", () =>
+    Effect.gen(function* () {
+      const sources = yield* Effect.forEach(["removed", "failed", "whole", "cancelled"], (name) =>
+        originRepo({ "README.md": `${name}\n` }),
+      );
+      const [, failed = "", whole = ""] = sources;
+      const { hold, letGo, gitWaits } = gates("clone");
+      yield* hold(whole);
+      const { quark } = yield* startCode(
+        {
+          gitWaits,
+          gitFails: (args) =>
+            args[0] === "clone" && args.at(-2) === failed ? "fatal: no such place" : undefined,
+        },
+        allowing,
+      );
+      const adding = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.add, { sources }),
+      );
+      yield* quark.until(repositoriesService.syncRecords, (all) =>
+        Object.values(all).some((record) => record.failure !== null),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 2);
+      const rows = yield* quark.read(repositoriesService.repositories);
+      const idOf = (at: number) => {
+        const row = rows[at];
+        if (row === undefined) throw new Error("Not added");
+        return { id: row.id };
+      };
+      yield* quark.call(repositoriesService.remove, idOf(0));
+      yield* quark.call(repositoriesService.cancelClone, idOf(3));
+      yield* letGo(whole);
+      const result = yield* Fiber.join(adding);
+      assert.deepStrictEqual(
+        result.map((row) =>
+          row._tag === "refused" ? row.code : row._tag === "added" && row.repository?.state._tag,
+        ),
+        ["REPOSITORY_NOT_FOUND", "failed", "cloned", "FIRST_CLONE_CANCELLED"],
+      );
+      assert.include(JSON.stringify(result[1]), "no such place");
+    }),
   );
 
   it.effect("refuses the whole list if a source was added while its exact card waited", () =>
@@ -304,6 +472,21 @@ describe("An agent adding repositories", () => {
         );
         const results = yield* quark.agent.call(repositoriesService.add, { sources });
         assert.isTrue(results.every((row) => row._tag === "added"));
+        // Whole rows while they fit Matter's 64 KB; then each one's state, and
+        // the first says where list_repositories goes on.
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(results)), 64 * 1024);
+        const left = results.flatMap((row) =>
+          row._tag === "added" && row.repository === undefined ? [row] : [],
+        );
+        assert.isAbove(left.length, 0);
+        assert.isTrue(left.every((row) => row.state === "failed"));
+        const [next, ...others] = left;
+        assert.include(next?.nextStep, `after ${next?.id}`);
+        assert.isTrue(others.every((row) => row.nextStep === undefined));
+        const page = yield* quark.agent.call(repositoriesService.listRepositories, {
+          after: next?.id as RepositoryId,
+        });
+        assert.strictEqual(page.repositories[0]?.id, next?.id);
         assert.lengthOf(quark.asked, 1);
         assert.strictEqual(quark.asked[0]?.answer, "confirmed");
         assert.lengthOf(quark.asked[0]?.input.rows ?? [], 50);
@@ -386,6 +569,144 @@ describe("An agent adding repositories", () => {
       }
       assert.lengthOf(ids, 81);
       assert.strictEqual(new Set(ids).size, 81);
+    }),
+  );
+});
+
+describe("An agent refreshing a repository", () => {
+  /** A cloned repository last fetched over a minute ago. */
+  const stale = (outside: Parameters<typeof withRepository>[2]) =>
+    Effect.tap(withRepository({}, {}, outside), () => TestClock.adjust("2 minutes"));
+
+  it.effect("answers with the row its fetch left, and within a minute fetches nothing", () =>
+    Effect.gen(function* () {
+      const { hold, letGo, entered, gitWaits } = gates("fetch");
+      const { quark, repository, origin } = yield* stale({ gitWaits });
+      const { id } = repository;
+      yield* commit(origin, { "README.md": "newer\n" });
+      entered.length = 0;
+      yield* hold("fetch");
+      // Two at once: the second waits for the first's fetch.
+      const refreshing = yield* Effect.forkChild(
+        Effect.all(
+          [
+            quark.agent.call(repositoriesService.refresh, { id }),
+            quark.agent.call(repositoriesService.refresh, { id }),
+          ],
+          { concurrency: 2 },
+        ),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 1);
+      assert.isUndefined(refreshing.pollUnsafe());
+      yield* letGo("fetch");
+      const [first, second] = yield* Fiber.join(refreshing);
+      assert.isTrue(first.fetched);
+      assert.strictEqual(first.repository.commit, git(origin, "rev-parse", "HEAD"));
+      assert.deepStrictEqual(first.repository.state, { _tag: "cloned" });
+      assert.deepStrictEqual(second, first);
+      const again = yield* quark.agent.call(repositoriesService.refresh, { id });
+      assert.deepStrictEqual(again, {
+        fetched: false,
+        recent: first.repository.fetchedAt ?? 0,
+        repository: first.repository,
+      });
+      assert.lengthOf(entered, 1);
+    }),
+  );
+
+  it.effect("a fetch that fails is answered with Git's reason, and as an old one after", () =>
+    Effect.gen(function* () {
+      let down = true;
+      const { hold, letGo, gitWaits } = gates("fetch");
+      const { quark, repository } = yield* stale({
+        gitWaits,
+        gitFails: (args) => (down && args[0] === "fetch" ? "fatal: the host hung up" : undefined),
+      });
+      const { id } = repository;
+      const answer = yield* quark.agent.call(repositoriesService.refresh, { id });
+      assert.isFalse(answer.fetched);
+      assert.notProperty(answer, "recent");
+      assert.strictEqual(answer.repository.state._tag, "failed");
+      assert.include(JSON.stringify(answer.repository.state), "the host hung up");
+      assert.isNotNull(answer.repository.commit);
+      // Asked again at once, the same failure says it is from the last try.
+      const tried = (yield* quark.read(repositoriesService.syncRecords))[id]?.failure?.at;
+      yield* TestClock.adjust("20 seconds");
+      down = false;
+      const again = yield* quark.agent.call(repositoriesService.refresh, { id });
+      assert.deepStrictEqual(again, { ...answer, recent: tried ?? 0 });
+      // The person's own fetch, under way within that minute, is waited for.
+      yield* hold("fetch");
+      yield* quark.call(repositoriesService.retry, { id });
+      const refreshing = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.refresh, { id }),
+      );
+      yield* moment;
+      yield* letGo("fetch");
+      const fetched = yield* Fiber.join(refreshing);
+      assert.isTrue(fetched.fetched);
+      assert.notProperty(fetched, "recent");
+    }),
+  );
+
+  it.effect("a call cancelled while it waits leaves its fetch going", () =>
+    Effect.gen(function* () {
+      const { hold, letGo, gitWaits } = gates("fetch");
+      const { quark, repository, origin } = yield* stale({ gitWaits });
+      yield* commit(origin, { "README.md": "newer\n" });
+      yield* hold("fetch");
+      const refreshing = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.refresh, { id: repository.id }),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 1);
+      yield* moment;
+      yield* Fiber.interrupt(refreshing);
+      yield* letGo("fetch");
+      yield* quiet(quark);
+      const { repositories } = yield* quark.agent.call(repositoriesService.listRepositories, {});
+      assert.strictEqual(repositories[0]?.commit, git(origin, "rev-parse", "HEAD"));
+    }),
+  );
+
+  it.effect("a first clone cancelled while it waits is said to be", () =>
+    Effect.gen(function* () {
+      const source = yield* originRepo();
+      const { hold, gitWaits } = gates("clone");
+      yield* hold(source);
+      const { quark } = yield* startCode({ gitWaits }, allowing);
+      const { id } = yield* quark.call(repositoriesService.clone, { source });
+      const refreshing = yield* Effect.forkChild(
+        Effect.flip(quark.agent.call(repositoriesService.refresh, { id })),
+      );
+      yield* moment;
+      yield* quark.call(repositoriesService.cancelClone, { id });
+      assert.strictEqual((yield* Fiber.join(refreshing))._tag, "FIRST_CLONE_CANCELLED");
+    }),
+  );
+
+  it.effect("answers within its hour while the fetch goes on; one not in Code is refused", () =>
+    Effect.gen(function* () {
+      const { hold, letGo, entered, reached, gitWaits } = gates("fetch");
+      const { quark, repository } = yield* stale({ gitWaits });
+      const { id } = repository;
+      entered.length = 0;
+      yield* hold("fetch");
+      const refreshing = yield* Effect.forkChild(
+        quark.agent.call(repositoriesService.refresh, { id }),
+      );
+      yield* quark.until(repositoriesService.progress, (all) => all.length === 1);
+      yield* reached("fetch");
+      const answer = yield* untilAnswered(refreshing);
+      assert.isFalse(answer.fetched);
+      assert.strictEqual(answer.repository.state._tag, "fetching");
+      yield* letGo("fetch");
+      yield* quiet(quark);
+      const { repositories } = yield* quark.agent.call(repositoriesService.listRepositories, {});
+      assert.isAbove(repositories[0]?.fetchedAt ?? 0, answer.repository.fetchedAt ?? 0);
+      const gone = yield* Effect.flip(
+        quark.agent.call(repositoriesService.refresh, { id: "raaaaaaaaaaa" }),
+      );
+      assert.strictEqual(gone._tag, "REPOSITORY_NOT_FOUND");
     }),
   );
 });
