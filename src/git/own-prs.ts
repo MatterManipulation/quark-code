@@ -3,15 +3,22 @@
 // settling don't wait for a window to look. A thread that pushed nothing
 // costs no Git process and no request: a push leaves origin's branch in the
 // clone's files. What was pushed and has none is asked for through the
-// lane, at its pace, and only so often until the next push.
+// lane, at its pace, and only so often until the next push. A look that
+// failed isn't one of those: while a host is limited or out of reach the
+// lane's own hold paces them, and one it refused leaves the repository alone.
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Agents } from "@matter/sdk/backend";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { localGitDir } from "../domain/checkpoints/capture.ts";
+import type { HostFailure } from "../domain/hosts/failures.ts";
+import { repoSlug } from "../domain/hosts/repo.ts";
 import { READ_GAP } from "../domain/prs/lane.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { logged } from "../jobs.ts";
@@ -22,9 +29,22 @@ import type { Membership } from "../stored/threads.ts";
 import { Threads } from "../threads/threads.ts";
 import { type gitActs, hostRepo } from "./acts.ts";
 
-/** Looks for one pushed commit's pull request, at most: two a turn's end, so
- * five turns that go on without a push. A new push starts them again. */
+/** Looks a host answers for one pushed commit's pull request, at most: two a
+ * turn's end, so five turns that go on without a push. A new push starts them
+ * again. */
 const LOOKS = 10;
+/** Looks under way at once, all threads together: many turns that end at once
+ * by a slow host leave the rest of its places to the person's own reads. */
+const AT_ONCE = 2;
+/** How long a repository whose host refused a look is left, by every thread:
+ * asking again can't help until the person mends the sign-in, or the host
+ * itself. A new connection starts afresh. */
+const REFUSED_MS = 15 * 60_000;
+
+/** Whether the lane paces asking again by itself: the host gave no answer, so
+ * it holds the whole host, or the read was dropped as its sign-in changed. */
+const unanswered = ({ _tag }: HostFailure) =>
+  _tag === "RATE_LIMITED" || _tag === "HOST_UNREACHABLE" || _tag === "PR_READ_EXPIRED";
 
 /** One of Git's own files; none when it isn't there. */
 const fileOf = (path: string) => Effect.promise(() => readFile(path).catch(() => null));
@@ -54,6 +74,19 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
   const connections = yield* Connections;
   /** What each membership was last looked for at, and how often. */
   const looked = new Map<MembershipId, { readonly at: string; readonly looks: number }>();
+  /** Until when each repository is left, by the connection it was refused. */
+  const refused = new Map<string, number>();
+  const scope = yield* Effect.scope;
+  const places = yield* Semaphore.make(AT_ONCE);
+  /** Runs `work` in a place it holds until it ends: a newer turn's end stops
+   * the wait for it, but not the lane's request, which would then be one more. */
+  const placed = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+    Effect.uninterruptibleMask((restore) =>
+      restore(places.take(1)).pipe(
+        Effect.andThen(Effect.forkIn(Effect.ensuring(work, places.release(1)), scope)),
+        Effect.flatMap((running) => restore(Fiber.join(running))),
+      ),
+    );
 
   /** Looks for one repository's: whether it is worth another look. */
   const lookFor = Effect.fnUntraced(function* (threadId: ThreadId, membership: Membership) {
@@ -62,7 +95,11 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
     const input = { threadId, membershipId: id };
     const there = yield* acts.at(input);
     const repo = hostRepo(there.repository);
-    if (repo === null || Option.isNone(yield* connections.of(repo.host))) return false;
+    if (repo === null) return false;
+    const connection = yield* connections.of(repo.host);
+    if (Option.isNone(connection)) return false;
+    const asked = `${connection.value.id} ${repoSlug(repo)}`;
+    if ((refused.get(asked) ?? 0) > (yield* Clock.currentTimeMillis)) return false;
     const pushed = yield* pushedFrom(there.worktree);
     if (pushed === null || (yield* acts.keptFrom(id, pushed.branch)) !== null) return false;
     const at = `${pushed.branch} ${pushed.commit}`;
@@ -73,8 +110,14 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
     // The look goes by the branch the thread's row says: one the agent
     // switched to in its turn is written there first.
     if (pushed.branch !== worktree.branch) yield* acts.readAndKeep(input);
-    for (const { failure } of yield* acts.discoverPrs(input))
-      yield* Effect.logInfo("A turn's pull request couldn't be looked for", failure);
+    const [failed] = yield* acts.discoverPrs(input);
+    if (failed !== undefined) {
+      yield* Effect.logInfo("A turn's pull request couldn't be looked for", failed.failure);
+      looked.set(id, { at, looks });
+      if (!unanswered(failed.failure))
+        refused.set(asked, (yield* Clock.currentTimeMillis) + REFUSED_MS);
+      return false;
+    }
     return (yield* acts.keptFrom(id, pushed.branch)) === null;
   });
 
@@ -84,7 +127,7 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
     const again = yield* Effect.forEach(
       thread.repositories,
       (membership) =>
-        lookFor(thread.id, membership).pipe(
+        placed(lookFor(thread.id, membership)).pipe(
           // One that can't be read holds no other up.
           Effect.catchCause((cause) =>
             Effect.as(Effect.logWarning("A turn's pull request wasn't looked for", cause), false),

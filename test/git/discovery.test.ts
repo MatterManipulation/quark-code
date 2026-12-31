@@ -5,13 +5,14 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { TestClock } from "effect/testing";
 import { gitService } from "../../src/git/service.ts";
 import { connectionsService, repositoriesService } from "../../src/repositories/service.ts";
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { tempDir } from "../domain/testing.ts";
+import { type Recorded, tempDir } from "../domain/testing.ts";
 import { connected, type Outside } from "../harness.ts";
 import { eventually } from "../prs/prs-testing.ts";
 import {
@@ -232,7 +233,7 @@ describe("A pull request the agent opened itself", () => {
     });
 
   /** A thread on GitHub's acme/app, whose host lists what `answers` says. */
-  const answers: Record<string, string | { body: string }> = {};
+  const answers: Record<string, string | Recorded> = {};
   let statusRuns = 0;
   const github = Effect.gen(function* () {
     for (const url of Object.keys(answers)) delete answers[url];
@@ -349,17 +350,131 @@ describe("A pull request the agent opened itself", () => {
     }),
   );
 
-  it.effect("asks nothing while no host is connected", () =>
+  /** Turns that end two minutes apart: past the second look, were there one. */
+  const turnsApart = (code: Effect.Success<typeof github>, count: number) =>
+    Effect.gen(function* () {
+      for (let n = 0; n < count; n += 1) {
+        yield* turnOf(code, code.id);
+        yield* settling;
+        yield* TestClock.adjust("2 minutes");
+        yield* settling;
+      }
+    });
+
+  it.effect("is looked for two at a time, which leaves the person's own look its place", () =>
+    Effect.gen(function* () {
+      const code = yield* github;
+      const gate = yield* Deferred.make<void>();
+      const all = [{ at: code.at, worktree: code.worktree }];
+      for (let n = 2; n <= 10; n += 1) all.push(yield* threadIn(code.quark, code.repository.id));
+      const own = yield* threadIn(code.quark, code.repository.id);
+      answers[openPulls("code/fix-login-11")] = { body: "[]" };
+      const branches = all.map((_, n) => (n === 0 ? "code/fix-login" : `code/fix-login-${n + 1}`));
+      // A host that hangs, for as long as the gate is shut.
+      for (const branch of branches)
+        answers[openPulls(branch)] = { body: "[]", wait: Deferred.await(gate) };
+      for (const { at, worktree } of all)
+        yield* turnOf(code, at.threadId, pushes(worktree, code.origin));
+      yield* eventually(() => code.lookups() === 2, "Two looks");
+      // Turns that end again leave the looks under way theirs.
+      for (const { at } of all) yield* turnOf(code, at.threadId);
+      yield* settling;
+      assert.strictEqual(code.lookups(), 2);
+      yield* code.quark.call(gitService.discoverPrs, { threadId: own.at.threadId, again: true });
+      assert.strictEqual(code.lookups(), 3);
+      yield* Deferred.succeed(gate, undefined);
+      yield* eventually(() => code.lookups() === 11, "Every thread's look");
+    }),
+  );
+
+  it.effect("is found after a limit that outlasted ten looks, none of which counted", () =>
+    Effect.gen(function* () {
+      const code = yield* github;
+      answers[openPulls("code/fix-login")] = {
+        status: 429,
+        headers: { "retry-after": "30" },
+        body: '{"message":"Slow down"}',
+      };
+      yield* turnOf(code, code.id, pushes(code.worktree, code.origin));
+      yield* eventually(() => code.lookups() === 1, "The first look");
+      yield* settling;
+      // No second look follows one that failed.
+      yield* TestClock.adjust("2 minutes");
+      yield* settling;
+      assert.strictEqual(code.lookups(), 1);
+      yield* turnsApart(code, 11);
+      assert.strictEqual(code.lookups(), 12);
+      answers[openPulls("code/fix-login")] = "github/pulls-list.json";
+      yield* turnOf(code, code.id);
+      yield* eventually(
+        () => Effect.map(code.known, (number) => number === 15001),
+        "The agent's pull request being kept",
+      );
+    }),
+  );
+
+  for (const [refusal, answer] of Object.entries({
+    "a missing scope": {
+      status: 403,
+      headers: { "x-accepted-github-permissions": "pull_requests=read" },
+      body: '{"message":"Resource not accessible by personal access token"}',
+    },
+    "a repository it can't see": { status: 404, body: '{"message":"Not Found"}' },
+    "a refused sign-in": { status: 401, body: '{"message":"Bad credentials"}' },
+  } satisfies Record<string, Recorded>))
+    it.effect(`is asked for once in fifteen minutes past ${refusal}, until it is mended`, () =>
+      Effect.gen(function* () {
+        const code = yield* github;
+        const other = yield* threadIn(code.quark, code.repository.id);
+        answers[openPulls("code/fix-login")] = answer;
+        answers[openPulls("code/fix-login-2")] = answer;
+        yield* turnOf(code, code.id, pushes(code.worktree, code.origin));
+        yield* eventually(() => code.lookups() === 1, "The first look");
+        yield* turnsApart(code, 6);
+        // The repository's other threads would hear the same.
+        yield* turnOf(code, other.at.threadId, pushes(other.worktree, code.origin));
+        yield* settling;
+        assert.strictEqual(code.lookups(), 1);
+        yield* TestClock.adjust("4 minutes");
+        yield* turnOf(code, code.id);
+        yield* eventually(() => code.lookups() === 2, "A look fifteen minutes on");
+        yield* settling;
+        // Connected anew, it is asked at the next turn's end.
+        answers[openPulls("code/fix-login")] = "github/pulls-list.json";
+        const { id } = connected(
+          yield* code.quark.call(connectionsService.connect, { way: "github-gh" }),
+        );
+        yield* code.quark.until(connectionsService.checking, (ids) => !ids.includes(id));
+        yield* turnOf(code, code.id);
+        yield* eventually(
+          () => Effect.map(code.known, (number) => number === 15001),
+          "The agent's pull request being kept",
+        );
+      }),
+    );
+
+  it.effect("asks nothing, nor runs Git, while no host is connected", () =>
     Effect.gen(function* () {
       const code = yield* github;
       const [connection] = yield* code.quark.read(connectionsService.connections);
       if (connection === undefined) throw new Error("no connection");
       yield* code.quark.call(connectionsService.remove, { id: connection.id });
       const before = code.sent.length;
-      yield* turnOf(code, code.id, pushes(code.worktree, code.origin));
+      statusRuns = 0;
+      // On a branch of the agent's own, which a look would read with Git first.
+      yield* turnOf(
+        code,
+        code.id,
+        Effect.suspend(() => {
+          git(code.worktree, "switch", "--quiet", "-c", "feat/own");
+          return pushes(code.worktree, code.origin);
+        }),
+      );
+      yield* settling;
       yield* TestClock.adjust("2 minutes");
       yield* settling;
       assert.strictEqual(code.sent.length, before);
+      assert.strictEqual(statusRuns, 0);
     }),
   );
 
