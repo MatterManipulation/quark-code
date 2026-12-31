@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With many pull requests on GitHub, **Watch PR** usually wakes the agent within two minutes of the checks ending, where it could take an hour, and the thread list follows changes as soon.
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."

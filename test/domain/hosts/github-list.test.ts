@@ -198,7 +198,13 @@ describe("GitHub's badges for the background's light read", () => {
   it.effect("reads each state in one request, each at its place, null for one it can't find", () =>
     Effect.gen(function* () {
       const pull = (state: string, isDraft = false) => ({
-        pullRequest: { title: `${state} one`, state, isDraft },
+        pullRequest: {
+          title: `${state} one`,
+          state,
+          isDraft,
+          updatedAt: "2026-11-18T10:00:00Z",
+          commits: { nodes: [{ commit: { oid: "abc1234", statusCheckRollup: null } }] },
+        },
       });
       const data = {
         p0: pull("OPEN"),
@@ -214,7 +220,8 @@ describe("GitHub's badges for the background's light read", () => {
         credential,
         [1, 2, 3, 4, 5].map((number) => ({ repo, number })),
       ).pipe(Effect.provide(layer));
-      assert.deepStrictEqual(badges, [
+      const shown = badges.map((said) => said && { title: said.title, state: said.state });
+      assert.deepStrictEqual(shown, [
         { title: "OPEN one", state: "open" },
         null,
         { title: "OPEN one", state: "draft" },
@@ -222,7 +229,67 @@ describe("GitHub's badges for the background's light read", () => {
         { title: "CLOSED one", state: "closed" },
       ]);
       assert.lengthOf(sent, 1);
-      assert.include(JSON.stringify(sent[0]?.body), "{title state isDraft}");
+      assert.include(
+        JSON.stringify(sent[0]?.body),
+        "{title state isDraft updatedAt commits(last:1){nodes{commit{oid statusCheckRollup{state contexts{checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}}}",
+      );
+    }),
+  );
+
+  it.effect("marks a change of its checks, head, state or time, and the end of a failed run", () =>
+    Effect.gen(function* () {
+      const counts = (states: Record<string, number>) =>
+        Object.entries(states).map(([state, count]) => ({ state, count }));
+      const markOf = (
+        over: object = {},
+        state = "PENDING",
+        runs: Record<string, number> = { IN_PROGRESS: 2, SUCCESS: 1 },
+        statuses: Record<string, number> | null = null,
+        oid = "abc1234",
+      ) => {
+        const rollup = {
+          state,
+          contexts: {
+            checkRunCountsByState: counts(runs),
+            statusContextCountsByState: statuses && counts(statuses),
+          },
+        };
+        const pullRequest = {
+          title: "One",
+          state: "OPEN",
+          isDraft: false,
+          updatedAt: "2026-11-18T10:00:00Z",
+          commits: { nodes: [{ commit: { oid, statusCheckRollup: rollup } }] },
+          ...over,
+        };
+        const { layer } = replay({
+          [GRAPHQL]: { body: JSON.stringify({ data: { p0: { pullRequest } } }) },
+        });
+        const repo = { host: "github.com", owner: ME, name: "review-sandbox" } as const;
+        return badgesOf(credential, [{ repo, number: 1 }]).pipe(
+          Effect.map(([said]) => said?.mark),
+          Effect.provide(layer),
+        );
+      };
+      const running = yield* markOf();
+      // One more job of many passing is no news: a long run buys no read a minute.
+      assert.strictEqual(yield* markOf({}, "PENDING", { IN_PROGRESS: 1, SUCCESS: 2 }), running);
+      // GitHub says failed at the first failure; the run's end is another mark still.
+      const failing = yield* markOf({}, "FAILURE", { QUEUED: 1, FAILURE: 1 });
+      const reported = yield* markOf({}, "FAILURE", { FAILURE: 1 }, { PENDING: 1 });
+      const failed = yield* markOf({}, "FAILURE", { QUEUED: 0, FAILURE: 1, SUCCESS: 1 });
+      assert.strictEqual(reported, failing);
+      const marks = [
+        running,
+        failing,
+        failed,
+        yield* markOf({ updatedAt: "2026-11-18T10:01:00Z" }),
+        yield* markOf({ isDraft: true }),
+        yield* markOf({ state: "MERGED" }),
+        yield* markOf({}, "PENDING", undefined, null, "def5678"),
+        yield* markOf({ commits: { nodes: [{ commit: { oid: "a", statusCheckRollup: null } }] } }),
+      ];
+      assert.strictEqual(new Set(marks).size, marks.length);
     }),
   );
 });

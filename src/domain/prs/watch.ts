@@ -166,7 +166,7 @@ const allPassed = (checks: readonly Check[]) =>
 /** Whether a read still shows what `passed` told: every check, or every required one. */
 const stillPassed = (checks: readonly Check[], required: boolean) =>
   required ? allPassed(checks.filter((check) => check.required === true)) : allPassed(checks);
-const finished = (checks: readonly Check[]) =>
+export const finished = (checks: readonly Check[]) =>
   checks.length > 0 && checks.every((check) => check.state !== "pending");
 
 /** What waits to be told of `key`'s failed checks, as this read shows them:

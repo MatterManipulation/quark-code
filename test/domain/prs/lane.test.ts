@@ -328,7 +328,11 @@ describe("The pull request lane", () => {
         prBadges: (refs) =>
           Effect.sync(() => {
             asks.push(refs.map((pr) => pr.number));
-            return refs.map((pr) => ({ title: `Badge ${pr.number}`, state: stateOf(pr) }));
+            return refs.map((pr) => ({
+              title: `Badge ${pr.number}`,
+              state: stateOf(pr),
+              mark: stateOf(pr),
+            }));
           }),
       },
     );
@@ -981,7 +985,7 @@ it.effect("a push or a new sign-in drops a badge, and a light answer from before
             yield* Deferred.succeed(entered, undefined);
             yield* Deferred.await(release);
           }
-          return refs.map(() => ({ title: "Before", state: "open" as const }));
+          return refs.map(() => ({ title: "Before", state: "open" as const, mark: "" }));
         }),
     },
   );
@@ -1021,7 +1025,9 @@ it.effect("reads one pushed to after it merged in its turn, not each minute for 
     undefined,
     {
       prBadges: (refs) =>
-        Effect.sync(() => refs.map((pr) => ({ title: "Light", state: stateOf(pr) }))),
+        Effect.sync(() =>
+          refs.map((pr) => ({ title: "Light", state: stateOf(pr), mark: stateOf(pr) })),
+        ),
     },
   );
   return Effect.gen(function* () {
@@ -1042,6 +1048,174 @@ it.effect("reads one pushed to after it merged in its turn, not each minute for 
     yield* lane.hold(ref(21), "kept");
     yield* minutes(1);
     assert.include(host.asked, prKey(ref(21)));
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+/** Twenty held on GitHub, each read in its turn already, #6 the last: `checks`
+ * and `mark` say what a read and the light read find of one. */
+const twentyHeld = (
+  holder: "watch" | "kept",
+  checks: (pr: PrRef) => Check["state"],
+  mark: (pr: PrRef) => string,
+) => {
+  const host = hostsOf(
+    (pr) =>
+      Effect.sync(() => ({
+        ...statusOf(pr),
+        checks: [{ name: "ci", state: checks(pr), url: null }],
+      })),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.sync(() =>
+          refs.map((pr) => ({ title: "Light", state: "open" as const, mark: mark(pr) })),
+        ),
+    },
+  );
+  const held = Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (let number = 1; number <= 20; number += 1) yield* lane.hold(ref(number), holder);
+    for (let tick = 0; tick < 25; tick += 1) yield* minutes(1);
+    return lane;
+  });
+  const readsOf = (number: number) => host.asked.filter((key) => key === prKey(ref(number))).length;
+  return { host, held, readsOf };
+};
+
+it.effect("reads one whose checks ended at once, and for Watch once more a minute later", () =>
+  Effect.gen(function* () {
+    for (const [holder, reads] of [
+      ["watch", 2],
+      ["kept", 1],
+    ] as const) {
+      let ended = false;
+      const isDone = (pr: PrRef) => ended && pr.number === 5;
+      const { host, held, readsOf } = twentyHeld(
+        holder,
+        (pr) => (isDone(pr) ? "failed" : "pending"),
+        (pr) => String(isDone(pr)),
+      );
+      yield* Effect.gen(function* () {
+        yield* held;
+        // First marks buy no reads: a start is a turn's read a minute, no more.
+        assert.lengthOf(host.asked, 26);
+        host.asked.length = 0;
+        ended = true;
+        yield* minutes(1);
+        assert.strictEqual(readsOf(5), 1);
+        yield* minutes(1);
+        assert.strictEqual(readsOf(5), reads);
+        for (let tick = 0; tick < 8; tick += 1) yield* minutes(1);
+        assert.strictEqual(readsOf(5), reads);
+        assert.lengthOf(host.asked, 10 + reads);
+      }).pipe(Effect.scoped, Effect.provide(host.layer));
+    }
+  }),
+);
+
+it.effect("reads one once for a change, even where the read finds its checks still running", () => {
+  let changed = false;
+  const { host, held, readsOf } = twentyHeld(
+    "watch",
+    () => "pending",
+    (pr) => String(changed && pr.number === 5),
+  );
+  return Effect.gen(function* () {
+    yield* held;
+    host.asked.length = 0;
+    changed = true;
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    assert.strictEqual(readsOf(5), 1);
+    assert.lengthOf(host.asked, 11);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("keeps everyone's turn while two change every minute, and reads a third at once", () => {
+  let minute = 0;
+  let changed = false;
+  const { host, held, readsOf } = twentyHeld(
+    "watch",
+    () => "pending",
+    (pr) => (pr.number > 18 ? String(minute) : String(changed && pr.number === 5)),
+  );
+  return Effect.gen(function* () {
+    yield* held;
+    host.asked.length = 0;
+    // Twenty turns read each of the twenty once without the two: no fewer now.
+    for (; minute < 20; minute += 1) yield* minutes(1);
+    assert.strictEqual(new Set(host.asked).size, 20);
+    assert.isAtMost(host.asked.length, 40);
+    host.asked.length = 0;
+    changed = true;
+    yield* minutes(1);
+    assert.strictEqual(readsOf(5), 1);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("reads again one that changed while a read of it was under way", () => {
+  const entered = Deferred.makeUnsafe<void>();
+  const release = Deferred.makeUnsafe<void>();
+  let changed = false;
+  let holding = false;
+  const host = hostsOf(
+    (pr) =>
+      Effect.gen(function* () {
+        if (!holding || pr.number !== 3) return statusOf(pr);
+        holding = false;
+        yield* Deferred.succeed(entered, undefined);
+        yield* Deferred.await(release);
+        return statusOf(pr);
+      }),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.sync(() =>
+          refs.map((pr) => ({
+            title: "Light",
+            state: "open" as const,
+            mark: String(changed && pr.number === 3),
+          })),
+        ),
+    },
+  );
+  return Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (let number = 1; number <= 9; number += 1) yield* lane.hold(ref(number), "kept");
+    for (let tick = 0; tick < 4; tick += 1) yield* minutes(1);
+    holding = true;
+    const asked = yield* Effect.forkChild(lane.refresh(ref(3), "now"));
+    yield* Deferred.await(entered);
+    changed = true;
+    // The light read hears of the change and has it read; then the older read lands.
+    yield* minutes(1);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(asked);
+    host.asked.length = 0;
+    for (let tick = 0; tick < 2; tick += 1) yield* minutes(1);
+    assert.include(host.asked, prKey(ref(3)));
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("a push forgets the second read its last head's ended checks waited for", () => {
+  let ended = false;
+  const { host, held, readsOf } = twentyHeld(
+    "watch",
+    (pr) => (ended && pr.number === 5 ? "passed" : "pending"),
+    (pr) => String(ended && pr.number === 5),
+  );
+  return Effect.gen(function* () {
+    const lane = yield* held;
+    ended = true;
+    yield* minutes(1);
+    // The host goes on answering the head the push replaced.
+    yield* lane.invalidate(ref(5), "pushed");
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    host.asked.length = 0;
+    for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
+    assert.isAtMost(readsOf(5), 1);
+    assert.lengthOf(host.asked, 10);
   }).pipe(Effect.scoped, Effect.provide(host.layer));
 });
 
