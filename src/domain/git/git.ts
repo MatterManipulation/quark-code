@@ -124,6 +124,8 @@ export const SUBCOMMANDS = {
   "check-attr": "reads",
   "check-ref-format": "reads",
   config: "reads",
+  // Trees alone, never a worktree's files.
+  "diff-tree": "reads",
   "for-each-ref": "reads",
   "ls-files": "reads",
   "ls-tree": "reads",
@@ -293,6 +295,8 @@ export interface GitCall {
   /** Such as GIT_INDEX_FILE, for a private index. */
   readonly env?: Readonly<Record<string, string>>;
   readonly limit?: number;
+  /** What the command reads from its input (`--stdin`); none otherwise. */
+  readonly input?: string;
   /** Exit codes that are answers, not failures (as 1 is for `merge-base --is-ancestor`). */
   readonly ok?: readonly number[];
   /** The person's hooks and signing apply, as they do in their terminal. */
@@ -498,6 +502,7 @@ export class Git extends Context.Service<
             const program = yield* programs
               .command("git", [...settingsFor(args, call), ...guarded(args)], {
                 cwd: call.cwd,
+                ...(call.input === undefined ? {} : { input: call.input }),
                 env: {
                   // The quark's environment names no repository of its own.
                   GIT_DIR: undefined,

@@ -131,6 +131,12 @@ export type PrStatus = typeof PrStatus.Type;
 export const PrBadge = Schema.Struct({ title: Schema.String, state: PrState });
 export type PrBadge = typeof PrBadge.Type;
 
+/** What the light read says of a pull request: its badge, and a mark that is
+ * another one once something changed on the host. The mark stays in the lane. */
+export interface PrLight extends PrBadge {
+  readonly mark: string;
+}
+
 /** A pull request on GitHub. */
 export type GitHubPrRef = PrRef & { readonly repo: { readonly host: "github.com" } };
 

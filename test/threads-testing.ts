@@ -3,7 +3,7 @@
 // database read, or changed while Code is stopped.
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { GenerateUnavailable } from "@matter/sdk";
+import { type AgentStanding, GenerateUnavailable } from "@matter/sdk";
 import type { PersonOptions } from "@matter/testing";
 import Database from "better-sqlite3";
 import * as Deferred from "effect/Deferred";
@@ -162,6 +162,13 @@ export const running = (quark: Code, key: string, now: boolean) =>
   quark.until(threadsService.agents, (agents) => {
     const agent = agents[key];
     return agent?._tag === "open" && agent.running === now;
+  });
+
+/** Waits until Code has heard the agent stand so, or at rest (null). */
+export const standsSo = (quark: Code, key: string, standing: AgentStanding | null) =>
+  quark.until(threadsService.agents, (agents) => {
+    const agent = agents[key];
+    return agent?._tag === "open" && agent.standing === standing;
   });
 
 /** A thread whose agent wrote `a.txt` in two turns, each checked at its start and end. */
