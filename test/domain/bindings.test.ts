@@ -9,13 +9,14 @@ import { Programs } from "../../src/domain/programs.ts";
 
 const layer = programs.pipe(Layer.provide(testProcesses));
 
-/** Runs `script` in Node, given `input`, to its end. */
+/** Runs `script` in Node, given `input`, to its end. Matter's kit runs tests in
+ * Electron, which is Node only when told so, and the broker drops that word. */
 const ran = (script: string, input?: string) =>
   Effect.scoped(
     Effect.gen(function* () {
       const program = yield* (yield* Programs).command(
-        process.execPath,
-        ["-e", script],
+        "env",
+        ["ELECTRON_RUN_AS_NODE=1", process.execPath, "-e", script],
         input === undefined ? {} : { input },
       );
       const [stdout, stderr, ended] = yield* Effect.all(
