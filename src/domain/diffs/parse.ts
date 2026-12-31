@@ -73,6 +73,34 @@ export function parseRawAndNumstat(combined: string): {
   return { entries, counts };
 }
 
+/** A pair's line in `diff-tree --stdin`'s output, before its files. No file's
+ * own line reads as one: that starts with its counts. */
+const PAIR = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64})\n/;
+/** A rename's counts, whose two paths are the fields after it. */
+const RENAMED = /^[\d-]+\t[\d-]+\t$/;
+
+/** `git diff-tree --stdin --numstat -z` over pairs of trees: each pair's files
+ * as `parseNumstat` reads them, by `<from> <to>`. Git leaves out a pair it
+ * couldn't read, and still exits 0. */
+export function parsePairs(out: string): Map<string, ReturnType<typeof parseNumstat>> {
+  const pairs = new Map<string, string[]>();
+  const fields = out.split("\0");
+  let files: string[] = [];
+  for (let at = 0; at < fields.length; ) {
+    let field = fields[at] ?? "";
+    // A pair with nothing changed is its line alone, right before the next one's.
+    for (let pair = PAIR.exec(field); pair !== null; pair = PAIR.exec(field)) {
+      field = field.slice(pair[0].length);
+      files = [];
+      pairs.set(`${pair[1]} ${pair[2]}`, files);
+    }
+    const taken = RENAMED.test(field) ? 3 : 1;
+    files.push(field, ...fields.slice(at + 1, at + taken));
+    at += taken;
+  }
+  return new Map([...pairs].map(([pair, own]) => [pair, parseNumstat(own.join("\0"))]));
+}
+
 export function kindOf(
   entry: RawEntry,
   counted: { additions: number; deletions: number } | null | undefined,
