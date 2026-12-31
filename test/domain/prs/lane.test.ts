@@ -343,7 +343,7 @@ describe("The pull request lane", () => {
       for (const number of [1, 2, 3, 4]) yield* lane.hold(ref(number), "watch");
       yield* lane.hold(ref(9, bb), "watch");
       yield* minutes(1);
-      // Bitbucket's is never asked of, nor one a summary was just read of.
+      // Not one a summary was just read of, so Bitbucket's one is never asked of.
       assert.deepStrictEqual(asks.at(-1), [1, 3, 4]);
       const reads = yield* readNow;
       assert.deepStrictEqual(reads.get(prKey(ref(4)))?.badge, { title: "Badge 4", state: "open" });
@@ -1430,4 +1430,213 @@ it("does not let active Watches starve a newly kept pull request's first read", 
     180_000,
   );
   assert.strictEqual(Option.getOrThrow(picked).ref.number, 5);
+});
+
+/** Forty held on `repo`, each read in its turn already; `gone` merge when
+ * `merge` runs. `fails` answers a read in its place. */
+const fortyHeld = (
+  repo: HostRepo,
+  gone: readonly number[],
+  fails: (pr: PrRef) => HostFailure | undefined = () => undefined,
+) => {
+  const merged = new Set<number>();
+  const stateOf = (pr: PrRef): PrState => (merged.has(pr.number) ? "merged" : "open");
+  let running = 0;
+  const most = { atOnce: 0 };
+  const host = hostsOf(
+    (pr) =>
+      Effect.gen(function* () {
+        running += 1;
+        most.atOnce = Math.max(most.atOnce, running);
+        yield* Effect.yieldNow;
+        running -= 1;
+        const failure = fails(pr);
+        return failure === undefined ? statusOf(pr, stateOf(pr)) : yield* failure;
+      }),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.sync(() =>
+          refs.map((pr) => ({ title: "Light", state: stateOf(pr), mark: stateOf(pr) })),
+        ),
+    },
+  );
+  const held = Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (let number = 1; number <= 40; number += 1) yield* lane.hold(ref(number, repo), "kept");
+    for (let tick = 0; tick < 45; tick += 1) yield* minutes(1);
+    host.asked.length = 0;
+    for (const number of gone) merged.add(number);
+  });
+  const readsOf = (number: number) =>
+    host.asked.filter((key) => key === prKey(ref(number, repo))).length;
+  return { host, held, readsOf, most };
+};
+const upTo = (last: number) => Array.from({ length: last }, (_, at) => at + 1);
+
+it.effect("reads all that merged at once, a few side by side, and none of them again", () => {
+  const gone = upTo(20).map((number) => number + 15);
+  const { host, held, readsOf, most } = fortyHeld(gh, gone);
+  return Effect.gen(function* () {
+    yield* held;
+    yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+    assert.isAtMost(most.atOnce, 4);
+    for (let tick = 0; tick < 60; tick += 1) yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+    // A turn's read a minute, and at most one of the merged was its first turn.
+    assert.isAtMost(host.asked.length, 61 + gone.length);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("stops reading the merged ones once the host limits Code, and reads them after", () => {
+  const gone = upTo(20).map((number) => number + 15);
+  let limited = false;
+  const { host, held, readsOf } = fortyHeld(gh, gone, (pr) =>
+    limited && gone.includes(pr.number)
+      ? new RateLimited({ host: "github.com", retryAt: 60 * 60_000 })
+      : undefined,
+  );
+  return Effect.gen(function* () {
+    yield* held;
+    limited = true;
+    yield* minutes(1);
+    // Those already side by side fail together; the rest aren't sent.
+    assert.isAtMost(host.asked.length, 5);
+    limited = false;
+    host.asked.length = 0;
+    for (let tick = 0; tick < 16; tick += 1) yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+/** Held on Bitbucket, each read in its turn already: what each light request asked of. */
+const onBitbucket = (held: readonly PrRef[], refuses: (pr: PrRef) => boolean = () => false) => {
+  const marks = new Map<string, string>();
+  const asks: PrRef[][] = [];
+  const host = hostsOf((pr) => Effect.succeed(statusOf(pr)), undefined, undefined, {
+    prBadges: (refs) =>
+      Effect.suspend(() => {
+        asks.push([...refs]);
+        return refs.some(refuses)
+          ? Effect.fail(new NotOnHost({ host: "bitbucket.org" }))
+          : Effect.succeed(
+              refs.map((pr) => ({
+                title: "Light",
+                state: "open" as const,
+                mark: marks.get(prKey(pr)) ?? "",
+              })),
+            );
+      }),
+  });
+  const settled = Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (const pr of held) yield* lane.hold(pr, "kept");
+    for (let tick = 0; tick < held.length + 15; tick += 1) yield* minutes(1);
+    host.asked.length = 0;
+    asks.length = 0;
+  });
+  return { host, settled, asks, marks };
+};
+const site = (n: number): HostRepo => ({ ...bb, name: `site${n}` });
+
+it.effect("sees a change on Bitbucket within a minute, however many a repository has", () => {
+  const { host, settled, asks, marks } = onBitbucket(upTo(40).map((number) => ref(number, bb)));
+  return Effect.gen(function* () {
+    yield* settled;
+    // Two are commented on: read one a minute, as on GitHub.
+    for (const number of [30, 31]) marks.set(prKey(ref(number, bb)), "commented");
+    yield* minutes(2);
+    assert.includeMembers(host.asked, [prKey(ref(30, bb)), prKey(ref(31, bb))]);
+    for (let tick = 0; tick < 8; tick += 1) yield* minutes(1);
+    assert.lengthOf(asks, 10);
+    assert.lengthOf(host.asked, 12);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("reads all that merged together on Bitbucket at once", () => {
+  const gone = upTo(20).map((number) => number + 15);
+  const { host, held, readsOf } = fortyHeld(bb, gone);
+  return Effect.gen(function* () {
+    yield* held;
+    yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect(
+  "asks one Bitbucket repository a minute, in turns, fifty of its pull requests at most",
+  () => {
+    const held = [
+      ...upTo(70).map((number) => ref(number, site(1))),
+      ...upTo(3).map((number) => ref(number, site(2))),
+      ...upTo(3).map((number) => ref(number, site(3))),
+    ];
+    const { host, settled, asks } = onBitbucket(held);
+    return Effect.gen(function* () {
+      yield* settled;
+      for (let tick = 0; tick < 8; tick += 1) yield* minutes(1);
+      assert.lengthOf(asks, 8);
+      for (const refs of asks) {
+        assert.isAtMost(refs.length, 50);
+        assert.strictEqual(new Set(refs.map((pr) => pr.repo.name)).size, 1);
+      }
+      const asked = new Set(asks.flat().map(prKey));
+      // Each of the 76, but one read in full just then.
+      assert.isAtLeast(asked.size, 75);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  },
+);
+
+it.effect("leaves a Bitbucket repository that refuses its light read, and asks the others", () => {
+  const held = upTo(3).flatMap((n) => upTo(3).map((number) => ref(number, site(n))));
+  const { host, settled, asks } = onBitbucket(held, (pr) => pr.repo.name === "site1");
+  return Effect.gen(function* () {
+    yield* settled;
+    for (let tick = 0; tick < 30; tick += 1) yield* minutes(1);
+    const of = (n: number) => asks.filter((refs) => refs[0]?.repo.name === `site${n}`).length;
+    assert.strictEqual(of(1), 2);
+    assert.deepStrictEqual([of(2), of(3)], [14, 14]);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("reads for Watch a minute after a turn found a Bitbucket one's checks ended", () => {
+  let ended = false;
+  const at: number[] = [];
+  const host = hostsOf(
+    (pr) =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        if (ended && pr.number === 5) at.push(now);
+        return { ...statusOf(pr), checks: ci(ended ? "failed" : "pending") };
+      }),
+    undefined,
+    undefined,
+    {
+      // Bitbucket's light read says nothing of checks.
+      prBadges: (refs) =>
+        Effect.succeed(refs.map(() => ({ title: "Light", state: "open" as const, mark: "" }))),
+    },
+  );
+  return Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (const number of upTo(20))
+      yield* lane.hold(ref(number, bb), number === 5 ? "watch" : "kept");
+    for (let tick = 0; tick < 25; tick += 1) yield* minutes(1);
+    ended = true;
+    for (let tick = 0; tick < 20; tick += 1) yield* minutes(1);
+    assert.strictEqual((at[1] ?? 0) - (at[0] ?? 0), 60_000);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
 });
