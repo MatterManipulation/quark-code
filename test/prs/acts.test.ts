@@ -15,7 +15,7 @@ import { connectionsService } from "../../src/repositories/service.ts";
 import { failureOf, fixture, type Recorded } from "../domain/testing.ts";
 import { API, BITBUCKET_PULLS, PR_HEAD, withBitbucket } from "../git/git-testing.ts";
 import { threadOf } from "../threads-testing.ts";
-import { answersOf, GRAPHQL, standing } from "./asks-testing.ts";
+import { answersOf, DIFF, GRAPHQL, standing } from "./asks-testing.ts";
 import { readAgain, readUntil, withPr } from "./prs-testing.ts";
 
 /** Code with the pull request read open, GitHub answering from `answers` as
@@ -480,6 +480,66 @@ describe("The acts on a pull request's words and people", () => {
           .map((each) => each.body),
         [{ labels: ["Bug"] }],
       );
+    }),
+  );
+});
+
+describe("What a window keeps of a pull request read again", () => {
+  const input = { head: PR_HEAD, commit: null, cursor: null, whitespace: "shown" } as const;
+
+  it.effect("only when it was read, while the diff and marks are the same", () =>
+    Effect.gen(function* () {
+      const { quark, at } = yield* opened(answersOf());
+      const diff = yield* quark.follow(prService.diff, { ...at, ...input });
+      const viewed = yield* quark.follow(prService.viewed, at);
+      const shown = yield* quark.follow(prService.shown, at);
+      const live = yield* quark.follow(prService.live, at);
+      const status = yield* live.until((read) => read?.status != null);
+      const page = yield* diff.until((part) => part.value !== null);
+      const marks = yield* viewed.until((part) => part.value !== null);
+      const whole = yield* shown.until(
+        (value) => value?.detail.value != null && value.activity.value != null,
+      );
+      yield* TestClock.adjust("75 seconds");
+      const pageAgain = yield* diff.until((part) => part.readAt !== page.readAt);
+      const marksAgain = yield* viewed.until((part) => part.readAt !== marks.readAt);
+      const wholeAgain = yield* shown.until(
+        (value) => value?.activity.readAt !== whole?.activity.readAt,
+      );
+      const statusAgain = yield* live.until((read) => read?.readAt !== status?.readAt);
+      // The same objects: nothing of them was sent, and nothing draws again.
+      assert.strictEqual(pageAgain.value, page.value);
+      assert.strictEqual(marksAgain.value, marks.value);
+      assert.strictEqual(wholeAgain?.activity.value, whole?.activity.value);
+      assert.strictEqual(statusAgain?.status, status?.status);
+    }),
+  );
+
+  it.effect("each file that stayed, in every window on it, through a change and a failure", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = answersOf();
+      const { quark, at } = yield* opened(answers);
+      const patch = `${API}/pulls/15001 application/vnd.github.diff`;
+      const diff = yield* quark.follow(prService.diff, { ...at, ...input });
+      const first = yield* diff.until((part) => part.value !== null);
+      const other = yield* quark.follow(prService.diff, { ...at, ...input });
+      assert.deepStrictEqual(yield* other.until((part) => part.value !== null), first);
+
+      answers[patch] = { body: DIFF.replaceAll("src/a.ts", "added.ts") + DIFF };
+      yield* TestClock.adjust("75 seconds");
+      const more = yield* diff.until((part) => part.value?.files.length === 2);
+      assert.deepStrictEqual(
+        more.value?.files.map((file) => file.path),
+        ["added.ts", "src/a.ts"],
+      );
+      assert.strictEqual(more.value?.files[1], first.value?.files[0]);
+      assert.deepStrictEqual(yield* other.until((part) => part.value?.files.length === 2), more);
+
+      answers[patch] = { status: 500, body: "{}" };
+      yield* TestClock.adjust("75 seconds");
+      const failed = yield* diff.until((part) => part.failure !== null);
+      assert.strictEqual(failed.value, more.value);
+      assert.strictEqual(failed.readAt, more.readAt);
     }),
   );
 });
