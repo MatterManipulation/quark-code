@@ -5,9 +5,11 @@
 //
 // - Background status, for the thread list and Watch: one summary read a
 //   minute across every held pull request, the one asked longest ago first.
-//   On GitHub one light request after it asks of the others (`PrBadge`): that
-//   is a badge until a status is read, and picks one pull request whose state
-//   has moved to be read at once, too.
+//   On GitHub one light request after it asks of the others (`PrLight`): that
+//   is a badge until a status is read, and picks one pull request that
+//   changed since its last read to be read at once, too. Each change buys one
+//   read, as does Watch turning on, and ended checks Watch waits on one more
+//   a minute later. Bitbucket has no such read.
 // - A pull request a window shows: its summary every minute, and its checks
 //   every 15 s (`CHECKS_GAP`), on a pace of their own.
 // - Asked for: an agent's read inside its pace answers the held read; the
@@ -46,9 +48,10 @@ import type { Host } from "../hosts/repo.ts";
 
 import type { PrActivity, PrBreakdown, PrDetail } from "./detail.ts";
 import { sameHead } from "./diff.ts";
-import type { Check, PrBadge, PrRef, PrStatus } from "./model.ts";
+import type { Check, PrBadge, PrLight, PrRef, PrStatus } from "./model.ts";
 import { isGitHub, prKey } from "./model.ts";
 import { emptyPrReadCache, type PrReadCache, revisionOf } from "./read-cache.ts";
+import { CHECK_STABLE_MS, type Ended, endedSince } from "./watch.ts";
 
 /** A summary's pace, T3's `DETAIL_CACHE_TTL`; and the background's, one
  * summary read a minute across every pull request. */
@@ -108,6 +111,14 @@ export interface PrRead {
   /** What the last light read said, dropped once a status is read, and when one last asked. */
   readonly badge?: PrBadge;
   readonly badgeAt?: number;
+  /** The last light read's mark, and the one the last status read began under. */
+  readonly mark?: string | undefined;
+  readonly readMark?: string | undefined;
+  /** Its head's ended checks as Watch hears them, and how many sets of them
+   * reads have found: past `CONFIRMS_A_HEAD`, or once confirmed, none is waited for. */
+  readonly confirm?:
+    | { readonly head: string; readonly ended: Ended | null; readonly sets: number }
+    | undefined;
   /** Why the last read failed, if it did: `status` is then an older one's. */
   readonly failure: Option.Option<HostFailure>;
   /** When the lane last asked, however it went, or null before it has: never asked goes first, then the stalest. */
@@ -184,6 +195,9 @@ interface LaneState {
   readonly readers: number;
   readonly hosts: ReadonlyMap<Host, Hold>;
 }
+
+/** The most confirming reads one head's checks get while they keep changing. */
+export const CONFIRMS_A_HEAD = 10;
 
 /** How long a failed light read is left. */
 const BADGES_WAIT_MS = fallbackCooldownMs(Number.POSITIVE_INFINITY);
@@ -268,15 +282,11 @@ export const nextRead = (
   return Option.fromNullishOr(next);
 };
 
-/** Whether a light read says its state is no longer the one Code goes by:
- * its status's, or with none read, whether it is still open. One waiting for a
- * pushed head is left to its turn: merged before the push, it never gets it. */
-export const hasMoved = ({ badge, status, supersededHead }: PrRead): boolean =>
-  badge !== undefined &&
-  Option.match(status, {
-    onNone: () => supersededHead === undefined && isSettled(badge.state),
-    onSome: ({ state }) => state !== badge.state,
-  });
+/** Whether a light read says it changed since its status was read, whatever
+ * that read then finds. One waiting for a pushed head is left to its turn:
+ * merged before the push, it never gets it. */
+export const hasMoved = ({ badge, mark, readMark, supersededHead }: PrRead): boolean =>
+  badge !== undefined && supersededHead === undefined && mark !== readMark;
 
 /** The held pull requests one light read asks of now, asked longest ago
  * first: those not read this minute. */
@@ -296,7 +306,7 @@ export const nextBadges = (state: LaneState, now: number): readonly PrRead[] =>
 export const afterBadges = (
   state: LaneState,
   asked: readonly PrRead[],
-  badges: readonly (PrBadge | null)[],
+  badges: readonly (PrLight | null)[],
   now: number,
 ): LaneState => {
   const reads = new Map(state.reads);
@@ -305,8 +315,17 @@ export const afterBadges = (
     // Read, pushed to or signed in anew meanwhile: this answer may be older.
     if (reads.get(key) !== read) return;
     const { badge: _badge, ...kept } = read;
-    const badge = badges[at] ?? undefined;
-    reads.set(key, { ...kept, ...(badge === undefined ? {} : { badge }), badgeAt: now });
+    const said = badges[at] ?? undefined;
+    if (said === undefined) {
+      reads.set(key, { ...kept, badgeAt: now });
+      return;
+    }
+    const { mark, ...badge } = said;
+    // Never read, its first mark is where changes count from: its turn comes.
+    // Read under none, it may have changed since, and is read once more.
+    const waits = Option.isNone(read.status) && !isSettled(badge.state);
+    const readMark = read.readMark ?? (waits ? mark : undefined);
+    reads.set(key, { ...kept, badge, mark, readMark, badgeAt: now });
   });
   return { ...state, reads };
 };
@@ -333,11 +352,32 @@ const heldAfter = (state: LaneState, host: Host, failure: HostFailure, now: numb
   };
 };
 
-/** The lane's state after a read of `ref` ended at `now`. */
+/** Whether a read at `now` can say for Watch that its ended checks held still. */
+const canConfirm = ({ confirm }: PrRead, now: number): boolean =>
+  confirm !== undefined &&
+  confirm.ended !== null &&
+  confirm.sets <= CONFIRMS_A_HEAD &&
+  now - confirm.ended.at >= CHECK_STABLE_MS;
+
+/** What `status`, read at `now`, leaves to confirm. Another set of ended
+ * checks starts Watch's wait over; once one was confirmed, Watch weighed the
+ * head and hears no other. */
+const confirmAfter = (before: PrRead, status: PrStatus, now: number): PrRead["confirm"] => {
+  const { head } = status;
+  const was = before.confirm?.head === head ? before.confirm : { head, ended: null, sets: 0 };
+  const ended = endedSince(was.ended, status, now);
+  if (ended === null || ended !== was.ended)
+    return { head, ended, sets: was.sets + (ended === null ? 0 : 1) };
+  return canConfirm(before, now) ? { ...was, sets: Number.POSITIVE_INFINITY } : was;
+};
+
+/** The lane's state after a read of `ref` ended at `now`; `mark` is the one it began under. */
 export const afterRead = (
   state: LaneState,
   ref: PrRef,
-  outcome: { readonly status: PrStatus } | { readonly failure: HostFailure },
+  outcome:
+    | { readonly status: PrStatus; readonly mark?: string | undefined }
+    | { readonly failure: HostFailure },
   now: number,
 ): LaneState => {
   const key = prKey(ref);
@@ -365,6 +405,8 @@ export const afterRead = (
     reads.set(key, {
       ...kept,
       status: Option.some(outcome.status),
+      readMark: outcome.mark,
+      confirm: confirmAfter(before, outcome.status, now),
       readAt: now,
       failure: Option.none(),
       askedAt: now,
@@ -455,7 +497,11 @@ const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1, at = 0):
     watched = nextWatched;
   }
   const reads = new Map(state.reads);
-  if (by === 1 && !reads.has(key)) reads.set(key, fresh(ref, at));
+  const read = reads.get(key);
+  if (by === 1 && read === undefined) reads.set(key, fresh(ref, at));
+  // A new Watch has heard nothing yet: read once more soon, and confirmed anew.
+  else if (by === 1 && read !== undefined && holder === "watch")
+    reads.set(key, { ...read, readMark: undefined, confirm: undefined });
   if (count === 0) {
     const recent = [...reads.keys()].filter((key) => !holders.has(key));
     for (const key of recent.slice(0, Math.max(0, recent.length - RECENT_READS))) reads.delete(key);
@@ -636,11 +682,13 @@ export class PrLane extends Context.Service<
               return [0, { ...current, reads }] as const;
             });
             if (capacity > 0) return yield* new PrRefreshWait({ retryAt: capacity });
-            const isWatched = ((yield* SubscriptionRef.get(state)).watched?.get(key) ?? 0) > 0;
+            const begun = yield* SubscriptionRef.get(state);
+            const isWatched = (begun.watched?.get(key) ?? 0) > 0;
+            const mark = begun.reads.get(key)?.mark;
             const exit = yield* Effect.exit(hosts.read(ref, { standing: isWatched }));
             const outcome =
               exit._tag === "Success"
-                ? { status: exit.value }
+                ? { status: exit.value, mark }
                 : { failure: yield* failureIn(exit.cause) };
             const at = yield* now;
             const result = yield* SubscriptionRef.modify(state, (current) => {
@@ -671,8 +719,9 @@ export class PrLane extends Context.Service<
           );
 
         /** The light read after GitHub's background read, and the summary of one
-         * it says has moved. It never fails the turn: failed, it changes nothing
-         * and is left for a while. */
+         * whose ended checks Watch waits to hear again, else of one that changed.
+         * It never fails the turn: failed, it changes nothing and is left for a
+         * while. */
         const badgesUntil = yield* Ref.make(0);
         const lightRead = Effect.gen(function* () {
           const at = yield* now;
@@ -688,7 +737,11 @@ export class PrLane extends Context.Service<
           const after = yield* SubscriptionRef.updateAndGet(state, (current) =>
             afterBadges(current, asked, said.value, ended),
           );
-          const moved = nextRead(after, ended, "github.com", hasMoved);
+          const confirms = (read: PrRead) =>
+            canConfirm(read, ended) && (after.watched?.get(prKey(read.ref)) ?? 0) > 0;
+          const moved = Option.orElse(nextRead(after, ended, "github.com", confirms), () =>
+            nextRead(after, ended, "github.com", hasMoved),
+          );
           if (Option.isNone(moved)) return [];
           return Option.toArray(yield* Effect.option(statusRead(moved.value.ref, false, true)));
         });
@@ -1314,6 +1367,7 @@ export class PrLane extends Context.Service<
                   expectedHead: _expected,
                   supersededHead: _superseded,
                   badge: _badge,
+                  confirm: _confirm,
                   ...kept
                 } = read;
                 return {

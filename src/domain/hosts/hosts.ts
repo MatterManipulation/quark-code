@@ -45,8 +45,8 @@ import type {
   CheckReport,
   GitHubPrRef,
   MergeMethod,
-  PrBadge,
   PrDraft,
+  PrLight,
   PrRef,
   PrStatus,
   ReadHead,
@@ -257,7 +257,7 @@ export class Hosts extends Context.Service<
      * find. A limit that refuses it holds back nothing else. */
     readonly prBadges: (
       refs: readonly PrRef[],
-    ) => Effect.Effect<readonly (PrBadge | null)[], HostFailure>;
+    ) => Effect.Effect<readonly (PrLight | null)[], HostFailure>;
     // The Code tab's reads, and the review's writes.
     /** A page of its diff, or one commit's: GitHub pages a large one by its
      * files (`page`, from 1); Bitbucket gives the whole at once. */
