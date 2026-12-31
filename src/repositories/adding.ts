@@ -5,6 +5,7 @@
 // One card keeps all 200 addresses readable, even at their maximum length:
 // 50 rows, then at most 50 detail blocks holding three 2,000-character sources.
 import type { Confirmation } from "@matter/sdk/backend";
+import { fitting } from "../list/pages.ts";
 import type { RepositoryId } from "../stored/ids.ts";
 import { cutTo } from "../threads/text.ts";
 import type { AddResult } from "./service.ts";
@@ -39,6 +40,29 @@ export const refusedOf = (failure: {
     code: failure.code,
     reason: cutTo(FOLDER_REASONS[failure.code] ?? failure.message, REASON_LENGTH),
   };
+};
+
+/** Of Matter's 64 KB for an answer, what whole rows may take: 200 sources
+ * with no row still fit beside them. */
+const ROWS_BYTES = 24 * 1024;
+
+/** The answer with whole rows while they fit; each one after has only its
+ * state, and the first of those says how to read them. */
+export const withinAnswer = (results: readonly AddResult[]): readonly AddResult[] => {
+  const end = fitting(results, 0, ROWS_BYTES);
+  const left = results.findIndex((each, at) => at >= end && each._tag === "added");
+  return results.map((each, at) =>
+    at < end || each._tag !== "added" || each.repository === undefined
+      ? each
+      : {
+          _tag: each._tag,
+          id: each.id,
+          state: each.repository.state._tag,
+          ...(at === left
+            ? { nextStep: `list_repositories with after ${each.id} reads this row and the rest.` }
+            : {}),
+        },
+  );
 };
 
 /** The addresses the yes adds, each once, in the order given. */

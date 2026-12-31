@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An agent adding or refreshing a repository is answered once the clone or fetch ends, with the commit it is at or why it failed. A long list still goes behind what you add or start.
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
 - After a push, a pull request is back within seconds, where it could be blank for a minute while its host caught up. On Bitbucket, a push that changed nothing no longer leaves it blank.

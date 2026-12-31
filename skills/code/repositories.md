@@ -4,11 +4,11 @@ Code keeps its own clone of each repository and fetches it in the background. `l
 
 A clone only fast-forwards. When its files say the remote's branch was rewritten, they are the old branch's: if the question needs the current files, ask the person to Clone again (`clone_repository_again`, on their card).
 
-`refresh` fetches one now when `fetchedAt` is too old for the question. It fetches at most once a minute a repository: inside that minute it answers `recent` with when, and fetches nothing. Read the result later with `list_repositories`; never refresh or list in a loop to wait.
+`refresh` fetches one now when `fetchedAt` is too old for the question. It answers with its row once the fetch ends. Under a minute after the last try it fetches nothing, and `recent` is when that was.
 
 ## Adding
 
-`add` takes up to 200 Git addresses or repository folders (full paths or `~/…`). One card shows the person only what is new; each source is answered in its place: `added` (queued), `already` with its id, or `refused` with why. A source that doesn't parse, or a folder with no repository, is refused before the card and never shown. An agent's clones wait behind what the person or a thread waits on, so a long list takes its time: follow it with `list_repositories`. A folder's clone pushes back to that folder; for pull requests add the host's address. `create_repository` makes an empty repository with no remote in Code's own place: no card, and it starts untrusted.
+`add` takes up to 200 Git addresses or repository folders (full paths or `~/…`). One card shows the person only what is new; each source is answered in its place once its clone ends: `added` with its row, `already` with its id, or `refused` with why. A source that doesn't parse, or a folder with no repository, is refused before the card and never shown. An agent's clones wait behind what the person or a thread waits on; one still going after an hour goes on, and `refresh` waits for it. A folder's clone pushes back to that folder; for pull requests add the host's address. `create_repository` makes an empty repository with no remote in Code's own place: no card, and it starts untrusted.
 
 `add_to_thread` gives an existing thread another repository after the person's card; only the thread's own agent may leave out `threadId`. Its `branch` works as `start_thread`'s: where the worktree starts, never its own branch's name. `newBranch` is that name, whole; one there already is refused (`BRANCH_EXISTS`) and no other is taken. Left out, Code names it from the thread's title.
 
