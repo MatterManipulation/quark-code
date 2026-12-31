@@ -1,0 +1,117 @@
+// A pull request the agent opened itself (`gh pr create` in its shell), which
+// no act of Code's says: looked for as its turn ends, so its badge, Watch and
+// settling don't wait for a window to look. A thread that pushed nothing
+// costs no Git process and no request: a push leaves origin's branch in the
+// clone's files. What was pushed and has none is asked for through the
+// lane, at its pace, and only so often until the next push.
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Agents } from "@matter/sdk/backend";
+import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { localGitDir } from "../domain/checkpoints/capture.ts";
+import { READ_GAP } from "../domain/prs/lane.ts";
+import type { Worktree } from "../domain/thread.ts";
+import { logged } from "../jobs.ts";
+import { Connections } from "../repositories/connections.ts";
+import { edgesOf } from "../review/points.ts";
+import type { MembershipId, ThreadId } from "../stored/ids.ts";
+import type { Membership } from "../stored/threads.ts";
+import { Threads } from "../threads/threads.ts";
+import { type gitActs, hostRepo } from "./acts.ts";
+
+/** Looks for one pushed commit's pull request, at most: two a turn's end, so
+ * five turns that go on without a push. A new push starts them again. */
+const LOOKS = 10;
+
+/** One of Git's own files; none when it isn't there. */
+const fileOf = (path: string) => Effect.promise(() => readFile(path).catch(() => null));
+
+/** The branch the worktree is on now and its commit on origin as last pushed
+ * or fetched, read from Git's files: none while detached or not there. */
+const pushedFrom = Effect.fnUntraced(function* ({ path, clone }: Pick<Worktree, "path" | "clone">) {
+  const [own, shared] = [localGitDir(path), localGitDir(clone)];
+  if (own === null || shared === null) return null;
+  const head = yield* fileOf(join(own, "HEAD"));
+  const branch = head?.toString().match(/^ref: refs\/heads\/(.+)\n/)?.[1];
+  if (branch === undefined) return null;
+  const ref = `refs/remotes/origin/${branch}`;
+  const loose = yield* fileOf(join(shared, ref));
+  if (loose !== null) return { branch, commit: loose.toString().trim() };
+  // Git packs its refs into one file by itself, often: a line each, the commit first.
+  const packed = yield* fileOf(join(shared, "packed-refs"));
+  const end = packed?.indexOf(` ${ref}\n`) ?? -1;
+  if (packed === null || end === -1) return null;
+  return { branch, commit: packed.toString("latin1", packed.lastIndexOf("\n", end) + 1, end) };
+});
+
+/** Looks for each thread's own pull requests as its agent's turns end. */
+export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof gitActs>) {
+  const agents = yield* Agents;
+  const threads = yield* Threads;
+  const connections = yield* Connections;
+  /** What each membership was last looked for at, and how often. */
+  const looked = new Map<MembershipId, { readonly at: string; readonly looks: number }>();
+
+  /** Looks for one repository's: whether it is worth another look. */
+  const lookFor = Effect.fnUntraced(function* (threadId: ThreadId, membership: Membership) {
+    const { id, worktree } = membership;
+    if (worktree._tag !== "present") return false;
+    const input = { threadId, membershipId: id };
+    const there = yield* acts.at(input);
+    const repo = hostRepo(there.repository);
+    if (repo === null || Option.isNone(yield* connections.of(repo.host))) return false;
+    const pushed = yield* pushedFrom(there.worktree);
+    if (pushed === null || (yield* acts.keptFrom(id, pushed.branch)) !== null) return false;
+    const at = `${pushed.branch} ${pushed.commit}`;
+    const last = looked.get(id);
+    const looks = last?.at === at ? last.looks : 0;
+    if (looks >= LOOKS) return false;
+    looked.set(id, { at, looks: looks + 1 });
+    // The look goes by the branch the thread's row says: one the agent
+    // switched to in its turn is written there first.
+    if (pushed.branch !== worktree.branch) yield* acts.readAndKeep(input);
+    for (const { failure } of yield* acts.discoverPrs(input))
+      yield* Effect.logInfo("A turn's pull request couldn't be looked for", failure);
+    return (yield* acts.keptFrom(id, pushed.branch)) === null;
+  });
+
+  const look = Effect.fnUntraced(function* (agentKey: string) {
+    const thread = yield* threads.findByAgentKey(agentKey);
+    if (thread === undefined) return false;
+    const again = yield* Effect.forEach(
+      thread.repositories,
+      (membership) =>
+        lookFor(thread.id, membership).pipe(
+          // One that can't be read holds no other up.
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("A turn's pull request wasn't looked for", cause), false),
+          ),
+        ),
+      { concurrency: 4 },
+    );
+    return again.includes(true);
+  });
+
+  const looks = yield* FiberMap.make<string>();
+  yield* agents.statuses.pipe(
+    Stream.mapAccum(() => new Map<string, boolean>() as ReadonlyMap<string, boolean>, edgesOf),
+    Stream.filter(({ edge }) => edge === "end"),
+    Stream.runForEach(({ key }) =>
+      FiberMap.run(
+        looks,
+        key,
+        Effect.gen(function* () {
+          if (!(yield* look(key))) return;
+          // The host may not list one made a second ago, and the lane answers
+          // from a look within the minute: once more past it.
+          yield* Effect.sleep(READ_GAP);
+          yield* look(key);
+        }).pipe(logged("A turn's pull requests weren't looked for")),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+});
