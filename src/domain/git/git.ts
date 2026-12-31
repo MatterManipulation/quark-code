@@ -117,6 +117,8 @@ export const SUBCOMMANDS = {
   "check-attr": "reads",
   "check-ref-format": "reads",
   config: "reads",
+  // Trees alone, never a worktree's files.
+  "diff-tree": "reads",
   "for-each-ref": "reads",
   "ls-files": "reads",
   "ls-tree": "reads",
