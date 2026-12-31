@@ -1,4 +1,4 @@
-// The same engine catalogue for the start box and agents' first list page.
+// The engines the start box offers. An agent reads Matter's own `matter_engines`.
 import { DEFAULT_CHOICE, MODEL_OPTION } from "@matter/sdk";
 import type { Agents } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
