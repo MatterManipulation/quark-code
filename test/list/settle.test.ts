@@ -86,26 +86,20 @@ describe("Settling a thread by hand", () => {
     }),
   );
 
-  it.effect("keeps its worktree while its agent waits on its own work or on the person", () =>
+  it.effect("removes its worktree once Undo has passed, whatever its agent left or asks", () =>
     Effect.gen(function* () {
-      const { quark, repository, turn, stands } = yield* withRepository();
-      const { id, membership } = yield* startedThread(quark, repository.id);
-      const { agentKey } = yield* threadOf(quark, id);
-      const folder = folderOf(quark, id, membership);
-      yield* stands(agentKey, "waiting");
-      yield* standsSo(quark, agentKey, "waiting");
-      yield* quark.call(threadListService.settle, { threadId: id });
-      for (const standing of ["waiting", "input"] as const) {
+      const { quark, repository, stands } = yield* withRepository();
+      for (const standing of ["input", "waiting"] as const) {
+        const { id, membership } = yield* startedThread(quark, repository.id);
+        const { agentKey } = yield* threadOf(quark, id);
         yield* stands(agentKey, standing);
         yield* standsSo(quark, agentKey, standing);
-        yield* TestClock.adjust("1 hour");
-        yield* Effect.promise(() => new Promise((done) => setTimeout(done, 300)));
-        assert.isTrue(existsSync(folder), standing);
+        yield* quark.call(threadListService.settle, { threadId: id });
+        yield* TestClock.adjust(UNDO);
+        const folder = folderOf(quark, id, membership);
+        yield* eventually(() => !existsSync(folder), `The worktree going, ${standing}`);
+        yield* removed(quark, id);
       }
-      yield* turn(agentKey, false);
-      yield* standsSo(quark, agentKey, null);
-      yield* TestClock.adjust(UNDO);
-      yield* removed(quark, id);
     }),
   );
 
@@ -367,6 +361,28 @@ describe("A thread quiet for seven days", () => {
     }),
   );
 
+  it.effect("settles by itself with a server its agent left running, not with a question", () =>
+    Effect.gen(function* () {
+      const { quark, stands } = yield* withCode({}, { poller: hourlyOnly });
+      const [left, asks] = [yield* start(quark, null, "Left"), yield* start(quark, null, "Asks")];
+      for (const [id, standing] of [
+        [left, "waiting"],
+        [asks, "input"],
+      ] as const) {
+        const { agentKey } = yield* threadOf(quark, id);
+        yield* stands(agentKey, standing);
+        yield* standsSo(quark, agentKey, standing);
+      }
+      yield* TestClock.adjust("7 days");
+      yield* TestClock.adjust("1 hour");
+      yield* eventually(
+        () => Effect.map(threadOf(quark, left), ({ place }) => place._tag === "settled"),
+        "The thread settling",
+      );
+      assert.strictEqual((yield* threadOf(quark, asks)).place._tag, "active");
+    }),
+  );
+
   it.effect("moved back by hand starts its seven days again", () =>
     Effect.gen(function* () {
       const { quark } = yield* withCode({}, { poller: hourlyOnly });
@@ -435,16 +451,31 @@ describe("A thread whose pull request merged while its agent works", () => {
     return merged;
   });
 
-  it.effect("keeps its worktree while work it left goes on, and while it waits on the person", () =>
+  it.effect("keeps its worktree while work it left goes on, then ten seconds more", () =>
     Effect.gen(function* () {
       const { quark, id, worktree, works, stands, later } = yield* mergedMidTurn;
+      yield* later("2 hours");
+      yield* stands("waiting");
+      yield* later("30 minutes");
+      yield* works(false);
+      yield* later("9900 millis");
+      assert.isTrue(existsSync(worktree));
+      yield* later("100 millis");
+      yield* eventually(() => !existsSync(worktree), "The worktree going");
+      yield* removed(quark, id);
+    }),
+  );
+
+  it.effect("loses it an hour after its turn, whatever still goes on or waits on the person", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, stands, later } = yield* mergedMidTurn;
       for (const standing of ["waiting", "input", "approval", "setup", "connecting"] as const) {
         yield* stands(standing);
-        yield* later("1 hour");
+        yield* later("11 minutes");
         assert.isTrue(existsSync(worktree), standing);
       }
-      yield* works(false);
-      yield* later(UNDO);
+      yield* later("5 minutes");
+      yield* eventually(() => !existsSync(worktree), "The worktree going");
       yield* removed(quark, id);
     }),
   );
@@ -520,8 +551,9 @@ describe("A thread whose pull request merged while its agent works", () => {
 
   it.effect("loses its worktree at the next start, which its turn didn't outlive", () =>
     Effect.gen(function* () {
-      const { quark, id, worktree } = yield* mergedMidTurn;
+      const { quark, id, worktree, later } = yield* mergedMidTurn;
       yield* quark.restart;
+      yield* later(UNDO);
       yield* removed(quark, id);
       assert.isFalse(existsSync(worktree));
     }),
