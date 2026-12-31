@@ -209,8 +209,9 @@ export const listPrs = (
         : authorFilter(input.ask.filters.author, viewer.name).toLowerCase();
     const q = encodeURIComponent(predicatesOf(repo, viewer, input.ask, cursor).join(" AND "));
     const pages = Math.ceil(limit / PAGE) + FILTERED_LIST_READS - 1;
+    const path = pullsPath(repo);
     let address: string | undefined =
-      `${pullsPath(repo)}?pagelen=${PAGE}&sort=-updated_on&fields=%2Bvalues.reviewers&q=${q}`;
+      `${path}?pagelen=${PAGE}&sort=-updated_on&fields=%2Bvalues.reviewers&q=${q}`;
     const authored: ListEntry[] = [];
     const reviewRequested: ListEntry[] = [];
     const consumed: ListEntry[] = [];
