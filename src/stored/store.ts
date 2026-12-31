@@ -6,6 +6,7 @@
 // runs it.
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { StateRef } from "@matter/sdk";
 import { Quark, State } from "@matter/sdk/backend";
 import Database from "better-sqlite3";
@@ -247,17 +248,33 @@ type ValueOf<Ref> = Ref extends StateRef<infer A> ? A : never;
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const uniqueIds = (items: readonly unknown[]): Map<string, number> | null => {
-  const ids = new Map<string, number>();
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i];
-    if (!isPlainObject(item) || typeof item.id !== "string" || ids.has(item.id)) return null;
-    ids.set(item.id, i);
-  }
-  return ids;
+/** What an item goes by in its list, wherever it moves: its id, a file's
+ * path, or the pull request a row is of. */
+const nameOf = (item: unknown): string | undefined => {
+  if (!isPlainObject(item)) return undefined;
+  const { id, path, ref } = item;
+  if (typeof id === "string") return id;
+  if (typeof path === "string") return path;
+  return isPlainObject(ref) ? JSON.stringify(ref) : undefined;
 };
 
-const reconcileObject = (draft: Record<string, unknown>, next: Record<string, unknown>): void => {
+const uniqueNames = (items: readonly unknown[]): Map<string, number> | null => {
+  const names = new Map<string, number>();
+  for (let i = 0; i < items.length; i++) {
+    const name = nameOf(items[i]);
+    if (name === undefined || names.has(name)) return null;
+    names.set(name, i);
+  }
+  return names;
+};
+
+/** `now` is what `draft` drafts, where the caller has it: what is the same
+ * there is passed over without a draft of all inside it. */
+const reconcileObject = (
+  draft: Record<string, unknown>,
+  next: Record<string, unknown>,
+  now?: Record<string, unknown>,
+): void => {
   for (const key of Object.keys(draft)) {
     if (!Object.hasOwn(next, key) || next[key] === undefined) delete draft[key];
   }
@@ -267,26 +284,28 @@ const reconcileObject = (draft: Record<string, unknown>, next: Record<string, un
       draft[key] = value;
       continue;
     }
+    const was = now?.[key];
+    if (was !== undefined && isDeepStrictEqual(was, value)) continue;
     const cur = draft[key];
     if (Object.is(cur, value)) continue;
     if (isPlainObject(cur) && isPlainObject(value) && cur._tag === value._tag)
-      reconcileObject(cur, value);
+      reconcileObject(cur, value, isPlainObject(was) ? was : undefined);
     else if (Array.isArray(cur) && Array.isArray(value)) reconcileArray(cur, value);
     else draft[key] = value;
   }
 };
 
 const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
-  const draftIds = uniqueIds(draft);
-  const nextIds = uniqueIds(next);
-  if (draftIds !== null && nextIds !== null) {
+  const draftNames = uniqueNames(draft);
+  const nextNames = uniqueNames(next);
+  if (draftNames !== null && nextNames !== null) {
     for (let i = draft.length - 1; i >= 0; i--) {
-      if (!nextIds.has((draft[i] as { id: string }).id)) draft.splice(i, 1);
+      if (!nextNames.has(nameOf(draft[i]) ?? "")) draft.splice(i, 1);
     }
     let inOrder = true;
     let prevRank = -1;
     for (let i = 0; i < draft.length; i++) {
-      const rank = nextIds.get((draft[i] as { id: string }).id) ?? -1;
+      const rank = nextNames.get(nameOf(draft[i]) ?? "") ?? -1;
       if (rank < prevRank) {
         inOrder = false;
         break;
@@ -295,13 +314,11 @@ const reconcileArray = (draft: unknown[], next: readonly unknown[]): void => {
     }
     if (!inOrder)
       draft.sort(
-        (a, b) =>
-          (nextIds.get((a as { id: string }).id) ?? 0) -
-          (nextIds.get((b as { id: string }).id) ?? 0),
+        (a, b) => (nextNames.get(nameOf(a) ?? "") ?? 0) - (nextNames.get(nameOf(b) ?? "") ?? 0),
       );
     for (let i = 0; i < next.length; i++) {
       const item = next[i] as Record<string, unknown>;
-      if (i >= draft.length || (draft[i] as { id: string }).id !== item.id) {
+      if (i >= draft.length || nameOf(draft[i]) !== nameOf(item)) {
         draft.splice(i, 0, item);
       } else {
         const cur = draft[i] as Record<string, unknown>;
@@ -332,6 +349,23 @@ export const reconcile = (draft: unknown, next: unknown): void => {
   if (Array.isArray(draft) && Array.isArray(next)) reconcileArray(draft, next);
   else if (isPlainObject(draft) && isPlainObject(next)) reconcileObject(draft, next);
 };
+
+/** Shows a read taken again in the state its windows follow: only what
+ * differs from the last one travels, in one step, so no window sees part of
+ * each. The first after none, or none after one, goes whole. */
+export const showAgain = <A>(
+  state: {
+    readonly get: Effect.Effect<unknown>;
+    readonly set: (value: A) => Effect.Effect<void>;
+    readonly change: (change: (draft: Record<string, unknown>) => void) => Effect.Effect<void>;
+  },
+  next: A,
+): Effect.Effect<void> =>
+  Effect.flatMap(state.get, (now) =>
+    isPlainObject(now) && isPlainObject(next)
+      ? state.change((draft) => reconcileObject(draft, next, now))
+      : state.set(next),
+  );
 
 /** Rows of the store with the copy of them every window reads, which never
  * part: `change` runs one transaction, reads the rows it left and reconciles

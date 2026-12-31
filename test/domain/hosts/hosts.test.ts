@@ -180,6 +180,23 @@ describe("Signing in to the hosts", () => {
     }).pipe(Effect.provide(signedInBy(gh("missing"), { "bitbucket.org": ada("ATATT-raw") }, host)));
   });
 
+  it.effect("a limit on Bitbucket's light read pauses its other background reads", () => {
+    const repo = { host: "bitbucket.org", owner: "acme", name: "site" } as const;
+    const fields = "values.id,values.title,values.state,values.draft,values.updated_on";
+    const host = replay({
+      [`https://api.bitbucket.org/2.0/repositories/acme/site/pullrequests?pagelen=50&fields=${fields}&q=id%3D1`]:
+        { status: 429, body: "Rate limit for this resource has been exceeded" },
+    });
+    return Effect.gen(function* () {
+      const hosts = yield* Hosts;
+      const light = yield* Effect.flip(hosts.prBadges([{ repo, number: 1 }]));
+      assert.strictEqual(light._tag, "RATE_LIMITED");
+      const next = yield* Effect.flip(hosts.read({ repo, number: 1 }));
+      assert.strictEqual(next._tag, "RATE_LIMITED");
+      assert.lengthOf(host.sent, 1);
+    }).pipe(Effect.provide(signedInBy(gh("missing"), { "bitbucket.org": ada("ATATT") }, host)));
+  });
+
   it.effect(
     "a sign-in whose scopes lack repo fails its check and a new connection, never viewer",
     () => {
