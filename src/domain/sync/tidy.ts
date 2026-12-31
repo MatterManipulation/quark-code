@@ -15,6 +15,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { tried } from "../coded.ts";
 import { Git } from "../git/git.ts";
 import { inLane, makeLanes } from "../lanes.ts";
+import { throughFolders } from "../worktrees/include.ts";
 
 /** How often Code looks for a clone to tidy, and how long after its start it
  * first does: starting has the computer to itself. */
@@ -51,13 +52,18 @@ const LOCKS = [
 /** How old a lock is once nobody holds it: Git's own age for `gc.pid`. */
 const LOCK_MS = Duration.toMillis(Duration.hours(12));
 
-const removeLeftLocks = (clone: string, now: number) => {
+/** Removes those left in `clone`: plain files of its own, never through a link
+ * that leads out of it. */
+const removeLeftLocks = Effect.fnUntraced(function* (clone: string, now: number) {
   for (const lock of LOCKS) {
-    const path = join(clone, ".git", lock);
-    const found = lstatSync(path, { throwIfNoEntry: false });
-    if (found?.isFile() && now - found.mtimeMs > LOCK_MS) rmSync(path, { force: true });
+    if (!(yield* throughFolders(clone, `.git/${lock}`))) continue;
+    yield* tried(async () => {
+      const path = join(clone, ".git", lock);
+      const found = lstatSync(path, { throwIfNoEntry: false });
+      if (found?.isFile() && now - found.mtimeMs > LOCK_MS) rmSync(path, { force: true });
+    });
   }
-};
+});
 
 /** Tidies `clones` in the background for the scope that makes it. Answers
  * how work that moves or deletes a clone's folder runs: with no tidying in
@@ -82,7 +88,7 @@ export const makeTidying = Effect.fn("Tidying.make")(function* (
       });
       if (said.trim() === "false") return;
       const now = yield* Clock.currentTimeMillis;
-      yield* tried(async () => removeLeftLocks(clone, now));
+      yield* removeLeftLocks(clone, now);
       yield* git.run(TIDY, { ...call, kind: "tidy" });
     }).pipe(
       Effect.catch((cause) => Effect.logWarning("A clone wasn't tidied", cause)),

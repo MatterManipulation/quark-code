@@ -349,6 +349,29 @@ describe("Git's tidying", () => {
     }).pipe(Effect.scoped, Effect.provide(trustedGitLayer)),
   );
 
+  it.effect.skipIf(process.platform === "win32")(
+    "a lock outside the clone stays, though a folder in it links there",
+    () =>
+      Effect.gen(function* () {
+        const { app } = yield* pastThreshold;
+        yield* TestClock.setTime(Date.now());
+        const outside = `${app.clone}-outside`;
+        const theirs = yield* lockAged(outside, "commit-graph.lock", 1_000);
+        const info = join(app.clone, ".git/objects/info");
+        yield* Effect.promise(async () => {
+          await rename(info, `${info}-away`).catch(() => undefined);
+          symlinkSync(dirname(theirs), info);
+        });
+        const { layer, look } = yield* tidying([app], trustedGitLayer);
+        yield* Effect.gen(function* () {
+          yield* RepoSync;
+          yield* TestClock.adjust("10 minutes");
+          yield* look;
+        }).pipe(Effect.provide(layer));
+        assert.isTrue(existsSync(theirs));
+      }).pipe(Effect.scoped, Effect.provide(trustedGitLayer)),
+  );
+
   it.effect("a clone that isn't there yet is asked about as soon as it is", () =>
     Effect.gen(function* () {
       const { app } = yield* pastThreshold;
