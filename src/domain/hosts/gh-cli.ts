@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { CodedError } from "../coded.ts";
 import { type Ended, Programs } from "../programs.ts";
+import { HostUnreachable } from "./failures.ts";
 
 /** The oldest `gh` Code works with: `gh auth token`, which every request
  * reads the CLI's sign-in through, came in 2.17.0. */
@@ -130,8 +131,13 @@ const ran = (args: readonly string[]) =>
 
 const succeeded = (ended: Ended) => ended.kind === "exited" && ended.code === 0;
 
-/** `gh`'s token for github.com when it is signed in; none when it isn't, or isn't there. */
-export const ghToken: Effect.Effect<Option.Option<string>, never, Programs> = ran([
+/** How long `gh` has to say its token, as long as a host has to answer: it
+ * asks the computer's keychain, which may be locked. */
+const TOKEN_TIMEOUT = "30 seconds";
+
+/** `gh`'s token for github.com when it is signed in; none when it isn't, or
+ * isn't there. One that hangs is ended, and fails as an unanswered host does. */
+export const ghToken: Effect.Effect<Option.Option<string>, HostUnreachable, Programs> = ran([
   "auth",
   "token",
   "--hostname",
@@ -141,6 +147,8 @@ export const ghToken: Effect.Effect<Option.Option<string>, never, Programs> = ra
     succeeded(ended) && stdout.trim() ? Option.some(stdout.trim()) : Option.none<string>(),
   ),
   Effect.orElseSucceed(() => Option.none<string>()),
+  Effect.timeout(TOKEN_TIMEOUT),
+  Effect.mapError((cause) => new HostUnreachable({ host: "github.com", cause })),
 );
 
 /** Fails when `gh` didn't start or is older than Code needs; a version it
