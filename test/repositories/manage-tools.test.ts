@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 import { hooksIn } from "../../src/domain/git/hooks.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import { trustCard } from "../../src/repositories/trusting.ts";
@@ -251,6 +252,25 @@ describe("Repository management tools", () => {
         assert.deepStrictEqual(row.trust, { _tag: "untrusted" });
       }
       assert.lengthOf(quark.asked, 0);
+    }),
+  );
+
+  it.effect("a repository made in Code, which nothing fetches, is tidied as a clone is", () =>
+    Effect.gen(function* () {
+      const tidied = { yet: false };
+      const { quark } = yield* startCode({
+        gitWaits: (args) => {
+          tidied.yet ||= args[0] === "gc";
+          return undefined;
+        },
+      });
+      yield* quark.call(repositoriesService.create, { title: "Notes" });
+      // Again until it runs: a clock moved while its pace is busy wakes nothing.
+      for (let look = 0; look < 40 && !tidied.yet; look += 1) {
+        yield* TestClock.adjust("10 minutes");
+        yield* Effect.promise(() => new Promise((done) => setTimeout(done, 50)));
+      }
+      assert.isTrue(tidied.yet);
     }),
   );
 
