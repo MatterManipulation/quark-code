@@ -13,7 +13,7 @@ import { Drawers } from "../around/drawers.ts";
 import { Servers } from "../around/servers.ts";
 import type { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
-import type { Comparison, Hunk } from "../domain/diffs/shapes.ts";
+import type { Comparison, DiffFile, Hunk } from "../domain/diffs/shapes.ts";
 import { Git } from "../domain/git/git.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
@@ -195,6 +195,8 @@ const keeps = ({ worktrees, rest, copies, copyRests }: Reviewed) =>
   (rest !== null && rest.files.length > 0) ||
   copyRests.some(({ files }) => files.length > 0);
 
+/** A file changed in at most this many lines comes with its diff in the list. */
+const SMALL_LINES = 80;
 /** Threads a list page holds: Matter carries ten gluons an answer, and each
  * thread goes with its own, which an agent names it to the person by. */
 const THREADS_A_PAGE = 10;
@@ -538,6 +540,8 @@ export const threadListHandlers = Effect.gen(function* () {
   /** A file with nothing to show line by line, said in one line. */
   const said = (text: string) => ({ lines: [text], starts: [] as number[] });
 
+  const noLines = (kind: string) => `It is ${kind}: no lines to show.`;
+
   /** One file's changes in the whole thread, as unified lines, or why none. */
   const fileDiffOf = (worktree: Worktree, comparison: Comparison, path: string) =>
     Effect.gen(function* () {
@@ -546,12 +550,43 @@ export const threadListHandlers = Effect.gen(function* () {
       if (file === undefined) return { ...said("Nothing changed in it."), file: null };
       const drawn = yield* diffs.file(worktree, comparison, file, "shown");
       return {
-        ...(drawn.kind === "text"
-          ? unified(drawn.hunks)
-          : said(`It is ${drawn.kind}: no lines to show.`)),
+        ...(drawn.kind === "text" ? unified(drawn.hunks) : said(noLines(drawn.kind))),
         file,
       };
     }).pipe(Effect.catch((failure) => Effect.succeed({ ...said(failure.message), file: null })));
+
+  /** Files as the list gives them, each small one with its diff while `room`
+   * lasts; null: left out, to read by its path. */
+  const withDiffs = (
+    worktree: Worktree,
+    comparison: Comparison,
+    files: readonly DiffFile[],
+    room: number,
+  ) =>
+    diffs
+      .hunks(
+        worktree,
+        comparison,
+        files.filter(
+          (file) => file.kind === "text" && file.additions + file.deletions <= SMALL_LINES,
+        ),
+      )
+      .pipe(
+        // The files still list; one read by its path says what is wrong.
+        Effect.catch(() => Effect.succeed<ReadonlyMap<string, readonly Hunk[]>>(new Map())),
+        Effect.map((read) => {
+          let left = room;
+          return files.map((file) => {
+            if (file.kind !== "text") return { ...file, diff: noLines(file.kind) };
+            const hunks = read.get(file.path);
+            const diff = hunks === undefined ? null : unified(hunks).lines.join("\n");
+            const size = Buffer.byteLength(JSON.stringify(diff));
+            if (size > left) return { ...file, diff: null };
+            left -= size;
+            return { ...file, diff };
+          });
+        }),
+      );
 
   /** Each repository's changed files, or with `only` that one's from just after `after`. */
   const filesOf = (
@@ -589,20 +624,24 @@ export const threadListHandlers = Effect.gen(function* () {
         if (shown?._tag !== "compared") return none(whyNone(shown));
         const comparison = shown.comparison;
         return yield* diffs.all(there.worktree, comparison, "shown").pipe(
-          Effect.map((files) => {
+          Effect.flatMap((files) => {
             const after = only?.after;
             const found = after === undefined ? 0 : files.findIndex((row) => row.path > after);
             const start = found < 0 ? files.length : found;
-            // The list's room, shared by the repositories read at once.
+            // The list's room and its diffs', shared by the repositories read at once.
             const end = fitting(files, start, Math.floor(LIST_PAGE_BYTES / repositoriesRead));
-            return {
-              repositoryId: membership.repositoryId,
-              repository: title,
-              files: files.slice(start, end),
-              comparison,
-              why: null,
-              more: files.length - end,
-            };
+            const room = Math.floor(DIFF_PAGE_BYTES / repositoriesRead);
+            return Effect.map(
+              withDiffs(there.worktree, comparison, files.slice(start, end), room),
+              (page) => ({
+                repositoryId: membership.repositoryId,
+                repository: title,
+                files: page,
+                comparison,
+                why: null,
+                more: files.length - end,
+              }),
+            );
           }),
           Effect.catch((failure) => Effect.succeed(none(failure.message))),
         );

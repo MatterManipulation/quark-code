@@ -1,6 +1,7 @@
 // What an agent outside a thread asks Code: its threads, one thread's state,
 // and a new thread, which acts as the person and so waits for its allowed
 // action. Calls go as an agent's, through the tools' own names.
+import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import Database from "better-sqlite3";
@@ -8,12 +9,13 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { statusLine, ThreadGluon } from "../../src/list/gluons.ts";
-import { threadListService } from "../../src/list/service.ts";
+import { type ThreadDiff, threadListService } from "../../src/list/service.ts";
 import { STORE_FILE } from "../../src/stored/store.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { write } from "../domain/testing.ts";
 import {
   folderOf,
+  libAdded,
   start,
   startedIn,
   startedThread,
@@ -171,6 +173,67 @@ describe("An agent reading a thread's diff and messaging it", () => {
           { _tag: "noGit", folder: join(quark.dataDir, "t", scratch) },
         );
       }),
+  );
+
+  // Fails if a small file must be read on its own, one left out isn't null, or
+  // the list's diff isn't what its path answers.
+  it.effect("lists small files with their diff, as their paths answer, and leaves long ones", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository({ "run.sh": "echo\n" });
+      const { id, membership } = yield* startedThread(quark, repository.id, "Fix the login");
+      const folder = folderOf(quark, id, membership);
+      yield* write(folder, {
+        "README.md": "hello again\n",
+        "icon.bin": "\u0000\u0001",
+        "long.txt": "line\n".repeat(81),
+        "small.txt": "line\n".repeat(80),
+      });
+      chmodSync(join(folder, "run.sh"), 0o755);
+      const read = yield* quark.agent.call(threadListService.readThreadDiff, { threadId: id });
+      const files = (read._tag === "files" ? read.repositories[0]?.files : null) ?? [];
+      const left = files.filter((file) => file.diff === null).map((file) => file.path);
+      assert.deepStrictEqual(left, ["long.txt"]);
+      assert.include(files.map((file) => file.path).join(), "README.md,icon.bin,long.txt");
+      for (const file of files) {
+        const one = yield* quark.agent.call(threadListService.readThreadDiff, {
+          threadId: id,
+          repositoryId: repository.id,
+          path: file.path,
+        });
+        if (file.diff !== null)
+          assert.strictEqual(file.diff, one._tag === "file" ? one.diff : null, file.path);
+      }
+    }),
+  );
+
+  // Fails if diffs pass their room, one too large ends the rest, or a second
+  // repository has no room of its own.
+  it.effect("gives diffs while they fit, in each repository", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository();
+      const { id, membership } = yield* startedThread(quark, repository.id, "Two repositories");
+      const { lib, membership: second } = yield* libAdded(quark, id);
+      const wide = `${"w".repeat(100)}\n`.repeat(50);
+      const files = { "a.txt": wide, "b.txt": wide, "c.txt": wide, "d.txt": "small\n" };
+      yield* write(folderOf(quark, id, membership), files);
+      yield* write(folderOf(quark, id, second), files);
+      const given = (read: ThreadDiff) =>
+        read._tag !== "files"
+          ? []
+          : read.repositories.map((each) =>
+              each.files?.filter((file) => file.diff !== null).map((file) => file.path),
+            );
+      const both = yield* quark.call(threadListService.readThreadDiff, { threadId: id });
+      assert.deepStrictEqual(given(both), [
+        ["a.txt", "b.txt", "d.txt"],
+        ["a.txt", "b.txt", "d.txt"],
+      ]);
+      const one = yield* quark.call(threadListService.readThreadDiff, {
+        threadId: id,
+        repositoryId: lib.id,
+      });
+      assert.deepStrictEqual(given(one), [["a.txt", "b.txt", "c.txt", "d.txt"]]);
+    }),
   );
 
   it.effect(
