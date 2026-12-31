@@ -7,8 +7,7 @@
 // (atlassian/aui, 2026-11-18): it ignores `state=` once `q=` is given, so
 // the state is a predicate of `q`; and its OR across reviewers can answer a
 // pull request once per reviewer, so rows are taken once by id. A list
-// answer carries only what `fields=` adds (`reviewers` here, no
-// `participants`), and nothing of review or checks.
+// answer carries only what `fields=` names, and nothing of review or checks.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -36,7 +35,7 @@ const User = Schema.Struct({
   nickname: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
-/** What a list answer's item carries, `reviewers` added by `fields=`. */
+/** What a list answer's item carries, as `FIELDS` names it. */
 const Item = Schema.Struct({
   id: Schema.Int,
   title: Schema.String,
@@ -50,6 +49,12 @@ const Item = Schema.Struct({
   reviewers: Schema.Array(User),
 });
 type Item = typeof Item.Type;
+
+/** What is read of an answer: its items whole are six times as much. People are
+ * asked for whole, so one who is gone still comes as `null`. */
+export const FIELDS =
+  "next,values.id,values.title,values.state,values.draft,values.author,values.reviewers," +
+  "values.source.branch.name,values.destination.branch.name,values.created_on,values.updated_on";
 
 const Page = Schema.Struct({
   values: Schema.Array(Item),
@@ -167,7 +172,7 @@ export const listPrs = (
     const pages = Math.ceil(limit / PAGE) + FILTERED_LIST_READS - 1;
     const path = `/repositories/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/pullrequests`;
     let address: string | undefined =
-      `${path}?pagelen=${PAGE}&sort=-updated_on&fields=%2Bvalues.reviewers&q=${q}`;
+      `${path}?pagelen=${PAGE}&sort=-updated_on&fields=${FIELDS}&q=${q}`;
     const authored: ListEntry[] = [];
     const reviewRequested: ListEntry[] = [];
     const consumed: ListEntry[] = [];

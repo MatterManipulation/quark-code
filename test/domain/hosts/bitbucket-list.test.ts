@@ -5,7 +5,7 @@
 // once per reviewer.
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { listPrs, predicatesOf } from "../../../src/domain/hosts/bitbucket-list.ts";
+import { FIELDS, listPrs, predicatesOf } from "../../../src/domain/hosts/bitbucket-list.ts";
 import type { ListAsk, ListCursor } from "../../../src/domain/prs/list.ts";
 import { bitbucketCredential as credential, fixture, replay } from "../testing.ts";
 
@@ -21,7 +21,7 @@ const ask = (over: Partial<ListAsk> = {}): ListAsk => ({
 });
 const LIST = "https://api.bitbucket.org/2.0/repositories/atlassian/aui/pullrequests";
 const urlOf = (asked: ListAsk, cursor?: ListCursor) =>
-  `${LIST}?pagelen=50&sort=-updated_on&fields=%2Bvalues.reviewers&q=${encodeURIComponent(predicatesOf(aui, SAM, asked, cursor).join(" AND "))}`;
+  `${LIST}?pagelen=50&sort=-updated_on&fields=${FIELDS}&q=${encodeURIComponent(predicatesOf(aui, SAM, asked, cursor).join(" AND "))}`;
 
 /** Sam's list of aui, but for what a test changes. */
 const listing = (over: Partial<Parameters<typeof listPrs>[1]> = {}) =>
@@ -88,6 +88,39 @@ describe("Bitbucket's read of a repository for the list", () => {
       assert.strictEqual(first?.state, "open");
       assert.strictEqual(first?.mergeability, "unknown");
       assert.isUndefined(first?.checks);
+    }),
+  );
+
+  it.effect("asks for every field it reads", () =>
+    Effect.gen(function* () {
+      const file = "bitbucket/pulls-involving-open.json";
+      const whole = JSON.parse(fixture(file));
+      // Bitbucket's answer to `fields=`: what it names, and nothing else.
+      const named = (value: Record<string, unknown>, paths: readonly string[][]): unknown =>
+        Object.fromEntries(
+          [...new Set(paths.map(([name]) => name as string))]
+            .filter((name) => name in value)
+            .map((name) => {
+              const under = paths.flatMap(([first, ...rest]) => (first === name ? [rest] : []));
+              const at = value[name] as Record<string, unknown>;
+              if (under.some((rest) => rest.length === 0)) return [name, at];
+              return [
+                name,
+                Array.isArray(at) ? at.map((each) => named(each, under)) : named(at, under),
+              ];
+            }),
+        );
+      const body = JSON.stringify(
+        named(
+          { ...whole, next: `${LIST}?page=2` },
+          FIELDS.split(",").map((path) => path.split(".")),
+        ),
+      );
+      const read = (answer: string | { readonly body: string }) =>
+        listing().pipe(Effect.provide(replay({ [urlOf(ask())]: answer }).layer));
+      assert.deepStrictEqual(yield* read({ body }), yield* read(file));
+      assert.include(body, '"next"');
+      assert.isBelow(body.length * 5, JSON.stringify(whole).length);
     }),
   );
 

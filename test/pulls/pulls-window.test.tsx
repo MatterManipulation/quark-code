@@ -167,11 +167,13 @@ async function setup(
     onComment,
     compact = false,
     list = listOf([entryOf(ref, "Fix login", 9), entryOf(other, "Fix login redirect", 4)]),
+    connections = [connection],
   }: {
     endPanel?: boolean;
     onComment?: () => Promise<boolean>;
     compact?: boolean;
     list?: PrList;
+    connections?: readonly Connection[];
   } = {},
 ) {
   const Places = ui.View;
@@ -194,7 +196,7 @@ async function setup(
         trust: { _tag: "repository" },
       },
     ],
-    connections: [connection],
+    connections,
     list,
     shown,
     live: { status, readAt: 1, failure: null },
@@ -659,4 +661,50 @@ test("from Guide on a picked commit, opening a file goes to Code on every commit
     ),
   );
   expect(view.navigations().length - before).toBe(1);
+});
+
+/** The other host, connected. */
+const bitbucket: Connection = {
+  id: "c00000000002" as Connection["id"],
+  authentication: { _tag: "bitbucket", email: "ada@example.com" },
+  account: { _tag: "verified", id: "{1}", title: "Ada" },
+};
+const theirs = {
+  ...entryOf(ref, "Speed up the build", 6),
+  ref: { repo: { host: "bitbucket.org", owner: "acme", name: "api" }, number: 3 },
+} as const satisfies ListEntry;
+/** GitHub's `entries`, and Bitbucket's once it has answered. */
+const bothOf = (entries: readonly ListEntry[], answered?: readonly ListEntry[]): PrList => ({
+  hosts: [
+    ...listOf(entries).hosts,
+    ...listOf(answered ?? []).hosts.map((each) => ({
+      ...each,
+      host: "bitbucket.org" as const,
+      ...(answered === undefined ? { list: null, readAt: null } : {}),
+    })),
+  ],
+});
+const rowsDrawn = (element: HTMLElement) =>
+  [...element.querySelectorAll<HTMLElement>(".code-pulls-row-button")].map((row) => row.dataset.pr);
+
+test("a host's rows show while the other is read, which the page says until it answers", async () => {
+  const mine = entryOf(ref, "Fix login", 9);
+  const view = await setup({}, { list: bothOf([mine]), connections: [connection, bitbucket] });
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref)]);
+  expect(view.element.textContent).toContain("Still reading Bitbucket");
+
+  // Refreshed over or opened again, the host read before keeps its rows.
+  await view.set("list", bothOf([mine], [theirs]));
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref), prKey(theirs.ref)]);
+  expect(view.element.textContent).not.toContain("Still reading");
+  await view.set("list", bothOf([mine]));
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref), prKey(theirs.ref)]);
+});
+
+test("none on one host isn't none at all while the other is read", async () => {
+  const view = await setup({}, { list: bothOf([]), connections: [connection, bitbucket] });
+  expect(view.element.querySelector(".code-pulls-ghost") !== null, "still loading").toBe(true);
+  expect(view.element.textContent).not.toContain("No pull requests");
+  await view.set("list", bothOf([], []));
+  expect(view.element.textContent).toContain("No pull requests");
 });
