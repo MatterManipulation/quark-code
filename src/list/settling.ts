@@ -23,21 +23,31 @@ import type { Membership, Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "../threads/agents.ts";
 import { Copies } from "../threads/copies.ts";
 import { ProjectScripts } from "../threads/project-scripts.ts";
-import { ThreadNotFound } from "../threads/service.ts";
+import { type AgentLive, ThreadNotFound } from "../threads/service.ts";
 import { Setups } from "../threads/setups.ts";
 import { Threads } from "../threads/threads.ts";
 import { worktreeOf } from "../threads/worktree.ts";
 import { Cleanup } from "./cleanup.ts";
 import { SETTLE_UNDO_MS } from "./service.ts";
+import { AT_WORK } from "./status.ts";
 
 /** Whether a worktree's settle is still to do. */
 const isPending = ({ worktree }: Pick<Membership, "worktree">) =>
   worktree._tag === "present" && worktree.settling === "pending";
 
-/** How long an agent that worked past Undo rests before its settled thread's
- * worktrees are looked at again: its turn's checkpoint is taken in them as it
- * ends, and a message that waited in its queue starts the next turn at once. */
+/** How long an agent rests, unbroken, before its settled thread's worktrees
+ * are looked at: its turn's checkpoint is taken in them as it ends, and a
+ * message that waited in its queue starts the next turn at once. */
 const REST_MS = 10_000;
+
+/** Whether an agent works, waits on work of its own (a subagent, a command in
+ * the background) or stands on the person, whose answer goes on with its turn:
+ * Matter says it runs in the first alone. */
+const isBusy = (agent: AgentLive | undefined) =>
+  agent?._tag === "open" &&
+  (agent.running ||
+    (agent.standing !== null &&
+      (AT_WORK.has(agent.standing) || AGENT_STANDS_ON_PERSON.has(agent.standing))));
 
 /** How long a thread is quiet before it settles by itself. */
 export const QUIET_MS = 7 * 24 * 60 * 60 * 1000;
@@ -87,40 +97,56 @@ export class Settling extends Context.Service<
       /** Each thread's settle still to do, until it is done or undone. */
       const settles = yield* FiberMap.make<ThreadId>();
 
-      const works = (live: Effect.Success<typeof agents.state.get>, { agentKey }: Thread) => {
-        const agent = live[agentKey];
-        return agent?._tag === "open" && agent.running;
-      };
-      const working = (thread: Thread) =>
-        Effect.map(agents.state.get, (live) => works(live, thread));
+      const agentOf = ({ agentKey }: Thread) =>
+        Effect.map(agents.state.get, (live) => live[agentKey]);
 
-      /** Settles the thread's worktrees once its undo time has passed, if
-       * it is still settled then. An agent at work (a merged thread's, or one
-       * messaged since) ends its turn first. One whose setup runs stays
-       * pending. */
+      /** Waits until the thread's agent has rested `REST_MS`, from `since`
+       * where it rests now, and `until` has passed: work starts it over. */
+      const rested = ({ agentKey }: Thread, since: number, until: number) =>
+        agents.state.changes.pipe(
+          Stream.map((live) => isBusy(live[agentKey])),
+          Stream.changes,
+          Stream.mapAccum(
+            () => true,
+            (first, busy) => [false, [{ first, busy }]] as const,
+          ),
+          Stream.switchMap(({ first, busy }) =>
+            busy
+              ? Stream.never
+              : Stream.fromEffect(
+                  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                    Effect.sleep(Math.max(0, until - now, (first ? since : now) + REST_MS - now)),
+                  ),
+                ),
+          ),
+          Stream.runHead,
+        );
+
+      /** Settles the thread's worktrees once its undo time has passed and its
+       * agent has rested, if it is still settled then: the same for a settle
+       * by hand, whose agent may have left work going or a question open. One
+       * whose setup runs stays pending. */
       const settleWorktrees = (id: ThreadId) =>
         Effect.gen(function* () {
           const before = yield* threads.find(id);
           if (before.place._tag !== "settled") return;
-          const now = yield* Clock.currentTimeMillis;
-          yield* Effect.sleep(Math.max(0, before.place.at + SETTLE_UNDO_MS - now));
+          const { at } = before.place;
+          let since = at;
           while (true) {
+            yield* rested(before, since, at + SETTLE_UNDO_MS);
             // Read in its lane: what the thread is can't change under its removals.
-            const busy = yield* threads.lane(id)(
+            const done = yield* threads.lane(id)(
               Effect.gen(function* () {
                 const thread = yield* threads.find(id);
-                if (!(yield* pending(thread))) return undefined;
-                if (yield* working(thread)) return thread;
+                if (!(yield* pending(thread))) return true;
+                // At work again since, by what this waited behind.
+                if (isBusy(yield* agentOf(thread))) return false;
                 yield* settleIn(thread);
-                return undefined;
+                return true;
               }),
             );
-            if (busy === undefined) return;
-            yield* agents.state.changes.pipe(
-              Stream.filter((live) => !works(live, busy)),
-              Stream.runHead,
-            );
-            yield* Effect.sleep(REST_MS);
+            if (done) return;
+            since = yield* Clock.currentTimeMillis;
           }
         }).pipe(logged("A settled thread's worktrees weren't settled"));
 
@@ -181,13 +207,7 @@ export class Settling extends Context.Service<
                 const thread = yield* threads.find(id);
                 // Quiet still, read in the lane: an act it waited behind is activity.
                 if (thread.place._tag === "settled" || thread.activeAt > cutoff) return;
-                const agent = (yield* agents.state.get)[thread.agentKey];
-                if (
-                  agent?._tag === "open" &&
-                  (agent.running ||
-                    (agent.standing !== null && AGENT_STANDS_ON_PERSON.has(agent.standing)))
-                )
-                  return;
+                if (isBusy(yield* agentOf(thread))) return;
                 if ((yield* threads.settle(id, now, "idle")) === "settled") yield* later(id);
               }),
             )
@@ -223,7 +243,8 @@ export class Settling extends Context.Service<
           threads.lane(id)(
             Effect.gen(function* () {
               const thread = yield* threads.find(id);
-              if (yield* working(thread)) return yield* new AgentWorking();
+              const agent = yield* agentOf(thread);
+              if (agent?._tag === "open" && agent.running) return yield* new AgentWorking();
               const settled = yield* threads.settle(id, yield* Clock.currentTimeMillis, "byHand");
               if (settled === "gone") return yield* new ThreadNotFound();
               if (settled === "settled") yield* later(id);

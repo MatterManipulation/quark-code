@@ -39,6 +39,7 @@ import {
   running,
   settledWorktrees,
   setupEnded,
+  standsSo,
   start,
   startedThread,
   threadOf,
@@ -82,6 +83,29 @@ describe("Settling a thread by hand", () => {
       const refused = yield* Effect.flip(quark.call(threadListService.settle, { threadId: id }));
       assert.strictEqual(refused._tag, "AGENT_WORKING");
       assert.deepStrictEqual((yield* threadOf(quark, id)).place, { _tag: "active" });
+    }),
+  );
+
+  it.effect("keeps its worktree while its agent waits on its own work or on the person", () =>
+    Effect.gen(function* () {
+      const { quark, repository, turn, stands } = yield* withRepository();
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      const { agentKey } = yield* threadOf(quark, id);
+      const folder = folderOf(quark, id, membership);
+      yield* stands(agentKey, "waiting");
+      yield* standsSo(quark, agentKey, "waiting");
+      yield* quark.call(threadListService.settle, { threadId: id });
+      for (const standing of ["waiting", "input"] as const) {
+        yield* stands(agentKey, standing);
+        yield* standsSo(quark, agentKey, standing);
+        yield* TestClock.adjust("1 hour");
+        yield* Effect.promise(() => new Promise((done) => setTimeout(done, 300)));
+        assert.isTrue(existsSync(folder), standing);
+      }
+      yield* turn(agentKey, false);
+      yield* standsSo(quark, agentKey, null);
+      yield* TestClock.adjust(UNDO);
+      yield* removed(quark, id);
     }),
   );
 
@@ -370,8 +394,8 @@ describe("A thread quiet for seven days", () => {
 });
 
 describe("A thread whose pull request merged while its agent works", () => {
-  /** Such a thread, settled, its Undo passed and its agent still in its turn. */
-  const mergedMidTurn = Effect.gen(function* () {
+  /** Such a thread, just settled, its agent still in its turn. */
+  const justMerged = Effect.gen(function* () {
     const answers: Record<string, NonNullable<Outside["answers"]>[string]> = {
       ...prAnswers(),
       [openPulls("code/fix-login")]: { body: "[]" },
@@ -382,7 +406,7 @@ describe("A thread whose pull request merged while its agent works", () => {
     const id = at.threadId;
     const { agentKey } = yield* threadOf(quark, id);
     const works = (now: boolean) =>
-      Effect.andThen(code.turn(agentKey, now), running(quark, agentKey, now));
+      Effect.andThen(code.turn(agentKey, now), standsSo(quark, agentKey, now ? "working" : null));
     /** Moves the clock on, with time for Git to have removed what it would. */
     const later = (by: Duration.Input) =>
       Effect.andThen(
@@ -397,10 +421,60 @@ describe("A thread whose pull request merged while its agent works", () => {
       threadsService.threads,
       (threads) => threads.find((each) => each.id === id)?.place._tag === "settled",
     );
-    yield* later(UNDO);
-    assert.isTrue(existsSync(worktree));
-    return { quark, id, worktree, works, later };
+    /** Stands so, at no turn, as Code has heard it. */
+    const stands = (standing: Parameters<typeof code.stands>[1]) =>
+      Effect.andThen(code.stands(agentKey, standing), standsSo(quark, agentKey, standing));
+    return { quark, id, worktree, works, stands, later };
   });
+
+  /** The same with its Undo passed. */
+  const mergedMidTurn = Effect.gen(function* () {
+    const merged = yield* justMerged;
+    yield* merged.later(UNDO);
+    assert.isTrue(existsSync(merged.worktree));
+    return merged;
+  });
+
+  it.effect("keeps its worktree while work it left goes on, and while it waits on the person", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, works, stands, later } = yield* mergedMidTurn;
+      for (const standing of ["waiting", "input", "approval", "setup", "connecting"] as const) {
+        yield* stands(standing);
+        yield* later("1 hour");
+        assert.isTrue(existsSync(worktree), standing);
+      }
+      yield* works(false);
+      yield* later(UNDO);
+      yield* removed(quark, id);
+    }),
+  );
+
+  it.effect("loses it only after ten seconds of rest that no turn broke", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, works, later } = yield* mergedMidTurn;
+      yield* works(false);
+      yield* later("1 second");
+      yield* works(true);
+      yield* later("8500 millis");
+      yield* works(false);
+      yield* later("9900 millis");
+      assert.isTrue(existsSync(worktree));
+      yield* later("100 millis");
+      yield* removed(quark, id);
+    }),
+  );
+
+  it.effect("has those ten seconds past its Undo too, when its turn ends just before", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, works, later } = yield* justMerged;
+      yield* later("9 seconds");
+      yield* works(false);
+      yield* later("9900 millis");
+      assert.isTrue(existsSync(worktree));
+      yield* later("100 millis");
+      yield* removed(quark, id);
+    }),
+  );
 
   it.effect("keeps its worktree through that turn and one right after, then loses it", () =>
     Effect.gen(function* () {
