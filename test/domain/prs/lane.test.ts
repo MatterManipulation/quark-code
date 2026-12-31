@@ -1431,3 +1431,91 @@ it("does not let active Watches starve a newly kept pull request's first read", 
   );
   assert.strictEqual(Option.getOrThrow(picked).ref.number, 5);
 });
+
+/** Forty held on `repo`, each read in its turn already; `gone` merge when
+ * `merge` runs. `fails` answers a read in its place. */
+const fortyHeld = (
+  repo: HostRepo,
+  gone: readonly number[],
+  fails: (pr: PrRef) => HostFailure | undefined = () => undefined,
+) => {
+  const merged = new Set<number>();
+  const stateOf = (pr: PrRef): PrState => (merged.has(pr.number) ? "merged" : "open");
+  let running = 0;
+  const most = { atOnce: 0 };
+  const host = hostsOf(
+    (pr) =>
+      Effect.gen(function* () {
+        running += 1;
+        most.atOnce = Math.max(most.atOnce, running);
+        yield* Effect.yieldNow;
+        running -= 1;
+        const failure = fails(pr);
+        return failure === undefined ? statusOf(pr, stateOf(pr)) : yield* failure;
+      }),
+    undefined,
+    undefined,
+    {
+      prBadges: (refs) =>
+        Effect.sync(() =>
+          refs.map((pr) => ({ title: "Light", state: stateOf(pr), mark: stateOf(pr) })),
+        ),
+    },
+  );
+  const held = Effect.gen(function* () {
+    const lane = yield* PrLane;
+    for (let number = 1; number <= 40; number += 1) yield* lane.hold(ref(number, repo), "kept");
+    for (let tick = 0; tick < 45; tick += 1) yield* minutes(1);
+    host.asked.length = 0;
+    for (const number of gone) merged.add(number);
+  });
+  const readsOf = (number: number) =>
+    host.asked.filter((key) => key === prKey(ref(number, repo))).length;
+  return { host, held, readsOf, most };
+};
+const upTo = (last: number) => Array.from({ length: last }, (_, at) => at + 1);
+
+it.effect("reads all that merged at once, a few side by side, and none of them again", () => {
+  const gone = upTo(20).map((number) => number + 15);
+  const { host, held, readsOf, most } = fortyHeld(gh, gone);
+  return Effect.gen(function* () {
+    yield* held;
+    yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+    assert.isAtMost(most.atOnce, 4);
+    for (let tick = 0; tick < 60; tick += 1) yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+    // A turn's read a minute, and at most one of the merged was its first turn.
+    assert.isAtMost(host.asked.length, 61 + gone.length);
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});
+
+it.effect("stops reading the merged ones once the host limits Code, and reads them after", () => {
+  const gone = upTo(20).map((number) => number + 15);
+  let limited = false;
+  const { host, held, readsOf } = fortyHeld(gh, gone, (pr) =>
+    limited && gone.includes(pr.number)
+      ? new RateLimited({ host: "github.com", retryAt: 60 * 60_000 })
+      : undefined,
+  );
+  return Effect.gen(function* () {
+    yield* held;
+    limited = true;
+    yield* minutes(1);
+    // Those already side by side fail together; the rest aren't sent.
+    assert.isAtMost(host.asked.length, 5);
+    limited = false;
+    host.asked.length = 0;
+    for (let tick = 0; tick < 16; tick += 1) yield* minutes(1);
+    assert.deepStrictEqual(
+      gone.map(readsOf),
+      gone.map(() => 1),
+    );
+  }).pipe(Effect.scoped, Effect.provide(host.layer));
+});

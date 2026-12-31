@@ -12,6 +12,7 @@
 - A pull request's text keeps tags in inline code, links badges to their page and sets nested steps under their parent. Drafts show their sign in the thread list again.
 - A repository chosen in one window is followed by the others, and every turn in Changes can be picked.
 - With many pull requests on GitHub, **Watch PR** usually wakes the agent within two minutes of the checks ending, where it could take an hour, and the thread list follows changes as soon.
+- Pull requests merged or closed together on GitHub all show it within a minute or so, where the last of twenty took nineteen.
 - An Undo card shows a very long file name whole, in its details.
 - On Windows, a subagent's second message starts its turn.
 - When a host refuses to resolve a conversation, the Timeline says why.

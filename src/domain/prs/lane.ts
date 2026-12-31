@@ -7,9 +7,10 @@
 //   minute across every held pull request, the one asked longest ago first.
 //   On GitHub one light request after it asks of the others (`PrLight`): that
 //   is a badge until a status is read, and picks one pull request that
-//   changed since its last read to be read at once, too. Each change buys one
-//   read, as does Watch turning on, and ended checks Watch waits on one more
-//   a minute later. Bitbucket has no such read.
+//   changed since its last read to be read at once, too, and every one that
+//   merged or closed. Each change buys one read, as does Watch turning on, and
+//   ended checks Watch waits on one more a minute later. Bitbucket has no such
+//   read.
 // - A pull request a window shows: its summary every minute, and its checks
 //   every 15 s (`CHECKS_GAP`), on a pace of their own.
 // - Asked for: an agent's read inside its pace answers the held read; the
@@ -70,7 +71,7 @@ const RECENT_READS = 64;
 const KEPT_READS = 256;
 /** Memory budget for unshown cached reads in `partSlots`. */
 const KEPT_MAX_BYTES = 64 * 1024 * 1024;
-/** Shown pull requests read at once on the shown pace. */
+/** Pull requests read side by side: shown ones on their pace, and those that merged or closed. */
 const SHOWN_AT_ONCE = 4;
 const ALL_HOSTS: readonly Host[] = ["github.com", "bitbucket.org"];
 
@@ -258,8 +259,12 @@ const readPriority = (read: PrRead, now: number, isWatched: boolean): number => 
   return isWatched ? base + WATCH_BOOST_MS : base;
 };
 
-/** The held pull request to read now: live, past its own and its host's
- * wait, Watch-held prioritized, asked longest ago first. */
+/** Whether the lane may read it now: live, past its own and its host's wait. */
+const mayRead = (state: LaneState, read: PrRead, now: number): boolean =>
+  isLive(read) && read.retryAt <= now && (state.hosts.get(read.ref.repo.host)?.until ?? 0) <= now;
+
+/** The held pull request to read now: one it may, Watch-held prioritized,
+ * asked longest ago first. */
 export const nextRead = (
   state: LaneState,
   now: number,
@@ -270,9 +275,8 @@ export const nextRead = (
   let best = Number.NEGATIVE_INFINITY;
   for (const [key, count] of state.holders) {
     const read = state.reads.get(key);
-    if (count <= 0 || read === undefined || !isLive(read) || read.retryAt > now) continue;
+    if (count <= 0 || read === undefined || !mayRead(state, read, now)) continue;
     if ((host !== undefined && read.ref.repo.host !== host) || !only(read)) continue;
-    if ((state.hosts.get(read.ref.repo.host)?.until ?? 0) > now) continue;
     const priority = readPriority(read, now, (state.watched?.get(key) ?? 0) > 0);
     if (next === undefined || priority > best) {
       next = read;
@@ -287,6 +291,11 @@ export const nextRead = (
  * merged before the push, it never gets it. */
 export const hasMoved = ({ badge, mark, readMark, supersededHead }: PrRead): boolean =>
   badge !== undefined && supersededHead === undefined && mark !== readMark;
+
+/** Whether a light read says it merged or closed since: read once more, it is
+ * never read again, so however many do cost no more read at once. */
+const hasEnded = (read: PrRead): boolean =>
+  hasMoved(read) && read.badge !== undefined && isSettled(read.badge.state);
 
 /** The held pull requests one light read asks of now, asked longest ago
  * first: those not read this minute. */
@@ -719,9 +728,9 @@ export class PrLane extends Context.Service<
           );
 
         /** The light read after GitHub's background read, and the summary of one
-         * whose ended checks Watch waits to hear again, else of one that changed.
-         * It never fails the turn: failed, it changes nothing and is left for a
-         * while. */
+         * whose ended checks Watch waits to hear again, else of one that changed,
+         * beside every one that merged or closed. It never fails the turn: failed,
+         * it changes nothing and is left for a while. */
         const badgesUntil = yield* Ref.make(0);
         const lightRead = Effect.gen(function* () {
           const at = yield* now;
@@ -739,11 +748,26 @@ export class PrLane extends Context.Service<
           );
           const confirms = (read: PrRead) =>
             canConfirm(read, ended) && (after.watched?.get(prKey(read.ref)) ?? 0) > 0;
-          const moved = Option.orElse(nextRead(after, ended, "github.com", confirms), () =>
-            nextRead(after, ended, "github.com", hasMoved),
+          const one = (only: (read: PrRead) => boolean) =>
+            nextRead(after, ended, "github.com", (read) => !hasEnded(read) && only(read));
+          const moved = Option.orElse(one(confirms), () => one(hasMoved));
+          const gone = [...after.holders.keys()]
+            .flatMap((key) => after.reads.get(key) ?? [])
+            .filter((read) => isGitHub(read.ref) && hasEnded(read));
+          const read = yield* Effect.forEach(
+            [...Option.toArray(moved), ...gone],
+            ({ ref }) =>
+              Effect.gen(function* () {
+                // The first the host limits holds back the rest.
+                const current = yield* SubscriptionRef.get(state);
+                const last = current.reads.get(prKey(ref));
+                return last !== undefined && mayRead(current, last, yield* now)
+                  ? yield* Effect.option(statusRead(ref, false, true))
+                  : Option.none();
+              }),
+            { concurrency: SHOWN_AT_ONCE },
           );
-          if (Option.isNone(moved)) return [];
-          return Option.toArray(yield* Effect.option(statusRead(moved.value.ref, false, true)));
+          return read.flatMap(Option.toArray);
         });
 
         /** One background read per due host: GitHub and Bitbucket poll independently. */
