@@ -166,8 +166,20 @@ const allPassed = (checks: readonly Check[]) =>
 /** Whether a read still shows what `passed` told: every check, or every required one. */
 const stillPassed = (checks: readonly Check[], required: boolean) =>
   required ? allPassed(checks.filter((check) => check.required === true)) : allPassed(checks);
-export const finished = (checks: readonly Check[]) =>
-  checks.length > 0 && checks.every((check) => check.state !== "pending");
+
+/** A head's checks once all have ended, and when a read first found exactly them. */
+export type Ended = NonNullable<(typeof Watched.Type)["finished"]>;
+/** `status`'s ended checks as read at `at`: `previous` itself while they are
+ * the same, null while any runs. The lane times its confirming read by it. */
+export const endedSince = (
+  previous: Ended | null | undefined,
+  { head, checks }: PrStatus,
+  at: number,
+): Ended | null => {
+  if (checks.length === 0 || checks.some((check) => check.state === "pending")) return null;
+  const set = JSON.stringify(checks.map(({ name, state, url }) => [name, state, url]).sort());
+  return previous?.head === head && previous.set === set ? previous : { head, set, at };
+};
 
 /** What waits to be told of `key`'s failed checks, as this read shows them:
  * only those of its head that it still shows failed. A read replaces what
@@ -199,14 +211,10 @@ const heardRead = (state: On, status: PrStatus, viewer: typeof Account.Type, at:
   const wakeOn = news.filter(
     (comment) => comment.author.id !== viewer.id && comment.standing !== undefined,
   );
-  const set = JSON.stringify(
-    status.checks.map(({ name, state, url }) => [name, state, url]).sort(),
-  );
-  const previous = before?.finished;
-  const complete = finished(status.checks);
-  const stable = complete && previous?.head === status.head && previous.set === set;
+  const ended = endedSince(before?.finished, status, at);
+  const complete = ended !== null;
   const weighed =
-    stable && at - previous.at >= CHECK_STABLE_MS && status.head !== before?.weighedHead;
+    complete && at - ended.at >= CHECK_STABLE_MS && status.head !== before?.weighedHead;
   const failed = weighed ? failedOf(status.checks) : [];
   // Checks passing are news only for a head Watch saw them running on: ones
   // that had all passed before it looked are history.
@@ -239,7 +247,7 @@ const heardRead = (state: On, status: PrStatus, viewer: typeof Account.Type, at:
         ref: status.ref,
         open,
         read: true,
-        finished: complete ? (stable ? previous : { head: status.head, set, at }) : null,
+        finished: ended,
         weighedHead: weighed ? status.head : (before?.weighedHead ?? null),
         heard: [
           ...known,

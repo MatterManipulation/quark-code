@@ -279,6 +279,11 @@ describe("GitHub's badges for the background's light read", () => {
       const reported = yield* markOf({}, "FAILURE", { FAILURE: 1 }, { PENDING: 1 });
       const failed = yield* markOf({}, "FAILURE", { QUEUED: 0, FAILURE: 1, SUCCESS: 1 });
       assert.strictEqual(reported, failing);
+      // Each state GitHub has for a check or status not ended yet.
+      for (const waits of ["IN_PROGRESS", "PENDING", "WAITING"])
+        assert.strictEqual(yield* markOf({}, "FAILURE", { [waits]: 1, FAILURE: 1 }), failing);
+      for (const waits of ["EXPECTED", "PENDING"])
+        assert.strictEqual(yield* markOf({}, "FAILURE", { FAILURE: 1 }, { [waits]: 1 }), failing);
       const marks = [
         running,
         failing,
