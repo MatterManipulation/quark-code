@@ -275,7 +275,10 @@ describe("A Bitbucket pull request left open", () => {
         const { world, layer } = bitbucket({ delay: "300 millis" });
         yield* Effect.gen(function* () {
           const lane = yield* PrLane;
-          yield* opened();
+          // Two minutes, well within the ten the right is kept.
+          yield* lane.show(one);
+          yield* lane.showDetail(one);
+          yield* seconds(120);
           assert.isTrue((yield* seen).detail?.viewer.permissions.actions.includes("merge"));
           world.canWrite = false;
           yield* lane.accessChanged(host);
