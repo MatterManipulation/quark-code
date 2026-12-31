@@ -19,7 +19,17 @@ import type { ThreadId } from "../../src/stored/ids.ts";
 import type { Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { write } from "../domain/testing.ts";
-import { looked, threadIn, withGitHub } from "../git/git-testing.ts";
+import {
+  looked,
+  mergedPull,
+  openPulls,
+  PULLS,
+  prAnswers,
+  threadIn,
+  withGitHub,
+} from "../git/git-testing.ts";
+import type { Outside } from "../harness.ts";
+import { eventually, readAgain, readUntil, withPrOn } from "../prs/prs-testing.ts";
 import {
   type Code,
   FOREVER,
@@ -355,6 +365,91 @@ describe("A thread quiet for seven days", () => {
         (threads) => settledOf(threads, twin) !== null && settledOf(threads, id) !== null,
       );
       assert.isAtLeast(settledOf(both, id) ?? 0, back + 7 * 24 * 60 * 60 * 1000);
+    }),
+  );
+});
+
+describe("A thread whose pull request merged while its agent works", () => {
+  /** Such a thread, settled, its Undo passed and its agent still in its turn. */
+  const mergedMidTurn = Effect.gen(function* () {
+    const answers: Record<string, NonNullable<Outside["answers"]>[string]> = {
+      ...prAnswers(),
+      [openPulls("code/fix-login")]: { body: "[]" },
+      [`POST ${PULLS}`]: "github/pull-15001.json",
+    };
+    const code = yield* withPrOn(yield* withGitHub({ answers }));
+    const { quark, at, worktree } = code;
+    const id = at.threadId;
+    const { agentKey } = yield* threadOf(quark, id);
+    const works = (now: boolean) =>
+      Effect.andThen(code.turn(agentKey, now), running(quark, agentKey, now));
+    /** Moves the clock on, with time for Git to have removed what it would. */
+    const later = (by: Duration.Input) =>
+      Effect.andThen(
+        TestClock.adjust(by),
+        Effect.promise(() => new Promise((done) => setTimeout(done, 300))),
+      );
+    yield* readUntil(quark, (state) => state === "open");
+    yield* works(true);
+    answers[`${PULLS}/15001`] = mergedPull();
+    yield* readAgain(quark);
+    yield* quark.until(
+      threadsService.threads,
+      (threads) => threads.find((each) => each.id === id)?.place._tag === "settled",
+    );
+    yield* later(UNDO);
+    assert.isTrue(existsSync(worktree));
+    return { quark, id, worktree, works, later };
+  });
+
+  it.effect("keeps its worktree through that turn and one right after, then loses it", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, works, later } = yield* mergedMidTurn;
+      yield* later("1 hour");
+      assert.isTrue(existsSync(worktree));
+      yield* works(false);
+      yield* later("1 second");
+      // A message that waited in its queue: the agent is at it again at once.
+      yield* works(true);
+      yield* later("1 hour");
+      assert.isTrue(existsSync(worktree));
+      yield* works(false);
+      yield* later(UNDO);
+      yield* eventually(() => !existsSync(worktree), "The worktree going");
+      yield* removed(quark, id);
+    }),
+  );
+
+  it.effect("keeps its worktree once moved back, however its turn ends", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, works, later } = yield* mergedMidTurn;
+      yield* quark.call(threadListService.unsettle, { threadId: id });
+      yield* works(false);
+      yield* later("1 hour");
+      assert.isTrue(existsSync(worktree));
+      assert.strictEqual((yield* membershipOf(quark, id)).worktree._tag, "present");
+    }),
+  );
+
+  it.effect("goes whole when deleted as its turn ends", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree, works, later } = yield* mergedMidTurn;
+      yield* works(false);
+      yield* quark.call(threadListService.delete, { threadIds: [id] });
+      yield* later("1 hour");
+      assert.isFalse(existsSync(worktree));
+      assert.isUndefined(
+        (yield* quark.read(threadsService.threads)).find((each) => each.id === id),
+      );
+    }),
+  );
+
+  it.effect("loses its worktree at the next start, which its turn didn't outlive", () =>
+    Effect.gen(function* () {
+      const { quark, id, worktree } = yield* mergedMidTurn;
+      yield* quark.restart;
+      yield* removed(quark, id);
+      assert.isFalse(existsSync(worktree));
     }),
   );
 });
