@@ -177,6 +177,27 @@ describe("The Pull requests page's list on GitHub", () => {
     }),
   );
 
+  it.effect("keeps each row a new order moves, and sends the one that changed", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = gitHubAnswers();
+      const { quark } = yield* withOurs(answers);
+      const list = yield* quark.follow(listService.list, scope);
+      const before = yield* list.until((value) => value?.hosts[0]?.list != null);
+      const rows = before?.hosts[0]?.list?.authored ?? [];
+      const read = JSON.parse(fixture("github/search-authored.json"));
+      const last = read.data.search.nodes.pop();
+      read.data.search.nodes.unshift({ ...last, title: "Moved up" });
+      answers[`${SEARCH} ${AUTHORED}`] = { body: JSON.stringify(read) };
+      yield* quark.call(listService.refresh, scope);
+      const after = yield* list.until(
+        (value) => value?.hosts[0]?.list?.authored[0]?.title === "Moved up",
+      );
+      const now = after?.hosts[0]?.list?.authored ?? [];
+      assert.lengthOf(now, rows.length);
+      assert.isTrue(now.slice(1).every((row, index) => row === rows[index]));
+    }),
+  );
+
   it.effect("says a host it couldn't read, and keeps the rows it read last", () =>
     Effect.gen(function* () {
       const answers: Record<string, unknown> = gitHubAnswers();

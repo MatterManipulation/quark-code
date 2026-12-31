@@ -55,7 +55,17 @@ const checkRun = (name: string, conclusion: "success" | "failure") => ({
 const light = (state: "OPEN" | "MERGED" | "CLOSED") => ({
   "POST https://api.github.com/graphql#PullRequestBadges": {
     body: JSON.stringify({
-      data: { p0: { pullRequest: { title: "Light", state, isDraft: false } } },
+      data: {
+        p0: {
+          pullRequest: {
+            title: "Light",
+            state,
+            isDraft: false,
+            updatedAt: "2026-11-18T10:00:00Z",
+            commits: { nodes: [{ commit: { oid: PR_HEAD, statusCheckRollup: null } }] },
+          },
+        },
+      },
     }),
   },
 });

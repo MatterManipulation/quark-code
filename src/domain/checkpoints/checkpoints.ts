@@ -345,20 +345,26 @@ export class Checkpoints extends Context.Service<
             (worktree) =>
               git.inLook(
                 Effect.gen(function* () {
-                  const refs = yield* git.read(
+                  const call = { cwd: worktree.clone, repository: worktree.repositoryId };
+                  const listed = yield* git.read(
                     ["for-each-ref", "--format=%(refname)", refPrefix(thread)],
-                    {
-                      cwd: worktree.clone,
-                      repository: worktree.repositoryId,
-                    },
+                    call,
                   );
+                  const refs = listed.split("\n").filter(Boolean);
+                  if (refs.length === 0) return;
                   // A ref an agent made symbolic goes itself, never what it points at.
-                  for (const ref of refs.split("\n").filter(Boolean))
-                    yield* git.run(["update-ref", "--no-deref", "-d", ref], {
-                      cwd: worktree.clone,
-                      repository: worktree.repositoryId,
+                  const drop = (args: readonly string[], input?: string) =>
+                    git.run(["update-ref", "--no-deref", ...args], {
+                      ...call,
                       kind: "write",
+                      ...(input === undefined ? {} : { input }),
                     });
+                  yield* drop(["--stdin"], refs.map((ref) => `delete ${ref}\n`).join("")).pipe(
+                    // All or none: where another Git holds one, those before it still go.
+                    Effect.catch(() =>
+                      Effect.forEach(refs, (ref) => drop(["-d", ref]), { discard: true }),
+                    ),
+                  );
                 }),
               ),
             { concurrency: 4, discard: true },

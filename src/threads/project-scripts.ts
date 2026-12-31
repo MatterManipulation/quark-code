@@ -1,6 +1,7 @@
 import type { PermissionOff } from "@matter/sdk";
 import { type QuarkState, State } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
@@ -17,13 +18,14 @@ const SCRIPT_TAIL = 16 * 1024;
 type Run = typeof ScriptRun.Type;
 type DraftRun = { -readonly [Key in keyof Run]: Run[Key] };
 
+/** Starts a script, and gives the wait for how that run ends. */
 type Start = (
   membershipId: MembershipId,
   worktree: Worktree,
   name: string,
   guard: Guard,
 ) => Effect.Effect<
-  void,
+  Effect.Effect<Run>,
   Effect.Error<ReturnType<Worktrees["Service"]["script"]>> | ScriptRunning | PermissionOff
 >;
 
@@ -54,6 +56,7 @@ export class ProjectScripts extends Context.Service<
         start: Effect.fn(function* (id, worktree, name, guard) {
           if (yield* FiberMap.has(running, id)) return yield* new ScriptRunning();
           const events = yield* worktrees.script(worktree, name);
+          const ended = yield* Deferred.make<Run>();
           const kept = (change: (run: DraftRun) => void) =>
             state.change((runs) => {
               const run = runs[id];
@@ -72,8 +75,13 @@ export class ProjectScripts extends Context.Service<
               }),
             ),
             Effect.ensuring(
-              kept((current) => {
-                current.running = false;
+              Effect.gen(function* () {
+                yield* kept((current) => {
+                  current.running = false;
+                });
+                // Read before another run can take its place.
+                const run = (yield* state.get)[id];
+                if (run !== undefined) yield* Deferred.succeed(ended, run);
               }),
             ),
             Effect.interruptible,
@@ -87,6 +95,7 @@ export class ProjectScripts extends Context.Service<
               FiberMap.run(running, id, run),
             ).pipe(Effect.uninterruptible),
           );
+          return Deferred.await(ended);
         }),
         stop,
         stopNamed: Effect.fn(function* (id, name, guard) {

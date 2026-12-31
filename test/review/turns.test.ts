@@ -1,7 +1,8 @@
 // A thread's turns as Code keeps their checkpoints: a point as each ends, one
 // of the person's edits as one starts when there are some, a point that
 // couldn't be taken kept with why, and what each view compares.
-import { writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -13,6 +14,7 @@ import { reviewService, type Section } from "../../src/review/service.ts";
 import { turnMessages } from "../../src/review/turn-messages.ts";
 import type { ThreadId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
+import { tempDir } from "../domain/testing.ts";
 import {
   type Code,
   cloned,
@@ -46,7 +48,118 @@ const filesOf = (quark: Code, id: ThreadId, section: Section | undefined) =>
     return files.map((file) => file.path);
   });
 
+/** Points of the thread, one for each of `trees`, as Code keeps them. */
+const pointsOf = (clone: string, id: ThreadId, repository: string, trees: readonly string[]) => {
+  for (const [index, tree] of trees.entries()) {
+    const point = { kind: "turn", agent: "one", turn: `turn-${index}` };
+    const subject = `code checkpoint ${JSON.stringify({ point, repositories: [repository] })}`;
+    const by = ["-c", "user.name=Code", "-c", "user.email=code@matter.invalid"];
+    const commit = git(clone, ...by, "commit-tree", tree, "-m", subject);
+    git(clone, "update-ref", `refs/code/checkpoints/${id}/${index + 1}`, commit);
+  }
+};
+
+/** A tree of `files` in `clone`: each its mode and its text, or a nested repository's commit. */
+const treeOf = (clone: string, files: Readonly<Record<string, readonly [string, string]>>) => {
+  const write = (args: readonly string[], input: string) =>
+    execFileSync("git", args, { cwd: clone, encoding: "utf8", input }).trim();
+  const entries = Object.entries(files).map(([path, [mode, text]]) =>
+    mode === "160000"
+      ? `160000 commit ${text}\t${path}\0`
+      : `${mode} blob ${write(["hash-object", "-w", "--stdin"], text)}\t${path}\0`,
+  );
+  return write(["mktree", "-z", "--missing"], entries.join(""));
+};
+
 describe("A turn's checkpoints", () => {
+  it.effect("counts many turns by one Git, each as a diff of its own counts it", () =>
+    Effect.gen(function* () {
+      const settings = join(yield* tempDir, "gitconfig");
+      // The person's own, which changes how many lines a diff says changed.
+      writeFileSync(settings, "[diff]\n\talgorithm = histogram\n");
+      const ran: string[] = [];
+      const { quark, repository } = yield* withRepository(
+        {},
+        {},
+        {
+          gitConfig: settings,
+          gitWaits: (args) => {
+            ran.push(args[0] ?? "");
+            return undefined;
+          },
+        },
+      );
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      const clone = join(quark.dataDir, "c", repository.id);
+      const object = "0123456789".repeat(4);
+      const moved = "moved\n".repeat(20);
+      // Lines that histogram and Git's own way count differently.
+      const code = (seed: number) =>
+        Array.from({ length: 300 }, (_, line) => "{}\n;ab"[(line * line * seed + line) % 7]).join(
+          "\n",
+        );
+      const plain = { "code.c": ["100644", code(3)], "old name": ["100644", moved] } as const;
+      const trees = [
+        plain,
+        // Renamed to a name that reads as a pair of trees, a line break and all.
+        { "code.c": ["100644", code(4)], [`${object} ${object}\n1\t2\tx`]: plain["old name"] },
+        { "code.c": ["100644", code(5)], [`${object} ${object}`]: ["100755", "one\n"] },
+        { "code.c": ["100644", code(5)], "a\tb\t": ["100644", "one\ntwo"] },
+        { "code.c": ["100644", "\0binary"], "a\tb\t": ["120000", "code.c"] },
+        { "code.c": ["100644", "\0binary"], nested: ["160000", object] },
+        { "code.c": ["100644", "\0binary"], nested: ["160000", object.replaceAll("0", "a")] },
+        plain,
+        plain,
+        {},
+        plain,
+      ].map((files) => treeOf(clone, files as Readonly<Record<string, readonly [string, string]>>));
+      pointsOf(clone, id, repository.id, trees);
+      if (membership.worktree._tag === "planned") throw new Error("no worktree was made");
+      const pairs = [membership.worktree.base, ...trees];
+      const expected = trees.map((tree, index) => {
+        const lines = execFileSync(
+          "git",
+          ["diff", "--numstat", "-M", "--ignore-submodules=all", pairs[index] ?? "", tree],
+          { cwd: clone, encoding: "utf8", env: { ...process.env, GIT_CONFIG_GLOBAL: settings } },
+        );
+        const counts = lines
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => line.split("\t"));
+        const total = (at: number) =>
+          counts.reduce((sum, count) => sum + (Number(count[at]) || 0), 0);
+        return { files: counts.length, additions: total(0), deletions: total(1) };
+      });
+      ran.length = 0;
+      const history = yield* quark.call(reviewService.history, { threadId: id });
+      assert.deepStrictEqual(
+        history.map((point) => point.counts),
+        expected,
+      );
+      // The first compares with a commit, the branch's base, by a Git of its own.
+      assert.deepStrictEqual(
+        ran.filter((command) => command.startsWith("diff")),
+        ["diff-tree", "diff"],
+      );
+    }),
+  );
+
+  it.effect("says a turn whose files are gone can't be counted, never that it changed none", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository();
+      const { id } = yield* startedThread(quark, repository.id);
+      const clone = join(quark.dataDir, "c", repository.id);
+      const trees = ["one", "two", "three", "four", "five"].map((text) =>
+        treeOf(clone, { a: ["100644", text] }),
+      );
+      pointsOf(clone, id, repository.id, trees);
+      const gone = trees[2] ?? "";
+      rmSync(join(clone, ".git", "objects", gone.slice(0, 2), gone.slice(2)));
+      const failure = yield* Effect.flip(quark.call(reviewService.history, { threadId: id }));
+      assert.strictEqual(failure._tag, "GIT_FAILED");
+    }),
+  );
+
   it.effect("keeps turn names and real counts after its worktree is removed", () =>
     Effect.gen(function* () {
       const { quark, turn, repository } = yield* withRepository();

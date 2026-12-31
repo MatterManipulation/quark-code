@@ -11,6 +11,7 @@ import {
   type AgentEngineOptions,
   type AgentJournal,
   type AgentNews,
+  type AgentStanding,
   type CallAgent,
   DependencyUnavailable,
 } from "@matter/sdk";
@@ -273,9 +274,10 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
       : undefined;
   /** The agents whose journal Code read, by key, once a read. */
   const journals: string[] = [];
-  /** The agents running a turn, by key: the test's own turns stand in for the
-   * runner's, so a started thread is at rest until the test says otherwise. */
-  let turning: SubscriptionRef.SubscriptionRef<ReadonlySet<string>> | undefined;
+  /** How the test has agents stand, by key, "working" while one runs a turn:
+   * the test's own turns stand in for the runner's, so a started thread is at
+   * rest until the test says otherwise. */
+  let turning: SubscriptionRef.SubscriptionRef<ReadonlyMap<string, AgentStanding>> | undefined;
   /** The turns the test ended, by agent key, as its journal lists them beside
    * the runner's own. */
   const ended = new Map<string, string[]>();
@@ -283,7 +285,7 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
     Agents,
     Effect.gen(function* () {
       const matter = yield* Agents;
-      const running = yield* SubscriptionRef.make<ReadonlySet<string>>(new Set());
+      const running = yield* SubscriptionRef.make<ReadonlyMap<string, AgentStanding>>(new Map());
       turning = running;
       return Agents.of({
         ...matter,
@@ -291,11 +293,11 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
           matter.statuses,
           SubscriptionRef.changes(running),
           // A turn the test runs stands working, as Matter's own status says it.
-          (statuses, keys) =>
+          (statuses, stands) =>
             new Map(
               [...statuses].map(([key, { standing, ...status }]) => {
-                const running = keys.has(key);
-                const now = running ? "working" : standing === "working" ? undefined : standing;
+                const now = stands.get(key) ?? (standing === "working" ? undefined : standing);
+                const running = now === "working";
                 return [key, { ...status, running, ...(now ? { standing: now } : {}) }];
               }),
             ),
@@ -448,12 +450,12 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
         Effect.suspend(() =>
           turning === undefined
             ? Effect.die(new Error("Code hasn't started"))
-            : SubscriptionRef.update(turning, (keys) => {
-                const now = new Set(keys);
-                if (running) now.add(key);
+            : SubscriptionRef.update(turning, (stands) => {
+                const now = new Map(stands);
+                if (running) now.set(key, "working");
                 else {
                   // Its journal lists the turn as ended before Matter's list says it rests.
-                  if (keys.has(key))
+                  if (stands.get(key) === "working")
                     ended.set(key, [
                       ...(ended.get(key) ?? []),
                       `turn-${key}-${(ended.get(key)?.length ?? 0) + 1}`,
@@ -462,6 +464,14 @@ const startCodeWith = (ghFolder: string, outside: Outside, person: PersonOptions
                 }
                 return now;
               }),
+        ),
+      /** Matter lists the agent under `key` standing so with no turn running:
+       * on work it left going, or on the person. `turn` moves it on. */
+      stands: (key: string, standing: Exclude<AgentStanding, "working">) =>
+        Effect.suspend(() =>
+          turning === undefined
+            ? Effect.die(new Error("Code hasn't started"))
+            : SubscriptionRef.update(turning, (stands) => new Map(stands).set(key, standing)),
         ),
       /** The secret Matter keeps under `key` now, if any. */
       secret: (key: string) =>

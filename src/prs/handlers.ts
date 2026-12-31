@@ -45,6 +45,7 @@ import { PrMethodNotAllowed, PrNoWorkflowsWaiting } from "../git/service.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import type { MembershipId, ThreadId } from "../stored/ids.ts";
 import { type KeptPr, onBranch, prTitled } from "../stored/prs.ts";
+import { showAgain } from "../stored/store.ts";
 import { MembershipNotFound } from "../threads/service.ts";
 import { Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription } from "../threads/tool-thread.ts";
@@ -574,7 +575,7 @@ export const prHandlers = (acts: GitActs) =>
           Stream.map((pr) => pr?.ref ?? null),
           Stream.changesWith((one, other) => (one && prKey(one)) === (other && prKey(other))),
           Stream.switchMap((ref) => (ref === null ? Stream.make(null) : wholeOf(ref))),
-          Stream.runForEach(state.set),
+          Stream.runForEach((read) => showAgain(state, read)),
         );
         return { state, work };
       }),
@@ -608,7 +609,7 @@ export const prHandlers = (acts: GitActs) =>
               ),
             );
           }),
-          Stream.runForEach(state.set),
+          Stream.runForEach((read) => showAgain(state, read)),
         );
         return { state, work };
       }),
@@ -628,13 +629,15 @@ export const prHandlers = (acts: GitActs) =>
         const state = yield* State.memory(prService.diff, EMPTY_PART);
         const work = code
           .diffShown({ ...input, ref })
-          .pipe(Stream.runForEach((part) => state.set(part)));
+          .pipe(Stream.runForEach((part) => showAgain(state, part)));
         return { state, work };
       }),
       viewed: Effect.fn(function* (input) {
         const { ref } = yield* on(input);
         const state = yield* State.memory(prService.viewed, EMPTY_PART);
-        const work = code.viewedShown(ref).pipe(Stream.runForEach((part) => state.set(part)));
+        const work = code
+          .viewedShown(ref)
+          .pipe(Stream.runForEach((part) => showAgain(state, part)));
         return { state, work };
       }),
       diffFile: (input) =>
