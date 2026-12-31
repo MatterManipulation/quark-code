@@ -6,14 +6,16 @@
 // the time the host named, else 30 s doubling to 15 min; GitHub's last 10% of
 // each quota stays for the person's own acts and reads (`Interactive`); and a
 // GitHub read sends the ETag of its last answer, so an unchanged one comes
-// back as a 304, which GitHub doesn't charge.
+// back as a 304, which GitHub doesn't charge. Bitbucket charges every answer
+// (1,000 an hour), so its background reads share answers for a while instead.
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
-import { RateLimited } from "./failures.ts";
+import { type HostFailure, RateLimited } from "./failures.ts";
 import type { Host } from "./repo.ts";
 
 /** The person's own act or read, or a write's own check: it may spend the
@@ -53,6 +55,33 @@ export const retryAtFromHeader = (value: string | undefined, now: number): numbe
   const retryAt = Date.parse(normalized);
   return Number.isFinite(retryAt) && retryAt > now ? retryAt : undefined;
 };
+
+/** Whether the lane repeats this read on its own pace: such reads alone may
+ * share an answer. What anyone asks for is asked of the host, for the rest too. */
+export const OnPace = Context.Reference<boolean>("@matter/code/OnPace", {
+  defaultValue: () => false,
+});
+
+/** How a read on its pace may share an answer: one asked less than `lasts`
+ * ago under the same `mark`, what it depends on (unsaid, it is asked). A
+ * `fresh` one always asks. */
+export interface Share {
+  readonly lasts: number;
+  readonly mark?: string | undefined;
+  readonly fresh?: boolean;
+}
+
+/** How a request's answer is shared; by default it isn't. */
+export const Sharing = Context.Reference<Share | undefined>("@matter/code/Sharing", {
+  defaultValue: () => undefined,
+});
+
+/** An answer shared, on its way or here. */
+interface Shared {
+  readonly until: number;
+  readonly mark: string | undefined;
+  readonly answer: Deferred.Deferred<unknown, HostFailure>;
+}
 
 interface Pause {
   readonly attempt: number;
@@ -134,6 +163,16 @@ export class HostPolicy extends Context.Service<
         readonly json?: unknown;
       },
     ) => Effect.Effect<void>;
+    /** `read`, or the answer the last one shared as `name`. */
+    readonly shared: <A, R>(
+      name: string,
+      share: Share,
+      read: Effect.Effect<A, HostFailure, R>,
+    ) => Effect.Effect<A, HostFailure, R>;
+    /** Whether a read now would be answered as `name` at once. */
+    readonly shares: (name: string) => Effect.Effect<boolean>;
+    /** Shares nothing read before now: something was written. */
+    readonly unshare: Effect.Effect<void>;
   }
 >()("@matter/code/HostPolicy") {
   static readonly layer = Layer.effect(
@@ -149,10 +188,39 @@ export class HostPolicy extends Context.Service<
         readonly map: ReadonlyMap<string, Validator>;
         readonly bytes: number;
       }>({ map: new Map(), bytes: 0 });
+      const answers = new Map<string, Shared>();
+      const mayShare = Effect.zipWith(OnPace, Interactive, (paced, asked) => paced && !asked);
       const quotaKey = (scope: string, resource: string) => `${scope}\0${resource}`;
       const validatorKey = (scope: string, url: string) => `${scope}\0${url}`;
 
       return HostPolicy.of({
+        shared: (name, { lasts, mark, fresh }, read) =>
+          Effect.gen(function* () {
+            const now = yield* Clock.currentTimeMillis;
+            for (const [key, { until }] of answers) if (until <= now) answers.delete(key);
+            const last = answers.get(name);
+            const asks = fresh === true || mark === undefined || !(yield* mayShare);
+            if (!asks && last !== undefined && last.mark === mark)
+              return (yield* Deferred.await(last.answer)) as never;
+            const answer = yield* Deferred.make<unknown, HostFailure>();
+            const mine: Shared = { until: now + lasts, mark, answer };
+            answers.set(name, mine);
+            return yield* read.pipe(
+              Effect.onExit((exit) => {
+                if (exit._tag === "Failure" && answers.get(name) === mine) answers.delete(name);
+                return Deferred.done(answer, exit);
+              }),
+            );
+          }),
+        shares: (name) =>
+          Effect.gen(function* () {
+            const last = answers.get(name);
+            if (last === undefined || !(yield* mayShare)) return false;
+            return (
+              last.until > (yield* Clock.currentTimeMillis) && Deferred.isDoneUnsafe(last.answer)
+            );
+          }),
+        unshare: Effect.sync(() => answers.clear()),
         admit: (scope, host, resource) =>
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis;

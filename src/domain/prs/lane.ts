@@ -41,7 +41,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused, PrReadExpired, RateLimited } from "../hosts/failures.ts";
 import { BADGES_PER_REQUEST } from "../hosts/github-list.ts";
 import { Hosts } from "../hosts/hosts.ts";
-import { fallbackCooldownMs, Interactive } from "../hosts/policy.ts";
+import { fallbackCooldownMs, Interactive, OnPace } from "../hosts/policy.ts";
 import type { Host } from "../hosts/repo.ts";
 
 import type { PrActivity, PrBreakdown, PrDetail } from "./detail.ts";
@@ -57,6 +57,10 @@ export const READ_GAP = Duration.minutes(1);
 export const MERGED_GAP = Duration.minutes(10);
 /** A shown pull request's checks, T3's `CHECKS_CACHE_TTL`. */
 export const CHECKS_GAP = Duration.seconds(15);
+/** How long after a head is first seen its checks may still be starting. */
+const NEW_HEAD_MS = 5 * 60_000;
+/** A Bitbucket detail's own pace, for when no status read comes before it. */
+const AFTER_STATUS_GAP = Duration.sum(READ_GAP, Duration.times(CHECKS_GAP, 2));
 /** How many times a read in its turn asks before it answers "not yet". */
 const TURNS = 8;
 /** The least wait between two asks of a read in its turn. */
@@ -119,6 +123,8 @@ export interface PrRead {
   readonly retryAt: number;
   readonly expectedHead?: string;
   readonly supersededHead?: string;
+  /** The head last read, and when a read first said it. */
+  readonly headSeen?: { readonly head: string; readonly at: number };
 }
 
 /** One of a shown pull request's other reads as last read: what the last
@@ -370,6 +376,10 @@ export const afterRead = (
       askedAt: now,
       failures: 0,
       retryAt: 0,
+      headSeen:
+        before.headSeen?.head === outcome.status.head
+          ? before.headSeen
+          : { head: outcome.status.head, at: now },
     });
     hosts.delete(host);
     return { ...state, reads, hosts };
@@ -416,6 +426,14 @@ export const afterChecks = (
   });
   return { ...state, reads };
 };
+
+/** Whether a shown pull request's checks are read between its summaries. On
+ * Bitbucket, where an unchanged answer costs as much as another, only while
+ * one is pending or its head is new. */
+const checksMove = ({ ref, headSeen }: PrRead, { checks }: PrStatus, now: number): boolean =>
+  isGitHub(ref) ||
+  now - (headSeen?.at ?? 0) < NEW_HEAD_MS ||
+  checks.some((check) => check.state === "pending");
 
 /** How long a read stays the answer for `paced` asks: a merged or closed pull
  * request's longer. */
@@ -585,6 +603,7 @@ export class PrLane extends Context.Service<
         const flights = yield* Ref.make<ReadonlyMap<string, Deferred.Deferred<unknown, unknown>>>(
           new Map(),
         );
+        const onPace = Effect.provideService(OnPace, true);
         const watching = Effect.map(
           SubscriptionRef.get(state),
           (current) => current.watches + current.readers > 0,
@@ -748,7 +767,7 @@ export class PrLane extends Context.Service<
           yield* pace
             .every(
               READ_GAP,
-              check,
+              onPace(check),
               on
                 ? (result) =>
                     // Only reads that learned something.
@@ -806,13 +825,17 @@ export class PrLane extends Context.Service<
             if (at - (read.askedAt ?? Number.NEGATIVE_INFINITY) >= Duration.toMillis(READ_GAP))
               return [statusRead(ref, false, false).pipe(Effect.ignore)];
             const checkedAt = Math.max(read.readAt ?? 0, read.checksAt ?? 0);
-            if (Option.isSome(read.status) && at - checkedAt >= Duration.toMillis(CHECKS_GAP))
+            if (
+              Option.isSome(read.status) &&
+              at - checkedAt >= Duration.toMillis(CHECKS_GAP) &&
+              checksMove(read, read.status.value, at)
+            )
               return [checksRead(ref, read.status.value.head)];
             return [];
           });
           yield* Effect.all(due, { concurrency: SHOWN_AT_ONCE, discard: true });
         });
-        const showNow = yield* pace.every(CHECKS_GAP, showCheck, undefined);
+        const showNow = yield* pace.every(CHECKS_GAP, onPace(showCheck), undefined);
 
         const refresh = (ref: PrRef, asked: Asked) =>
           Effect.gen(function* () {
@@ -1117,7 +1140,15 @@ export class PrLane extends Context.Service<
               status !== undefined &&
               (read?.readAt ?? 0) >= before.readAt &&
               (status.state !== before.value.state || !sameHead(before.value.head, status.head));
-            const pace = () => (isSettled(before.value.state) ? MERGED_GAP : READ_GAP);
+            // On Bitbucket right after the status, whose answers it shares.
+            const pace = () =>
+              isSettled(before.value.state)
+                ? MERGED_GAP
+                : isGitHub(ref)
+                  ? READ_GAP
+                  : (read?.readAt ?? 0) > before.readAt
+                    ? Duration.zero
+                    : AFTER_STATUS_GAP;
             yield* readShown({ ...detailRead(ref, "detail"), pace }, moved ? "now" : "paced");
             const slotsAfter = yield* SubscriptionRef.get(partSlots);
             const afterDetail = detailOf(slotsAfter, ref);
@@ -1146,7 +1177,7 @@ export class PrLane extends Context.Service<
             { concurrency: SHOWN_AT_ONCE, discard: true },
           );
         });
-        const detailNow = yield* pace.every(CHECKS_GAP, shownCheck, undefined);
+        const detailNow = yield* pace.every(CHECKS_GAP, onPace(shownCheck), undefined);
 
         const holdPart = (read: ShownRead<unknown>) => {
           const name = shownName(read);
