@@ -4,6 +4,7 @@
 
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
+- After a push, a pull request is back within seconds, where it could be blank for a minute while its host caught up. On Bitbucket, a push that changed nothing no longer leaves it blank.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
 - Search finds every thread where the words were said, not only the busiest.
 - **Remove** and **Clone again** no longer warn of commits the host still has by a tag. **Remove** asks the host again after your yes when a tag was the reason, and **Clone again** checks that the fresh clone has those commits before it replaces the old one, and names a file it couldn't take along.

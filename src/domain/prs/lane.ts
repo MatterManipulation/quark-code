@@ -57,8 +57,12 @@ export const READ_GAP = Duration.minutes(1);
 export const MERGED_GAP = Duration.minutes(10);
 /** A shown pull request's checks, T3's `CHECKS_CACHE_TTL`. */
 export const CHECKS_GAP = Duration.seconds(15);
-/** How many times a read in its turn asks before it answers "not yet". */
-const TURNS = 8;
+/** How many times a read in its turn asks before it answers "not yet": for
+ * about seven minutes after a push. */
+const TURNS = 13;
+/** The least wait for a host still saying the head a push replaced. It is as
+ * long as the push is old, so each wait doubles the last, up to a minute. */
+const BEHIND_MS = 2_000;
 /** The least wait between two asks of a read in its turn. */
 const TURN_MS = 1_000;
 /** A one-shot consumer cannot evict another PR's active cooldown. */
@@ -119,6 +123,8 @@ export interface PrRead {
   readonly retryAt: number;
   readonly expectedHead?: string;
   readonly supersededHead?: string;
+  /** When the push that expects `expectedHead` was told. */
+  readonly pushedAt?: number;
 }
 
 /** One of a shown pull request's other reads as last read: what the last
@@ -348,16 +354,20 @@ export const afterRead = (
   if (
     "status" in outcome &&
     before.expectedHead !== undefined &&
-    outcome.status.head !== before.expectedHead &&
-    outcome.status.head === before.supersededHead
+    before.supersededHead !== undefined &&
+    !sameHead(outcome.status.head, before.expectedHead) &&
+    sameHead(outcome.status.head, before.supersededHead)
   ) {
-    reads.set(key, { ...before, askedAt: now, retryAt: now + Duration.toMillis(READ_GAP) });
+    const age = Math.max(now - (before.pushedAt ?? 0), BEHIND_MS);
+    const wait = Math.min(age, Duration.toMillis(READ_GAP));
+    reads.set(key, { ...before, askedAt: now, retryAt: now + wait });
     return { ...state, reads };
   }
   if ("status" in outcome) {
     const {
       expectedHead: _expected,
       supersededHead: _superseded,
+      pushedAt: _pushed,
       checksAt: _checks,
       badge: _badge,
       ...kept
@@ -1305,6 +1315,7 @@ export class PrLane extends Context.Service<
                 );
               yield* staleParts(ref, kinds);
               bump([`status:${key}`]);
+              const at = yield* now;
               const clear = (read: PrRead): PrRead => {
                 const supersededHead =
                   read.expectedHead ??
@@ -1313,6 +1324,7 @@ export class PrLane extends Context.Service<
                 const {
                   expectedHead: _expected,
                   supersededHead: _superseded,
+                  pushedAt: _pushed,
                   badge: _badge,
                   ...kept
                 } = read;
@@ -1320,7 +1332,7 @@ export class PrLane extends Context.Service<
                   ...kept,
                   status: Option.none(),
                   readAt: null,
-                  ...(expectedHead === undefined ? {} : { expectedHead }),
+                  ...(expectedHead === undefined ? {} : { expectedHead, pushedAt: at }),
                   ...(expectedHead !== undefined && supersededHead !== undefined
                     ? { supersededHead }
                     : {}),

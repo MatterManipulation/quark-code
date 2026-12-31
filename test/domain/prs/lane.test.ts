@@ -191,6 +191,95 @@ describe("The pull request lane", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("asks again within seconds of a push while the host still says the old head", () => {
+    let head = "old";
+    const at: number[] = [];
+    const host = hostsOf((pr) =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        at.push(now);
+        return { ...statusOf(pr), head: ReadHead.make(head) };
+      }),
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const shown = Effect.map(Stream.runHead(lane.reads), (all) =>
+        Option.map(
+          Option.getOrThrow(all).get(prKey(ref(1)))?.status ?? Option.none(),
+          (status) => status.head as string,
+        ),
+      );
+      const seconds = (n: number) =>
+        Effect.gen(function* () {
+          for (let tick = 0; tick < n; tick += 1) yield* TestClock.adjust("1 second");
+        });
+      const push = (to: string) =>
+        Effect.gen(function* () {
+          at.length = 0;
+          yield* lane.invalidate(ref(1), to);
+          return yield* Clock.currentTimeMillis;
+        });
+      yield* lane.hold(ref(1), "kept");
+      yield* minutes(1);
+      const first = yield* push("pushed");
+      yield* seconds(5);
+      assert.deepStrictEqual(
+        at.map((each) => each - first),
+        [0, 2_000, 4_000],
+      );
+      assert.isTrue(Option.isNone(yield* shown));
+      // Pushed again before the host knew the first: its waits start over.
+      head = "pushed";
+      yield* push("again");
+      yield* seconds(3);
+      assert.isTrue(Option.isNone(yield* shown));
+      head = "again";
+      yield* seconds(1);
+      assert.deepStrictEqual(yield* shown, Option.some("again"));
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect("asks a host that never says the pushed head less and less, a minute at most", () => {
+    const at: number[] = [];
+    const host = hostsOf((pr) =>
+      Effect.map(Clock.currentTimeMillis, (now) => {
+        at.push(now);
+        return statusOf(pr, "merged");
+      }),
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      // Held by nothing: only the push itself asks.
+      yield* lane.refresh(ref(1), "now");
+      at.length = 0;
+      yield* lane.invalidate(ref(1), "pushed");
+      for (let tick = 0; tick < 1_200; tick += 1) yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(
+        at.map((each) => each / 1_000),
+        [0, 2, 4, 8, 16, 32, 64, 124, 184, 244, 304, 364, 424],
+      );
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect("stops asking for a pushed head once the host limits Code", () => {
+    let limited = false;
+    const host = hostsOf((pr) =>
+      limited
+        ? Effect.fail(new RateLimited({ host: "github.com", retryAt: 10 * 60_000 }))
+        : Effect.succeed(statusOf(pr)),
+    );
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      yield* lane.hold(ref(1), "kept");
+      yield* minutes(1);
+      yield* lane.invalidate(ref(1), "pushed");
+      yield* Effect.yieldNow;
+      limited = true;
+      host.asked.length = 0;
+      for (let tick = 0; tick < 300; tick += 1) yield* TestClock.adjust("1 second");
+      assert.lengthOf(host.asked, 1);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
   it.effect("keeps cooldowns and failures when refreshes alternate between unheld PRs", () => {
     const host = hostsOf((pr) =>
       pr.number === 3
@@ -1030,7 +1119,7 @@ it.effect("reads one pushed to after it merged in its turn, not each minute for 
     yield* lane.refresh(ref(1), "now");
     merged.add(1);
     yield* lane.invalidate(ref(1), "pushed");
-    // The push asks for its head a few times itself, a minute apart.
+    // The push asks for its head a few times itself, a minute apart at most.
     for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
     host.asked.length = 0;
     for (let tick = 0; tick < 10; tick += 1) yield* minutes(1);
@@ -1074,6 +1163,29 @@ it("rejects the superseded head after a push, but accepts another writer’s new
     Option.getOrThrow(advanced.reads.get(key)?.status ?? Option.none()).head,
     "another-writer",
   );
+});
+
+it("knows a pushed head by Bitbucket's short form: unchanged it is taken, replaced refused", () => {
+  const pr = ref(1, bb);
+  const key = prKey(pr);
+  const long = (short: string) => short.padEnd(40, "0");
+  const after = (expectedHead: string, supersededHead: string, said: string) =>
+    afterRead(
+      {
+        reads: new Map([[key, readOf(pr, { expectedHead, supersededHead })]]),
+        holders: new Map([[key, 1]]),
+        watches: 0,
+        readers: 0,
+        hosts: new Map(),
+      },
+      pr,
+      { status: { ...statusOf(pr), head: ReadHead.make(said) } },
+      60_000,
+    ).reads.get(key)?.status ?? Option.none();
+  // A push that changed nothing: the head read before it is the one pushed.
+  assert.isTrue(Option.isSome(after(long("abc1234"), "abc1234", "abc1234")));
+  // Pushed twice before a read: the first push is named by its whole hash.
+  assert.isTrue(Option.isNone(after(long("def5678"), long("abc1234"), "abc1234")));
 });
 
 it("does not let active Watches starve a newly kept pull request's first read", () => {
