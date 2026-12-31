@@ -5,6 +5,7 @@
 - An agent adding or refreshing a repository is answered once the clone or fetch ends, with the commit it is at or why it failed. A long list still goes behind what you add or start.
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
+- A Bitbucket pull request left open takes under a third of the requests it did, so Bitbucket no longer stops answering Code within the hour. A push, a merge or a new comment still shows within a minute or two; an edited or deleted comment, or a resolved conversation, can take about six.
 - After a push, a pull request is back within seconds, where it could be blank for a minute while its host caught up. On Bitbucket, a push that changed nothing no longer leaves it blank.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
 - Search finds every thread where the words were said, not only the busiest.

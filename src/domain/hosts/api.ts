@@ -23,7 +23,7 @@ import {
   SignedOut,
 } from "./failures.ts";
 import { Http, type HttpAnswer } from "./http.ts";
-import { HostPolicy, retryAtFromHeader } from "./policy.ts";
+import { HostPolicy, retryAtFromHeader, Sharing } from "./policy.ts";
 import type { Host } from "./repo.ts";
 
 /** Each host's API: the only origin its credentials go to. */
@@ -309,9 +309,12 @@ const exchanged = (
       }
       return { response, unchanged, text, json };
     });
+    // A write on Bitbucket, whatever came of it, may change what its reads share.
     const { response, unchanged, text, json } = yield* policy === undefined
       ? exchange
-      : policy.slot(host)(exchange);
+      : host === "bitbucket.org" && method !== "GET"
+        ? Effect.ensuring(policy.slot(host)(exchange), policy.unshare)
+        : policy.slot(host)(exchange);
     // A cut answer isn't the host's whole one: it is never revalidated.
     const cut = !unchanged && response.cut === true;
     if (policy !== undefined) {
@@ -345,6 +348,18 @@ const exchanged = (
   });
 };
 
+const sharedAs = (credential: Credential, path: string) => `${credentialKey(credential)} ${path}`;
+
+/** Whether a read on its pace has `path`'s answer to share now. */
+export const isShared = (credential: Credential, path: string): Effect.Effect<boolean> =>
+  Effect.flatMap(
+    Effect.serviceOption(HostPolicy),
+    Option.match({
+      onNone: () => Effect.succeed(false),
+      onSome: (policy) => policy.shares(sharedAs(credential, path)),
+    }),
+  );
+
 /**
  * Sends one request to the credential's host and decodes its answer with
  * `schema`. `path` is under the API, or a next page's full address, which is
@@ -361,14 +376,12 @@ export const send = <A, I>(
   revalidates?: (json: unknown) => boolean,
 ): Effect.Effect<Answer<A>, HostFailure, Http> =>
   Effect.gen(function* () {
-    const { json, headers } = yield* exchanged(
-      credential,
-      method,
-      path,
-      body,
-      undefined,
-      revalidates,
-    );
+    const asked = exchanged(credential, method, path, body, undefined, revalidates);
+    const policy = Option.getOrUndefined(yield* Effect.serviceOption(HostPolicy));
+    const share = yield* Sharing;
+    const { json, headers } = yield* share === undefined || policy === undefined
+      ? asked
+      : policy.shared(sharedAs(credential, path), share, asked);
     const decoded = yield* Schema.decodeUnknownEffect(schema)(json).pipe(
       Effect.mapError((cause) => new HostAnswerUnreadable({ host: credential.host, cause })),
     );
