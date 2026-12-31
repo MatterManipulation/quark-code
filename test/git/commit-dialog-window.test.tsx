@@ -2,10 +2,24 @@
 // The commit review names its destination and lists files compactly. It uses
 // the real window hooks over the backend port, as a quark's window does.
 import { act } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { CommitDialog } from "../../ui/git/CommitDialog.tsx";
+import { typeInto } from "../mounted.tsx";
 import { type Answer, backend, button, drawn } from "../thread/window-testing.tsx";
+
+/** The files drawn, in order. */
+const files = vi.hoisted(() => [] as string[]);
+vi.mock("../../ui/diff/FileDiff.tsx", async (original) => {
+  const { FileDiff, ...rest } = await original<typeof import("../../ui/diff/FileDiff.tsx")>();
+  return {
+    ...rest,
+    FileDiff: (props: Parameters<typeof FileDiff>[0]) => {
+      files.push(props.file.path);
+      return <FileDiff {...props} />;
+    },
+  };
+});
 
 globalThis.IntersectionObserver = class {
   constructor(readonly on: IntersectionObserverCallback) {}
@@ -80,6 +94,31 @@ test("shows the reviewed branch and lets each compact file open for inspection",
   expect(code.calls.filter(([member]) => member === "file")).toHaveLength(1);
   expect(button(document.body, "Fold README.md")).toBeDefined();
   expect(button(document.body, "Unfold src/login.ts")).toBeDefined();
+});
+
+test("typing the message draws no file again, and a file unpicked before it stays so", async () => {
+  const code = backend((member) => ({ ok: true, value: member === "look" ? LOOK : null }));
+  await state(code);
+  await drawn(code.port, () => (
+    <CommitDialog at={at} repository={{ id: "r1" as never, title: "app" }} onClose={() => {}} />
+  ));
+  const box = () => document.querySelector<HTMLInputElement>('[aria-label="Commit README.md"]');
+  await act(async () => box()?.click());
+  expect(box()?.checked).toBe(false);
+  files.length = 0;
+  const message = document.querySelector<HTMLTextAreaElement>("textarea");
+  await typeInto(message, "Fix login");
+  expect(message?.value).toBe("Fix login");
+  expect(files).toEqual([]);
+  await act(async () =>
+    document
+      .querySelector("form")
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(code.calls.find(([member]) => member === "commit")?.[1]).toMatchObject({
+    message: "Fix login",
+    shown: { files: ["src/login.ts"] },
+  });
 });
 
 test("a capture on the default branch starts on its generated feature branch, its files fixed while it commits", async () => {

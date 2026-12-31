@@ -37,7 +37,6 @@ import {
   WaitingFor,
 } from "../threads/conversation-shapes.ts";
 import {
-  EngineChoice,
   FirstMessageWaiting,
   FolderTooLarge,
   RepositoryNotCloned,
@@ -155,7 +154,15 @@ export const ThreadDiff = Schema.Union([
         repository: Schema.String,
         comparison: Schema.NullOr(Comparison),
         /** None when its worktree isn't there, or Git couldn't compare it. */
-        files: Schema.NullOr(Schema.Array(DiffFile)),
+        files: Schema.NullOr(
+          Schema.Array(
+            Schema.Struct({
+              ...DiffFile.fields,
+              /** As `file` gives it; null: left out, to read by its path. */
+              diff: Schema.NullOr(Schema.String),
+            }),
+          ),
+        ),
         /** Why there are none: not made yet, removed, or Git's failure. */
         why: Schema.NullOr(Schema.String),
         /** More files than one answer holds. */
@@ -208,13 +215,25 @@ export const ThreadsListed = Schema.Struct({
       place: Place,
       status: StatusWord,
       repositories: Schema.Array(Schema.String),
+      // Each of these is left out where the thread has none.
+      /** Why it failed, with `failed`. */
+      problem: Schema.optionalKey(Schema.String),
+      /** The titles of what it asks the person, while it does. */
+      waitingFor: Schema.optionalKey(Schema.Array(Schema.String)),
+      /** What its worktrees have that isn't on origin: files not committed,
+       * commits not pushed. One that was removed isn't read. */
+      notPushed: Schema.optionalKey(Schema.Array(Schema.String)),
+      /** The numbers of those not merged, as Code last read them. */
+      unmergedPullRequests: Schema.optionalKey(Schema.Array(Schema.Int)),
+      /** The end of its last message, the person's or its agent's, once its turn
+       * ended; one cut begins with an ellipsis. */
+      lastSaid: Schema.optionalKey(Schema.String),
     }),
   ),
   /** The repositories a thread can start in: on the first page alone. */
   repositories: Schema.optionalKey(
     Schema.Array(Schema.Struct({ id: RepositoryId, title: Schema.String })),
   ),
-  engines: Schema.optionalKey(Schema.Array(EngineChoice)),
   next: Schema.NullOr(Schema.String).annotate({
     description: "Where the rest begins, to ask again with as `cursor`; null: this is the end.",
   }),
@@ -329,7 +348,8 @@ export const threadListService = defineService("thread-list", {
     errors: [StoreFailed, PageStale],
     tool: {
       title: "List Code's threads",
-      description: "Lists unsettled threads by default. Use an id with read_thread.",
+      description:
+        "Lists unsettled threads by default; lastSaid ends the last message, the person's or agent's, and notPushed skips removed worktrees. Use an id with read_thread, or read_thread_conversation for whole messages.",
       read: true,
     },
   },
@@ -362,7 +382,7 @@ export const threadListService = defineService("thread-list", {
       ),
       path: Schema.optionalKey(
         Schema.String.check(Schema.isMaxCodePoints(4096)).annotate({
-          description: "File patch. Give repositoryId.",
+          description: "One file's diff. Give repositoryId.",
         }),
       ),
       after: Schema.optionalKey(
@@ -390,7 +410,7 @@ export const threadListService = defineService("thread-list", {
     tool: {
       title: "Read a Code thread's diff",
       description:
-        "Reads changed files or a patch. Use the file pair for a line comment and comparison for restores.",
+        "Lists changed files, small ones with their diff; where diff is null, read that file by its path. Use the file pair for a line comment and comparison for restores.",
       read: true,
     },
   },

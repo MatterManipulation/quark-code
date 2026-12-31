@@ -16,7 +16,7 @@ import {
   TextAreaField,
   TextField,
 } from "@matter/ui";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { gitService, type Look } from "../../src/git/service.ts";
 import { repositoriesService } from "../../src/repositories/service.ts";
 import type { MembershipId, RepositoryId, ThreadId } from "../../src/stored/ids.ts";
@@ -134,6 +134,31 @@ export function CommitDialog({
   }, [look, draft, at.threadId, at.membershipId]);
 
   const files = look?.files ?? [];
+  const { threadId, membershipId } = at;
+  // Kept while the person types, or every key draws every file again.
+  const rows = useMemo(
+    () =>
+      look?.files.map((file) => (
+        <DialogFile
+          key={file.path}
+          at={{ threadId, membershipId }}
+          from={look.head}
+          to={look.tree}
+          file={file}
+          picked={picked.has(file.path)}
+          disabled={committing}
+          onPick={(on) =>
+            setPicked((was) => {
+              const next = new Set(was);
+              if (on) next.add(file.path);
+              else next.delete(file.path);
+              return next;
+            })
+          }
+        />
+      )),
+    [look, picked, committing, threadId, membershipId],
+  );
   const chosen = files.filter((file) => picked.has(file.path));
   const [one, ...rest] = shownPaths(chosen);
   const branchRefused =
@@ -233,27 +258,7 @@ export function CommitDialog({
           // The files list outside the fieldset: a file's diff part is a size
           // container, which Chromium sometimes leaves unlaid out inside one
           // (`ui/diff/diff.css`). Its boxes are disabled while committing instead.
-          <div className="code-git-files">
-            {files.map((file) => (
-              <DialogFile
-                key={file.path}
-                at={at}
-                from={look.head}
-                to={look.tree}
-                file={file}
-                picked={picked.has(file.path)}
-                disabled={committing}
-                onPick={(on) =>
-                  setPicked((was) => {
-                    const next = new Set(was);
-                    if (on) next.add(file.path);
-                    else next.delete(file.path);
-                    return next;
-                  })
-                }
-              />
-            ))}
-          </div>
+          <div className="code-git-files">{rows}</div>
         )}
         {look !== null && files.length > 0 && (
           <fieldset className="code-git-dialog-body" disabled={committing}>

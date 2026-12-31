@@ -260,11 +260,12 @@ describe("Connection tools", () => {
       const { id } = yield* connect(quark, "github-gh");
       hold = true;
       yield* quark.agent.call(connectionsService.check, { id });
-      // The host takes 90 seconds to answer.
-      yield* TestClock.adjust("90 seconds");
+      yield* TestClock.adjust("25 seconds");
       yield* Deferred.succeed(answered, undefined);
       yield* quark.until(connectionsService.checking, (all) => !all.includes(id));
       const asked = sent.length;
+      // Within a minute of its end, past one of its start.
+      yield* TestClock.adjust("50 seconds");
       const again = yield* quark.agent.call(connectionsService.check, { id });
       assert.strictEqual(again._tag, "recent");
       assert.lengthOf(sent, asked);

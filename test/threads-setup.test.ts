@@ -1,13 +1,16 @@
 // A worktree's setup as the thread shows it: the repository's command run
 // only once trusted, a failure kept until Try again, a first message held for
 // a setup the repository waits for, and a setup Code was stopped in.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 import { threadListService } from "../src/list/service.ts";
 import { repositoriesService } from "../src/repositories/service.ts";
+import { WAIT_MS } from "../src/threads/conversation.ts";
 import { threadsService } from "../src/threads/service.ts";
 import { write } from "./domain/testing.ts";
 import {
@@ -36,7 +39,9 @@ describe("An agent's project scripts", () => {
     Effect.gen(function* () {
       const { quark, repository } = yield* withRepository(
         commands({
-          scripts: [{ name: "Port", command: `echo ${v("PORT")} > script-port.txt` }],
+          scripts: [
+            { name: "Port", command: `echo ${v("PORT")} > script-port.txt && echo told && exit 7` },
+          ],
         }),
         { answer: () => "confirmed" },
       );
@@ -52,56 +57,151 @@ describe("An agent's project scripts", () => {
       assert.isFalse(existsSync(marker));
 
       yield* quark.call(repositoriesService.trust, { id: repository.id });
-      yield* write(folder, commands({ scripts: [{ name: "Port", command: "exit 7" }] }));
-      assert.isTrue((yield* run()).started);
-      yield* quark.until(
-        threadsService.scriptRuns,
-        (runs) => runs[membership.id]?.running === false,
-      );
+      yield* write(folder, commands({ scripts: [{ name: "Port", command: "exit 9" }] }));
+      const ran = yield* run();
+      assert.deepInclude(ran, { name: "Port", running: false, code: 7, failure: null });
+      assert.strictEqual(ran.output.trim(), "told");
+      assert.isUndefined(ran.note);
       assert.strictEqual(readFileSync(marker, "utf8").trim(), String(portOf(membership)));
     }),
   );
 
-  it.effect("the run answer leads to the same script state that the header reads", () =>
-    Effect.gen(function* () {
-      const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
-      const scripts = yield* cloned(
-        quark,
-        yield* originRepo(commands({ scripts: [{ name: "Hold", command: FOREVER }] })),
-      );
-      yield* quark.call(repositoriesService.trust, { id: scripts.id });
-      yield* quark.permit("change-threads", true);
-      const [id] = startedIn(
-        yield* quark.call(threadsService.begin, {
-          repositoryId: repository.id,
-          more: [scripts.id],
-          message: { id: crypto.randomUUID(), text: "Run the project script" },
-          targets: [{ engine: "claude" }],
-        }),
-      );
-      if (id === undefined) throw new Error("the thread didn't start");
-      const membership = yield* setupEnded(quark, id, (yield* membershipOf(quark, id, 1)).id);
-      const request = { threadId: id, name: "Hold" };
-      const unpicked = yield* Effect.flip(
-        quark.agent.call(threadsService.runProjectScript, request),
-      );
-      assert.strictEqual(unpicked._tag, "SCRIPT_REPOSITORY_REQUIRED");
+  it.effect(
+    "a server left running answers after five seconds, and the header reads the same run",
+    () =>
+      Effect.gen(function* () {
+        const { quark, repository } = yield* withRepository({}, { answer: () => "confirmed" });
+        const scripts = yield* cloned(
+          quark,
+          yield* originRepo(
+            commands({ scripts: [{ name: "Hold", command: `echo up && ${FOREVER}` }] }),
+          ),
+        );
+        yield* quark.call(repositoriesService.trust, { id: scripts.id });
+        yield* quark.permit("change-threads", true);
+        const [id] = startedIn(
+          yield* quark.call(threadsService.begin, {
+            repositoryId: repository.id,
+            more: [scripts.id],
+            message: { id: crypto.randomUUID(), text: "Run the project script" },
+            targets: [{ engine: "claude" }],
+          }),
+        );
+        if (id === undefined) throw new Error("the thread didn't start");
+        const membership = yield* setupEnded(quark, id, (yield* membershipOf(quark, id, 1)).id);
+        const request = { threadId: id, name: "Hold" };
+        const unpicked = yield* Effect.flip(
+          quark.agent.call(threadsService.runProjectScript, request),
+        );
+        assert.strictEqual(unpicked._tag, "SCRIPT_REPOSITORY_REQUIRED");
 
-      const input = { ...request, repositoryId: scripts.id };
-      const started = yield* quark.agent.call(threadsService.runProjectScript, input);
-      assert.isTrue(started.started);
-      assert.include(started.nextStep, "read_thread");
-      assert.include(started.nextStep, "scriptRun");
-      const read = () => quark.agent.call(threadListService.readThread, { threadId: id });
-      const working = yield* read();
-      assert.isUndefined(working.worktrees[0]?.scriptRun);
-      assert.deepInclude(working.worktrees[1]?.scriptRun, { name: "Hold", running: true });
-      const busy = yield* Effect.flip(
-        quark.call(threadsService.runScript, { membershipId: membership.id, name: "Hold" }),
+        const input = { ...request, repositoryId: scripts.id };
+        const starting = yield* quark.agent
+          .call(threadsService.runProjectScript, { ...input, background: true })
+          .pipe(Effect.forkScoped);
+        yield* quark.until(threadsService.scriptRuns, (runs) =>
+          Boolean(runs[membership.id]?.output.includes("up")),
+        );
+        yield* TestClock.adjust("5 seconds");
+        const started = yield* Fiber.join(starting);
+        assert.deepInclude(started, { name: "Hold", running: true, code: null });
+        assert.include(started.output, "up");
+        assert.include(started.note, "scriptRun");
+        const read = () => quark.agent.call(threadListService.readThread, { threadId: id });
+        const working = yield* read();
+        assert.isUndefined(working.worktrees[0]?.scriptRun);
+        assert.deepInclude(working.worktrees[1]?.scriptRun, { name: "Hold", running: true });
+        const busy = yield* Effect.flip(
+          quark.call(threadsService.runScript, { membershipId: membership.id, name: "Hold" }),
+        );
+        assert.strictEqual(busy._tag, "SCRIPT_RUNNING");
+        assert.isTrue((yield* quark.agent.call(threadsService.stopProjectScript, input)).stopped);
+        assert.deepInclude((yield* read()).worktrees[1]?.scriptRun, {
+          name: "Hold",
+          running: false,
+        });
+      }),
+  );
+
+  /** An agent waiting for a script that goes on until it is stopped, after an
+   * earlier one failed in the same worktree. */
+  const waiting = Effect.gen(function* () {
+    const { quark, repository } = yield* withRepository(
+      commands({
+        scripts: [
+          { name: "Fails", command: "exit 3" },
+          { name: "Hold", command: `echo up && ${FOREVER}` },
+        ],
+      }),
+      { answer: () => "confirmed" },
+    );
+    yield* quark.call(repositoriesService.trust, { id: repository.id });
+    yield* quark.permit("change-threads", true);
+    const { id, membership } = yield* startedThread(quark, repository.id);
+    yield* quark.call(threadsService.runScript, { membershipId: membership.id, name: "Fails" });
+    yield* quark.until(threadsService.scriptRuns, (all) => all[membership.id]?.code === 3);
+    const wait = yield* quark.agent
+      .call(threadsService.runProjectScript, { threadId: id, name: "Hold" })
+      .pipe(Effect.forkScoped);
+    const runs = (running: boolean) =>
+      quark.until(threadsService.scriptRuns, (all) => {
+        const run = all[membership.id];
+        return run?.running === running && run.output.includes("up");
+      });
+    yield* runs(true);
+    return { quark, membershipId: membership.id, wait, runs };
+  });
+
+  it.effect(
+    "ends the wait as stopped when the person stops the script, not as the run before it",
+    () =>
+      Effect.gen(function* () {
+        const { quark, membershipId, wait } = yield* waiting;
+        // A wait cut off before the hour would have answered that it still runs.
+        yield* TestClock.adjust(WAIT_MS - 1);
+        yield* quark.call(threadsService.stopScript, { membershipId });
+        const stopped = yield* Fiber.join(wait);
+        assert.deepInclude(stopped, { name: "Hold", running: false, code: null, failure: null });
+        assert.include(stopped.note, "stopped");
+      }),
+  );
+
+  it.effect("says why a script didn't start, not that it was stopped", () =>
+    Effect.gen(function* () {
+      const { quark, repository } = yield* withRepository(
+        commands({ scripts: [{ name: "Port", command: "echo told" }] }),
+        { answer: () => "confirmed" },
       );
-      assert.strictEqual(busy._tag, "SCRIPT_RUNNING");
-      assert.isTrue((yield* quark.agent.call(threadsService.stopProjectScript, input)).stopped);
-      assert.deepInclude((yield* read()).worktrees[1]?.scriptRun, { name: "Hold", running: false });
+      yield* quark.call(repositoriesService.trust, { id: repository.id });
+      yield* quark.permit("change-threads", true);
+      const { id, membership } = yield* startedThread(quark, repository.id);
+      // No program starts in a folder that is gone.
+      rmSync(folderOf(quark, id, membership), { recursive: true, force: true });
+      const ran = yield* quark.agent.call(threadsService.runProjectScript, {
+        threadId: id,
+        name: "Port",
+      });
+      assert.deepInclude(ran, { running: false, code: null });
+      assert.include(ran.failure, "start");
+      assert.isUndefined(ran.note);
+    }),
+  );
+
+  it.effect("answers at the hour that the script still runs; a cancelled wait leaves it too", () =>
+    Effect.gen(function* () {
+      const { quark, membershipId, wait, runs } = yield* waiting;
+      yield* TestClock.adjust(WAIT_MS);
+      const still = yield* Fiber.join(wait);
+      assert.deepInclude(still, { running: true, code: null });
+      assert.include(still.note, "read_thread");
+      yield* quark.call(threadsService.stopScript, { membershipId });
+
+      const again = yield* waiting;
+      yield* Fiber.interrupt(again.wait);
+      yield* again.runs(true);
+      yield* again.quark.call(threadsService.stopScript, { membershipId: again.membershipId });
+      yield* again.runs(false);
+      yield* runs(false);
     }),
   );
 });

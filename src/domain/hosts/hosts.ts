@@ -45,8 +45,8 @@ import type {
   CheckReport,
   GitHubPrRef,
   MergeMethod,
-  PrBadge,
   PrDraft,
+  PrLight,
   PrRef,
   PrStatus,
   ReadHead,
@@ -57,6 +57,7 @@ import * as BitbucketList from "./bitbucket-list.ts";
 import {
   type HostFailure,
   HostRefused,
+  type HostUnreachable,
   RateLimited,
   SignedOut,
   TokenPermissions,
@@ -253,11 +254,12 @@ export class Hosts extends Context.Service<
     readonly prStats: (
       refs: readonly PrRef[],
     ) => Effect.Effect<readonly GitHubList.ListStat[], HostFailure>;
-    /** What one light request to GitHub says of each; null for one it can't
-     * find. A limit that refuses it holds back nothing else. */
+    /** What one light request says of each, all on GitHub or all of one
+     * Bitbucket repository; null for one it can't find. A limit of GitHub's
+     * that refuses it holds back nothing else; Bitbucket's is one for all. */
     readonly prBadges: (
       refs: readonly PrRef[],
-    ) => Effect.Effect<readonly (PrBadge | null)[], HostFailure>;
+    ) => Effect.Effect<readonly (PrLight | null)[], HostFailure>;
     // The Code tab's reads, and the review's writes.
     /** A page of its diff, or one commit's: GitHub pages a large one by its
      * files (`page`, from 1); Bitbucket gives the whole at once. */
@@ -330,10 +332,14 @@ export class Hosts extends Context.Service<
       /** Short-TTL in-memory cache + in-flight coalescing for `gh auth token`,
        * held strictly as `Redacted` and cleared immediately on 401/SignedOut or access change. */
       const GH_TOKEN_TTL_MS = 60_000;
+      type GhTokenRead = Deferred.Deferred<
+        Option.Option<Redacted.Redacted<string>>,
+        HostUnreachable
+      >;
       interface GhTokenCache {
         readonly generation: number;
         readonly cached: { readonly token: Redacted.Redacted<string>; readonly at: number } | null;
-        readonly inFlight: Deferred.Deferred<Option.Option<Redacted.Redacted<string>>> | null;
+        readonly inFlight: GhTokenRead | null;
       }
       const ghCache = yield* Ref.make<GhTokenCache>({
         generation: 0,
@@ -352,10 +358,13 @@ export class Hosts extends Context.Service<
             | { readonly _tag: "hit"; readonly token: Redacted.Redacted<string> }
             | {
                 readonly _tag: "join";
-                readonly deferred: Deferred.Deferred<Option.Option<Redacted.Redacted<string>>>;
+                readonly deferred: GhTokenRead;
               }
             | { readonly _tag: "run"; readonly generation: number };
-          const mine = yield* Deferred.make<Option.Option<Redacted.Redacted<string>>>();
+          const mine = yield* Deferred.make<
+            Option.Option<Redacted.Redacted<string>>,
+            HostUnreachable
+          >();
           const picked = yield* Ref.modify(ghCache, (state): readonly [GhPick, GhTokenCache] => {
             if (!fresh) {
               if (state.cached !== null && now - state.cached.at < GH_TOKEN_TTL_MS)
@@ -662,14 +671,16 @@ export class Hosts extends Context.Service<
           signedIn("bitbucket.org", (each) => BitbucketList.listPrs(each, input)),
         prStats: (refs) => signedIn("github.com", (each) => GitHubList.statsOf(each, refs)),
         prBadges: (refs) =>
-          signedIn("github.com", (each) =>
-            Effect.provideService(GitHubList.badgesOf(each, refs), HostPolicy, {
-              ...policy,
-              // Its refusal pauses no one: the lane alone leaves it for a while.
-              limited: (_scope, host, said) =>
-                Effect.succeed(new RateLimited({ host, retryAt: said ?? 0 })),
-            }),
-          ),
+          refs[0]?.repo.host === "bitbucket.org"
+            ? signedIn("bitbucket.org", (each) => BitbucketList.badgesOf(each, refs))
+            : signedIn("github.com", (each) =>
+                Effect.provideService(GitHubList.badgesOf(each, refs), HostPolicy, {
+                  ...policy,
+                  // Its refusal pauses no one: the lane alone leaves it for a while.
+                  limited: (_scope, host, said) =>
+                    Effect.succeed(new RateLimited({ host, retryAt: said ?? 0 })),
+                }),
+              ),
         diff: (ref, scope) =>
           signedIn(ref.repo.host, (each) =>
             ref.repo.host === "github.com"

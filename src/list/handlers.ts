@@ -13,10 +13,12 @@ import { Drawers } from "../around/drawers.ts";
 import { Servers } from "../around/servers.ts";
 import type { Checkpoints } from "../domain/checkpoints/checkpoints.ts";
 import { Diffs } from "../domain/diffs/diffs.ts";
-import type { Comparison, Hunk } from "../domain/diffs/shapes.ts";
+import type { Comparison, DiffFile, Hunk } from "../domain/diffs/shapes.ts";
+import { Git } from "../domain/git/git.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { GitInputInvalid } from "../domain/thread.ts";
 import { type WorktreeFacts, Worktrees } from "../domain/worktrees/worktrees.ts";
+import { readStanding } from "../git/standing.ts";
 import { pathsNamed } from "../paths-named.ts";
 import { PullRequests } from "../prs/prs.ts";
 import { Repositories } from "../repositories/repositories.ts";
@@ -34,7 +36,6 @@ import { Acts, type Reviewed } from "../threads/acts.ts";
 import { ThreadAgents } from "../threads/agents.ts";
 import { readConversation, waitForThread, waitingForOf } from "../threads/conversation.ts";
 import { Copies } from "../threads/copies.ts";
-import { enginesFor } from "../threads/engines.ts";
 import { nameAgain, threadWords } from "../threads/naming.ts";
 import { ProjectScripts } from "../threads/project-scripts.ts";
 import {
@@ -45,7 +46,7 @@ import {
 } from "../threads/service.ts";
 import { Setups } from "../threads/setups.ts";
 import { Starts } from "../threads/starts.ts";
-import { boundedText } from "../threads/text.ts";
+import { boundedText, endOf } from "../threads/text.ts";
 import { type PlaceWhere, Threads } from "../threads/threads.ts";
 import { attachThreads, threadForDescription, toolThread } from "../threads/tool-thread.ts";
 import { looseWords, count as plural } from "../threads/worktree-words.ts";
@@ -63,7 +64,7 @@ import {
   threadListService,
 } from "./service.ts";
 import { Settling } from "./settling.ts";
-import { canSnooze, placeShown, statusOf } from "./status.ts";
+import { canSnooze, placeShown, type Status, statusOf } from "./status.ts";
 import { toldOf } from "./told.ts";
 import { Turns } from "./turns.ts";
 
@@ -194,9 +195,34 @@ const keeps = ({ worktrees, rest, copies, copyRests }: Reviewed) =>
   (rest !== null && rest.files.length > 0) ||
   copyRests.some(({ files }) => files.length > 0);
 
+/** A file changed in at most this many lines comes with its diff in the list. */
+const SMALL_LINES = 80;
+/** Threads a list page holds: Matter carries ten gluons an answer, and each
+ * thread goes with its own, which an agent names it to the person by. */
+const THREADS_A_PAGE = 10;
+/** Threads a page reads at once, each with its worktrees' Git state. */
+const THREADS_AT_ONCE = 4;
+/** How much of the end of a thread's last message the list carries, in code points. */
+const LAST_SAID = 240;
+
+/** What a worktree has that isn't on origin, in a few words; none when all of it is. */
+const notPushedWords = ({ standing }: Effect.Success<ReturnType<typeof readStanding>>) => {
+  switch (standing._tag) {
+    case "changes":
+      return `${plural(standing.files, "file")} not committed${standing.unpushed === null ? "" : ", and commits not pushed"}`;
+    case "unpushed":
+      return `${plural(standing.commits, "commit")} not pushed`;
+    case "diverged":
+      return "diverged from origin";
+    default:
+      return null;
+  }
+};
+
 export const threadListHandlers = Effect.gen(function* () {
   const threads = yield* Threads;
   const quark = yield* Quark;
+  const git = yield* Git;
   const agents = yield* ThreadAgents;
   const worktrees = yield* Worktrees;
   const scripts = yield* ProjectScripts;
@@ -414,10 +440,56 @@ export const threadListHandlers = Effect.gen(function* () {
       statusOf(thread, live[thread.agentKey], turned[thread.agentKey]),
     );
 
+  /** What each worktree of a listed thread that is there has that isn't on origin, by its
+   * repository where there are several. One Git can't read says so: left out,
+   * it would read as having nothing. */
+  const notPushedOf = (thread: Thread, known: readonly Repository[]) =>
+    Effect.gen(function* () {
+      const there = yield* points.present(thread);
+      const words = yield* Effect.forEach(there, ({ worktree }) => {
+        const repository = known.find((row) => row.id === worktree.repositoryId);
+        return readStanding(worktree, repository?.source._tag !== "remote").pipe(
+          Effect.map(notPushedWords),
+          Effect.provideService(Git, git),
+          Effect.catch(({ message }) => Effect.succeed(`unknown: ${message}`)),
+          Effect.map((each) =>
+            each === null || there.length === 1 ? each : `${repository?.title}: ${each}`,
+          ),
+        );
+      });
+      return words.filter((each) => each !== null);
+    });
+
+  /** The titles of what a thread asks the person. Its agent is read only while
+   * it asks; one that can't be leaves the thread listed, its status saying it asks. */
+  const asksOf = (thread: Thread, status: Status | null) =>
+    status?.kind === "input" || status?.kind === "approval"
+      ? agents
+          .use(thread, (agent) => Stream.runHead(agent.changes))
+          .pipe(
+            Effect.map((head) =>
+              Option.isNone(head) ? [] : head.value.value.state.waiting.map(({ title }) => title),
+            ),
+            Effect.orElseSucceed(() => []),
+          )
+      : Effect.succeed([]);
+
   /** A thread as an agent's list reads it: a snoozed one that woke is back
-   * in the list, as its row is. */
-  const listed = (thread: Thread, known: readonly Repository[]) =>
-    Effect.map(Effect.all([standing(thread), Clock.currentTimeMillis]), ([status, now]) => ({
+   * in the list, as its row is. What it has none of is left out. */
+  const listed = Effect.fn("listed")(function* (thread: Thread, known: readonly Repository[]) {
+    const status = yield* standing(thread);
+    const [now, prs, waitingFor, notPushed, said] = yield* Effect.all([
+      Clock.currentTimeMillis,
+      pullRequests.state.get,
+      asksOf(thread, status),
+      notPushedOf(thread, known),
+      // Only once its turn ended: until then the newest kept is from the turn before.
+      status === null || status.kind === "completed" ? search.lastSaid(thread) : Effect.undefined,
+    ]);
+    const unmerged = thread.repositories.flatMap(({ id }) =>
+      prs[id]?.mergedAt === null ? [prs[id].ref.number] : [],
+    );
+    return {
       id: thread.id,
       title: thread.title,
       place: placeShown(thread, status, now)._tag,
@@ -425,7 +497,13 @@ export const threadListHandlers = Effect.gen(function* () {
       repositories: thread.repositories.flatMap(
         (each) => known.find((row) => row.id === each.repositoryId)?.title ?? [],
       ),
-    }));
+      ...(status?.kind === "failed" ? { problem: status.why } : {}),
+      ...(waitingFor.length === 0 ? {} : { waitingFor }),
+      ...(notPushed.length === 0 ? {} : { notPushed }),
+      ...(unmerged.length === 0 ? {} : { unmergedPullRequests: unmerged }),
+      ...(said === undefined ? {} : { lastSaid: endOf(said, LAST_SAID) }),
+    };
+  });
 
   /** A file's hunks as unified lines, `@@` before each and a sign before each
    * line, with where each hunk begins. */
@@ -462,6 +540,8 @@ export const threadListHandlers = Effect.gen(function* () {
   /** A file with nothing to show line by line, said in one line. */
   const said = (text: string) => ({ lines: [text], starts: [] as number[] });
 
+  const noLines = (kind: string) => `It is ${kind}: no lines to show.`;
+
   /** One file's changes in the whole thread, as unified lines, or why none. */
   const fileDiffOf = (worktree: Worktree, comparison: Comparison, path: string) =>
     Effect.gen(function* () {
@@ -470,12 +550,43 @@ export const threadListHandlers = Effect.gen(function* () {
       if (file === undefined) return { ...said("Nothing changed in it."), file: null };
       const drawn = yield* diffs.file(worktree, comparison, file, "shown");
       return {
-        ...(drawn.kind === "text"
-          ? unified(drawn.hunks)
-          : said(`It is ${drawn.kind}: no lines to show.`)),
+        ...(drawn.kind === "text" ? unified(drawn.hunks) : said(noLines(drawn.kind))),
         file,
       };
     }).pipe(Effect.catch((failure) => Effect.succeed({ ...said(failure.message), file: null })));
+
+  /** Files as the list gives them, each small one with its diff while `room`
+   * lasts; null: left out, to read by its path. */
+  const withDiffs = (
+    worktree: Worktree,
+    comparison: Comparison,
+    files: readonly DiffFile[],
+    room: number,
+  ) =>
+    diffs
+      .hunks(
+        worktree,
+        comparison,
+        files.filter(
+          (file) => file.kind === "text" && file.additions + file.deletions <= SMALL_LINES,
+        ),
+      )
+      .pipe(
+        // The files still list; one read by its path says what is wrong.
+        Effect.catch(() => Effect.succeed<ReadonlyMap<string, readonly Hunk[]>>(new Map())),
+        Effect.map((read) => {
+          let left = room;
+          return files.map((file) => {
+            if (file.kind !== "text") return { ...file, diff: noLines(file.kind) };
+            const hunks = read.get(file.path);
+            const diff = hunks === undefined ? null : unified(hunks).lines.join("\n");
+            const size = Buffer.byteLength(JSON.stringify(diff));
+            if (size > left) return { ...file, diff: null };
+            left -= size;
+            return { ...file, diff };
+          });
+        }),
+      );
 
   /** Each repository's changed files, or with `only` that one's from just after `after`. */
   const filesOf = (
@@ -513,20 +624,24 @@ export const threadListHandlers = Effect.gen(function* () {
         if (shown?._tag !== "compared") return none(whyNone(shown));
         const comparison = shown.comparison;
         return yield* diffs.all(there.worktree, comparison, "shown").pipe(
-          Effect.map((files) => {
+          Effect.flatMap((files) => {
             const after = only?.after;
             const found = after === undefined ? 0 : files.findIndex((row) => row.path > after);
             const start = found < 0 ? files.length : found;
-            // The list's room, shared by the repositories read at once.
+            // The list's room and its diffs', shared by the repositories read at once.
             const end = fitting(files, start, Math.floor(LIST_PAGE_BYTES / repositoriesRead));
-            return {
-              repositoryId: membership.repositoryId,
-              repository: title,
-              files: files.slice(start, end),
-              comparison,
-              why: null,
-              more: files.length - end,
-            };
+            const room = Math.floor(DIFF_PAGE_BYTES / repositoriesRead);
+            return Effect.map(
+              withDiffs(there.worktree, comparison, files.slice(start, end), room),
+              (page) => ({
+                repositoryId: membership.repositoryId,
+                repository: title,
+                files: page,
+                comparison,
+                why: null,
+                more: files.length - end,
+              }),
+            );
           }),
           Effect.catch((failure) => Effect.succeed(none(failure.message))),
         );
@@ -762,19 +877,21 @@ export const threadListHandlers = Effect.gen(function* () {
           ...chosen.map((each) => each.id),
         ]);
         const start = yield* startOf(cursor, of, chosen.length);
-        const rows = yield* Effect.forEach(chosen.slice(start), (thread) => listed(thread, known));
-        const end = start + Math.min(10, fitting(rows, 0, LIST_PAGE_BYTES));
+        const read = yield* Effect.forEach(
+          chosen.slice(start, start + THREADS_A_PAGE),
+          (thread) => listed(thread, known),
+          { concurrency: THREADS_AT_ONCE },
+        );
+        const rows = read.slice(0, fitting(read, 0, LIST_PAGE_BYTES));
+        const end = start + rows.length;
         yield* attachThreads(
           threads,
-          rows.slice(0, end - start).map(({ id }) => id),
+          rows.map(({ id }) => id),
         );
         return {
-          threads: rows.slice(0, end - start),
+          threads: rows,
           ...(cursor === undefined
-            ? {
-                repositories: known.map(({ id, title }) => ({ id, title })),
-                engines: yield* enginesFor(matterAgents),
-              }
+            ? { repositories: known.map(({ id, title }) => ({ id, title })) }
             : {}),
           next: end < chosen.length ? cursorOf(end, of) : null,
           more: chosen.length - end,

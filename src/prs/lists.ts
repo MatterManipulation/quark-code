@@ -165,6 +165,22 @@ const together = (pages: readonly HostRead[]): HostRead => {
   };
 };
 
+/** A host's list as read now, with the rows last read of each repository
+ * that got no answer this time. */
+const withUnanswered = (list: HostList, was: HostList | undefined | null): HostList => {
+  if (list.failures.length === 0) return list;
+  const silent = list.failures.filter(({ failure }) => failure.code === "HOST_UNREACHABLE");
+  const theirs = new Set(silent.map(({ repo }) => repo.toLowerCase()));
+  const kept = (group: "authored" | "reviewRequested") => {
+    const now = new Set(list[group].map((entry) => prKey(entry.ref)));
+    const last = (was?.[group] ?? []).filter(
+      ({ ref }) => theirs.has(repoKey(ref.repo)) && !now.has(prKey(ref)),
+    );
+    return byRecency([...list[group], ...last]);
+  };
+  return { ...list, authored: kept("authored"), reviewRequested: kept("reviewRequested") };
+};
+
 /** The hosts' lists together within the 500 rows a list holds (T3's
  * `MAX_PAGE_SIZE`): the newest kept, and past them each host capped. */
 export const cappedAll = (read: readonly ListHost[]): readonly ListHost[] => {
@@ -388,6 +404,7 @@ export class PrLists extends Context.Service<
       const bitbucket = (
         part: HostPart,
         connection: string,
+        asked: "paced" | "now",
       ): Effect.Effect<HostRead, HostFailure> =>
         Effect.gen(function* () {
           const account = yield* hosts.viewer("bitbucket.org");
@@ -397,6 +414,7 @@ export class PrLists extends Context.Service<
           );
           // Bitbucket matched the author by nickname or display name: the read keeps that.
           const filters = { ...part.ask.filters, author: undefined };
+          let silent = 0;
           const reads = yield* Effect.forEach(
             repos,
             (repo) =>
@@ -404,7 +422,9 @@ export class PrLists extends Context.Service<
                 // A repository's refusal waits only under the connection that got it.
                 const key = `${part.host}\n${connection}\n${repoKey(repo)}`;
                 const wait = waits.get(key);
-                if (wait !== undefined && wait.until > (yield* now))
+                // One that gave no answer may be back: Refresh asks it again.
+                const again = asked === "now" && wait?.failure._tag === "HOST_UNREACHABLE";
+                if (!again && wait !== undefined && wait.until > (yield* now))
                   return { repo, read: null, failure: failureAt(wait.failure, wait.at) };
                 const exit = yield* Effect.exit(
                   hosts.listRepoPrs({
@@ -417,18 +437,31 @@ export class PrLists extends Context.Service<
                   }),
                 );
                 if (exit._tag === "Success") {
+                  silent = 0;
                   waits.delete(key);
                   return { repo, read: exit.value, failure: null };
                 }
                 const failure = yield* failureIn(exit.cause);
-                // The host's as a whole holds them all.
-                if (hostWide(failure)) return yield* failure;
+                silent = failure._tag === "HOST_UNREACHABLE" ? silent + 1 : 0;
+                // The host's as a whole holds them all, as no answer for several
+                // in a row is.
+                if (hostWide(failure) && (silent === 0 || silent === REPOSITORIES_AT_ONCE))
+                  return yield* failure;
                 const at = yield* now;
-                waited(key, { failure, at });
-                return { repo, read: null, failure: failureAt(failure, at) };
+                const failed = { key, failure, at };
+                return { repo, read: null, failure: failureAt(failure, at), failed };
               }),
             { concurrency: REPOSITORIES_AT_ONCE },
           );
+          // No answer is a repository's own only where the host answered another.
+          const failed = reads.flatMap((each) => each.failed ?? []);
+          const answered =
+            reads.some(({ read }) => read !== null) ||
+            failed.some(({ failure }) => !hostWide(failure));
+          for (const { key, ...each } of failed) {
+            if (!answered) return yield* each.failure;
+            waited(key, each);
+          }
           const next: Record<string, ListCursor> = {};
           for (const { repo, read } of reads)
             if (read?.next != null) next[repoKey(repo)] = read.next;
@@ -452,7 +485,8 @@ export class PrLists extends Context.Service<
         Effect.gen(function* () {
           const connection = signInOf(yield* connections.state.get, part.host);
           const key = partKey(part, epochs.get(part.host) ?? 0, connection);
-          const work = part.host === "github.com" ? github(part) : bitbucket(part, connection);
+          const work =
+            part.host === "github.com" ? github(part) : bitbucket(part, connection, asked);
           const exit = yield* Effect.exit(
             lane.kept("list", key, part.host, work, asked, () => LIST_GAP),
           );
@@ -469,6 +503,7 @@ export class PrLists extends Context.Service<
           { readonly scope: ListScope; readonly count: number; readonly pages: number }
         >
       >(new Map());
+      /** Each shown list as read, its hosts' rows uncut. */
       const lists = yield* SubscriptionRef.make<
         ReadonlyMap<string, { access: number; value: PrList } | null>
       >(new Map());
@@ -476,12 +511,37 @@ export class PrLists extends Context.Service<
         entry?.access === lane.access() ? entry.value : null;
       // A reopened list resumes through the pages the person loaded.
       const recentPages = new Map<string, number>();
-      const publish = (key: string, list: PrList, access: number) =>
-        SubscriptionRef.update(lists, (all) =>
-          access === lane.access() && all.has(key)
-            ? new Map(all).set(key, { access, value: list })
-            : all,
-        );
+      let turns = 0;
+      /** Which read (its turn) each shown list's hosts are shown from. */
+      const shownFrom = new Map<string, ReadonlyMap<Host, number>>();
+      /** Shows `key`'s list with `now` read of one host, the others as they are
+       * shown: a host that failed keeps the rows it read last. A read that a
+       * later one has overtaken shows nothing. */
+      const publish = (key: string, access: number, turn: number, now: ListHost | null) =>
+        Effect.gen(function* () {
+          const entry = (yield* Ref.get(held)).get(key);
+          if (entry === undefined) return;
+          const parts = yield* partsOf(entry.scope, null);
+          if (access !== lane.access()) return;
+          if (now !== null) {
+            const from = shownFrom.get(key);
+            if ((from?.get(now.host) ?? 0) > turn) return;
+            shownFrom.set(key, new Map(from).set(now.host, turn));
+          }
+          yield* SubscriptionRef.update(lists, (all) => {
+            if (!all.has(key)) return all;
+            const shown = liveList(all.get(key))?.hosts;
+            const hosts = parts.map(({ host }): ListHost => {
+              const was = shown?.find((each) => each.host === host);
+              if (now?.host !== host)
+                return was ?? { host, list: null, readAt: null, failure: null };
+              return now.list === null
+                ? { ...now, ...was, failure: now.failure }
+                : { ...now, list: withUnanswered(now.list, was?.list) };
+            });
+            return new Map(all).set(key, { access, value: { hosts } });
+          });
+        });
 
       /** A host's held pages, each from where the one before ended. */
       const readPages = (part: HostPart, pages: number, asked: "paced" | "now") =>
@@ -518,47 +578,38 @@ export class PrLists extends Context.Service<
           };
         });
 
-      /** Reads `key`'s list into `lists`, each host as `asked` says; a host
-       * that failed keeps the rows it read last, with why. */
+      /** Reads `key`'s list into `lists`, each host as `asked` says, shown
+       * once it answers. */
       const readList = (key: string, asked: "paced" | "now") =>
         Effect.gen(function* () {
           const access = lane.access();
+          const turn = ++turns;
           const entry = (yield* Ref.get(held)).get(key);
           if (entry === undefined) return;
           const parts = yield* partsOf(entry.scope, null);
-          const read = yield* Effect.forEach(
+          if (parts.length === 0) return yield* publish(key, access, turn, null);
+          yield* Effect.forEach(
             parts,
             (part) =>
-              Effect.gen(function* () {
-                const before = liveList((yield* SubscriptionRef.get(lists)).get(key))?.hosts.find(
-                  (each) => each.host === part.host,
-                );
-                return yield* readPages(part, entry.pages, asked).pipe(
-                  Effect.map(
-                    ({ list, readAt }): ListHost => ({
-                      host: part.host,
-                      list,
-                      readAt,
-                      failure: null,
-                    }),
-                  ),
-                  Effect.catch(({ failure, at }) =>
-                    Effect.succeed<ListHost>({
-                      host: part.host,
-                      list: before?.list ?? null,
-                      readAt: before?.readAt ?? null,
-                      failure: failureAt(failure, at),
-                    }),
-                  ),
-                );
-              }),
-            { concurrency: Math.max(parts.length, 1) },
+              readPages(part, entry.pages, asked).pipe(
+                Effect.match({
+                  onSuccess: (read) => ({ ...read, failure: null }),
+                  onFailure: ({ failure, at }) => ({
+                    list: null,
+                    readAt: null,
+                    failure: failureAt(failure, at),
+                  }),
+                }),
+                Effect.flatMap((now) => publish(key, access, turn, { host: part.host, ...now })),
+              ),
+            { concurrency: parts.length, discard: true },
           );
-          yield* publish(key, { hosts: cappedAll(read) }, access);
         });
 
+      let changed = false;
       /** One look at every shown list, each host at its pace. */
-      const check = Effect.gen(function* () {
+      const look = Effect.gen(function* () {
+        changed = false;
         const shown = [...(yield* Ref.get(held)).keys()];
         yield* Effect.forEach(
           shown,
@@ -569,10 +620,15 @@ export class PrLists extends Context.Service<
           { concurrency: 4, discard: true },
         );
       });
+      // What changes during a look, which a slow host can hold for long, is
+      // looked at once after it.
+      const check = Effect.repeat(look, { while: () => changed });
       // The one owner of the lists' pace. It tells no one, so it pauses
       // while no window is on screen, as Matter's rule for upstream reads asks.
       const checkNow = yield* Poller.every(LIST_GAP, check);
-      const lookNow = checkNow.pipe(Effect.ignore, Effect.forkIn(layerScope));
+      const lookNow = Effect.sync(() => {
+        changed = true;
+      }).pipe(Effect.andThen(checkNow), Effect.ignore, Effect.forkIn(layerScope));
 
       // A write or a push moves its host's listings; a shown list reads again now.
       yield* lane.moved.pipe(
@@ -650,6 +706,7 @@ export class PrLists extends Context.Service<
                   return [count, next] as const;
                 });
                 if (left > 0) return;
+                shownFrom.delete(key);
                 yield* SubscriptionRef.update(lists, (all) => {
                   const next = new Map(all);
                   next.delete(key);
@@ -657,8 +714,9 @@ export class PrLists extends Context.Service<
                 });
               }),
           );
-          // Newly shown: its first read at once, through the one pace.
-          yield* lookNow;
+          // Newly shown: read at once, by itself too, as a look under way began without it.
+          for (const read of [checkNow, readList(key, "paced")])
+            yield* read.pipe(Effect.ignore, Effect.forkIn(layerScope));
         });
 
       return PrLists.of({
@@ -667,13 +725,14 @@ export class PrLists extends Context.Service<
           SubscriptionRef.changes(lists).pipe(
             Stream.map((all) => liveList(all.get(listKey(scope)))),
             Stream.changes,
+            Stream.map((list) => list && { hosts: cappedAll(list.hosts) }),
           ),
         more: (scope) =>
           Effect.gen(function* () {
             const key = listKey(scope);
             const list = liveList((yield* SubscriptionRef.get(lists)).get(key));
             // Only a list shown, and only where a host has more.
-            if (list == null || !list.hosts.some((each) => each.list?.more === true)) return;
+            if (!cappedAll(list?.hosts ?? []).some((each) => each.list?.more === true)) return;
             yield* Ref.update(held, (all) => {
               const was = all.get(key);
               return was === undefined
@@ -682,7 +741,9 @@ export class PrLists extends Context.Service<
             });
             yield* readList(key, "paced");
           }),
-        refresh: (scope) => readList(listKey(scope), "now"),
+        // Then as held: a page Load more read meanwhile goes on from what this read.
+        refresh: (scope) =>
+          Effect.andThen(readList(listKey(scope), "now"), readList(listKey(scope), "paced")),
         read: (scope, cursors) =>
           Effect.gen(function* () {
             const parts = yield* partsOf(scope, cursors);

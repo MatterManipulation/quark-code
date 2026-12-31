@@ -74,6 +74,7 @@ import {
   emptyKindOf,
   facetsOf,
   hostsOf,
+  isBeingRead,
   notConnected,
   opening,
   type PhoneGroups,
@@ -86,6 +87,7 @@ import {
   sizedSort,
   spansHosts,
   versionOf,
+  withLastRead,
 } from "./logic.ts";
 import type { Change, PullsParams } from "./place.ts";
 import { PhoneRow, Row } from "./Row.tsx";
@@ -377,8 +379,8 @@ function Column({
   params,
   change,
   list,
+  live,
   failure,
-  pending,
   refresh,
   refreshing,
   more,
@@ -390,9 +392,10 @@ function Column({
   params: PullsParams;
   change: Change;
   list: PrList | undefined;
+  /** The list as Code has it now, once it says: `list` also holds what the window last had. */
+  live: PrList | undefined;
   /** The read failed before it said anything (a repository Code no longer has). */
   failure: string | null;
-  pending: boolean;
   refresh: () => void;
   refreshing: boolean;
   more: () => void;
@@ -402,6 +405,7 @@ function Column({
   connect: () => void;
 }) {
   const compact = useCompact();
+  const pending = live === undefined;
   const sort = params.sort ?? "ready";
   const query = params.query ?? "";
   const rows = useMemo(() => rowsOf(list), [list]);
@@ -471,13 +475,16 @@ function Column({
   const retryableHosts = failedHosts.filter(
     ({ host, failure }) => !isBitbucketScopeFailure(host, failure),
   );
-  const nothingRead = list !== undefined && readHosts.length === 0;
+  // Hosts that haven't answered yet: the others' rows show meanwhile.
+  const reading =
+    (live ?? list)?.hosts.filter((each) => isBeingRead(each) && connected.has(each.host)) ?? [];
+  const nothingRead = list !== undefined && readHosts.length === 0 && reading.length === 0;
   // None of Code's repositories is on GitHub or Bitbucket: no list comes.
   const hostless = hosts.length === 0;
   const waiting =
     list === undefined ||
     (list.hosts.length === 0 && !hostless) ||
-    (nothingRead && failedHosts.length === 0 && missing.length < list.hosts.length);
+    (rowsShown === 0 && reading.length > 0);
   const hasMore = list?.hosts.some((each) => each.list?.more === true) ?? false;
   const capped = list?.hosts.some((each) => each.list?.capped === true) ?? false;
   const repoFailures =
@@ -591,7 +598,7 @@ function Column({
           </Button>
         </Empty>
       );
-    if (waiting && pending && query.length > 0)
+    if (waiting && (pending || reading.length > 0) && query.length > 0)
       return <Ghost rows={5} caption={`Searching every host for “${quoted(query)}”`} />;
     if (waiting) return <Ghost caption="Loading pull requests…" />;
     if (rowsShown === 0 && bitbucketScopeRefused && retryableHosts.length === 0) return null;
@@ -662,7 +669,11 @@ function Column({
           )
         )}
         <footer className="code-pulls-foot">
-          {loadingMore || (refreshing && hasMore) ? (
+          {reading.length > 0 ? (
+            <ListState tone="loading" className="code-pulls-reading">
+              Still reading {reading.map((each) => hostName(each.host)).join(" and ")}
+            </ListState>
+          ) : loadingMore || (refreshing && hasMore) ? (
             <ListState tone="loading">
               {loadingMore ? "Loading more" : "Updating pull requests"}
             </ListState>
@@ -768,7 +779,8 @@ function Column({
           retryableHosts.map((each) => (
             <div key={each.host} className="code-pulls-banner" role="alert">
               <span>
-                {hostName(each.host)}: {each.failure?.reason} Showing the pull requests last read.
+                {hostName(each.host)}: {each.failure?.reason}
+                {each.list !== null && " Showing the pull requests last read."}
               </span>
               <Button size="xs" variant="ghost" busy={refreshing} onClick={refresh}>
                 Try again
@@ -1070,7 +1082,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
     listKey(scope),
     readKey(listService.list.member, revision),
     live,
-    undefined,
+    withLastRead,
     listService.list.member,
   );
   const connected = new Set(connections.map((each) => hostOf(each)));
@@ -1273,7 +1285,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       change={change}
       list={list}
       failure={failure}
-      pending={live === undefined}
+      live={live}
       refresh={() => void refresh.run(scope)}
       refreshing={refresh.busy}
       more={() => void more.run(scope)}

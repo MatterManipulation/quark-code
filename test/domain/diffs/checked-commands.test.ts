@@ -16,7 +16,7 @@ const services = Layer.mergeAll(Diffs.layer, Checkpoints.layer);
 describe("A diff's commands", () => {
   it.live("refuse one file's patch after a setting written since its size was read", () =>
     Effect.gen(function* () {
-      const hold = yield* holding((args) => args.includes("cat-file"));
+      const hold = yield* holding((args) => args.includes("ls-tree"));
       return yield* Effect.gen(function* () {
         const at = yield* worktreeOf(yield* repo({ "a.txt": "one\n" }), yield* tempDir);
         yield* write(at.path, { "a.txt": "two\n" });
