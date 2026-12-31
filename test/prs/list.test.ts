@@ -640,22 +640,24 @@ describe("The Pull requests page's list on Bitbucket", () => {
   );
 });
 
+/** Clones a repository from the test's one origin, as if from `source`. */
+const added = (code: Effect.Success<ReturnType<typeof withOurs>>, source: string) =>
+  Effect.gen(function* () {
+    appendFileSync(code.gitConfig, `[url "${code.origin}"]\n\tinsteadOf = ${source}\n`);
+    const { id } = yield* cloned(code.quark, source);
+    yield* code.quark.call(repositoriesService.trust, { id });
+  });
+const bitbucketRepo = (name: string) => `https://bitbucket.org/atlassian/${name}`;
+
 /** Code with a repository on each host, both connected; `others` are more of
  * Bitbucket's, by name. */
 const withBoth = (answers: Record<string, unknown>, others: readonly string[] = []) =>
   Effect.gen(function* () {
     Object.assign(answers, { "https://api.bitbucket.org/2.0/user": { body: user } });
     const code = yield* withOurs(answers);
-    const { quark, origin, gitConfig } = code;
-    // Bitbucket's repositories too, cloned from the same origin.
-    for (const source of [
-      BITBUCKET_SOURCE,
-      ...others.map((name) => `https://bitbucket.org/atlassian/${name}`),
-    ]) {
-      appendFileSync(gitConfig, `[url "${origin}"]\n\tinsteadOf = ${source}\n`);
-      const { id } = yield* cloned(quark, source);
-      yield* quark.call(repositoriesService.trust, { id });
-    }
+    const { quark } = code;
+    for (const source of [BITBUCKET_SOURCE, ...others.map(bitbucketRepo)])
+      yield* added(code, source);
     yield* quark.call(connectionsService.connect, { way: "bitbucket-token" });
     yield* quark.until(connectionsService.checking, (ids) => ids.length === 0);
     return code;
@@ -770,6 +772,205 @@ describe("One host slower than the other", () => {
     }),
   );
 });
+
+/** A list as shown once what was under way has had time to land. */
+const settled = <A, E>(page: {
+  readonly until: (holds: (value: A) => boolean) => Effect.Effect<A, E>;
+}) =>
+  Effect.andThen(
+    Effect.promise(() => new Promise((done) => setTimeout(done, 150))),
+    page.until(() => true),
+  );
+const INVOLVING = "bitbucket/pulls-involving-open.json";
+const NONE = { body: JSON.stringify({ values: [] }) };
+/** The list's address for another of Bitbucket's repositories. */
+const listIn = (name: string) => list.replace("/aui/", `/${name}/`);
+
+describe("Reads of one list that overlap", () => {
+  it.effect("keeps a refresh's rows when a slower read from before it ends", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = { ...gitHubAnswers(), [list]: INVOLVING };
+      const { quark, sent } = yield* withBoth(answers);
+      const page = yield* quark.follow(listService.list, scope);
+      yield* page.until((value) => rowsIn(value, "bitbucket.org") === 27);
+      const gate = yield* Deferred.make<void>();
+      answers[list] = { file: INVOLVING, wait: Deferred.await(gate) };
+      const reads = () => sent.filter((each) => each.url === list).length;
+      const before = reads();
+      yield* TestClock.adjust("31 seconds");
+      yield* eventually(() => reads() > before, "the paced read reaches Bitbucket");
+      answers[list] = NONE;
+      yield* quark.call(listService.refresh, scope);
+      yield* page.until((value) => rowsIn(value, "bitbucket.org") === 0);
+      yield* Deferred.succeed(gate, undefined);
+      assert.strictEqual(rowsIn(yield* settled(page), "bitbucket.org"), 0);
+    }),
+  );
+
+  it.effect("keeps the page Load more read when a refresh from before it ends, and its rows", () =>
+    Effect.gen(function* () {
+      const answers: Record<string, unknown> = manyAnswers();
+      const { quark, searches } = yield* withOurs(answers);
+      const page = yield* quark.follow(listService.list, scope);
+      yield* page.until((value) => rowsIn(value, "github.com") === 99);
+      const gate = yield* Deferred.make<void>();
+      answers[`${SEARCH} ${AUTHORED}`] = {
+        ...searchOf(0, 100, true),
+        wait: Deferred.await(gate),
+      };
+      // Ten more ask the person's review by now.
+      answers[`${SEARCH} ${REVIEWING}`] = "github/search-authored.json";
+      const before = searches();
+      const refreshing = yield* Effect.forkChild(quark.call(listService.refresh, scope));
+      yield* eventually(() => searches() === before + 2, "the refresh reaches GitHub");
+      yield* quark.call(listService.more, scope);
+      yield* page.until((value) => rowsIn(value, "github.com") === 148);
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(refreshing);
+      assert.strictEqual(rowsIn(yield* settled(page), "github.com"), 148 + 10);
+    }),
+  );
+
+  it.effect("reads a host whose first repository comes while the other is slow", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const code = yield* withBoth({
+        ...gitHubAnswers(),
+        [list]: { file: INVOLVING, wait: Deferred.await(gate) },
+      });
+      const { quark, repository } = code;
+      yield* quark.call(repositoriesService.remove, { id: repository.id });
+      const page = yield* quark.follow(listService.list, scope);
+      yield* eventually(() => code.sent.some((each) => each.url === list), "Bitbucket is asked");
+      yield* added(code, SOURCE);
+      yield* settled(page);
+      yield* Deferred.succeed(gate, undefined);
+      const shown = yield* settled(page);
+      assert.strictEqual(rowsIn(shown, "github.com"), 10);
+      assert.strictEqual(rowsIn(shown, "bitbucket.org"), 27);
+    }),
+  );
+
+  it.effect("looks once more after a slow look, however much changed meanwhile", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const code = yield* withBoth({
+        ...gitHubAnswers(),
+        [list]: { file: INVOLVING, wait: Deferred.await(gate) },
+        [listIn("one")]: NONE,
+        [listIn("two")]: NONE,
+        [listIn("three")]: NONE,
+      });
+      const page = yield* code.quark.follow(listService.list, scope);
+      const looks = () => code.sent.filter((each) => each.url === list).length;
+      yield* eventually(() => looks() === 1, "Bitbucket is asked");
+      for (const name of ["one", "two", "three"]) yield* added(code, bitbucketRepo(name));
+      yield* settled(page);
+      assert.strictEqual(looks(), 1);
+      yield* Deferred.succeed(gate, undefined);
+      yield* eventually(
+        () => code.sent.some((each) => each.url === listIn("three")),
+        "the last repository is read",
+      );
+      yield* settled(page);
+      assert.strictEqual(looks(), 2);
+    }),
+  );
+});
+
+describe("A Bitbucket repository that can't be reached", () => {
+  const unreachable = { body: "{}", wait: Effect.fail(new Error("no route")) };
+  const pageOf = (answers: Record<string, unknown>, others: readonly string[]) =>
+    Effect.gen(function* () {
+      const code = yield* withBoth({ ...gitHubAnswers(), ...answers }, others);
+      const page = yield* code.quark.follow(listService.list, scope);
+      const shown = yield* passing(
+        page.until((value) => {
+          const each = value?.hosts[1];
+          return each !== undefined && (each.list !== null || each.failure !== null);
+        }),
+      );
+      return { ...code, shown };
+    });
+  const failedIn = (shown: PrList | null) =>
+    shown?.hosts[1]?.list?.failures.map((each) => each.repo);
+
+  it.effect("fails alone when it is the last, the others having answered", () =>
+    Effect.gen(function* () {
+      const { shown } = yield* pageOf({ [list]: INVOLVING, [listIn("other")]: unreachable }, [
+        "other",
+      ]);
+      assert.deepStrictEqual(failedIn(shown), ["atlassian/other"]);
+      assert.strictEqual(rowsIn(shown, "bitbucket.org"), 27);
+    }),
+  );
+
+  it.effect("fails alone when it is the first, before any other answers", () =>
+    Effect.gen(function* () {
+      const slow = { file: INVOLVING, wait: Effect.sleep("1 second") };
+      const { shown } = yield* pageOf({ [list]: unreachable, [listIn("other")]: slow }, ["other"]);
+      assert.deepStrictEqual(failedIn(shown), ["atlassian/aui"]);
+      assert.strictEqual(rowsIn(shown, "bitbucket.org"), 27);
+    }),
+  );
+
+  it.effect("fails the host after a few in a row, not one by one, and Refresh asks them all", () =>
+    Effect.gen(function* () {
+      const others = ["one", "two", "three", "four", "five", "six", "seven"];
+      const urls = [list, ...others.map(listIn)];
+      const answers: Record<string, unknown> = Object.fromEntries(
+        urls.map((url) => [url, unreachable]),
+      );
+      const code = yield* withBoth(Object.assign(answers, gitHubAnswers()), others);
+      const page = yield* code.quark.follow(listService.list, scope);
+      const shown = yield* page.until((value) => value?.hosts[1]?.failure != null);
+      assert.strictEqual(shown?.hosts[1]?.failure?.code, "HOST_UNREACHABLE");
+      const asked = () => code.sent.filter((each) => urls.includes(each.url)).length;
+      assert.isBelow(asked(), urls.length);
+      // Back online: no repository waits out the outage by itself.
+      for (const url of urls) answers[url] = NONE;
+      const before = asked();
+      yield* code.quark.call(listService.refresh, scope);
+      assert.strictEqual(asked() - before, urls.length);
+    }),
+  );
+});
+
+it.effect("the 500 rows shown never cut what a host is remembered to have", () =>
+  Effect.gen(function* () {
+    // Bitbucket's five repositories have 99 each, all newer than GitHub's 99.
+    const [item] = JSON.parse(fixture(INVOLVING)).values;
+    const values = Array.from({ length: 99 }, (_, at) => ({
+      ...item,
+      id: 9000 + at,
+      updated_on: new Date(Date.UTC(2026, 11, 1) - at * 60_000).toISOString(),
+    }));
+    const others = ["one", "two", "three", "four"];
+    const urls = [list, ...others.map(listIn)];
+    const full = { body: JSON.stringify({ values }) };
+    const answers: Record<string, unknown> = {
+      ...manyAnswers(),
+      ...Object.fromEntries(urls.map((url) => [url, full])),
+    };
+    const { quark, searches } = yield* withBoth(answers, others);
+    const page = yield* quark.follow(listService.list, scope);
+    const capped = yield* page.until((value) => rowsIn(value, "github.com") === 5);
+    assert.strictEqual(rowsIn(capped, "bitbucket.org"), 495);
+    assert.isTrue(capped?.hosts[0]?.list?.capped);
+    // Read again at its pace, GitHub answers first, Bitbucket then with far fewer.
+    const gate = yield* Deferred.make<void>();
+    for (const url of urls) answers[url] = { ...NONE, wait: Deferred.await(gate) };
+    const before = searches();
+    yield* TestClock.adjust("31 seconds");
+    yield* eventually(() => searches() === before + 2, "GitHub is read again");
+    yield* settled(page);
+    yield* Deferred.succeed(gate, undefined);
+    const shown = yield* settled(page);
+    assert.strictEqual(rowsIn(shown, "github.com"), 99);
+    assert.isTrue(shown?.hosts[0]?.list?.more);
+    assert.isFalse(shown?.hosts[0]?.list?.capped);
+  }),
+);
 
 describe("Paging across both hosts", () => {
   it.effect("goes on with the host that has more once the other ran out", () =>

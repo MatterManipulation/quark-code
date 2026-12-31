@@ -708,3 +708,73 @@ test("none on one host isn't none at all while the other is read", async () => {
   await view.set("list", bothOf([], []));
   expect(view.element.textContent).toContain("No pull requests");
 });
+
+/** Both hosts' list, Bitbucket's part changed. */
+const withTheirs = (
+  entries: readonly ListEntry[],
+  over: Partial<PrList["hosts"][number]>,
+): PrList => ({
+  hosts: bothOf(entries).hosts.map((each, at) => (at === 1 ? { ...each, ...over } : each)),
+});
+const BOTH = [connection, bitbucket];
+const LOAD_MORE = "Load more pull requests";
+
+test("opened again, the page says who is still read, and offers Load more once it works", async () => {
+  const mine = entryOf(ref, "Fix login", 9);
+  const whole = bothOf([mine], [theirs]);
+  const more = {
+    hosts: whole.hosts.map((each) => ({
+      ...each,
+      list: each.list === null ? null : { ...each.list, more: each.host === "bitbucket.org" },
+    })),
+  };
+  const view = await setup({}, { list: more, connections: BOTH });
+  expect(button(view.element, LOAD_MORE) !== undefined, "Load more is offered").toBe(true);
+  // Code reads the list from its start: Bitbucket hasn't answered it yet.
+  await view.set("list", bothOf([mine]));
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref), prKey(theirs.ref)]);
+  expect(view.element.textContent).toContain("Still reading Bitbucket");
+  expect(button(view.element, LOAD_MORE) === undefined, "no Load more meanwhile").toBe(true);
+  await view.set("list", more);
+  expect(view.element.textContent).not.toContain("Still reading");
+  expect(button(view.element, LOAD_MORE) !== undefined, "Load more is back").toBe(true);
+});
+
+test("a host that isn't connected isn't said to be read", async () => {
+  const view = await setup(
+    {},
+    { list: bothOf([entryOf(ref, "Fix login", 9)]), connections: [connection] },
+  );
+  expect(view.element.textContent).toContain("Bitbucket isn't connected");
+  expect(view.element.textContent).not.toContain("Still reading");
+});
+
+test("a host's failed first read is said beside a host still read, with no rows it never had", async () => {
+  const failure = {
+    code: "HOST_UNREACHABLE",
+    reason: "GitHub couldn't be reached.",
+    at: 1,
+  };
+  const reading = bothOf([]);
+  const list = {
+    hosts: reading.hosts.map((each, at) =>
+      at === 0 ? { ...each, list: null, readAt: null, failure } : each,
+    ),
+  } as unknown as PrList;
+  const view = await setup({}, { list, connections: BOTH });
+  const alert = () => view.element.querySelector('.code-pulls-banner[role="alert"]')?.textContent;
+  expect(alert()).toContain("GitHub couldn't be reached.");
+  expect(alert()).not.toContain("last read");
+  expect(view.element.querySelector(".code-pulls-ghost") !== null, "still loading").toBe(true);
+
+  // One that had rows says they are the last read.
+  await view.set("list", withTheirs([], { ...bothOf([], [theirs]).hosts[1], failure } as never));
+  expect(alert()).toContain("Showing the pull requests last read.");
+});
+
+test("a search with nothing yet says it searches while a host is read", async () => {
+  const view = await setup({ query: "login" }, { list: bothOf([]), connections: BOTH });
+  expect(view.element.textContent).toContain("Searching every host for “login”");
+  await view.set("list", bothOf([], []));
+  expect(view.element.textContent).toContain("Nothing matches “login”");
+});

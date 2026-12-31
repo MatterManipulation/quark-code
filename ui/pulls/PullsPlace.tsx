@@ -379,8 +379,8 @@ function Column({
   params,
   change,
   list,
+  live,
   failure,
-  pending,
   refresh,
   refreshing,
   more,
@@ -392,9 +392,10 @@ function Column({
   params: PullsParams;
   change: Change;
   list: PrList | undefined;
+  /** The list as Code has it now, once it says: `list` also holds what the window last had. */
+  live: PrList | undefined;
   /** The read failed before it said anything (a repository Code no longer has). */
   failure: string | null;
-  pending: boolean;
   refresh: () => void;
   refreshing: boolean;
   more: () => void;
@@ -404,6 +405,7 @@ function Column({
   connect: () => void;
 }) {
   const compact = useCompact();
+  const pending = live === undefined;
   const sort = params.sort ?? "ready";
   const query = params.query ?? "";
   const rows = useMemo(() => rowsOf(list), [list]);
@@ -474,7 +476,7 @@ function Column({
     ({ host, failure }) => !isBitbucketScopeFailure(host, failure),
   );
   // Hosts that haven't answered yet: the others' rows show meanwhile.
-  const reading = list?.hosts.filter((each) => isBeingRead(each) && connected.has(each.host)) ?? [];
+  const reading = live?.hosts.filter((each) => isBeingRead(each) && connected.has(each.host)) ?? [];
   const nothingRead = list !== undefined && readHosts.length === 0 && reading.length === 0;
   // None of Code's repositories is on GitHub or Bitbucket: no list comes.
   const hostless = hosts.length === 0;
@@ -1282,7 +1284,7 @@ function PullsPage({ params, client }: PlaceProps<typeof views, "pulls">) {
       change={change}
       list={list}
       failure={failure}
-      pending={live === undefined}
+      live={live}
       refresh={() => void refresh.run(scope)}
       refreshing={refresh.busy}
       more={() => void more.run(scope)}
