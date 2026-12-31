@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- With many pull requests on GitHub, **Watch PR** usually wakes the agent within two minutes of the checks ending, where it could take an hour, and the thread list follows changes as soon.
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
@@ -12,6 +11,7 @@
 - Searching a pull request's authors, labels and reviewers keeps up with your typing, and a refused reviewer search says so.
 - A pull request's text keeps tags in inline code, links badges to their page and sets nested steps under their parent. Drafts show their sign in the thread list again.
 - A repository chosen in one window is followed by the others, and every turn in Changes can be picked.
+- With many pull requests on GitHub, **Watch PR** usually wakes the agent within two minutes of the checks ending, where it could take an hour, and the thread list follows changes as soon.
 - An Undo card shows a very long file name whole, in its details.
 - On Windows, a subagent's second message starts its turn.
 - When a host refuses to resolve a conversation, the Timeline says why.
