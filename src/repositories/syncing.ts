@@ -214,6 +214,9 @@ const repos = Layer.effect(
     const repositories = yield* Repositories;
     const paths = yield* Paths;
     return SyncedRepos.of({
+      clones: Effect.map(repositories.state.get, (all) =>
+        all.map(({ id }) => ({ id, clone: paths.clone(id) })),
+      ),
       list: repositories.state.get.pipe(
         Effect.flatMap((all) =>
           Effect.forEach(

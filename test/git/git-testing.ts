@@ -89,6 +89,7 @@ export const withBitbucket = (
   answers: NonNullable<Outside["answers"]>,
   user = '{"uuid":"{1}","display_name":"Ada"}',
   token = () => "ATATT",
+  outside: Outside = {},
 ) =>
   Effect.gen(function* () {
     const { origin, gitConfig } = yield* originAt(BITBUCKET_SOURCE);
@@ -104,6 +105,7 @@ export const withBitbucket = (
               : "confirmed",
       },
       {
+        ...outside,
         gitConfig,
         answers: Object.assign(answers, {
           "https://api.bitbucket.org/2.0/user": { body: user },

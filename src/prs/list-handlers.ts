@@ -8,6 +8,7 @@ import { askOf, type ListSort } from "../domain/prs/list.ts";
 import { prKey } from "../domain/prs/model.ts";
 import { PageStale } from "../list/page-error.ts";
 import { digestOf } from "../list/pages.ts";
+import { showAgain } from "../stored/store.ts";
 import { answerOf } from "./list-answers.ts";
 import { type ListScope, listService } from "./list-service.ts";
 import { PrLists } from "./lists.ts";
@@ -26,7 +27,7 @@ export const listHandlers = Effect.gen(function* () {
       list: Effect.fn(function* (scope) {
         const state = yield* State.memory(listService.list, null);
         const work = Stream.unwrap(Effect.as(lists.show(scope), lists.shown(scope))).pipe(
-          Stream.runForEach((list) => state.set(list)),
+          Stream.runForEach((list) => showAgain(state, list)),
         );
         return { state, work };
       }),

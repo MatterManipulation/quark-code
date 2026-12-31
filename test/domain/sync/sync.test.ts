@@ -97,7 +97,7 @@ const syncOver = (
 ) => RepoSync.layer.pipe(Layer.provideMerge([runner, untrusted, background, repos, store]));
 
 const listing = (repos: readonly Synced[]) =>
-  Layer.succeed(SyncedRepos, { list: Effect.succeed(repos) });
+  Layer.succeed(SyncedRepos, { list: Effect.succeed(repos), clones: Effect.succeed(repos) });
 
 /** RepoSync over `repos`, its records kept in `stored`; its background on
  * Matter's pace, or `paused` as while no window shows. */
@@ -482,7 +482,7 @@ describe("Synced sync", () => {
       const { app } = yield* repositories;
       const listed: Synced[] = [app];
       const layer = syncOver(
-        Layer.succeed(SyncedRepos, { list: Effect.sync(() => listed) }),
+        Layer.succeed(SyncedRepos, { list: Effect.sync(() => listed), clones: Effect.succeed([]) }),
         storeOf({ records: {} }),
         pace,
       );
@@ -588,6 +588,7 @@ describe("A repository's first clone", () => {
     };
     const repos = Layer.succeed(SyncedRepos, {
       list: Effect.sync(() => [{ ...app, cloned: existsSync(app.clone) }]),
+      clones: Effect.succeed([app]),
     });
     return { app, repos };
   };

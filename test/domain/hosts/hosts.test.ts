@@ -1,9 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { Credentials, Hosts, type SignIn } from "../../../src/domain/hosts/hosts.ts";
 import type { Host } from "../../../src/domain/hosts/repo.ts";
 import { Programs } from "../../../src/domain/programs.ts";
@@ -98,6 +100,45 @@ describe("Signing in to the hosts", () => {
         out,
       );
     }),
+  );
+
+  it.effect(
+    "a gh that hangs fails every read that waits on it, as an unanswered host, once",
+    () => {
+      const host = replay({ [USER]: "github/user-octocat.json" });
+      const runs = { started: 0, ended: 0, hangs: true };
+      const programs = Layer.succeed(Programs, {
+        command: () =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              runs.started += 1;
+              return {
+                stdout: Stream.make(new TextEncoder().encode("gho_from_gh\n")),
+                stderr: Stream.empty,
+                exited: runs.hangs
+                  ? Effect.never
+                  : Effect.succeed({ kind: "exited" as const, code: 0 }),
+              };
+            }),
+            () =>
+              Effect.sync(() => {
+                runs.ended += 1;
+              }),
+          ),
+      });
+      return Effect.gen(function* () {
+        const hosts = yield* Hosts;
+        const read = Effect.forkChild(Effect.flip(hosts.viewer("github.com")));
+        const reads = [yield* read, yield* read];
+        yield* TestClock.adjust("30 seconds");
+        for (const each of reads)
+          assert.strictEqual((yield* Fiber.join(each))._tag, "HOST_UNREACHABLE");
+        assert.deepStrictEqual(runs, { started: 1, ended: 1, hangs: true });
+        assert.strictEqual(host.sent.length, 0);
+        runs.hangs = false;
+        assert.strictEqual((yield* hosts.viewer("github.com")).name, "octocat");
+      }).pipe(Effect.provide(signedInBy(programs, { "github.com": { kind: "gh" } }, host)));
+    },
   );
 
   it.effect("a host with no connection is signed out, and asks nothing of it", () =>

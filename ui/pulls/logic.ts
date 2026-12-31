@@ -52,6 +52,20 @@ export const filterCountOf = (params: PullsParams): number =>
     params.author !== undefined,
   ].filter(Boolean).length + (params.labels?.length ?? 0);
 
+/** Whether a host's first read is still under way. */
+export const isBeingRead = (each: ListHost) => each.list === null && each.failure === null;
+
+/** The list as Code shows it now, with what the window last had of each host
+ * still being read: a list opened again never loses a host's rows meanwhile. */
+export const withLastRead = (before: PrList, now: PrList): PrList =>
+  now.hosts.some(isBeingRead)
+    ? {
+        hosts: now.hosts.map((each) =>
+          isBeingRead(each) ? (before.hosts.find(({ host }) => host === each.host) ?? each) : each,
+        ),
+      }
+    : now;
+
 /** Every host's rows. */
 export const rowsOf = (list: PrList | undefined): readonly ListEntry[] =>
   list?.hosts.flatMap((each) => [

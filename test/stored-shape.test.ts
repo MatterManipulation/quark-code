@@ -587,3 +587,20 @@ it("reconcile updates keyed arrays and nested objects in place while preserving 
   assert.strictEqual(draft[1], untouched);
   assert.strictEqual(draft[0], updated);
 });
+
+it("reconcile keeps files by their path and rows by their pull request as others come and go", () => {
+  const file = (path: string, line: string) => ({ path, lines: [line] });
+  const files = [file("b.ts", "b"), file("c.ts", "c")];
+  const [b] = files;
+  reconcile(files, [file("a.ts", "a"), file("b.ts", "b"), file("d.ts", "d")]);
+  assert.deepStrictEqual(files, [file("a.ts", "a"), file("b.ts", "b"), file("d.ts", "d")]);
+  assert.strictEqual(files[1], b);
+
+  const row = (number: number, title: string) => ({ ref: { repo: "app", number }, title });
+  const rows = [row(1, "one"), row(2, "two"), row(3, "three")];
+  const [one, two] = rows;
+  reconcile(rows, [row(3, "three, edited"), row(1, "one"), row(2, "two")]);
+  assert.deepStrictEqual(rows, [row(3, "three, edited"), row(1, "one"), row(2, "two")]);
+  assert.strictEqual(rows[1], one);
+  assert.strictEqual(rows[2], two);
+});

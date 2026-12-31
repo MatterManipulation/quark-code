@@ -10,6 +10,7 @@ import Database from "better-sqlite3";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { TestClock } from "effect/testing";
 import { connectingGuide, connectingGuides } from "../src/domain/hosts/connection-needs.ts";
 import { GhSignInFailed } from "../src/domain/hosts/gh-cli.ts";
 import { tokenKey } from "../src/repositories/connections.ts";
@@ -173,6 +174,8 @@ describe("Signing the GitHub CLI in", () => {
         assert.strictEqual(yield* codeShown(quark), GH_CODE);
         // No card of Matter's carries it.
         assert.lengthOf(quark.asked, 0);
+        // However long the person takes there: gh's own 15 minutes is the only timer.
+        yield* TestClock.adjust("14 minutes");
         yield* onGitHubsPage(ghFolder);
         const [made] = yield* quark.until(
           connectionsService.connections,
