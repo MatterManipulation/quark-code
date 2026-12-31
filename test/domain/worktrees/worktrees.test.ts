@@ -74,7 +74,7 @@ const syncLayer = RepoSync.layer.pipe(
       SyncedRepos,
       Effect.gen(function* () {
         const made = yield* Made;
-        return SyncedRepos.of({ list: Ref.get(made) });
+        return SyncedRepos.of({ list: Ref.get(made), clones: Ref.get(made) });
       }),
     ),
     Layer.succeed(SyncStore, {
