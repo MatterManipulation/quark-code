@@ -167,11 +167,14 @@ async function setup(
     onComment,
     compact = false,
     list = listOf([entryOf(ref, "Fix login", 9), entryOf(other, "Fix login redirect", 4)]),
+    connections = [connection],
   }: {
     endPanel?: boolean;
     onComment?: () => Promise<boolean>;
     compact?: boolean;
-    list?: PrList;
+    /** Null: Code hasn't said it yet. */
+    list?: PrList | null;
+    connections?: readonly Connection[];
   } = {},
 ) {
   const Places = ui.View;
@@ -194,8 +197,8 @@ async function setup(
         trust: { _tag: "repository" },
       },
     ],
-    connections: [connection],
-    list,
+    connections,
+    ...(list === null ? {} : { list }),
     shown,
     live: { status, readAt: 1, failure: null },
     // The detail's acts read it; unset, the detail waits for it for good.
@@ -659,4 +662,127 @@ test("from Guide on a picked commit, opening a file goes to Code on every commit
     ),
   );
   expect(view.navigations().length - before).toBe(1);
+});
+
+/** The other host, connected. */
+const bitbucket: Connection = {
+  id: "c00000000002" as Connection["id"],
+  authentication: { _tag: "bitbucket", email: "ada@example.com" },
+  account: { _tag: "verified", id: "{1}", title: "Ada" },
+};
+const theirs = {
+  ...entryOf(ref, "Speed up the build", 6),
+  ref: { repo: { host: "bitbucket.org", owner: "acme", name: "api" }, number: 3 },
+} as const satisfies ListEntry;
+/** GitHub's `entries`, and Bitbucket's once it has answered. */
+const bothOf = (entries: readonly ListEntry[], answered?: readonly ListEntry[]): PrList => ({
+  hosts: [
+    ...listOf(entries).hosts,
+    ...listOf(answered ?? []).hosts.map((each) => ({
+      ...each,
+      host: "bitbucket.org" as const,
+      ...(answered === undefined ? { list: null, readAt: null } : {}),
+    })),
+  ],
+});
+const rowsDrawn = (element: HTMLElement) =>
+  [...element.querySelectorAll<HTMLElement>(".code-pulls-row-button")].map((row) => row.dataset.pr);
+
+test("a host's rows show while the other is read, which the page says until it answers", async () => {
+  const mine = entryOf(ref, "Fix login", 9);
+  const view = await setup({}, { list: bothOf([mine]), connections: [connection, bitbucket] });
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref)]);
+  expect(view.element.textContent).toContain("Still reading Bitbucket");
+
+  // Refreshed over or opened again, the host read before keeps its rows.
+  await view.set("list", bothOf([mine], [theirs]));
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref), prKey(theirs.ref)]);
+  expect(view.element.textContent).not.toContain("Still reading");
+  await view.set("list", bothOf([mine]));
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref), prKey(theirs.ref)]);
+});
+
+test("none on one host isn't none at all while the other is read", async () => {
+  const view = await setup({}, { list: bothOf([]), connections: [connection, bitbucket] });
+  expect(view.element.querySelector(".code-pulls-ghost") !== null, "still loading").toBe(true);
+  expect(view.element.textContent).not.toContain("No pull requests");
+  await view.set("list", bothOf([], []));
+  expect(view.element.textContent).toContain("No pull requests");
+});
+
+/** Both hosts' list, Bitbucket's part changed. */
+const withTheirs = (
+  entries: readonly ListEntry[],
+  over: Partial<PrList["hosts"][number]>,
+): PrList => ({
+  hosts: bothOf(entries).hosts.map((each, at) => (at === 1 ? { ...each, ...over } : each)),
+});
+const BOTH = [connection, bitbucket];
+const LOAD_MORE = "Load more pull requests";
+
+test("opened again, the page says who is still read, and offers Load more once it works", async () => {
+  const mine = entryOf(ref, "Fix login", 9);
+  const whole = bothOf([mine], [theirs]);
+  const more = {
+    hosts: whole.hosts.map((each) => ({
+      ...each,
+      list: each.list === null ? null : { ...each.list, more: each.host === "bitbucket.org" },
+    })),
+  };
+  const view = await setup({}, { list: more, connections: BOTH });
+  expect(button(view.element, LOAD_MORE) !== undefined, "Load more is offered").toBe(true);
+  // Code reads the list from its start: Bitbucket hasn't answered it yet.
+  await view.set("list", bothOf([mine]));
+  expect(rowsDrawn(view.element)).toEqual([prKey(ref), prKey(theirs.ref)]);
+  expect(view.element.textContent).toContain("Still reading Bitbucket");
+  expect(button(view.element, LOAD_MORE) === undefined, "no Load more meanwhile").toBe(true);
+  await view.set("list", more);
+  expect(view.element.textContent).not.toContain("Still reading");
+  expect(button(view.element, LOAD_MORE) !== undefined, "Load more is back").toBe(true);
+});
+
+test("opened again before Code says its list, a host not yet read isn't taken for none", async () => {
+  await setup({}, { list: bothOf([]), connections: BOTH });
+  const again = await setup({}, { list: null, connections: BOTH });
+  expect(again.element.querySelector(".code-pulls-ghost") !== null, "still loading").toBe(true);
+  expect(again.element.textContent).not.toContain("No pull requests");
+});
+
+test("a host that isn't connected isn't said to be read", async () => {
+  const view = await setup(
+    {},
+    { list: bothOf([entryOf(ref, "Fix login", 9)]), connections: [connection] },
+  );
+  expect(view.element.textContent).toContain("Bitbucket isn't connected");
+  expect(view.element.textContent).not.toContain("Still reading");
+});
+
+test("a host's failed first read is said beside a host still read, with no rows it never had", async () => {
+  const failure = {
+    code: "HOST_UNREACHABLE",
+    reason: "GitHub couldn't be reached.",
+    at: 1,
+  };
+  const reading = bothOf([]);
+  const list = {
+    hosts: reading.hosts.map((each, at) =>
+      at === 0 ? { ...each, list: null, readAt: null, failure } : each,
+    ),
+  } as unknown as PrList;
+  const view = await setup({}, { list, connections: BOTH });
+  const alert = () => view.element.querySelector('.code-pulls-banner[role="alert"]')?.textContent;
+  expect(alert()).toContain("GitHub couldn't be reached.");
+  expect(alert()).not.toContain("last read");
+  expect(view.element.querySelector(".code-pulls-ghost") !== null, "still loading").toBe(true);
+
+  // One that had rows says they are the last read.
+  await view.set("list", withTheirs([], { ...bothOf([], [theirs]).hosts[1], failure } as never));
+  expect(alert()).toContain("Showing the pull requests last read.");
+});
+
+test("a search with nothing yet says it searches while a host is read", async () => {
+  const view = await setup({ query: "login" }, { list: bothOf([]), connections: BOTH });
+  expect(view.element.textContent).toContain("Searching every host for “login”");
+  await view.set("list", bothOf([], []));
+  expect(view.element.textContent).toContain("Nothing matches “login”");
 });
