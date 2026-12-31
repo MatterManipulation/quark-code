@@ -69,6 +69,13 @@ const SAFETY = [
   "credential.interactive=false",
   ...(isWindows ? ["-c", "core.longpaths=true"] : []),
 ];
+/** Git tidies a clone behind a commit, fetch or merge once it holds some 6,700
+ * loose objects, and the command ends only after: seconds, each time, in a
+ * large one. None of Code's does, the person's own included (and what their
+ * hooks run): Code tidies on its own, with nobody waiting (`sync/tidy.ts`).
+ * Git 2.54 tidies without `gc`, which only the first setting stops. */
+const NO_TIDYING = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+
 /** History as it is, for the reads that decide whose a commit is: where a
  * clone came from (`sync/clone-files.ts`), and what only a clone holds
  * (Clone again's guard, Remove's card). No replace ref
@@ -130,6 +137,8 @@ export const SUBCOMMANDS = {
   "symbolic-ref": "reads",
   add: "writes",
   "commit-tree": "writes",
+  /** Code's own tidying of a clone (`sync/tidy.ts`), by the person's settings for it. */
+  gc: "writes",
   init: "writes",
   mktree: "writes",
   "read-tree": "writes",
@@ -220,10 +229,17 @@ const NO_HOOKS = [
   "tag.gpgSign=false",
 ];
 
+/** The settings Code puts ahead of `args`. */
+const settingsFor = (args: readonly string[], call: GitCall) => [
+  ...SAFETY,
+  ...(args[subcommandAt(args)] === "gc" ? [] : NO_TIDYING),
+  ...(call.asPerson ? [] : NO_HOOKS),
+];
+
 /** How long each kind of command may take: in all (`timeout`), and with
  * nothing heard from it (`silence`), for one that talks to a remote, which
  * may take long in all and is ended once it goes quiet. */
-export type GitKind = "read" | "write" | "fetch" | "clone" | "commit" | "push";
+export type GitKind = "read" | "write" | "fetch" | "clone" | "commit" | "push" | "tidy";
 const KINDS: Readonly<
   Record<
     GitKind,
@@ -246,6 +262,8 @@ const KINDS: Readonly<
    * minutes whatever, since their pre-push hook may hold it; ended with its
    * caller too, since the remote moves a ref in one step. */
   push: { silence: Duration.minutes(5), timeout: Duration.minutes(10), interruptible: true },
+  /** Nobody waits for it, and one ended early begins again from nothing. */
+  tidy: { timeout: Duration.hours(1), interruptible: true },
 };
 
 /** Git commands run at once. Matter refuses a quark's 33rd program, and setups,
@@ -474,7 +492,7 @@ export class Git extends Context.Service<
             const command = summary(args);
             if (!existsSync(call.cwd)) return yield* new FolderMissing({ path: call.cwd });
             const program = yield* programs
-              .command("git", [...SAFETY, ...(call.asPerson ? [] : NO_HOOKS), ...guarded(args)], {
+              .command("git", [...settingsFor(args, call), ...guarded(args)], {
                 cwd: call.cwd,
                 env: {
                   // The quark's environment names no repository of its own.
