@@ -404,6 +404,7 @@ export class PrLists extends Context.Service<
       const bitbucket = (
         part: HostPart,
         connection: string,
+        asked: "paced" | "now",
       ): Effect.Effect<HostRead, HostFailure> =>
         Effect.gen(function* () {
           const account = yield* hosts.viewer("bitbucket.org");
@@ -421,7 +422,9 @@ export class PrLists extends Context.Service<
                 // A repository's refusal waits only under the connection that got it.
                 const key = `${part.host}\n${connection}\n${repoKey(repo)}`;
                 const wait = waits.get(key);
-                if (wait !== undefined && wait.until > (yield* now))
+                // One that gave no answer may be back: Refresh asks it again.
+                const again = asked === "now" && wait?.failure._tag === "HOST_UNREACHABLE";
+                if (!again && wait !== undefined && wait.until > (yield* now))
                   return { repo, read: null, failure: failureAt(wait.failure, wait.at) };
                 const exit = yield* Effect.exit(
                   hosts.listRepoPrs({
@@ -482,7 +485,8 @@ export class PrLists extends Context.Service<
         Effect.gen(function* () {
           const connection = signInOf(yield* connections.state.get, part.host);
           const key = partKey(part, epochs.get(part.host) ?? 0, connection);
-          const work = part.host === "github.com" ? github(part) : bitbucket(part, connection);
+          const work =
+            part.host === "github.com" ? github(part) : bitbucket(part, connection, asked);
           const exit = yield* Effect.exit(
             lane.kept("list", key, part.host, work, asked, () => LIST_GAP),
           );

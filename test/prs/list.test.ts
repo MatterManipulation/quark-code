@@ -882,7 +882,7 @@ describe("A Bitbucket repository that can't be reached", () => {
   const unreachable = { body: "{}", wait: Effect.fail(new Error("no route")) };
   const pageOf = (answers: Record<string, unknown>, others: readonly string[]) =>
     Effect.gen(function* () {
-      const code = yield* withBoth({ ...gitHubAnswers(), ...answers }, others);
+      const code = yield* withBoth(Object.assign(answers, gitHubAnswers()), others);
       const page = yield* code.quark.follow(listService.list, scope);
       const shown = yield* passing(
         page.until((value) => {
@@ -897,11 +897,18 @@ describe("A Bitbucket repository that can't be reached", () => {
 
   it.effect("fails alone when it is the last, the others having answered", () =>
     Effect.gen(function* () {
-      const { shown } = yield* pageOf({ [list]: INVOLVING, [listIn("other")]: unreachable }, [
-        "other",
-      ]);
+      const answers: Record<string, unknown> = {
+        [list]: INVOLVING,
+        [listIn("other")]: unreachable,
+      };
+      const { quark, shown } = yield* pageOf(answers, ["other"]);
       assert.deepStrictEqual(failedIn(shown), ["atlassian/other"]);
       assert.strictEqual(rowsIn(shown, "bitbucket.org"), 27);
+      // Back, it is asked by Refresh at once, not once its wait is over.
+      answers[listIn("other")] = NONE;
+      const page = yield* quark.follow(listService.list, scope);
+      yield* quark.call(listService.refresh, scope);
+      assert.deepStrictEqual(failedIn(yield* settled(page)), []);
     }),
   );
 

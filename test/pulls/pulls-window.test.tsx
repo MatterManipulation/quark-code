@@ -172,7 +172,8 @@ async function setup(
     endPanel?: boolean;
     onComment?: () => Promise<boolean>;
     compact?: boolean;
-    list?: PrList;
+    /** Null: Code hasn't said it yet. */
+    list?: PrList | null;
     connections?: readonly Connection[];
   } = {},
 ) {
@@ -197,7 +198,7 @@ async function setup(
       },
     ],
     connections,
-    list,
+    ...(list === null ? {} : { list }),
     shown,
     live: { status, readAt: 1, failure: null },
     // The detail's acts read it; unset, the detail waits for it for good.
@@ -738,6 +739,13 @@ test("opened again, the page says who is still read, and offers Load more once i
   await view.set("list", more);
   expect(view.element.textContent).not.toContain("Still reading");
   expect(button(view.element, LOAD_MORE) !== undefined, "Load more is back").toBe(true);
+});
+
+test("opened again before Code says its list, a host not yet read isn't taken for none", async () => {
+  await setup({}, { list: bothOf([]), connections: BOTH });
+  const again = await setup({}, { list: null, connections: BOTH });
+  expect(again.element.querySelector(".code-pulls-ghost") !== null, "still loading").toBe(true);
+  expect(again.element.textContent).not.toContain("No pull requests");
 });
 
 test("a host that isn't connected isn't said to be read", async () => {

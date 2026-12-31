@@ -476,7 +476,8 @@ function Column({
     ({ host, failure }) => !isBitbucketScopeFailure(host, failure),
   );
   // Hosts that haven't answered yet: the others' rows show meanwhile.
-  const reading = live?.hosts.filter((each) => isBeingRead(each) && connected.has(each.host)) ?? [];
+  const reading =
+    (live ?? list)?.hosts.filter((each) => isBeingRead(each) && connected.has(each.host)) ?? [];
   const nothingRead = list !== undefined && readHosts.length === 0 && reading.length === 0;
   // None of Code's repositories is on GitHub or Bitbucket: no list comes.
   const hostless = hosts.length === 0;
