@@ -25,6 +25,19 @@
 [data-hand] :scope .code-pulls-column[data-phone] .code-pulls-body {
   padding: 0 0 16px;
 }
+/* A host still read is said clear of the page's fade over the bar. */
+[data-hand] :scope .code-pulls-foot:has(> .code-pulls-reading) {
+  bottom: 12px;
+}
+[data-hand] :scope :is(.code-pulls-reading, .code-pulls-ghost-caption) {
+  font-size: var(--matter-size-small);
+}
+[data-hand] :scope .code-pulls-ghost-caption {
+  margin-inline: var(--matter-gutter);
+}
+[data-hand] :scope .code-pulls-ghost-row {
+  padding-inline: var(--matter-gutter);
+}
 [data-hand] :scope .code-wt-groups {
   gap: 0;
 }
