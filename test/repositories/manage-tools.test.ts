@@ -260,7 +260,7 @@ describe("Repository management tools", () => {
       const tidied = { yet: false };
       const { quark } = yield* startCode({
         gitWaits: (args) => {
-          tidied.yet ||= args[0] === "gc";
+          tidied.yet ||= args[0] === "maintenance";
           return undefined;
         },
       });

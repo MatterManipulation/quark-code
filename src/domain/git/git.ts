@@ -73,7 +73,7 @@ const SAFETY = [
  * loose objects, and the command ends only after: seconds, each time, in a
  * large one. None of Code's does, the person's own included (and what their
  * hooks run): Code tidies on its own, with nobody waiting (`sync/tidy.ts`).
- * Git 2.54 tidies without `gc`, which only the first setting stops. */
+ * The first setting stops Git's own; the second, a hook's `git gc --auto`. */
 const NO_TIDYING = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
 
 /** History as it is, for the reads that decide whose a commit is: where a
@@ -138,7 +138,7 @@ export const SUBCOMMANDS = {
   add: "writes",
   "commit-tree": "writes",
   /** Code's own tidying of a clone (`sync/tidy.ts`), by the person's settings for it. */
-  gc: "writes",
+  maintenance: "writes",
   init: "writes",
   mktree: "writes",
   "read-tree": "writes",
@@ -229,10 +229,14 @@ const NO_HOOKS = [
   "tag.gpgSign=false",
 ];
 
+/** Commands that see the person's own settings for tidying: Code's tidying,
+ * and what asks for them. */
+const TIDYING_AS_SET = new Set(["maintenance", "config"]);
+
 /** The settings Code puts ahead of `args`. */
 const settingsFor = (args: readonly string[], call: GitCall) => [
   ...SAFETY,
-  ...(args[subcommandAt(args)] === "gc" ? [] : NO_TIDYING),
+  ...(TIDYING_AS_SET.has(args[subcommandAt(args)] ?? "") ? [] : NO_TIDYING),
   ...(call.asPerson ? [] : NO_HOOKS),
 ];
 
