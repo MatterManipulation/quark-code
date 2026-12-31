@@ -18,7 +18,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { localGitDir } from "../domain/checkpoints/capture.ts";
 import type { HostFailure } from "../domain/hosts/failures.ts";
-import { repoSlug } from "../domain/hosts/repo.ts";
+import { type Host, repoSlug } from "../domain/hosts/repo.ts";
 import { READ_GAP } from "../domain/prs/lane.ts";
 import type { Worktree } from "../domain/thread.ts";
 import { logged } from "../jobs.ts";
@@ -33,8 +33,8 @@ import { type gitActs, hostRepo } from "./acts.ts";
  * turn's end, so five turns that go on without a push. A new push starts them
  * again. */
 const LOOKS = 10;
-/** Looks under way at once, all threads together: many turns that end at once
- * by a slow host leave the rest of its places to the person's own reads. */
+/** Looks under way at once at each host, all threads together: many turns that
+ * end at once leave the rest of a slow host's places to the person's own reads. */
 const AT_ONCE = 2;
 /** How long a repository whose host refused a look is left, by every thread:
  * asking again can't help until the person mends the sign-in, or the host
@@ -77,13 +77,17 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
   /** Until when each repository is left, by the connection it was refused. */
   const refused = new Map<string, number>();
   const scope = yield* Effect.scope;
-  const places = yield* Semaphore.make(AT_ONCE);
-  /** Runs `work` in a place it holds until it ends: a newer turn's end stops
-   * the wait for it, but not the lane's request, which would then be one more. */
-  const placed = <A, E, R>(work: Effect.Effect<A, E, R>) =>
+  const places = {
+    "github.com": yield* Semaphore.make(AT_ONCE),
+    "bitbucket.org": yield* Semaphore.make(AT_ONCE),
+  } satisfies Record<Host, Semaphore.Semaphore>;
+  /** Runs `ask` in a place of its host's it holds until it ends: a newer turn's
+   * end stops the wait for it, but not the lane's request, which would then be
+   * one more. */
+  const placed = <A, E, R>(host: Host, ask: Effect.Effect<A, E, R>) =>
     Effect.uninterruptibleMask((restore) =>
-      restore(places.take(1)).pipe(
-        Effect.andThen(Effect.forkIn(Effect.ensuring(work, places.release(1)), scope)),
+      restore(places[host].take(1)).pipe(
+        Effect.andThen(Effect.forkIn(Effect.ensuring(ask, places[host].release(1)), scope)),
         Effect.flatMap((running) => restore(Fiber.join(running))),
       ),
     );
@@ -98,27 +102,33 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
     if (repo === null) return false;
     const connection = yield* connections.of(repo.host);
     if (Option.isNone(connection)) return false;
-    const asked = `${connection.value.id} ${repoSlug(repo)}`;
-    if ((refused.get(asked) ?? 0) > (yield* Clock.currentTimeMillis)) return false;
     const pushed = yield* pushedFrom(there.worktree);
     if (pushed === null || (yield* acts.keptFrom(id, pushed.branch)) !== null) return false;
     const at = `${pushed.branch} ${pushed.commit}`;
     const last = looked.get(id);
     const looks = last?.at === at ? last.looks : 0;
     if (looks >= LOOKS) return false;
-    looked.set(id, { at, looks: looks + 1 });
     // The look goes by the branch the thread's row says: one the agent
     // switched to in its turn is written there first.
     if (pushed.branch !== worktree.branch) yield* acts.readAndKeep(input);
-    const [failed] = yield* acts.discoverPrs(input);
-    if (failed !== undefined) {
-      yield* Effect.logInfo("A turn's pull request couldn't be looked for", failed.failure);
-      looked.set(id, { at, looks });
-      if (!unanswered(failed.failure))
-        refused.set(asked, (yield* Clock.currentTimeMillis) + REFUSED_MS);
-      return false;
-    }
-    return (yield* acts.keptFrom(id, pushed.branch)) === null;
+    const asked = `${connection.value.id} ${repoSlug(repo)}`;
+    return yield* placed(
+      repo.host,
+      Effect.gen(function* () {
+        // Once in its place: a look it waited behind may have been refused.
+        if ((refused.get(asked) ?? 0) > (yield* Clock.currentTimeMillis)) return false;
+        looked.set(id, { at, looks: looks + 1 });
+        const [failed] = yield* acts.discoverPrs(input);
+        if (failed !== undefined) {
+          yield* Effect.logInfo("A turn's pull request couldn't be looked for", failed.failure);
+          looked.set(id, { at, looks });
+          if (!unanswered(failed.failure))
+            refused.set(asked, (yield* Clock.currentTimeMillis) + REFUSED_MS);
+          return false;
+        }
+        return (yield* acts.keptFrom(id, pushed.branch)) === null;
+      }),
+    );
   });
 
   const look = Effect.fnUntraced(function* (agentKey: string) {
@@ -127,7 +137,7 @@ export const ownPrs = Effect.fnUntraced(function* (acts: Effect.Success<typeof g
     const again = yield* Effect.forEach(
       thread.repositories,
       (membership) =>
-        placed(lookFor(thread.id, membership)).pipe(
+        lookFor(thread.id, membership).pipe(
           // One that can't be read holds no other up.
           Effect.catchCause((cause) =>
             Effect.as(Effect.logWarning("A turn's pull request wasn't looked for", cause), false),

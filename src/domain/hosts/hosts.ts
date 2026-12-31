@@ -57,6 +57,7 @@ import * as BitbucketList from "./bitbucket-list.ts";
 import {
   type HostFailure,
   HostRefused,
+  type HostUnreachable,
   RateLimited,
   SignedOut,
   TokenPermissions,
@@ -330,10 +331,14 @@ export class Hosts extends Context.Service<
       /** Short-TTL in-memory cache + in-flight coalescing for `gh auth token`,
        * held strictly as `Redacted` and cleared immediately on 401/SignedOut or access change. */
       const GH_TOKEN_TTL_MS = 60_000;
+      type GhTokenRead = Deferred.Deferred<
+        Option.Option<Redacted.Redacted<string>>,
+        HostUnreachable
+      >;
       interface GhTokenCache {
         readonly generation: number;
         readonly cached: { readonly token: Redacted.Redacted<string>; readonly at: number } | null;
-        readonly inFlight: Deferred.Deferred<Option.Option<Redacted.Redacted<string>>> | null;
+        readonly inFlight: GhTokenRead | null;
       }
       const ghCache = yield* Ref.make<GhTokenCache>({
         generation: 0,
@@ -352,10 +357,13 @@ export class Hosts extends Context.Service<
             | { readonly _tag: "hit"; readonly token: Redacted.Redacted<string> }
             | {
                 readonly _tag: "join";
-                readonly deferred: Deferred.Deferred<Option.Option<Redacted.Redacted<string>>>;
+                readonly deferred: GhTokenRead;
               }
             | { readonly _tag: "run"; readonly generation: number };
-          const mine = yield* Deferred.make<Option.Option<Redacted.Redacted<string>>>();
+          const mine = yield* Deferred.make<
+            Option.Option<Redacted.Redacted<string>>,
+            HostUnreachable
+          >();
           const picked = yield* Ref.modify(ghCache, (state): readonly [GhPick, GhTokenCache] => {
             if (!fresh) {
               if (state.cached !== null && now - state.cached.at < GH_TOKEN_TTL_MS)

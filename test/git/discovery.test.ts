@@ -2,7 +2,7 @@
 // and not only the one its header acts on: through the lane at its pace, by
 // the branch each standing last read, with no Git. A failed lookup is said,
 // never read as no pull request.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -13,7 +13,7 @@ import { connectionsService, repositoriesService } from "../../src/repositories/
 import type { MembershipId, ThreadId } from "../../src/stored/ids.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { type Recorded, tempDir } from "../domain/testing.ts";
-import { connected, type Outside } from "../harness.ts";
+import { connect, connected, type Outside } from "../harness.ts";
 import { eventually } from "../prs/prs-testing.ts";
 import {
   type Code,
@@ -32,6 +32,7 @@ import {
 } from "../threads-testing.ts";
 import {
   BITBUCKET_PULLS,
+  GITHUB_USER,
   openPulls,
   prAnswers,
   threadIn,
@@ -384,6 +385,74 @@ describe("A pull request the agent opened itself", () => {
       assert.strictEqual(code.lookups(), 3);
       yield* Deferred.succeed(gate, undefined);
       yield* eventually(() => code.lookups() === 11, "Every thread's look");
+    }),
+  );
+
+  it.effect("isn't asked for by looks that waited behind one its host refused", () =>
+    Effect.gen(function* () {
+      const code = yield* github;
+      const gate = yield* Deferred.make<void>();
+      const all = [{ at: code.at, worktree: code.worktree }];
+      for (let n = 2; n <= 5; n += 1) all.push(yield* threadIn(code.quark, code.repository.id));
+      for (const [n] of all.entries())
+        answers[openPulls(n === 0 ? "code/fix-login" : `code/fix-login-${n + 1}`)] = {
+          status: 404,
+          body: '{"message":"Not Found"}',
+          wait: Deferred.await(gate),
+        };
+      for (const { at, worktree } of all)
+        yield* turnOf(code, at.threadId, pushes(worktree, code.origin));
+      yield* eventually(() => code.lookups() === 2, "Two looks");
+      yield* Deferred.succeed(gate, undefined);
+      yield* settling;
+      assert.strictEqual(code.lookups(), 2);
+    }),
+  );
+
+  it.effect("is found while Bitbucket hangs, whose two looks leave GitHub's places free", () =>
+    Effect.gen(function* () {
+      const both: Record<string, string | Recorded> = {
+        ...prAnswers(),
+        [GITHUB_USER]: "github/user-octocat.json",
+      };
+      const code = yield* withBitbucket(both, undefined, undefined, { gh: "gho_from_gh" });
+      const { quark } = code;
+      const source = "https://github.com/acme/app";
+      appendFileSync(code.gitConfig, `[url "${code.origin}"]\n\tinsteadOf = ${source}\n`);
+      const app = yield* cloned(quark, source);
+      yield* quark.call(repositoriesService.trust, { id: app.id });
+      yield* connect(quark, "github-gh");
+      const gate = yield* Deferred.make<void>();
+      const hanging = [];
+      for (const branch of ["code/fix-login", "code/fix-login-2"]) {
+        const query = encodeURIComponent(`source.branch.name="${branch}" AND state="OPEN"`);
+        both[`${BITBUCKET_PULLS}?pagelen=1&q=${query}`] = {
+          body: '{"values":[]}',
+          wait: Deferred.await(gate),
+        };
+        hanging.push(yield* threadIn(quark, code.repository.id));
+      }
+      for (const { at, worktree } of hanging)
+        yield* turnOf(code, at.threadId, pushes(worktree, code.origin));
+      yield* eventually(
+        () => code.sent.filter(({ url }) => url.startsWith(BITBUCKET_PULLS)).length === 2,
+        "Bitbucket's two looks",
+      );
+      const healthy = yield* threadIn(quark, app.id);
+      const branch = git(healthy.worktree, "symbolic-ref", "--short", "HEAD");
+      both[openPulls(branch)] = "github/pulls-list.json";
+      const other = join(yield* tempDir, "app.git");
+      git(healthy.worktree, "init", "--quiet", "--bare", other);
+      yield* turnOf(code, healthy.at.threadId, pushes(healthy.worktree, other));
+      yield* eventually(
+        () =>
+          Effect.map(
+            quark.read(gitService.pullRequests),
+            (all) => all[healthy.at.membershipId]?.ref.number === 15001,
+          ),
+        "GitHub's pull request being kept",
+      );
+      yield* Deferred.succeed(gate, undefined);
     }),
   );
 
