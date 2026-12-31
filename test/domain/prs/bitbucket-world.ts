@@ -79,6 +79,15 @@ export const bitbucket = (
     if (url.startsWith(`${API}/workspaces/`)) return { user: grace };
     if (url.startsWith(`${REPO}/diffstat/`))
       return { values: [{ lines_added: 2, lines_removed: 1 }] };
+    // The lane's light read: every pull request `q` names, in one answer.
+    const named = /\/pullrequests\?.*&q=(.*)$/.exec(url)?.[1];
+    if (named !== undefined)
+      return {
+        values: [...decodeURIComponent(named).matchAll(/id=(\d+)/g)].map(([, id]) => {
+          const { state, updated } = pull(Number(id));
+          return { id: Number(id), title: `#${id}`, state, draft: false, updated_on: iso(updated) };
+        }),
+      };
     const [, id, part = ""] = /\/pullrequests\/(\d+)\/?([^?]*)/.exec(url) ?? [];
     const number = Number(id);
     const it = pull(number);
