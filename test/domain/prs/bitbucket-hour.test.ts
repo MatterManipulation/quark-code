@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -267,6 +268,83 @@ describe("A Bitbucket pull request left open", () => {
       }).pipe(Effect.scoped, Effect.provide(layer));
     },
   );
+
+  it.effect("shows a right taken away once access changes, though the token is the same", () =>
+    Effect.gen(function* () {
+      for (const host of ["bitbucket.org", undefined] as const) {
+        const { world, layer } = bitbucket({ delay: "300 millis" });
+        yield* Effect.gen(function* () {
+          const lane = yield* PrLane;
+          yield* opened();
+          assert.isTrue((yield* seen).detail?.viewer.permissions.actions.includes("merge"));
+          world.canWrite = false;
+          yield* lane.accessChanged(host);
+          yield* seconds(5);
+          assert.isFalse((yield* seen).detail?.viewer.permissions.actions.includes("merge"));
+        }).pipe(Effect.scoped, Effect.provide(layer));
+      }
+    }),
+  );
+
+  it.effect("shows a right taken away on Bitbucket within about ten minutes", () => {
+    const { world, layer } = bitbucket({ delay: "300 millis" });
+    return Effect.gen(function* () {
+      yield* opened();
+      const from = yield* Clock.currentTimeMillis;
+      yield* seconds(3_600);
+      assert.isAtMost(world.count(from, undefined, /permissions/), 6);
+      world.canWrite = false;
+      yield* seconds(12 * 60);
+      assert.isFalse((yield* seen).detail?.viewer.permissions.actions.includes("merge"));
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
+
+  it.effect("gives an agent the detail, activity and status no older than their pace", () => {
+    const { world, layer } = bitbucket({ delay: "300 millis" });
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const hosts = yield* Hosts;
+      /** As an agent's tools ask: from what the open window's reads keep. */
+      const asked = Effect.gen(function* () {
+        const reading = yield* Effect.forkScoped(
+          Effect.all(
+            [
+              lane.detail(one, "paced"),
+              lane.kept("activity", prKey(one), "bitbucket.org", hosts.activity(one), "paced", () =>
+                Duration.minutes(1),
+              ),
+              lane.refresh(one, "paced"),
+            ],
+            { concurrency: 3 },
+          ),
+        );
+        yield* seconds(3);
+        const [detail, activity, status] = yield* Fiber.join(reading);
+        return {
+          mayMerge: detail.value.viewer.permissions.actions.includes("merge"),
+          said: activity.value.comments.map((each) => each.body),
+          heard: status.comments.map((each) => each.body),
+        };
+      });
+      yield* opened();
+      for (let round = 1; round <= 8; round += 1) {
+        const text = `Edited ${round}`;
+        world.canWrite = round % 2 === 0;
+        yield* world.change(1, { comments: [text] }, false);
+        // Longer than a window's read is kept, at another moment of its turn each time.
+        yield* seconds(76 + round * 7);
+        assert.deepStrictEqual(yield* asked, {
+          mayMerge: world.canWrite,
+          said: [text],
+          heard: [text],
+        });
+        // Asked again within the minute, it is answered from that read.
+        const from = yield* Clock.currentTimeMillis;
+        yield* asked;
+        assert.isAtMost(world.count(from), 12);
+      }
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  });
 
   it.effect("asks Bitbucket before an act whether the person may, whatever was read before", () => {
     const { world, layer } = bitbucket();

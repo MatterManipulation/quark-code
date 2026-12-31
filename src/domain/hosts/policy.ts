@@ -76,6 +76,11 @@ export const Sharing = Context.Reference<Share | undefined>("@matter/code/Sharin
   defaultValue: () => undefined,
 });
 
+/** Set once a read took an answer shared, so what it read is older than itself. */
+export const Shares = Context.Reference<Ref.Ref<boolean> | undefined>("@matter/code/Shares", {
+  defaultValue: () => undefined,
+});
+
 /** An answer shared, on its way or here. */
 interface Shared {
   readonly until: number;
@@ -200,8 +205,11 @@ export class HostPolicy extends Context.Service<
             for (const [key, { until }] of answers) if (until <= now) answers.delete(key);
             const last = answers.get(name);
             const asks = fresh === true || mark === undefined || !(yield* mayShare);
-            if (!asks && last !== undefined && last.mark === mark)
+            if (!asks && last !== undefined && last.mark === mark) {
+              const shares = yield* Shares;
+              if (shares !== undefined) yield* Ref.set(shares, true);
               return (yield* Deferred.await(last.answer)) as never;
+            }
             const answer = yield* Deferred.make<unknown, HostFailure>();
             const mine: Shared = { until: now + lasts, mark, answer };
             answers.set(name, mine);

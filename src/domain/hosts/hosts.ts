@@ -132,7 +132,7 @@ export class Hosts extends Context.Service<
       ref: PrRef,
       options?: { readonly standing?: boolean },
     ) => Effect.Effect<PrStatus, HostFailure>;
-    /** Drops cached in-memory sign-in tokens when access changes. */
+    /** Drops in-memory sign-in tokens and shared answers when access changes. */
     readonly clearAccess?: (host?: Host) => Effect.Effect<void>;
     /** What each host's sign-in was last refused for lacking, this run: a
      * scope a read needs that the token hasn't. Gone once it signs in again. */
@@ -528,7 +528,13 @@ export class Hosts extends Context.Service<
       return Hosts.of({
         lacking: SubscriptionRef.changes(lacking),
         clearAccess: (host) =>
-          host === undefined || host === "github.com" ? clearGhToken : Effect.void,
+          Effect.all(
+            [
+              host === "bitbucket.org" ? Effect.void : clearGhToken,
+              host === "github.com" ? Effect.void : policy.unshare,
+            ],
+            { discard: true },
+          ),
         read: (ref, options) =>
           signedIn(ref.repo.host, (each) => {
             const key = credentialKey(each);

@@ -15,16 +15,18 @@ import { gitToolsService } from "../../src/git/tools-service.ts";
 import { prService } from "../../src/prs/service.ts";
 import { prToolsService } from "../../src/prs/tools-service.ts";
 import { threadsService } from "../../src/threads/service.ts";
-import { fixture, heldPoint, offScreen, write } from "../domain/testing.ts";
+import { fixture, heldPoint, offScreen, type Recorded, write } from "../domain/testing.ts";
 import {
   API,
   acted,
+  BITBUCKET_PULLS,
   looked,
   openPulls,
   PR_HEAD,
   PULLS,
   prAnswers,
   threadIn,
+  withBitbucket,
   withGitHub,
 } from "../git/git-testing.ts";
 import { git, threadOf } from "../threads-testing.ts";
@@ -135,6 +137,49 @@ describe("The person's pull requests with every allowed action off", () => {
 });
 
 describe("Pull request tools", () => {
+  it.effect("read a Bitbucket comment as edited, not as the window's reads share it", () =>
+    Effect.gen(function* () {
+      const url = `${BITBUCKET_PULLS}/5512`;
+      const API2 = "https://api.bitbucket.org/2.0";
+      const listed = JSON.parse(fixture("bitbucket/comments-5512.json"));
+      const saying = (raw: string) => ({
+        body: JSON.stringify({ values: [{ ...listed.values[2], content: { raw } }] }),
+      });
+      const answers: Record<string, Recorded | string> = {
+        [`${BITBUCKET_PULLS}?pagelen=1&q=${encodeURIComponent('source.branch.name="code/fix-login" AND state="OPEN"')}`]:
+          { body: '{"values":[]}' },
+        [`POST ${BITBUCKET_PULLS}`]: "bitbucket/pull-5512.json",
+        [url]: "bitbucket/pull-5512.json",
+        [`${url}/statuses?pagelen=100`]: { body: '{"values":[]}' },
+        [`${url}/tasks?pagelen=100`]: { body: '{"values":[]}' },
+        [`${url}/mergeability/checks`]: "bitbucket/mergeability-5512.json",
+        [`${url}/comments?pagelen=100`]: saying("Before"),
+        [`${url}/commits?pagelen=50`]: "bitbucket/commits-5512.json",
+        [`${API2}/repositories/atlassian/aui/diffstat/0d2876c12425..62a30f5236e2?pagelen=50`]:
+          "bitbucket/diffstat-5512.json",
+        [`${API2}/user/workspaces/atlassian/permissions/repositories?q=${encodeURIComponent('repository.full_name="atlassian/aui"')}`]:
+          "bitbucket/permissions-hand-built.json",
+      };
+      const { quark, at, sent } = yield* withPrOn(yield* withBitbucket(answers));
+      const key = "bitbucket.org/atlassian/aui#5512";
+      yield* readUntil(quark, (state) => state === "open", key);
+      // Two turns on, the lane shares the comments it read; the edit moves no time of change.
+      yield* readAgain(quark, key);
+      answers[`${url}/comments?pagelen=100`] = saying("After");
+      yield* readAgain(quark, key);
+      const reads = () => sent.filter((each) => each.url.includes("/comments?")).length;
+      const before = reads();
+      yield* readAgain(quark, key);
+      assert.strictEqual(reads(), before);
+      const own = quark.ownAgent((yield* threadOf(quark, at.threadId)).agentKey);
+      const { untrusted } = yield* own.call(gitToolsService.readPullRequest, at);
+      assert.deepStrictEqual(
+        untrusted.comments.map((each) => each.body),
+        ["After"],
+      );
+    }),
+  );
+
   it.effect("refuse a head changed while Code drafts the text, before publishing", () =>
     Effect.gen(function* () {
       const drafting = yield* heldPoint;

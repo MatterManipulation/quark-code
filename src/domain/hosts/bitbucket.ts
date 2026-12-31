@@ -475,7 +475,7 @@ const accountOrNull = (user: typeof User.Type | null) => (user === null ? null :
  * "Permission endpoints may return 403/404/410 (CHANGE-2770); let writes
  * enforce access." No row grants too. Bitbucket exposes no strategy
  * permissions, so every merge method is claimed and fails at merge. It rarely
- * changes, so repeated reads share it as long as a membership: an act asks. */
+ * changes, so repeated reads share it for ten minutes: an act asks. */
 export const standingOf = (
   credential: Credential,
   ref: PrRef,
@@ -488,7 +488,7 @@ export const standingOf = (
     )}`,
     paged(Permission),
   ).pipe(
-    Effect.provideService(Sharing, { lasts: MEMBERSHIP_MS, mark: "" }),
+    Effect.provideService(Sharing, { lasts: 10 * 60_000, mark: "" }),
     Effect.map(({ body }) => {
       const permission = body.values[0]?.permission.trim().toLowerCase();
       return permission === undefined || permission === "admin" || permission === "write";

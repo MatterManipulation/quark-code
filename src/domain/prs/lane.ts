@@ -41,7 +41,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type HostFailure, HostRefused, PrReadExpired, RateLimited } from "../hosts/failures.ts";
 import { BADGES_PER_REQUEST } from "../hosts/github-list.ts";
 import { Hosts } from "../hosts/hosts.ts";
-import { fallbackCooldownMs, Interactive, OnPace } from "../hosts/policy.ts";
+import { fallbackCooldownMs, Interactive, OnPace, Shares } from "../hosts/policy.ts";
 import type { Host } from "../hosts/repo.ts";
 
 import type { PrActivity, PrBreakdown, PrDetail } from "./detail.ts";
@@ -123,6 +123,8 @@ export interface PrRead {
   readonly retryAt: number;
   readonly expectedHead?: string;
   readonly supersededHead?: string;
+  /** Whether its last read took answers shared (`Shares`): enough for a window, not for an agent. */
+  readonly shares?: boolean;
   /** The head last read, and when a read first said it. */
   readonly headSeen?: { readonly head: string; readonly at: number };
 }
@@ -343,7 +345,9 @@ const heldAfter = (state: LaneState, host: Host, failure: HostFailure, now: numb
 export const afterRead = (
   state: LaneState,
   ref: PrRef,
-  outcome: { readonly status: PrStatus } | { readonly failure: HostFailure },
+  outcome:
+    | { readonly status: PrStatus; readonly shares?: boolean }
+    | { readonly failure: HostFailure },
   now: number,
 ): LaneState => {
   const key = prKey(ref);
@@ -371,6 +375,7 @@ export const afterRead = (
     reads.set(key, {
       ...kept,
       status: Option.some(outcome.status),
+      shares: outcome.shares === true,
       readAt: now,
       failure: Option.none(),
       askedAt: now,
@@ -452,10 +457,12 @@ export type Holder = "kept" | "watch" | "reader";
  * Refresh, a write's own checks). */
 export type Asked = "paced" | "now";
 
-/** A read kept for its pace, and when it was read. */
+/** A read kept for its pace, and when it was read. One that `shares` answers
+ * read before it serves the lane's own pace alone: who asks has it read. */
 export interface Held<A> {
   readonly value: A;
   readonly readAt: number;
+  readonly shares?: boolean;
 }
 
 const hold = (state: LaneState, ref: PrRef, holder: Holder, by: 1 | -1, at = 0): LaneState => {
@@ -656,10 +663,13 @@ export class PrLane extends Context.Service<
             });
             if (capacity > 0) return yield* new PrRefreshWait({ retryAt: capacity });
             const isWatched = ((yield* SubscriptionRef.get(state)).watched?.get(key) ?? 0) > 0;
-            const exit = yield* Effect.exit(hosts.read(ref, { standing: isWatched }));
+            const shares = yield* Ref.make(false);
+            const exit = yield* Effect.exit(
+              hosts.read(ref, { standing: isWatched }).pipe(Effect.provideService(Shares, shares)),
+            );
             const outcome =
               exit._tag === "Success"
-                ? { status: exit.value }
+                ? { status: exit.value, shares: yield* Ref.get(shares) }
                 : { failure: yield* failureIn(exit.cause) };
             const at = yield* now;
             const result = yield* SubscriptionRef.modify(state, (current) => {
@@ -676,9 +686,10 @@ export class PrLane extends Context.Service<
          * one watches, unless the background pace tells it. */
         const statusRead = (ref: PrRef, interactive: boolean, told: boolean) =>
           // The person's read never joins a background one, which a pause refuses.
-          Effect.suspend(() =>
+          // Nor does one asked for join the pace's, which may share answers.
+          Effect.flatMap(OnPace, (paced) =>
             shared(
-              `status:${interactive ? "asked" : "background"}:${versionOf(`status:${prKey(ref)}`)}:${prKey(ref)}`,
+              `status:${interactive ? "asked" : paced && !isGitHub(ref) ? "paced" : "background"}:${versionOf(`status:${prKey(ref)}`)}:${prKey(ref)}`,
               read(ref).pipe(Effect.provideService(Interactive, interactive)),
             ),
           ).pipe(
@@ -848,7 +859,7 @@ export class PrLane extends Context.Service<
               if (waiting !== undefined && waiting.until > at) return yield* waiting.failure;
               if (last?.askedAt != null && at - last.askedAt < paceOf(last)) {
                 if (Option.isSome(last.failure)) return yield* last.failure.value;
-                if (Option.isSome(last.status)) return last.status.value;
+                if (Option.isSome(last.status) && last.shares !== true) return last.status.value;
               }
               if (last !== undefined && Option.isSome(last.failure) && last.retryAt > at)
                 return yield* last.failure.value;
@@ -953,6 +964,7 @@ export class PrLane extends Context.Service<
             const name = `${kind}:${key}`;
             const version = versionOf(name);
             const at = yield* now;
+            const paced = host !== "github.com" && (yield* OnPace);
             if (asked === "paced") {
               const waiting = (yield* SubscriptionRef.get(state)).hosts.get(host);
               if (waiting !== undefined && waiting.until > at) return yield* waiting.failure;
@@ -963,6 +975,7 @@ export class PrLane extends Context.Service<
               if (
                 held !== null &&
                 slot?.failure == null &&
+                (paced || held.shares !== true) &&
                 at - held.readAt < Duration.toMillis(paceFor(held.value))
               ) {
                 yield* touchSlot(name);
@@ -970,15 +983,23 @@ export class PrLane extends Context.Service<
               }
             }
             const result = yield* shared(
-              `${asked}:${version}:${name}`,
+              `${asked}:${paced}:${version}:${name}`,
               Effect.gen(function* () {
+                const shares = yield* Ref.make(false);
                 const exit = yield* Effect.exit(
-                  work.pipe(Effect.provideService(Interactive, asked === "now")),
+                  work.pipe(
+                    Effect.provideService(Interactive, asked === "now"),
+                    Effect.provideService(Shares, shares),
+                  ),
                 );
                 const ended = yield* now;
                 if (version !== versionOf(name)) return yield* new PrReadExpired({ host });
                 if (exit._tag === "Success") {
-                  const held = { value: exit.value, readAt: ended };
+                  const held = {
+                    value: exit.value,
+                    readAt: ended,
+                    shares: yield* Ref.get(shares),
+                  };
                   yield* updatePart(name, (slot) =>
                     version === versionOf(name)
                       ? { shown: slot.shown, held, failure: null, version }
