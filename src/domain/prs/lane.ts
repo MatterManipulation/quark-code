@@ -30,6 +30,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -57,9 +58,8 @@ export const READ_GAP = Duration.minutes(1);
 export const MERGED_GAP = Duration.minutes(10);
 /** A shown pull request's checks, T3's `CHECKS_CACHE_TTL`. */
 export const CHECKS_GAP = Duration.seconds(15);
-/** How many times a read in its turn asks before it answers "not yet": for
- * about seven minutes after a push. */
-const TURNS = 13;
+/** How long a read in its turn goes on asking before it answers "not yet". */
+const IN_TURN_MS = 7 * 60_000;
 /** The least wait for a host still saying the head a push replaced. It is as
  * long as the push is old, so each wait doubles the last, up to a minute. */
 const BEHIND_MS = 2_000;
@@ -506,8 +506,9 @@ export class PrLane extends Context.Service<
       ref: PrRef,
       asked: Asked,
     ) => Effect.Effect<PrStatus, HostFailure | PrRefreshWait>;
-    /** `ref`'s status read now, asked again at each "not yet"'s time, a few
-     * times at most; for a write's own check, whose deadline covers it. */
+    /** `ref`'s status read now, or when the lane next asks for a pushed head,
+     * and again at each "not yet"'s time, for a few minutes at most; for a
+     * write's own check, whose deadline covers it. */
     readonly refreshInTurn: (ref: PrRef) => Effect.Effect<PrStatus, HostFailure | PrRefreshWait>;
     /** Another read of a pull request (`kind` names it, `key` which one),
      * kept for `pace` after it was read; shared while in flight. */
@@ -847,22 +848,44 @@ export class PrLane extends Context.Service<
             return result.status.value;
           }).pipe(Effect.withSpan("PrLane.refresh"));
 
-        const refreshInTurn = (ref: PrRef): Effect.Effect<PrStatus, HostFailure | PrRefreshWait> =>
+        /** `refreshInTurn`; one `pushed` asks for nobody but who holds `ref`, so
+         * it ends with the last of them. */
+        const inTurn = (
+          ref: PrRef,
+          pushed: boolean,
+        ): Effect.Effect<PrStatus, HostFailure | PrRefreshWait> =>
           Effect.gen(function* () {
-            for (let ask = 1; ; ask += 1) {
+            const key = prKey(ref);
+            const until = (yield* now) + IN_TURN_MS;
+            for (;;) {
+              // All who ask for a pushed head keep to its one next time.
+              const read = (yield* SubscriptionRef.get(state)).reads.get(key);
+              const at = yield* now;
+              if (
+                read?.expectedHead !== undefined &&
+                Option.isNone(read.failure) &&
+                read.retryAt > at &&
+                at < until
+              ) {
+                yield* Effect.sleep(Duration.millis(read.retryAt - at));
+                continue;
+              }
               const asked = yield* Effect.exit(refresh(ref, "now"));
               const wait = Exit.isFailure(asked) ? Cause.findErrorOption(asked.cause) : undefined;
+              const ended = yield* now;
               if (
-                ask >= TURNS ||
+                ended >= until ||
                 wait === undefined ||
                 Option.isNone(wait) ||
-                wait.value._tag !== "PR_REFRESH_WAIT"
+                wait.value._tag !== "PR_REFRESH_WAIT" ||
+                (pushed && !(yield* SubscriptionRef.get(state)).holders.has(key))
               )
                 return yield* asked;
-              const at = yield* now;
-              yield* Effect.sleep(Duration.millis(Math.max(wait.value.retryAt - at, TURN_MS)));
+              yield* Effect.sleep(Duration.millis(Math.max(wait.value.retryAt - ended, TURN_MS)));
             }
           });
+        /** Each pushed pull request's asking: a later push takes over an earlier one's. */
+        const turns = yield* FiberMap.make<string>();
 
         // One entry owns the answer, retry, and any windows holding a read.
         // A write makes the answer ineligible until a read at its revision succeeds.
@@ -1348,17 +1371,20 @@ export class PrLane extends Context.Service<
               yield* SubscriptionRef.set(cache, revisions);
               yield* PubSub.publish(movedHosts, ref.repo.host);
               // Read again in its turn, in the background: the caller waits for no read.
-              yield* refreshInTurn(ref).pipe(
-                Effect.catch((failure) =>
-                  Effect.logInfo("PR status waits for its next read", failure),
+              yield* FiberMap.run(
+                turns,
+                key,
+                inTurn(ref, true).pipe(
+                  Effect.catch((failure) =>
+                    Effect.logInfo("PR status waits for its next read", failure),
+                  ),
                 ),
-                Effect.forkIn(layerScope),
               );
             }),
           hold: holdRead,
           show,
           refresh,
-          refreshInTurn,
+          refreshInTurn: (ref) => inTurn(ref, false),
           kept,
           detail: (ref, asked) =>
             kept("detail", prKey(ref), ref.repo.host, hosts.detail(ref), asked, ({ state }) =>

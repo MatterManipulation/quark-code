@@ -248,15 +248,95 @@ describe("The pull request lane", () => {
     );
     return Effect.gen(function* () {
       const lane = yield* PrLane;
-      // Held by nothing: only the push itself asks.
-      yield* lane.refresh(ref(1), "now");
+      yield* lane.hold(ref(1), "kept");
+      yield* minutes(1);
       at.length = 0;
+      const pushed = yield* Clock.currentTimeMillis;
       yield* lane.invalidate(ref(1), "pushed");
       for (let tick = 0; tick < 1_200; tick += 1) yield* TestClock.adjust("1 second");
+      const asks = at.map((each) => (each - pushed) / 1_000);
       assert.deepStrictEqual(
-        at.map((each) => each / 1_000),
+        asks.slice(0, 13),
         [0, 2, 4, 8, 16, 32, 64, 124, 184, 244, 304, 364, 424],
       );
+      // Then the background's turn alone, one a minute.
+      assert.isAtMost(asks.length, 13 + 13);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  /** A host 300 ms away that never says the last pushed head, and when it was asked, in seconds. */
+  const neverSays = () => {
+    const at: number[] = [];
+    const says = { head: statusOf(ref(1)).head };
+    const host = hostsOf((pr) =>
+      Effect.gen(function* () {
+        at.push((yield* Clock.currentTimeMillis) / 1_000);
+        yield* Effect.sleep("300 millis");
+        return { ...statusOf(pr), head: says.head };
+      }),
+    );
+    const seconds = (n: number) =>
+      Effect.gen(function* () {
+        for (let tick = 0; tick < n * 10; tick += 1) yield* TestClock.adjust("100 millis");
+      });
+    return { at, says, host, seconds };
+  };
+
+  it.effect(
+    "asks for the last of two pushes alone, and a merge asked meanwhile adds no read",
+    () => {
+      const { at, says, host, seconds } = neverSays();
+      return Effect.gen(function* () {
+        const lane = yield* PrLane;
+        yield* lane.hold(ref(1), "kept");
+        yield* seconds(61);
+        at.length = 0;
+        yield* lane.invalidate(ref(1), "pushed");
+        yield* seconds(1);
+        says.head = ReadHead.make("pushed");
+        yield* lane.invalidate(ref(1), "again");
+        yield* seconds(1);
+        yield* Effect.forkScoped(Effect.exit(lane.refreshInTurn(ref(1))));
+        yield* seconds(58);
+        // The first push's one ask, then the second's at 0, 2, 4, 9, 18 and 36 s or so.
+        assert.lengthOf(at, 7);
+        yield* seconds(20 * 60);
+        // Then one a minute: the push's, the merge's and the background's are the same.
+        for (const [index, each] of at.slice(7).entries())
+          assert.isAtLeast(each - (at[index + 6] ?? 0), 30);
+      }).pipe(Effect.scoped, Effect.provide(host.layer));
+    },
+  );
+
+  it.effect("answers a merge asked long after the push within minutes, not a count of asks", () => {
+    const { host, seconds } = neverSays();
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      yield* lane.hold(ref(1), "kept");
+      yield* seconds(61);
+      yield* lane.invalidate(ref(1), "pushed");
+      yield* seconds(90);
+      const asked = yield* Effect.forkScoped(Effect.exit(lane.refreshInTurn(ref(1))));
+      yield* seconds(8 * 60 + 5);
+      const exit = asked.pollUnsafe();
+      assert.isDefined(exit);
+    }).pipe(Effect.scoped, Effect.provide(host.layer));
+  });
+
+  it.effect("stops asking for a pushed head once nothing holds the pull request", () => {
+    const { at, host, seconds } = neverSays();
+    return Effect.gen(function* () {
+      const lane = yield* PrLane;
+      const scope = yield* Scope.make();
+      yield* lane.hold(ref(1), "kept").pipe(Scope.provide(scope));
+      yield* seconds(61);
+      yield* lane.invalidate(ref(1), "pushed");
+      yield* seconds(5);
+      yield* Scope.close(scope, Exit.void);
+      at.length = 0;
+      yield* seconds(20 * 60);
+      // The one already waiting its turn may still go out.
+      assert.isAtMost(at.length, 1);
     }).pipe(Effect.scoped, Effect.provide(host.layer));
   });
 
