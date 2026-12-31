@@ -36,9 +36,10 @@ import {
   ReadHead,
 } from "../prs/model.ts";
 import { filesOfPatch } from "../prs/patch.ts";
-import { all, type Credential, refusedIn, send, sendRaw, type Viewed } from "./api.ts";
+import { all, type Credential, isShared, refusedIn, send, sendRaw, type Viewed } from "./api.ts";
 import { baseMoved, type HostFailure, HostRefused, headMoved, queueChanged } from "./failures.ts";
 import type { Http } from "./http.ts";
+import { type Share, Sharing } from "./policy.ts";
 import type { HostRepo } from "./repo.ts";
 
 /** An account as Bitbucket names it: `uuid` is the one every account has. */
@@ -55,7 +56,11 @@ export const Pull = Schema.Struct({
     branch: Schema.Struct({ name: Schema.String }),
     commit: Schema.Struct({ hash: Schema.String }),
   }),
-  destination: Schema.Struct({ branch: Schema.Struct({ name: Schema.String }) }),
+  destination: Schema.Struct({
+    branch: Schema.Struct({ name: Schema.String }),
+    commit: Schema.optionalKey(Schema.NullOr(Schema.Struct({ hash: Schema.String }))),
+  }),
+  updated_on: Schema.optionalKey(Schema.String),
   participants: Schema.Array(
     Schema.Struct({
       role: Schema.String,
@@ -119,7 +124,10 @@ const statusState = (state: string): Check["state"] =>
         ? "pending"
         : "unknown";
 
-export const stateOf = (pull: Pull): PrStatus["state"] =>
+export const stateOf = (pull: {
+  readonly state: Pull["state"];
+  readonly draft?: boolean;
+}): PrStatus["state"] =>
   pull.state === "MERGED"
     ? "merged"
     : pull.state === "OPEN"
@@ -135,8 +143,33 @@ const reviewOf = (pull: Pull): PrStatus["review"] => {
   return reviewers.length > 0 ? "waiting" : "none";
 };
 
-const read = (credential: Credential, ref: PrRef) =>
-  send(credential, "GET", pullPath(ref), Pull).pipe(Effect.map(({ body }) => body));
+// Bitbucket charges every answer, 1,000 an hour, so the lane's repeated reads
+// of one pull request share theirs (`Share`). An act, Refresh, a window just
+// opened and an agent's read ask for themselves.
+
+/** A status always asks, and the lane reads the detail and activity by its
+ * next look: they take the pull request and Git's check as the status did. */
+const inTurn = (fresh: boolean): Share => ({ lasts: 30_000, mark: "", fresh });
+/** A list is shared while the pull request's time of change and both heads
+ * are the same. A new comment and a push move them; a comment edited or
+ * deleted, or a thread resolved, may not, so for so long at most. */
+const unmoved = (pull: Pull): Share => ({
+  lasts: 5 * 60_000,
+  mark:
+    pull.updated_on &&
+    `${pull.updated_on} ${pull.source.commit.hash} ${pull.destination.commit?.hash}`,
+});
+
+const read = <A, I>(
+  credential: Credential,
+  ref: PrRef,
+  schema: Schema.Codec<A, I>,
+  fresh: boolean,
+) =>
+  send(credential, "GET", pullPath(ref), schema).pipe(
+    Effect.map(({ body }) => body),
+    Effect.provideService(Sharing, inTurn(fresh)),
+  );
 
 /** The pull request's checks: its statuses, every page. */
 export const checksOf = (
@@ -170,16 +203,22 @@ export const readPr = (
 ): Effect.Effect<PrStatus, HostFailure, Http> =>
   Effect.gen(function* () {
     const path = pullPath(ref);
-    const pull = yield* read(credential, ref);
+    const pull = yield* read(credential, ref, Pull, true);
     const open = stateOf(pull) === "open" || stateOf(pull) === "draft";
     const readConflicting = open
-      ? Effect.map(gitMergeability(credential, ref), conflicts)
+      ? Effect.map(gitMergeability(credential, ref, true), conflicts)
       : Effect.succeed(false);
     // Whether it conflicts is Git's check, as the detail reads it; a check that fails on Bitbucket's side says nothing.
     const [checks, comments, tasks, conflicting] = yield* Effect.all(
       [
         checksOf(credential, ref),
-        listed(credential, `${path}/comments?pagelen=100`, CommentItem),
+        // Watch hears of every comment in its turn, whatever moved.
+        listed(credential, `${path}/comments?pagelen=100`, CommentItem).pipe(
+          Effect.provideService(Sharing, {
+            ...unmoved(pull),
+            fresh: options?.standing !== false,
+          }),
+        ),
         listed(credential, `${path}/tasks?pagelen=100`, Task),
         readConflicting,
       ],
@@ -369,10 +408,6 @@ const Participant = Schema.Struct({
 const DetailPull = Schema.Struct({
   ...Pull.fields,
   author: Schema.NullOr(User),
-  destination: Schema.Struct({
-    branch: Schema.Struct({ name: Schema.String }),
-    commit: Schema.optionalKey(Schema.NullOr(Schema.Struct({ hash: Schema.String }))),
-  }),
   created_on: Schema.String,
   updated_on: Schema.String,
   /** When it merged or was declined, where Bitbucket says. */
@@ -391,8 +426,10 @@ const Mergeability = Schema.Struct({
 const gitMergeability = (
   credential: Credential,
   ref: PrRef,
+  fresh: boolean,
 ): Effect.Effect<string | undefined, HostFailure, Http> =>
   send(credential, "GET", `${pullPath(ref)}/mergeability/checks`, Mergeability).pipe(
+    Effect.provideService(Sharing, inTurn(fresh)),
     Effect.map(
       ({ body }) => body.values.find((each) => each.type === "git_mergeability_check")?.reason,
     ),
@@ -440,7 +477,8 @@ const accountOrNull = (user: typeof User.Type | null) => (user === null ? null :
 /** What the viewer may do with the pull request. A 403, 404 or 410 grants:
  * "Permission endpoints may return 403/404/410 (CHANGE-2770); let writes
  * enforce access." No row grants too. Bitbucket exposes no strategy
- * permissions, so every merge method is claimed and fails at merge. */
+ * permissions, so every merge method is claimed and fails at merge. It rarely
+ * changes, so repeated reads share it for ten minutes: an act asks. */
 export const standingOf = (
   credential: Credential,
   ref: PrRef,
@@ -453,6 +491,7 @@ export const standingOf = (
     )}`,
     paged(Permission),
   ).pipe(
+    Effect.provideService(Sharing, { lasts: 10 * 60_000, mark: "" }),
     Effect.map(({ body }) => {
       const permission = body.values[0]?.permission.trim().toLowerCase();
       return permission === undefined || permission === "admin" || permission === "write";
@@ -493,7 +532,6 @@ export const detailOf = (
   ref: PrRef,
 ): Effect.Effect<HostDetail, HostFailure, Http> =>
   Effect.gen(function* () {
-    const path = pullPath(ref);
     const readPullAndStats: Effect.Effect<
       {
         readonly pull: typeof DetailPull.Type;
@@ -502,7 +540,7 @@ export const detailOf = (
       HostFailure,
       Http
     > = Effect.gen(function* () {
-      const pull = (yield* send(credential, "GET", path, DetailPull)).body;
+      const pull = yield* read(credential, ref, DetailPull, false);
       const base = pull.destination.commit?.hash;
       const stats =
         base === undefined
@@ -511,14 +549,14 @@ export const detailOf = (
               credential,
               `${repoPath(ref.repo)}/diffstat/${enc(pull.source.commit.hash)}..${enc(base)}?pagelen=50`,
               DiffStat,
-            );
+            ).pipe(Effect.provideService(Sharing, unmoved(pull)));
       return { pull, stats };
     });
     const [{ pull, stats }, git, standing] = yield* Effect.all(
-      [readPullAndStats, gitMergeability(credential, ref), standingOf(credential, ref)],
+      [readPullAndStats, gitMergeability(credential, ref, false), standingOf(credential, ref)],
       { concurrency: 3 },
     );
-    const state = stateOf({ ...pull, participants: [] });
+    const state = stateOf(pull);
     return {
       ref,
       title: pull.title,
@@ -638,16 +676,20 @@ export const activityWith = (
 ): Effect.Effect<PrActivity, HostFailure, Http> =>
   Effect.gen(function* () {
     const path = pullPath(ref);
-    const [pullAnswer, rawComments, commits, me] = yield* Effect.all(
+    const readPull = read(credential, ref, DetailPull, false);
+    // With no pull request to share yet, the lists are read beside it, not
+    // after, and unshared: they may be older than the time of change it says.
+    const share = (yield* isShared(credential, path)) ? unmoved(yield* readPull) : undefined;
+    const shared = Effect.provideService(Sharing, share);
+    const [pull, rawComments, commits, me] = yield* Effect.all(
       [
-        send(credential, "GET", path, DetailPull),
-        listed(credential, `${path}/comments?pagelen=100`, ThreadComment),
-        listed(credential, `${path}/commits?pagelen=50`, PullCommit),
+        readPull,
+        listed(credential, `${path}/comments?pagelen=100`, ThreadComment).pipe(shared),
+        listed(credential, `${path}/commits?pagelen=50`, PullCommit).pipe(shared),
         viewerEffect,
       ],
       { concurrency: 4 },
     );
-    const pull = pullAnswer.body;
     const said = rawComments.filter(
       (each) => !each.deleted && !each.pending && each.content.raw.trim() !== "",
     );

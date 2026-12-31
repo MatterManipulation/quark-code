@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { asIs } from "../allowed.ts";
 import { Worktrees } from "../domain/worktrees/worktrees.ts";
 import { logged } from "../jobs.ts";
@@ -22,16 +23,34 @@ import type { Membership, Thread } from "../stored/threads.ts";
 import { ThreadAgents } from "../threads/agents.ts";
 import { Copies } from "../threads/copies.ts";
 import { ProjectScripts } from "../threads/project-scripts.ts";
-import { ThreadNotFound } from "../threads/service.ts";
+import { type AgentLive, ThreadNotFound } from "../threads/service.ts";
 import { Setups } from "../threads/setups.ts";
 import { Threads } from "../threads/threads.ts";
 import { worktreeOf } from "../threads/worktree.ts";
 import { Cleanup } from "./cleanup.ts";
 import { SETTLE_UNDO_MS } from "./service.ts";
+import { AT_WORK } from "./status.ts";
 
 /** Whether a worktree's settle is still to do. */
 const isPending = ({ worktree }: Pick<Membership, "worktree">) =>
   worktree._tag === "present" && worktree.settling === "pending";
+
+/** How long an agent rests, unbroken, before its settled thread's worktrees
+ * go: its Undo's time, and enough for the checkpoint its turn ends with and
+ * for a message that waited in its queue to start the next one. */
+const REST_MS = SETTLE_UNDO_MS;
+/** How long a merged thread's agent that stopped keeps them at most: a server
+ * it left running, or a question nobody answers now, may never end. */
+const HELD_MS = 60 * 60 * 1000;
+
+const isRunning = (agent: AgentLive | undefined) => agent?._tag === "open" && agent.running;
+/** Whether it runs, waits on work of its own (a subagent, a command in the
+ * background) or stands on the person, whose answer goes on with its turn. */
+const isHolding = (agent: AgentLive | undefined) =>
+  isRunning(agent) ||
+  (agent?._tag === "open" &&
+    agent.standing !== null &&
+    (AT_WORK.has(agent.standing) || AGENT_STANDS_ON_PERSON.has(agent.standing)));
 
 /** How long a thread is quiet before it settles by itself. */
 export const QUIET_MS = 7 * 24 * 60 * 60 * 1000;
@@ -82,28 +101,46 @@ export class Settling extends Context.Service<
       const settles = yield* FiberMap.make<ThreadId>();
 
       const working = (thread: Thread) =>
-        Effect.map(agents.state.get, (live) => {
-          const agent = live[thread.agentKey];
-          return agent?._tag === "open" && agent.running;
-        });
+        Effect.map(agents.state.get, (live) => isRunning(live[thread.agentKey]));
 
-      /** Settles the thread's worktrees once its undo time has passed, if
-       * it is still settled then and its agent hasn't taken up work. One
-       * whose setup runs stays pending. */
+      /** Waits until the agent hasn't been `busy` for `ms`, unbroken. */
+      const rested = (agentKey: string, busy: typeof isRunning, ms: number) =>
+        agents.state.changes.pipe(
+          Stream.map((live) => busy(live[agentKey])),
+          Stream.changes,
+          Stream.switchMap((now) => (now ? Stream.never : Stream.fromEffect(Effect.sleep(ms)))),
+          Stream.runHead,
+        );
+
+      /** Settles the thread's worktrees once its agent has rested, which
+       * outlasts its Undo, if it is still settled then. One whose setup runs
+       * stays pending. */
       const settleWorktrees = (id: ThreadId) =>
         Effect.gen(function* () {
-          const before = yield* threads.find(id);
-          if (before.place._tag !== "settled") return;
-          const now = yield* Clock.currentTimeMillis;
-          yield* Effect.sleep(Math.max(0, before.place.at + SETTLE_UNDO_MS - now));
+          const { agentKey, place } = yield* threads.find(id);
+          if (place._tag !== "settled") return false;
+          // A merge settles it whatever its agent is at: what that left has its hour.
+          yield* place.reason === "merged"
+            ? Effect.raceFirst(
+                rested(agentKey, isHolding, REST_MS),
+                rested(agentKey, isRunning, HELD_MS),
+              )
+            : rested(agentKey, isRunning, REST_MS);
           // Read in its lane: what the thread is can't change under its removals.
-          yield* threads.lane(id)(
+          return yield* threads.lane(id)(
             Effect.gen(function* () {
               const thread = yield* threads.find(id);
-              if ((yield* pending(thread)) && !(yield* working(thread))) yield* settleIn(thread);
+              if (!(yield* pending(thread))) return false;
+              // At work again since, by what this waited behind: once more.
+              if (yield* working(thread)) return true;
+              yield* settleIn(thread);
+              return false;
             }),
           );
-        }).pipe(logged("A settled thread's worktrees weren't settled"));
+        }).pipe(
+          Effect.repeat({ while: (again) => again }),
+          logged("A settled thread's worktrees weren't settled"),
+        );
 
       /** Each worktree of the thread there now, settled by the domain's rule. */
       const settleIn = (thread: Thread) =>

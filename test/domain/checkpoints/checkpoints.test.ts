@@ -16,11 +16,13 @@ import * as Layer from "effect/Layer";
 import { TestClock } from "effect/testing";
 import { capture } from "../../../src/domain/checkpoints/capture.ts";
 import { Checkpoints, pointsOf } from "../../../src/domain/checkpoints/checkpoints.ts";
+import { Git } from "../../../src/domain/git/git.ts";
 import { Worktree } from "../../../src/domain/thread.ts";
 import {
   failureOf,
   gitLayer,
   gitOver,
+  programsNoting,
   repo,
   sh,
   tempDir,
@@ -284,6 +286,59 @@ describe("Checkpoints", () => {
       yield* checkpoints.forget("t1", [worktree]);
       assert.lengthOf(yield* checkpoints.timeline("t1", [worktree]), 0);
       assert.lengthOf(yield* checkpoints.timeline("t2", [worktree]), 1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("drops a long history by one Git, kept in its files or packed", () =>
+    Effect.gen(function* () {
+      const { worktree } = yield* setup;
+      const points = (from: number, to: number) =>
+        Effect.forEach(
+          Array.from({ length: to - from }, (_, at) => from + at),
+          (n) => sh(worktree.clone, "update-ref", `refs/code/checkpoints/t1/${n}`, "HEAD"),
+        );
+      yield* points(1, 20);
+      yield* sh(worktree.clone, "pack-refs", "--all");
+      yield* points(20, 40);
+      const ran: string[] = [];
+      const noting = programsNoting((_, args) =>
+        Effect.sync(() => ran.push(args.find((arg) => /^(for-each|update)-ref$/.test(arg)) ?? "")),
+      );
+      yield* Effect.flatMap(Checkpoints, (checkpoints) =>
+        checkpoints.forget("t1", [worktree]),
+      ).pipe(
+        Effect.provide(
+          Layer.fresh(Checkpoints.layer).pipe(
+            Layer.provideMerge(Layer.fresh(Git.layer)),
+            Layer.provide([untrusted, noting]),
+          ),
+        ),
+      );
+      assert.strictEqual(yield* sh(worktree.clone, "for-each-ref", "refs/code/"), "");
+      assert.deepStrictEqual(ran.filter(Boolean), ["for-each-ref", "update-ref"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("drops what it can before a ref another Git holds, and the rest the next time", () =>
+    Effect.gen(function* () {
+      const { worktree } = yield* setup;
+      const checkpoints = yield* Checkpoints;
+      for (const n of [1, 2, 3])
+        yield* sh(worktree.clone, "update-ref", `refs/code/checkpoints/t1/${n}`, "HEAD");
+      const lock = join(worktree.clone, ".git", "refs/code/checkpoints/t1/2.lock");
+      writeFileSync(lock, "");
+      const failed = failureOf(yield* Effect.exit(checkpoints.forget("t1", [worktree])));
+      assert.strictEqual(failed._tag, "GIT_LOCKED");
+      const left = sh(
+        worktree.clone,
+        "for-each-ref",
+        "--format=%(refname:lstrip=-1)",
+        "refs/code/",
+      );
+      assert.strictEqual(yield* left, "2\n3\n");
+      unlinkSync(lock);
+      yield* checkpoints.forget("t1", [worktree]);
+      assert.strictEqual(yield* left, "");
     }).pipe(Effect.provide(layer)),
   );
 

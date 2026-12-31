@@ -41,6 +41,7 @@ import {
   type SyncRecord,
   type SyncRecords,
 } from "./records.ts";
+import { makeTidying } from "./tidy.ts";
 
 export { SYNC_MS } from "./interval.ts";
 export {
@@ -92,7 +93,11 @@ export interface Synced extends Repository {
 /** Code's repositories that have a remote, as their owner lists them now. */
 export class SyncedRepos extends Context.Service<
   SyncedRepos,
-  { readonly list: Effect.Effect<readonly Synced[]> }
+  {
+    readonly list: Effect.Effect<readonly Synced[]>;
+    /** Where every repository's clone is, one made here and without a remote too. */
+    readonly clones: Effect.Effect<readonly Pick<Synced, "id" | "clone">[]>;
+  }
 >()("@matter/code/SyncedRepos") {}
 
 /** A repository the lane works on now, and how far a clone has got. */
@@ -236,7 +241,7 @@ export class RepoSync extends Context.Service<
       repository: Synced,
     ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
     /** The same in a queued turn, after everything someone waits on: an
-     * agent's list of repositories to add, which answers once queued. */
+     * agent's list of repositories to add, however long it waits for them. */
     readonly fetchLater: (
       repository: Synced,
     ) => Effect.Effect<void, GitFailure | RepoGone | CloneNotReplaced | StateWriteFailed>;
@@ -270,7 +275,7 @@ export class RepoSync extends Context.Service<
     /** A repository used by a thread, Refresh or Open folder returns to 30 minutes. */
     readonly used: (id: string) => Effect.Effect<void, StateWriteFailed>;
     /** Runs work of another owner that must not overlap the repository's
-     * fetch (removing it) in a waited turn. */
+     * fetch or tidying (removing it) in a waited turn. */
     readonly inLane: (
       id: string,
     ) => <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -515,6 +520,8 @@ export class RepoSync extends Context.Service<
       // frequent checks, with the same shared lane and failure backoff.
       yield* Effect.asVoid(Poller.every(SYNC_TICK, tick, { unseen: true }));
 
+      const untidied = yield* makeTidying(clones.clones);
+
       /** Fails while threads' work is in the clone: worktrees made from it,
        * or refs of Code's (each thread's points). A clone whose folder is gone
        * holds nothing. */
@@ -707,8 +714,12 @@ export class RepoSync extends Context.Service<
             cloneAfresh(repo, beforeReplace).pipe(
               Effect.andThen(readCloneFiles(repo).pipe(Effect.provideService(Git, git))),
             ),
-          ).pipe(lane.turn("waited", repository.id), Effect.withSpan("RepoSync.cloneAgain")),
-        inLane: (id) => lane.turn("waited", id),
+          ).pipe(
+            untidied(repository.id),
+            lane.turn("waited", repository.id),
+            Effect.withSpan("RepoSync.cloneAgain"),
+          ),
+        inLane: (id) => (work) => work.pipe(untidied(id), lane.turn("waited", id)),
       });
     }),
   );

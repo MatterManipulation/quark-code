@@ -7,8 +7,11 @@
 - On a phone, once a turn has ended the conversation's last answer is followed by one row, "3 files changed" with the lines added and removed, which opens Changes.
 - On a phone, a thread's "…" holds its Git act, Files, Terminal and Details, then Rename, Pin, Settle, Snooze and Delete; the last three leave you at the list. Files, a pull request and an item beside the thread are each a page of their own with Back, without a row of tabs.
 - On a phone, New thread is the message box, focused, with the repository, the branch and **Run on another model** as chips over it; each opens a sheet to choose from. Commit, a thread's details, a pull request's details and the author and label filters are sheets too.
+- An agent adding or refreshing a repository is answered once the clone or fetch ends, with the commit it is at or why it failed. A long list still goes behind what you add or start.
 - **Hide tests** also hides story files, and the card for review marks puts file names in quotes.
 - A pull request's address that isn't one is refused with a reason.
+- A Bitbucket pull request left open takes under a third of the requests it did, so Bitbucket no longer stops answering Code within the hour. A push, a merge or a new comment still shows within a minute or two; an edited or deleted comment, or a resolved conversation, can take about six.
+- After a push, a pull request is back within seconds, where it could be blank for a minute while its host caught up. On Bitbucket, a push that changed nothing no longer leaves it blank.
 - Restoring many files, and trusting a repository with a long hook, ask you again. Their cards never appeared, and the act failed with "Nobody confirmed it."
 - Search finds every thread where the words were said, not only the busiest.
 - **Remove** and **Clone again** no longer warn of commits the host still has by a tag. **Remove** asks the host again after your yes when a tag was the reason, and **Clone again** checks that the fresh clone has those commits before it replaces the old one, and names a file it couldn't take along.
@@ -16,6 +19,9 @@
 - Searching a pull request's authors, labels and reviewers keeps up with your typing, and a refused reviewer search says so.
 - A pull request's text keeps tags in inline code, links badges to their page and sets nested steps under their parent. Drafts show their sign in the thread list again.
 - A repository chosen in one window is followed by the others, and every turn in Changes can be picked.
+- With many pull requests on GitHub, **Watch PR** usually wakes the agent within two minutes of the checks ending, where it could take an hour, and the thread list follows changes as soon.
+- Pull requests merged or closed together on GitHub all show it within a minute or so, where the last of twenty took nineteen.
+- With many pull requests on Bitbucket, a merge, a push or a comment shows within a minute or so for each repository they are in, where the last of forty took forty. Checks that ended there are still read in each one's turn.
 - An Undo card shows a very long file name whole, in its details.
 - On Windows, a subagent's second message starts its turn.
 - When a host refuses to resolve a conversation, the Timeline says why.

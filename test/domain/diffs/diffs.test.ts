@@ -11,7 +11,17 @@ import {
   Comparison as ComparisonClass,
 } from "../../../src/domain/diffs/shapes.ts";
 import { PORTS, type Worktree, Worktree as WorktreeClass } from "../../../src/domain/thread.ts";
-import { gitLayer, IDENTITY, repo, sh, tempDir, untrusted, worktreeOf, write } from "../testing.ts";
+import {
+  gitLayer,
+  IDENTITY,
+  repo,
+  sh,
+  tempDir,
+  trustedGitLayer,
+  untrusted,
+  worktreeOf,
+  write,
+} from "../testing.ts";
 
 const layer = Diffs.layer.pipe(Layer.provideMerge([gitLayer, untrusted]));
 
@@ -95,6 +105,115 @@ describe("Diffs.thread", () => {
         ["mine.txt"],
       );
     }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("Diffs.hunks", () => {
+  const configured = Diffs.layer.pipe(Layer.provideMerge([trustedGitLayer, untrusted]));
+
+  // Fails if a file's part of the one patch is put to another file or lost, or
+  // its hunk ids differ from those an Undo looks for.
+  it.effect("reads many files at once as each is read alone, however they are named", () =>
+    Effect.gen(function* () {
+      const body = "one\ntwo\nthree\nfour\nfive\n";
+      const { worktree } = yield* setup({
+        "b/sp ace.txt": body,
+        "gone.txt": body.replace("one", "gone"),
+        "old b/name.txt": body.replace("one", "moved"),
+        'quoted "ü".txt': body,
+        "unended.txt": "one\ntwo",
+      });
+      yield* sh(worktree.clone, "config", "diff.noprefix", "true");
+      yield* sh(worktree.path, "rm", "--quiet", "gone.txt");
+      yield* sh(worktree.path, "mv", "old b/name.txt", "old b/new name.txt");
+      yield* write(worktree.path, {
+        "b/sp ace.txt": `${body}six\n`,
+        "old b/new name.txt": `${body.replace("one", "moved")}six\n`,
+        'quoted "ü".txt': `zero\n${body}`,
+        "unended.txt": "one\nTWO",
+        "a patch.txt": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n",
+      });
+      const diffs = yield* Diffs;
+      const comparison = yield* diffs.thread(worktree);
+      const files = yield* diffs.all(worktree, comparison, "shown");
+      assert.lengthOf(files, 6);
+      const alone = yield* Effect.forEach(files, (file) =>
+        Effect.map(
+          diffs.file(worktree, comparison, file, "shown"),
+          (drawn) => [file.path, drawn.kind === "text" ? drawn.hunks : drawn.kind] as const,
+        ),
+      );
+      assert.deepStrictEqual(
+        yield* diffs.hunks(worktree, comparison, files),
+        new Map(alone.map(([path, hunks]) => [path, typeof hunks === "string" ? [] : hunks])),
+      );
+    }).pipe(Effect.provide(configured)),
+  );
+
+  // Fails if a file over 1 MB on either side, whose hunks no read by path gives
+  // and no Undo finds, is given them here, or its size is missed under an old name.
+  it.effect("leaves out a file over 1 MB, as it isn't drawn alone", () =>
+    Effect.gen(function* () {
+      const big = "line\n".repeat(210_000);
+      const { worktree } = yield* setup({
+        "a.txt": "one\n",
+        "grown.txt": big.slice(0, 1024 * 1024),
+        "lock.json": big,
+        "old [1].txt": `${big}moved\n`,
+      });
+      yield* sh(worktree.path, "mv", "old [1].txt", "new.txt");
+      yield* write(worktree.path, {
+        "a.txt": "two\n",
+        "grown.txt": `${big.slice(0, 1024 * 1024)}+`,
+        "lock.json": `${big}more\n`,
+        // Over 1 MB under its old name alone.
+        "new.txt": big.slice(0, 1024 * 1024),
+      });
+      const diffs = yield* Diffs;
+      const comparison = yield* diffs.thread(worktree);
+      const files = yield* diffs.all(worktree, comparison, "shown");
+      const kinds = yield* Effect.forEach(files, (file) =>
+        Effect.map(diffs.file(worktree, comparison, file, "shown"), ({ kind }) => [
+          file.path,
+          kind,
+        ]),
+      );
+      assert.deepStrictEqual(kinds, [
+        ["a.txt", "text"],
+        ["grown.txt", "large"],
+        ["lock.json", "large"],
+        ["new.txt", "large"],
+      ]);
+      assert.deepStrictEqual(
+        [...(yield* diffs.hunks(worktree, comparison, files)).keys()],
+        ["a.txt"],
+      );
+    }).pipe(Effect.provide(configured)),
+  );
+
+  // Fails if a file the list calls added is given the hunks of a rename.
+  it.effect("leaves out a file Git pairs with another only among those asked", () =>
+    Effect.gen(function* () {
+      const text = (name: string) => `${name}\n${`${name} line\n`.repeat(9)}`;
+      const { worktree } = yield* setup({ "one.txt": text("one"), "two.txt": text("two") });
+      // Past its limit Git pairs no renamed files that also changed.
+      yield* sh(worktree.clone, "config", "diff.renameLimit", "1");
+      yield* sh(worktree.path, "mv", "one.txt", "1.txt");
+      yield* sh(worktree.path, "mv", "two.txt", "2.txt");
+      yield* write(worktree.path, {
+        "1.txt": `${text("one")}new\n`,
+        "2.txt": `${text("two")}new\n`,
+      });
+      const diffs = yield* Diffs;
+      const comparison = yield* diffs.thread(worktree);
+      const files = yield* diffs.all(worktree, comparison, "shown");
+      assert.deepStrictEqual(
+        files.map((file) => file.status),
+        ["added", "added", "deleted", "deleted"],
+      );
+      const pair = files.filter((file) => ["1.txt", "one.txt"].includes(file.path));
+      assert.strictEqual((yield* diffs.hunks(worktree, comparison, pair)).size, 0);
+    }).pipe(Effect.provide(configured)),
   );
 });
 

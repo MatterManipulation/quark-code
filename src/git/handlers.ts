@@ -26,6 +26,7 @@ import { gitActs, hostRepo } from "./acts.ts";
 import { Chosen } from "./chosen.ts";
 import { prCreation } from "./create-pr.ts";
 import { localChanges } from "./local-changes.ts";
+import { ownPrs } from "./own-prs.ts";
 import { gitService } from "./service.ts";
 import { gitToolHandlers } from "./tool-handlers.ts";
 
@@ -45,6 +46,7 @@ const pr = (ref: PrRef, branch: string) =>
 export const gitHandlers = Effect.gen(function* () {
   const acts = yield* gitActs;
   const createPr = yield* prCreation(acts);
+  yield* ownPrs(acts);
   const threads = yield* Threads;
   const pulls = yield* PullRequests;
   const statuses = yield* PrStatuses;
@@ -72,7 +74,8 @@ export const gitHandlers = Effect.gen(function* () {
     const kept = yield* acts.keptFrom(input.membershipId, read.branch);
     if (kept !== null) return pr(kept.ref, read.branch);
     // Reads at the thread's events stay local; the window looks up on arrival and
-    // when it comes back to the front, through the lane.
+    // when it comes back to the front, and Code as a turn ends (`own-prs.ts`),
+    // through the lane.
     if (!input.localOnly && repo !== null) {
       const open = yield* acts.lookUp(repo, read.branch, input.again === true ? "now" : "paced");
       if (Option.isSome(open)) {

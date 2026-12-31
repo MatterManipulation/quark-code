@@ -294,14 +294,18 @@ export const gitToolHandlers = (acts: GitActs, createPr: PrCreation) =>
                   ),
                 )
               : null;
-          // Fresh: read now on the lane, unless it was within its pace.
-          if (given.fresh && at !== null)
+          // Fresh: read now on the lane, unless it was within its pace. So is one
+          // the open window read with answers it shares, older than its read.
+          const fresh =
+            at !== null &&
+            (given.fresh || Option.exists(yield* laneRead(key), ({ shares }) => shares === true));
+          if (fresh)
             yield* prLane.refresh(named.ref, "paced").pipe(
               Effect.catchTag("PR_REFRESH_WAIT", () => Effect.void),
               Effect.ignore,
             );
           // The lane's read itself: the windows' snapshot hears of it a step later.
-          const read = given.fresh && at !== null ? yield* laneRead(key) : Option.none();
+          const read = fresh ? yield* laneRead(key) : Option.none();
           const snapshot =
             direct ??
             (Option.isSome(read) ? liveOf(read.value) : ((yield* statuses.state.get)[key] ?? null));

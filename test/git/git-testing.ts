@@ -2,7 +2,8 @@
 // GitHub address that the person's own Git rewrites to a folder of the
 // test's (a plain bare origin), trusted, with GitHub connected through gh
 // and its answers recorded; and a thread's worktree there.
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PersonOptions } from "@matter/testing";
 import * as Effect from "effect/Effect";
@@ -89,6 +90,7 @@ export const withBitbucket = (
   answers: NonNullable<Outside["answers"]>,
   user = '{"uuid":"{1}","display_name":"Ada"}',
   token = () => "ATATT",
+  outside: Outside = {},
 ) =>
   Effect.gen(function* () {
     const { origin, gitConfig } = yield* originAt(BITBUCKET_SOURCE);
@@ -104,6 +106,7 @@ export const withBitbucket = (
               : "confirmed",
       },
       {
+        ...outside,
         gitConfig,
         answers: Object.assign(answers, {
           "https://api.bitbucket.org/2.0/user": { body: user },
@@ -162,12 +165,16 @@ export const commitAll = (
 
 /** Someone else's commit on origin's `branch`, from a clone of their own. */
 export const theirs = (origin: string, branch: string, file: string) => {
-  const other = join(origin, "..", `other-${file}`);
-  git(origin, "clone", "--quiet", "--branch", branch, origin, other);
-  writeFileSync(join(other, file), "theirs\n");
-  git(other, "add", file);
-  git(other, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", file);
-  git(other, "push", "--quiet", "origin", branch);
+  const other = mkdtempSync(join(tmpdir(), "code-theirs-"));
+  try {
+    git(origin, "clone", "--quiet", "--branch", branch, origin, other);
+    writeFileSync(join(other, file), "theirs\n");
+    git(other, "add", file);
+    git(other, "-c", "user.name=T", "-c", "user.email=t@t", "commit", "--quiet", "-m", file);
+    git(other, "push", "--quiet", "origin", branch);
+  } finally {
+    rmSync(other, { recursive: true, force: true });
+  }
 };
 
 export const API = "https://api.github.com/repos/acme/app";

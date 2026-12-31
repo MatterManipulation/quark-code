@@ -7,8 +7,7 @@
 // (atlassian/aui, 2026-11-18): it ignores `state=` once `q=` is given, so
 // the state is a predicate of `q`; and its OR across reviewers can answer a
 // pull request once per reviewer, so rows are taken once by id. A list
-// answer carries only what `fields=` adds (`reviewers` here, no
-// `participants`), and nothing of review or checks.
+// answer carries only what `fields=` names, and nothing of review or checks.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -22,7 +21,9 @@ import {
   type ListEntry,
   type ListViewer,
 } from "../prs/list.ts";
+import type { PrLight, PrRef } from "../prs/model.ts";
 import { type Answer, type Credential, send } from "./api.ts";
+import { stateOf } from "./bitbucket.ts";
 import type { HostFailure } from "./failures.ts";
 import type { Http } from "./http.ts";
 import type { HostRepo } from "./repo.ts";
@@ -36,7 +37,7 @@ const User = Schema.Struct({
   nickname: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
-/** What a list answer's item carries, `reviewers` added by `fields=`. */
+/** What a list answer's item carries, as `FIELDS` names it. */
 const Item = Schema.Struct({
   id: Schema.Int,
   title: Schema.String,
@@ -50,6 +51,12 @@ const Item = Schema.Struct({
   reviewers: Schema.Array(User),
 });
 type Item = typeof Item.Type;
+
+/** What is read of an answer: its items whole are six times as much. People are
+ * asked for whole, so one who is gone still comes as `null`. */
+export const FIELDS =
+  "next,values.id,values.title,values.state,values.draft,values.author,values.reviewers," +
+  "values.source.branch.name,values.destination.branch.name,values.created_on,values.updated_on";
 
 const Page = Schema.Struct({
   values: Schema.Array(Item),
@@ -129,6 +136,48 @@ const entryOf = (repo: HostRepo, item: Item): ListEntry => ({
   updatedAt: item.updated_on,
 });
 
+const pullsPath = (repo: HostRepo) =>
+  `/repositories/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/pullrequests`;
+
+/** So many pull requests' badges in one request: a page's rows. */
+export const BADGES_PER_REPOSITORY = PAGE;
+
+const Light = Schema.Struct({
+  values: Schema.Array(
+    Schema.Struct({
+      id: Schema.Int,
+      title: Schema.String,
+      state: Item.fields.state,
+      draft: Item.fields.draft,
+      updated_on: Schema.String,
+    }),
+  ),
+});
+const LIGHT_FIELDS = "values.id,values.title,values.state,values.draft,values.updated_on";
+
+/** The badges of up to `BADGES_PER_REPOSITORY` pull requests of one repository
+ * in one request, null for one it doesn't have. With `q=` it answers merged and
+ * declined ones too. The mark is the time it was updated, which a comment, a
+ * push or a merge moves; no check is in the answer, so ended ones aren't in it. */
+export const badgesOf = (
+  credential: Credential,
+  refs: readonly PrRef[],
+): Effect.Effect<readonly (PrLight | null)[], HostFailure, Http> =>
+  Effect.gen(function* () {
+    const [first] = refs;
+    if (first === undefined) return [];
+    const q = encodeURIComponent(refs.map(({ number }) => `id=${number}`).join(" OR "));
+    const path = `${pullsPath(first.repo)}?pagelen=${PAGE}&fields=${LIGHT_FIELDS}&q=${q}`;
+    const { body } = yield* send(credential, "GET", path, Light);
+    const found = new Map(body.values.map((item) => [item.id, item]));
+    return refs.map(({ number }) => {
+      const item = found.get(number);
+      if (item === undefined) return null;
+      const { title, updated_on } = item;
+      return { title, state: stateOf(item), mark: `${item.state} ${updated_on}` };
+    });
+  }).pipe(Effect.withSpan("Bitbucket.badgesOf"));
+
 /** One repository's read: its rows in each group, and where the next read
  * starts, if Bitbucket has more. */
 export interface RepoRead {
@@ -165,9 +214,9 @@ export const listPrs = (
         : authorFilter(input.ask.filters.author, viewer.name).toLowerCase();
     const q = encodeURIComponent(predicatesOf(repo, viewer, input.ask, cursor).join(" AND "));
     const pages = Math.ceil(limit / PAGE) + FILTERED_LIST_READS - 1;
-    const path = `/repositories/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/pullrequests`;
+    const path = pullsPath(repo);
     let address: string | undefined =
-      `${path}?pagelen=${PAGE}&sort=-updated_on&fields=%2Bvalues.reviewers&q=${q}`;
+      `${path}?pagelen=${PAGE}&sort=-updated_on&fields=${FIELDS}&q=${q}`;
     const authored: ListEntry[] = [];
     const reviewRequested: ListEntry[] = [];
     const consumed: ListEntry[] = [];

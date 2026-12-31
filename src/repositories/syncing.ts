@@ -81,6 +81,9 @@ export class Syncing extends Context.Service<
     /** Waits until no work asked for on the repository runs; work waiting
      * in a queued turn is someone's to wait on now, and goes ahead. */
     readonly ended: (id: RepositoryId) => Effect.Effect<void>;
+    /** Waits until no work asked for on the repository runs and `progress`
+     * shows none of it. Work in a queued turn keeps its place in line. */
+    readonly settled: (id: RepositoryId) => Effect.Effect<void>;
     /** Stops work asked for on the repository, marked as the person's
      * cancel, once it has ended. */
     readonly cancel: (id: RepositoryId) => Effect.Effect<void>;
@@ -148,6 +151,16 @@ export class Syncing extends Context.Service<
           ),
         busy: asked.has,
         ended: (id) => Effect.andThen(sync.awaited(id), asked.ended(id)),
+        // `progress` follows the jobs a moment later: a row read before it does still says "cloning".
+        settled: (id) =>
+          Effect.andThen(
+            asked.ended(id),
+            progress.changes.pipe(
+              Stream.filter((all) => !all.some((each) => each.repositoryId === id)),
+              Stream.runHead,
+              Effect.asVoid,
+            ),
+          ),
         cancel: (id) => Effect.andThen(Ref.update(cancels, HashSet.add(id)), asked.stop(id)),
         cancelled: (id) => Effect.map(Ref.get(cancels), HashSet.has(id)),
         // The fetch is no longer fresh; where the files stood is still so.
@@ -214,6 +227,9 @@ const repos = Layer.effect(
     const repositories = yield* Repositories;
     const paths = yield* Paths;
     return SyncedRepos.of({
+      clones: Effect.map(repositories.state.get, (all) =>
+        all.map(({ id }) => ({ id, clone: paths.clone(id) })),
+      ),
       list: repositories.state.get.pipe(
         Effect.flatMap((all) =>
           Effect.forEach(
