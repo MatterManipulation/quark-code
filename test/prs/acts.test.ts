@@ -493,6 +493,8 @@ describe("What a window keeps of a pull request read again", () => {
       const diff = yield* quark.follow(prService.diff, { ...at, ...input });
       const viewed = yield* quark.follow(prService.viewed, at);
       const shown = yield* quark.follow(prService.shown, at);
+      const live = yield* quark.follow(prService.live, at);
+      const status = yield* live.until((read) => read?.status != null);
       const page = yield* diff.until((part) => part.value !== null);
       const marks = yield* viewed.until((part) => part.value !== null);
       const whole = yield* shown.until(
@@ -504,10 +506,12 @@ describe("What a window keeps of a pull request read again", () => {
       const wholeAgain = yield* shown.until(
         (value) => value?.activity.readAt !== whole?.activity.readAt,
       );
+      const statusAgain = yield* live.until((read) => read?.readAt !== status?.readAt);
       // The same objects: nothing of them was sent, and nothing draws again.
       assert.strictEqual(pageAgain.value, page.value);
       assert.strictEqual(marksAgain.value, marks.value);
       assert.strictEqual(wholeAgain?.activity.value, whole?.activity.value);
+      assert.strictEqual(statusAgain?.status, status?.status);
     }),
   );
 
