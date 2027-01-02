@@ -2,6 +2,7 @@
 // nears the view, between the two sides the dialog shows (its capture, or what
 // a hook changed), with a box to pick it where the dialog asks.
 import { useRead, useSetting } from "@matter/sdk/window";
+import { useInHand } from "@matter/ui";
 import { useState } from "react";
 import type { DiffFile } from "../../src/domain/diffs/shapes.ts";
 import { gitService } from "../../src/git/service.ts";
@@ -31,6 +32,7 @@ export function DialogFile({
   const [layout] = useSetting(settings.diffLayout);
   const [wrap] = useSetting(settings.diffWrap);
   const [colors] = useSetting(settings.diffColors);
+  const hand = useInHand();
   const [near, setNear] = useState(false);
   const read = useRead(gitService.file, near ? { ...at, from, to, file } : undefined);
   return (
@@ -50,7 +52,8 @@ export function DialogFile({
         file={file}
         diff={read}
         again={read.again}
-        layout={layout}
+        layout={hand ? "stacked" : layout}
+        plain={hand}
         wrap={wrap}
         colors={colors}
         onNear={

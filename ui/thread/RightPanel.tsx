@@ -15,13 +15,17 @@ import {
   GluonBox,
   Icon,
   ListState,
+  type MenuGroups,
   ProblemNotice,
   Tooltip,
   useActionMenu,
   useCompact,
+  useInHand,
   useSidebar,
+  WindowActions,
 } from "@matter/ui";
 import {
+  type ContextType,
   type KeyboardEvent,
   type ReactNode,
   useEffect,
@@ -45,6 +49,7 @@ import { PrPanel, usePullRequests } from "../pr/PrPanel.tsx";
 import { ChangesOptionsSlot, ReviewPanel, SCOPES } from "../review/ReviewPanel.tsx";
 import { AddBeside } from "./AddBeside.tsx";
 import { Part, useChangesArrived } from "./arrived.tsx";
+import { PanelRows, tabRows } from "./HandMenu.tsx";
 import { useHoldChanges } from "./hold-changes.tsx";
 import { useThreadParam } from "./location.tsx";
 import {
@@ -82,12 +87,49 @@ export function RightPanel({
 }) {
   const prs = usePullRequests(thread);
   const numbers = prs.map(({ kept }) => kept.ref.number);
-  const showing = tabShown(thread, held, tab, prs.length);
+  const asked = tabShown(thread, held, tab, prs.length);
+  const { endPanelCollapsed } = useSidebar();
+  // In the hand the page's head names the tab in front, and the others are in
+  // its "…", after what the tab itself puts there.
+  const hand = useInHand();
+  // There the panel put away goes back to its first tab, which the head's
+  // glyph opens; its page keeps what it drew until it is next in sight.
+  const [showing, setShowing] = useState(asked);
+  if (showing !== asked && !(hand && endPanelCollapsed)) setShowing(asked);
   const front = showing === null ? undefined : heldOf(held, showing);
   const has = thread.repositories.length > 0;
   const first = has ? "changes" : "files";
-  useComingForward(held, forward);
+  const toFirst = useEffectEvent(() => {
+    if (hand && asked !== first) pick(first);
+  });
+  useEffect(() => {
+    if (endPanelCollapsed) toFirst();
+  }, [endPanelCollapsed]);
+  useComingForward(held, forward, showing === "add");
   const compact = useCompact();
+  const changes = useHoldChanges();
+  const rows: ContextType<typeof PanelRows> = hand
+    ? [
+        ...(front === undefined
+          ? []
+          : [
+              [
+                {
+                  label: "Remove from the thread",
+                  icon: "close" as const,
+                  onSelect: () => {
+                    pick(afterLettingGo(thread, held, heldTab(front), prs.length));
+                    changes.letGo(heldKey(front), heldTitle(front));
+                  },
+                },
+              ],
+            ]),
+        [
+          ...tabRows(thread, held, numbers, showing, pick),
+          { label: "Add beside the thread", icon: "add", onSelect: () => pick("add") },
+        ],
+      ]
+    : [];
   // Files reads its folder once first shown, then stays drawn behind the
   // other tabs, keeping its folders open.
   const [filesShown, setFilesShown] = useState(showing === "files");
@@ -97,71 +139,79 @@ export function RightPanel({
   // And where Files puts its hidden files' button.
   const [filesSlot, setFilesSlot] = useState<HTMLElement | null>(null);
   return (
-    <div className="code-right" data-compact={compact || undefined}>
-      <Strip
-        thread={thread}
-        held={held}
-        showing={showing}
-        pick={pick}
-        prs={numbers}
-        optionsSlot={compact && has ? setOptionsSlot : undefined}
-        filesSlot={compact ? setFilesSlot : undefined}
-      />
-      <ChangesLine />
-      {has && (
-        <div className="code-right-body" hidden={showing !== "changes"}>
-          <Part
-            waits={useChangesArrived}
-            fallback={<ListState tone="loading">Opening Changes…</ListState>}
-          >
-            <ChangesOptionsSlot.Provider value={optionsSlot}>
-              <ReviewPanel thread={thread} front={showing === "changes"} />
-            </ChangesOptionsSlot.Provider>
-          </Part>
-        </div>
-      )}
-      {showing === "pr" && (
-        <div className="code-right-body">
-          <PrPanel thread={thread} />
-        </div>
-      )}
-      {filesShown && (
-        <div className="code-right-body" hidden={showing !== "files"}>
-          <FilesPanel
+    <PanelRows.Provider value={rows}>
+      <div className="code-right" data-compact={compact || undefined}>
+        {hand ? (
+          (showing === null || showing === "add" || front !== undefined) && (
+            <WindowActions more={rows as MenuGroups} />
+          )
+        ) : (
+          <Strip
             thread={thread}
-            shown={showing === "files" ? shown : null}
-            front={showing === "files"}
-            endSlot={filesSlot}
+            held={held}
+            showing={showing}
+            pick={pick}
+            prs={numbers}
+            optionsSlot={compact && has ? setOptionsSlot : undefined}
+            filesSlot={compact ? setFilesSlot : undefined}
           />
-        </div>
-      )}
-      {showing === "add" && (
-        <div className="code-right-body code-right-scrolls">
-          <Part fallback={<ListState tone="loading">Looking for what can go beside…</ListState>}>
-            <AddBeside thread={thread} held={held} />
-          </Part>
-        </div>
-      )}
-      {showing === null && (
-        <div className="code-right-body code-right-scrolls">
-          <div className="code-gone">
-            <ListState className="code-gone-line">
-              That item isn't beside this thread any more.
-            </ListState>
-            <Button onClick={() => pick(first)}>Show {LABELS[first]}</Button>
+        )}
+        <ChangesLine />
+        {has && (
+          <div className="code-right-body" hidden={showing !== "changes"}>
+            <Part
+              waits={useChangesArrived}
+              fallback={<ListState tone="loading">Opening Changes…</ListState>}
+            >
+              <ChangesOptionsSlot.Provider value={optionsSlot}>
+                <ReviewPanel thread={thread} front={showing === "changes"} />
+              </ChangesOptionsSlot.Provider>
+            </Part>
           </div>
-        </div>
-      )}
-      {front !== undefined && (
-        <section className="code-right-body code-held" aria-label={heldTitle(front)}>
-          {isVideo(front) ? (
-            <VideoCard key={heldTab(front)} path={front.video} />
-          ) : (
-            <GluonBox key={heldTab(front)} gluon={front} fill />
-          )}
-        </section>
-      )}
-    </div>
+        )}
+        {showing === "pr" && (
+          <div className="code-right-body">
+            <PrPanel thread={thread} />
+          </div>
+        )}
+        {filesShown && (
+          <div className="code-right-body" hidden={showing !== "files"}>
+            <FilesPanel
+              thread={thread}
+              shown={showing === "files" ? shown : null}
+              front={showing === "files"}
+              endSlot={filesSlot}
+            />
+          </div>
+        )}
+        {showing === "add" && (
+          <div className="code-right-body code-right-scrolls">
+            <Part fallback={<ListState tone="loading">Looking for what can go beside…</ListState>}>
+              <AddBeside thread={thread} held={held} />
+            </Part>
+          </div>
+        )}
+        {showing === null && (
+          <div className="code-right-body code-right-scrolls">
+            <div className="code-gone">
+              <ListState className="code-gone-line">
+                That item isn't beside this thread any more.
+              </ListState>
+              <Button onClick={() => pick(first)}>Show {LABELS[first]}</Button>
+            </div>
+          </div>
+        )}
+        {front !== undefined && (
+          <section className="code-right-body code-held" aria-label={heldTitle(front)}>
+            {isVideo(front) ? (
+              <VideoCard key={heldTab(front)} path={front.video} />
+            ) : (
+              <GluonBox key={heldTab(front)} gluon={front} fill />
+            )}
+          </section>
+        )}
+      </div>
+    </PanelRows.Provider>
   );
 }
 
@@ -206,9 +256,12 @@ function ChangesLine() {
  * thread holds, and the panel with it: one an agent showed, or one the
  * person just added. A show is Code's event (`shown`: the item and a count
  * only a show advances, in one run of Code, which starts with none); a
- * removal is none, and the window's clock is never read. */
-function useComingForward(held: Held, forward: (tab: PanelTab) => void) {
-  const { showEndPanel } = useSidebar();
+ * removal is none, and the window's clock is never read. In the hand it moves
+ * the person only from the conversation, or from Add, which asked for it
+ * (`adding`): elsewhere the item is a row of the thread's "…". */
+function useComingForward(held: Held, forward: (tab: PanelTab) => void, adding: boolean) {
+  const { collapsed, endPanelCollapsed, showEndPanel } = useSidebar();
+  const hand = useInHand();
   // The latest show as the panel first read it: what was shown before stays.
   const seen = useRef(held.shown);
   const heard = useEffectEvent((shown: Shown | null) => {
@@ -219,6 +272,7 @@ function useComingForward(held: Held, forward: (tab: PanelTab) => void) {
     if (!isNew) return;
     // An item shown and let go before the panel heard it isn't there to show.
     if (!held.items.some((item) => heldKey(item) === shown.key)) return;
+    if (hand && !(collapsed && (endPanelCollapsed || adding))) return;
     forward(`held:${shown.key}`);
     showEndPanel();
   });

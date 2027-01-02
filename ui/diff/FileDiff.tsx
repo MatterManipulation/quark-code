@@ -3,7 +3,7 @@
 // it is given. It reads nothing itself: whoever shows it (the review panel,
 // the commit dialog) reads the file and passes what came back.
 import type { Read } from "@matter/sdk/window";
-import { Button, Icon, ProblemNotice, Tooltip } from "@matter/ui";
+import { Button, Icon, ProblemNotice, Tooltip, useInHand } from "@matter/ui";
 import {
   type ReactNode,
   type RefObject,
@@ -55,6 +55,7 @@ export function FileDiff({
   anchor,
   sectionRef,
   foldedWhen,
+  startsFolded = false,
   revealLine,
   reach,
   colors = "red-green",
@@ -84,6 +85,9 @@ export function FileDiff({
   sectionRef?: RefObject<HTMLElement | null>;
   /** Folds it when this turns true and unfolds it when false, as Viewed does. */
   foldedWhen?: boolean;
+  /** Folded until the person unfolds it, or this turns false as they go to it:
+   * a file further down a phone's list. */
+  startsFolded?: boolean;
   revealLine?: number;
   /** A line to draw a long file to at once, such as one a link names. */
   reach?: LineAt | undefined;
@@ -126,11 +130,19 @@ export function FileDiff({
 }) {
   const own = useRef<HTMLElement>(null);
   const section = sectionRef ?? own;
-  const [ownFold, setFolded] = useState(foldedWhen ?? false);
+  const [ownFold, setFolded] = useState(startsFolded || (foldedWhen ?? false));
   const folded = foldedAs ?? ownFold;
+  const foldedFor = useRef(foldedWhen);
   useEffect(() => {
-    if (foldedWhen !== undefined) setFolded(foldedWhen);
+    if (foldedWhen === undefined || foldedFor.current === foldedWhen) return;
+    foldedFor.current = foldedWhen;
+    setFolded(foldedWhen);
   }, [foldedWhen]);
+  const waited = useRef(startsFolded);
+  useEffect(() => {
+    if (waited.current && !startsFolded) setFolded(false);
+    waited.current = startsFolded;
+  }, [startsFolded]);
   useEffect(() => {
     if (revealLine !== undefined) setFolded(false);
   }, [revealLine]);
@@ -308,8 +320,10 @@ function FileHead({
   const said = plain && file.status === "added" && file.additions > 0 && file.deletions === 0;
   const status = said ? null : STATUS[file.status];
   const fold = folded ? `Unfold ${file.path}` : `Fold ${file.path}`;
-  // Where its name opens it in an editor, the fold keeps its own button.
-  const byName = plain && open === undefined;
+  // Where its name opens it in an editor, the fold keeps its own button; in the
+  // hand the row folds it.
+  const hand = useInHand();
+  const byName = plain && (open === undefined || hand);
   return (
     <header className="code-file-head">
       {!byName && (
@@ -334,6 +348,7 @@ function FileHead({
           aria-expanded={!folded}
           onClick={toggle}
         >
+          {hand && <Icon name="chevronRight" className="code-file-fold" />}
           <span className="code-file-name">{file.path.slice(slash + 1)}</span>
           <span className="code-file-where">
             {file.from !== null && `${file.from} → `}

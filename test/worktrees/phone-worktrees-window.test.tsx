@@ -101,6 +101,10 @@ test("a group with nothing in it isn't drawn; the dock's dots hold Refresh and C
         ?.click(),
     );
   };
+  // With a mouse its rows are words alone, as on the desk.
+  await act(async () => button(document.body, "More")?.click());
+  expect(items().map((each) => each.querySelector("svg"))).toEqual([null, null]);
+  await act(async () => button(document.body, "More")?.click());
   await pick("Refresh");
   expect(read()).toBe(before + 1);
   await pick("Cleanup settings");

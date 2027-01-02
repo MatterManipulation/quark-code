@@ -10,6 +10,7 @@ import {
   StatusDot,
   Tooltip,
   useActionMenu,
+  useInHand,
   Working as WorkingSign,
 } from "@matter/ui";
 import { useContext, useState } from "react";
@@ -105,6 +106,7 @@ export function RepositoryRow({
   const [problem, setProblem] = useState<Problem>();
   const [act] = useState(() => lastOutcome<Problem>(setProblem));
   const menu = useActionMenu();
+  const hand = useInHand();
   const fetchedAt = record?.fetchedAt;
   const groups: MenuGroups = !menu.open
     ? []
@@ -171,6 +173,7 @@ export function RepositoryRow({
       className="code-row"
       id={`repository-${row.id}`}
       aria-current={current ? "true" : undefined}
+      {...(hand ? menu.target : {})}
     >
       <div className="code-row-main">
         <div className="code-row-text">
@@ -213,7 +216,13 @@ export function RepositoryRow({
               busy={retry.busy || folder.busy || remove.busy}
             />
           </Tooltip>
-          <ActionMenu menu={menu} label={`More for ${row.title}`} groups={groups} />
+          <ActionMenu
+            menu={menu}
+            label={`More for ${row.title}`}
+            name={row.title}
+            detail={hostLabelOf(row)}
+            groups={groups}
+          />
         </div>
       </div>
       <Working state={state} />

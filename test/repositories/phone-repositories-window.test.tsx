@@ -24,6 +24,7 @@ const fetched = { fetchedAt: 1, failure: null };
 async function phone(
   rows: readonly ReturnType<typeof repository>[],
   answer: (member: string) => Answer | Promise<Answer> = () => ({ ok: true, value: [] }),
+  hand = false,
 ) {
   const code = backend(answer);
   for (const [member, value] of Object.entries({
@@ -33,7 +34,7 @@ async function phone(
     progress: [],
   }))
     await code.set(member, value);
-  const frame = testFrame({ compact: true });
+  const frame = testFrame({ compact: true, hand });
   const window = await drawn(code.port, () =>
     frame.wrap(<RepositoriesPlace params={{}} client={testClient()} />),
   );
@@ -146,4 +147,15 @@ test("while an add is under way the sheet holds open: its × is off, and Escape 
       ?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   });
   expect(view.sheet()).toBeDefined();
+});
+
+test("a row's own menu, away from its …, is the hand's alone", async () => {
+  for (const hand of [false, true]) {
+    const view = await phone([harbor], undefined, hand);
+    const title = view.element.querySelector(".code-row-title");
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    await act(async () => title?.dispatchEvent(event));
+    expect(document.body.textContent?.includes("Remove"), `hand: ${hand}`).toBe(hand);
+    await view.gone();
+  }
 });

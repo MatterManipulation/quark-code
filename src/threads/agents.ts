@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentEngine, AgentStatus, MatterFailure } from "@matter/sdk";
 import {
   Agents,
+  Palette,
   type QuarkAgent,
   type QuarkAgentDescriptor,
   type QuarkState,
@@ -18,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { views } from "../../ui/views.ts";
 import { failureAt } from "../failure.ts";
 import { Repositories } from "../repositories/repositories.ts";
 import type { StoreFailed } from "../stored/failures.ts";
@@ -174,6 +176,7 @@ export class ThreadAgents extends Context.Service<
                 new Map(all.map((each) => [each.id, each.title])),
               ),
               place: "Code",
+              opens: Palette.open(views.thread, { id: thread.id }),
               ...(target === null ? {} : { engine: target.engine }),
               ...(target === null || (target.model === undefined && target.choices === undefined)
                 ? {}

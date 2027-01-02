@@ -22,7 +22,7 @@ import { Frame, Framed } from "../Frame.tsx";
 import { PrDetail } from "../pr/PrDetail.tsx";
 import { type Asked, DIFF_ASKS } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
-import { commentDrafts, keptList } from "./kept.ts";
+import { commentDraftOf, keptList } from "./kept.ts";
 import { codeAt, opening } from "./logic.ts";
 import "../pr/pr.css";
 import "./pulls.css";
@@ -36,13 +36,8 @@ const ASKS: Asked = [
 const CODE_ASKS: Asked = [...ASKS, ...DIFF_ASKS];
 
 export function PullPlace(props: PlaceProps<typeof views, "pull">) {
-  const navigate = useNavigate<typeof views>();
   return (
-    <Framed
-      at={{ place: "pulls" }}
-      navigate={navigate}
-      asks={props.params.tab === "code" ? CODE_ASKS : ASKS}
-    >
+    <Framed asks={props.params.tab === "code" ? CODE_ASKS : ASKS}>
       <PullPage {...props} />
     </Framed>
   );
@@ -80,11 +75,10 @@ function PullPage({ params, client }: PlaceProps<typeof views, "pull">) {
   useWindowName(ref === null ? undefined : `${repository} · #${ref.number}`);
   if (away || ref === null)
     return (
-      <Frame at={{ place: "pulls" }} navigate={navigate}>
+      <Frame>
         <ListState tone="loading">Opening the pull request…</ListState>
       </Frame>
     );
-  const draftKey = `${computer?.on ?? ""}\0${prKey(ref)}`;
   // A value left out is its default, never written.
   const set = (patch: Partial<typeof params>) =>
     navigate(
@@ -95,7 +89,7 @@ function PullPage({ params, client }: PlaceProps<typeof views, "pull">) {
     );
   return (
     <ClientContext value={client}>
-      <Frame at={{ place: "pulls" }} navigate={navigate} stage>
+      <Frame stage>
         <div className="code-pulls-beside">
           <PrDetail
             key={params.page}
@@ -107,13 +101,7 @@ function PullPage({ params, client }: PlaceProps<typeof views, "pull">) {
               setCommit: (commit) => set({ commit }),
               openCode: (commit) => set(codeAt(commit)),
               openThread: (id) => navigate("thread", { id }),
-              commentDraft: {
-                initial: commentDrafts.get(draftKey) ?? "",
-                keep: (body) => {
-                  if (body.length === 0) commentDrafts.delete(draftKey);
-                  else commentDrafts.set(draftKey, body);
-                },
-              },
+              commentDraft: commentDraftOf(computer?.on, prKey(ref)),
             }}
             kept={{ ref, branch: "", mergedAt: null }}
             repository={repository}

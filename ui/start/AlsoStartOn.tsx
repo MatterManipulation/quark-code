@@ -1,8 +1,9 @@
 // More engines or models for the same first message, a thread each. Matter's
 // popover owns placement, keyboard navigation and focus return.
-import { AgentIcon, Icon, Tooltip, usePopoverMenu } from "@matter/ui";
+import { AgentIcon, Icon, Tooltip } from "@matter/ui";
 import { useId } from "react";
 import type { EngineChoice, Target } from "../../src/threads/service.ts";
+import { Choice, useChoice } from "./choice.tsx";
 import { choicesOf, targetWords } from "./targets.ts";
 
 export function AlsoStartOn({
@@ -20,7 +21,7 @@ export function AlsoStartOn({
   toggle(key: string): void;
 }) {
   const ready = engines.filter((engine) => engine.models.length > 0);
-  const { open, setOpen, wrap, trigger, onKeyDown } = usePopoverMenu();
+  const { hand, open, setOpen, wrap, trigger, close, onKeyDown } = useChoice();
   const description = useId();
   const names = targets.map(
     (target) =>
@@ -49,52 +50,54 @@ export function AlsoStartOn({
         </button>
       </Tooltip>
       {open && (
-        <div
-          role="menu"
-          aria-label="Run on another model"
-          aria-describedby={description}
-          className="matter-menu code-also-menu"
-          onKeyDown={onKeyDown}
-        >
-          <p id={description} className="code-also-description">
-            Each model you pick gets the same message in its own thread.
-          </p>
-          {ready.length === 0 && <p className="code-also-empty">{empty}</p>}
-          {ready.map((engine) => (
-            // biome-ignore lint/a11y/useSemanticElements: a menu's group of items is ARIA's role="group", as in Matter's own picker; a fieldset is a form's
-            <div
-              key={engine.engine}
-              role="group"
-              aria-label={engine.name}
-              className="code-also-group"
-            >
-              <span className="code-also-heading" aria-hidden="true">
-                <AgentIcon engine={engine.engine} />
-                {engine.name}
-              </span>
-              {choicesOf([engine]).map((choice) => {
-                const checked = picked.has(choice.key);
-                const name = choice.label.slice(engine.name.length + 3);
-                return (
-                  <button
-                    key={choice.key}
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={checked}
-                    className="matter-menu-item"
-                    title={choice.label}
-                    onClick={() => toggle(choice.key)}
-                  >
-                    <span className="matter-menu-check" aria-hidden="true">
-                      {checked && <Icon name="check" className="code-icon-small" />}
-                    </span>
-                    <span className="matter-menu-name">{name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+        <Choice hand={hand} title="Run on another model" className="code-also-menu" close={close}>
+          <div
+            role="menu"
+            aria-label="Run on another model"
+            aria-describedby={description}
+            className="code-also-list"
+            onKeyDown={onKeyDown}
+          >
+            <p id={description} className="code-also-description">
+              Each model you pick gets the same message in its own thread.
+            </p>
+            {ready.length === 0 && <p className="code-also-empty">{empty}</p>}
+            {ready.map((engine) => (
+              // biome-ignore lint/a11y/useSemanticElements: a menu's group of items is ARIA's role="group", as in Matter's own picker; a fieldset is a form's
+              <div
+                key={engine.engine}
+                role="group"
+                aria-label={engine.name}
+                className="code-also-group"
+              >
+                <span className="code-also-heading" aria-hidden="true">
+                  <AgentIcon engine={engine.engine} />
+                  {engine.name}
+                </span>
+                {choicesOf([engine]).map((choice) => {
+                  const checked = picked.has(choice.key);
+                  const name = choice.label.slice(engine.name.length + 3);
+                  return (
+                    <button
+                      key={choice.key}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={checked}
+                      className="matter-menu-item"
+                      title={choice.label}
+                      onClick={() => toggle(choice.key)}
+                    >
+                      <span className="matter-menu-check" aria-hidden="true">
+                        {checked && <Icon name="check" className="code-icon-small" />}
+                      </span>
+                      <span className="matter-menu-name">{name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </Choice>
       )}
     </span>
   );

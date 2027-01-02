@@ -1,10 +1,10 @@
 // Changes' dock on a compact page: how many files are viewed, arrows to the
 // file before and after, and the thread's Git act, on the repository in view.
-import { Button, Tooltip, WindowDock } from "@matter/ui";
+import { Button, Tooltip, useInHand, WindowDock } from "@matter/ui";
 import { createContext, type RefObject, useContext, useEffect } from "react";
 import type { MembershipId } from "../../src/stored/ids.ts";
 import { ChromeIcon } from "../ChromeIcon.tsx";
-import { ActLink, useActLink } from "../git/act-link.ts";
+import { ActLink, actNow, useActLink } from "../git/act-link.ts";
 import { step } from "./FileJump.tsx";
 
 /** Says how many files a repository lists and how many of them are viewed. */
@@ -71,9 +71,12 @@ export function ChangesDock({
   several: boolean;
 }) {
   useInView(body, several);
-  const lead = useActLink("lead");
-  // With one file or none there is no other to go to.
-  const moves = files > 1;
+  const hand = useInHand();
+  const act = useActLink("lead");
+  const lead = hand ? (actNow(act) ?? null) : act;
+  // With one file or none there is no other to go to; in the hand the files
+  // are rows that fold, and the act has the row.
+  const moves = files > 1 && !hand;
   if (!moves && lead === null) return null;
   const arrow = (label: string, icon: "up" | "down", by: 1 | -1) => (
     <Tooltip label={label}>

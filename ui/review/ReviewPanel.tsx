@@ -6,14 +6,17 @@ import { useLive, useRead, useSetting } from "@matter/sdk/window";
 import {
   Button,
   ListState,
+  type MenuEntry,
   MenuField,
   ProblemNotice,
   Segmented,
   Switch,
   Tooltip,
   useCompact,
+  useInHand,
   usePopover,
   useSidebar,
+  WindowActions,
 } from "@matter/ui";
 import {
   createContext,
@@ -38,6 +41,7 @@ import { ActLink } from "../git/act-link.ts";
 import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { readKey, threadReads } from "../kept-reads.ts";
 import { ReadFailed } from "../ReadFailed.tsx";
+import { usePlainRows } from "../thread/HandMenu.tsx";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ChangesDock, CountFiles } from "./ChangesDock.tsx";
 import { ChangedCountSlot, FileChooser, FileJump, makeFileChooser } from "./FileJump.tsx";
@@ -51,6 +55,7 @@ import { SinceReview } from "./SinceReview.tsx";
 import { type TurnRow, turnRows } from "./turns.ts";
 import "./review.css";
 import "./phone.css";
+import "./hand.css";
 
 export type Scope = "thread" | "turn" | "commit" | "since" | "history";
 export const SCOPES: readonly { readonly value: Scope; readonly label: string }[] = [
@@ -60,6 +65,14 @@ export const SCOPES: readonly { readonly value: Scope; readonly label: string }[
   { value: "since", label: "Since your review" },
   { value: "history", label: "History" },
 ];
+/** What Changes' page is called in the hand: what it shows, or for the whole
+ * thread how many files that is, once they are listed. */
+export const changesName = (scope: Scope, files: number | null): string | undefined =>
+  scope !== "thread"
+    ? SCOPES.find((each) => each.value === scope)?.label
+    : files === null
+      ? undefined
+      : `${files} ${files === 1 ? "file" : "files"} changed`;
 const LAYOUTS = [
   { value: "stacked", label: "Stacked" },
   { value: "split", label: "Side by side" },
@@ -79,6 +92,8 @@ export function ReviewPanel({
 }) {
   const { endPanelCollapsed } = useSidebar();
   const compact = useCompact();
+  const hand = useInHand();
+  const rows = usePlainRows();
   const [scope, setScope] = useThreadParam("comparison", "thread");
   const [layout, setLayout] = useSetting(settings.diffLayout);
   const [wrap, setWrap] = useSetting(settings.diffWrap);
@@ -91,13 +106,14 @@ export function ReviewPanel({
   const active = front && !endPanelCollapsed;
   const view: View = useMemo(
     () => ({
-      layout,
+      // Two sides have no room in the hand.
+      layout: hand ? "stacked" : layout,
       wrap,
       whitespace: hideWhitespace ? "hidden" : "shown",
       hideTests,
       colors,
     }),
-    [layout, wrap, hideWhitespace, hideTests, colors],
+    [hand, layout, wrap, hideWhitespace, hideTests, colors],
   );
   const [countSlot, setCountSlot] = useState<HTMLElement | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -131,6 +147,11 @@ export function ReviewPanel({
   const optionsSlot = useContext(ChangesOptionsSlot);
   const all = Object.values(counts);
   const files = all.reduce((sum, each) => sum + each.files, 0);
+  // The page's head in the hand says how many.
+  useEffect(
+    () => link.say({ files: scope === "thread" && files > 0 ? files : null }),
+    [link, scope, files],
+  );
   const viewed = all.reduce((sum, each) => sum + each.viewed, 0);
   const optionsBox = (
     <div className="code-review-options" ref={options}>
@@ -195,6 +216,50 @@ export function ReviewPanel({
         {/* On a compact page what it shows is the tab's to choose, and its
             options are at the tabs' end. */}
         {compact && front && optionsSlot !== null && createPortal(optionsBox, optionsSlot)}
+        {/* In the hand both are in the page's "…". */}
+        {hand && front && (
+          <HandActions
+            thread={thread}
+            trees={trees}
+            goToFile={goToFile}
+            more={[
+              [
+                {
+                  kind: "submenu",
+                  label: "Show",
+                  groups: [
+                    SCOPES.map((each) => ({
+                      kind: "choice" as const,
+                      label: each.label,
+                      checked: each.value === scope,
+                      onSelect: () => setScope(each.value),
+                    })),
+                  ],
+                },
+                ...[
+                  ["Wrap", wrap, () => setWrap(!wrap)] as const,
+                  [
+                    "Hide whitespace",
+                    hideWhitespace,
+                    () => setHideWhitespace(!hideWhitespace),
+                  ] as const,
+                  ["Hide tests", hideTests, () => setHideTests(!hideTests)] as const,
+                  [
+                    "Colour-blind colours",
+                    colors === "blue-orange",
+                    () => setColors(colors === "blue-orange" ? "red-green" : "blue-orange"),
+                  ] as const,
+                ].map(([label, checked, toggle]) => ({
+                  kind: "choice" as const,
+                  label,
+                  checked,
+                  onSelect: () => void toggle(),
+                })),
+              ],
+              ...rows,
+            ]}
+          />
+        )}
         <ChangedCountSlot.Provider value={countSlot}>
           <CountFiles.Provider value={count}>
             <GoToFile.Provider value={goTo}>
@@ -230,6 +295,49 @@ export function ReviewPanel({
   );
 }
 
+/** Go to a file, for each repository whose tree of files can open: its words
+ * name the repository where the thread has several. */
+function useGoToFiles(thread: Thread, trees: readonly string[]) {
+  const titles = useLive(repositoriesService.repositories);
+  const names = thread.repositories.map(
+    (each) => titles.find((row) => row.id === each.repositoryId)?.title ?? "",
+  );
+  const prefix = sharedPrefix(names);
+  return thread.repositories.flatMap(({ id }, at) =>
+    trees.includes(id)
+      ? [
+          {
+            id,
+            label:
+              names.length > 1
+                ? `Go to a file in ${splitName(names[at] ?? "", prefix).own}`
+                : "Go to a file",
+          },
+        ]
+      : [],
+  );
+}
+
+/** In the hand, Changes' own "…": Go to a file, then `more`. */
+function HandActions({
+  thread,
+  trees,
+  goToFile,
+  more,
+}: {
+  thread: Thread;
+  trees: readonly string[];
+  goToFile(id: string): void;
+  more: readonly (readonly MenuEntry[])[];
+}) {
+  const files = useGoToFiles(thread, trees).map(({ id, label }) => ({
+    id,
+    label,
+    onSelect: () => goToFile(id),
+  }));
+  return <WindowActions more={[...(files.length === 0 ? [] : [files]), ...more]} />;
+}
+
 /** On a compact page, the Go to a file buttons inside the View popover:
  * subscribes to repository titles only while the popover is actually open. */
 function CompactGoToFiles({
@@ -243,31 +351,17 @@ function CompactGoToFiles({
   tree: string | null;
   goToFile(id: string): void;
 }) {
-  const titles = useLive(repositoriesService.repositories);
-  const names = thread.repositories.map(
-    (each) => titles.find((row) => row.id === each.repositoryId)?.title ?? "",
-  );
-  const prefix = sharedPrefix(names);
-  return (
-    <>
-      {thread.repositories.map(
-        (each, at) =>
-          trees.includes(each.id) && (
-            <button
-              key={each.id}
-              type="button"
-              className="code-review-go"
-              aria-expanded={tree === each.id}
-              onClick={() => goToFile(each.id)}
-            >
-              {thread.repositories.length > 1
-                ? `Go to a file in ${splitName(names[at] ?? "", prefix).own}`
-                : "Go to a file"}
-            </button>
-          ),
-      )}
-    </>
-  );
+  return useGoToFiles(thread, trees).map(({ id, label }) => (
+    <button
+      key={id}
+      type="button"
+      className="code-review-go"
+      aria-expanded={tree === id}
+      onClick={() => goToFile(id)}
+    >
+      {label}
+    </button>
+  ));
 }
 
 /** Which changes the panel shows: a menu, since the scopes outgrow a row. */
@@ -446,7 +540,10 @@ function RepositoryRead({
   land(id: string, landed: Landed): void;
 }) {
   const [started, setStarted] = useState(active && turn);
-  const [readAt, setReadAt] = useState<string | undefined>(active && turn ? news : undefined);
+  // The news its last read followed, none until one runs since Changes opened:
+  // on a phone the conversation's row holds this read, so an answer there as
+  // Changes opens shows at once, and may be older than the worktree.
+  const [readAt, setReadAt] = useState<string>();
   const input = { threadId, membershipId };
   const read = useRead(reviewService.thread, active && started ? input : undefined);
   const { again } = read;
@@ -454,11 +551,13 @@ function RepositoryRead({
   const reading = active && (read.kind === "loading" || (started && read.kind === "idle"));
   const due = readAt !== news;
   useEffect(() => {
-    if (!active || !turn || reading || !due) return;
+    if (!active) return setReadAt(undefined);
+    if (reading && readAt === undefined) return setReadAt(news);
+    if (!turn || reading || !due) return;
+    if (!started) return setStarted(true);
     setReadAt(news);
-    if (started) again();
-    else setStarted(true);
-  }, [active, turn, reading, due, news, started, again]);
+    again();
+  }, [active, turn, reading, readAt, due, news, started, again]);
   const held = useReviewValue(reviewService.thread, input, read);
   const problem = read.kind === "failed" ? read.problem : undefined;
   // A defect's problem is made anew at each draw: its words say it moved.

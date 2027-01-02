@@ -13,6 +13,9 @@
 // come from Matter and this run's observations, never from storage; pin,
 // snooze and settle remain the person's saved choices.
 // Like T3, the shelves remember their folds. Working starts open.
+// In the hand it is a page of its own (`Layout.tsx`) in the same order, each
+// row held for its menu, with no drag; Needs you is over the rows while
+// something waits, and Settled isn't there with nothing in it.
 // With several computers running Code at one source, the list holds every
 // computer's threads (`computers.tsx`), each known by its key (its
 // computer's `on` and its ID, `rowKey`); a row is drawn under its
@@ -32,6 +35,7 @@ import {
   Tooltip,
   useCommandKeys,
   useCompact,
+  useInHand,
   WindowDock,
 } from "@matter/ui";
 import {
@@ -122,10 +126,7 @@ import {
 } from "./thread-list-state.ts";
 import "./list.css";
 import "./phone.css";
-
-/** Whether Needs you is on, for this window: each page's list starts as
- * the last one was left. Nothing is stored. */
-let needsOnlyKept = false;
+import "./hand.css";
 
 /** What a row says when it waits on the person (Needs you): an approval,
  * a question, its setup, a plan to read, a failure, or a snooze that woke. */
@@ -381,13 +382,19 @@ function DropBox({
 
 export function ThreadList({
   current: currentId,
+  seeing: seeingId = currentId,
   opened,
   starting = false,
   navigate,
   picked: pickedHere = () => {},
   places,
+  needsOnly,
+  keepNeedsOnly,
 }: {
   current: ThreadId | undefined;
+  /** The thread the person is looking at: the open one, but none while a
+   * phone's page is the list. */
+  seeing?: ThreadId | undefined;
   /** The page already read an older thread outside the live list's last 50 settled. */
   opened?: Thread;
   starting?: boolean;
@@ -397,6 +404,10 @@ export function ThreadList({
   /** Code's places: at the foot's start, before the undo notice; on a compact
    * page one row over the list, Needs you among them. */
   places?: ReactNode | ((needsYou: ReactNode) => ReactNode);
+  /** Needs you: the list shows only the threads waiting on the person. The
+   * window keeps it, since a desk draws the list anew for each view. */
+  needsOnly: boolean;
+  keepNeedsOnly: (on: boolean) => void;
 }) {
   const scroller = useRef<HTMLElement>(null);
   const list = useRef<HTMLUListElement>(null);
@@ -431,6 +442,7 @@ export function ThreadList({
   /** The open thread: the window's own computer's, none while it has no entry. */
   const current =
     own !== undefined && currentId !== undefined ? rowKey(own.on, currentId) : undefined;
+  const seeing = own !== undefined && seeingId !== undefined ? rowKey(own.on, seeingId) : undefined;
   // The lists as each computer's read gave them, by a version that changes
   // only when one of them does: a pending move waits for the next.
   const lists = computers.map((computer) => computer.threads);
@@ -510,30 +522,27 @@ export function ThreadList({
   const [settledShown, setSettledShown] = useState(SETTLED_FIRST);
   const [query, setQuery] = useState("");
   const compact = useCompact();
+  const hand = useInHand();
   const sizes = compact ? COMPACT_SIZES : SIZES;
-  /** Needs you: the list shows only the threads waiting on the person.
-   * Each page draws the list anew; the filter stays on through them. */
-  const [needsOnly, setNeedsOnlyHere] = useState(() => needsOnlyKept);
   const setNeedsOnly = (on: boolean) => {
     const showing = new Set(needingYou.map(({ id }) => id));
     setSelection(({ picked, anchor }) => ({
       picked: new Set([...picked].filter((id) => showing.has(id))),
       anchor: anchor !== null && showing.has(anchor) ? anchor : null,
     }));
-    needsOnlyKept = on;
-    setNeedsOnlyHere(on);
+    keepNeedsOnly(on);
   };
   const searching = query.trim();
   const [problem, setProblem] = useState<Problem>();
   const report: Report = (ran) =>
     setProblem(ran.ok || ran.problem?.code === "DECLINED" ? undefined : ran.problem);
   // The thread the person is looking at has nothing unseen.
-  const shownThread = current === undefined ? undefined : byKey.get(current);
+  const shownThread = seeing === undefined ? undefined : byKey.get(seeing);
   const shownDone = shownThread !== undefined && turnOf(shownThread)?._tag === "done";
   const { run: markSeen } = seen;
   useEffect(() => {
-    if (shownDone && currentId !== undefined) void markSeen({ threadId: currentId });
-  }, [shownDone, currentId, markSeen]);
+    if (shownDone && seeingId !== undefined) void markSeen({ threadId: seeingId });
+  }, [shownDone, seeingId, markSeen]);
   // A pending move is drawn until the list it changed arrives, or, where
   // the call changed nothing it shows, a moment after its answer.
   /** The list as last drawn, for a call's answer to compare against. */
@@ -815,8 +824,10 @@ export function ThreadList({
             ...(snoozed.length > 0
               ? [marker("snoozed-header"), ...rowsOf("snoozed", shownSnoozed)]
               : []),
-            marker("settled-header"),
-            marker("settled-placeholder"),
+            // In the hand nothing is dropped there.
+            ...(hand && settled.length === 0
+              ? []
+              : [marker("settled-header"), marker("settled-placeholder")]),
             ...rowsOf("settled", listedSettled),
             ...(hiddenSettled > 0 ? [marker("settled-more")] : []),
           ];
@@ -1319,7 +1330,8 @@ export function ThreadList({
   }).current;
 
   const row = (thread: Thread, section: Section) => {
-    const { up, down } = stepsFor(thread, section);
+    // Among those that need the person alone, a step could pass a row not shown.
+    const { up, down } = hand && needsOnly ? { up: null, down: null } : stepsFor(thread, section);
     const shown =
       thread.id === current && statusFor(thread)?.kind === "completed" ? null : statusFor(thread);
     const drag: RowDrag | null =
@@ -1368,7 +1380,7 @@ export function ThreadList({
           dragging={dragging !== null || sweep !== null}
           // Working rows are the agent's: they take no drops and move by
           // themselves (T3's).
-          draggable={section !== "working" && !needsOnly}
+          draggable={section !== "working" && !needsOnly && !hand}
           unreadable={marksUnread(statusFor(thread), thread.id === current)}
           // The page's Delete is read here, once: a row reads no context,
           // which the page gives anew with each of its updates.
@@ -1612,7 +1624,7 @@ export function ThreadList({
     </Tooltip>
   );
 
-  // On a phone, Needs you is a word in the places' row.
+  // On a phone, Needs you is a word over the rows.
   const needsYouWords = (needsOnly || needingYou.length > 0) && (
     <button
       type="button"
@@ -1638,7 +1650,11 @@ export function ThreadList({
       {compact ? (
         <WindowDock
           label="Search or start a thread"
-          lead={{ label: "New thread", icon: "edit", onSelect: () => navigate("start", {}) }}
+          lead={{
+            label: "New thread",
+            icon: hand ? "add" : "edit",
+            onSelect: () => navigate("start", {}),
+          }}
         >
           {search}
         </WindowDock>
@@ -1662,7 +1678,7 @@ export function ThreadList({
         ref={scroller}
         className="code-threads"
         aria-label="Threads"
-        data-compact={compact || undefined}
+        data-compact={(compact && !hand) || undefined}
         data-sweeping={sweep !== null || undefined}
         onKeyDown={(event) => {
           // Escape lets the picked threads go; a menu drawn from a row keeps its own.
@@ -1685,14 +1701,17 @@ export function ThreadList({
           });
         }}
       >
-        {compact && searching === "" && (
+        {compact && !hand && searching === "" && (
           <header className="code-list-head">
             {typeof places === "function" ? places(needsYouWords) : places}
           </header>
         )}
+        {hand && searching === "" && needsYouWords !== false && (
+          <header className="code-hand-needs">{needsYouWords}</header>
+        )}
         <CallsOn computers={computers} calls={calls} />
         <ThreadShortcuts
-          current={currentId}
+          current={seeingId}
           navigate={navigate}
           order={ownOrder}
           forward={(ids) => forwardOf(own === undefined ? [] : ids.map((id) => rowKey(own.on, id)))}
@@ -1709,7 +1728,12 @@ export function ThreadList({
           Picked
         </span>
         {threads.length === 0 ? (
-          none && <ListState className="code-threads-empty">No threads yet</ListState>
+          none &&
+          (hand ? (
+            <p className="code-threads-none">The threads you start show here.</p>
+          ) : (
+            <ListState className="code-threads-empty">No threads yet</ListState>
+          ))
         ) : needsOnly && needingYou.length === 0 && searching === "" ? (
           <ListState className="code-threads-empty">Nothing waits on you</ListState>
         ) : searching !== "" ? (

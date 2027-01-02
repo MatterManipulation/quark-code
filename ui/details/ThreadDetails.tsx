@@ -24,6 +24,7 @@ import {
   ModalBackdrop,
   ProblemNotice,
   useCompact,
+  useInHand,
   usePopover,
   type WindowActionList,
   WindowActions,
@@ -39,9 +40,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { commands } from "../../src/service.ts";
+import type { Held } from "../../src/stored/holds.ts";
 import type { Thread } from "../../src/stored/threads.ts";
+import { HandSheet } from "../HandSheet.tsx";
 import { useKeptOpen } from "../kept-open.ts";
 import { useThreadPrActs } from "../pr/thread-acts.ts";
+import { ThreadMenu } from "../thread/HandMenu.tsx";
+import type { PanelTab } from "../thread/panel-tabs.ts";
 import { useTerminalToggle } from "../thread/TerminalDrawer.tsx";
 import { titleButton } from "../thread/title-button.ts";
 import { DetailsCard } from "./DetailsCard.tsx";
@@ -130,8 +135,21 @@ function Slot({ host }: { host: HTMLElement }) {
   return <div ref={slot} className="code-details-slot" />;
 }
 
-export function ThreadDetails({ thread, client }: { thread: Thread; client: QuarkClient }) {
+export function ThreadDetails({
+  thread,
+  client,
+  held,
+  pick,
+}: {
+  thread: Thread;
+  client: QuarkClient;
+  /** What the thread holds, and what brings a tab of its panel in front: in
+   * the hand, the rows of its "…". */
+  held: Held;
+  pick: (tab: PanelTab) => void;
+}) {
   const compact = useCompact();
+  const hand = useInHand();
   const [kept, keep] = useKeptOpen(KEPT, true);
   const [floating, setFloating] = useState(false);
   // None until the main area is measured: nothing shows, or reads, before.
@@ -260,12 +278,22 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
   return (
     <DetailsReveal.Provider value={reveal}>
       {/* On a phone, the pull request in the panel's front adds its acts after these. */}
-      <WindowActions actions={actions} more={prActs} />
+      {hand ? (
+        <ThreadMenu thread={thread} held={held} open={pick} details={reveal} terminal={terminal} />
+      ) : (
+        <WindowActions actions={actions} more={prActs} />
+      )}
       <ProblemNotice problem={terminal.problem} />
       {over ? (
-        <ModalBackdrop onClose={close} label="Close thread details">
-          <Slot host={host} />
-        </ModalBackdrop>
+        hand ? (
+          <HandSheet title="Details" close={close}>
+            <Slot host={host} />
+          </HandSheet>
+        ) : (
+          <ModalBackdrop onClose={close} label="Close thread details">
+            <Slot host={host} />
+          </ModalBackdrop>
+        )
       ) : (
         <Slot host={host} />
       )}
@@ -273,7 +301,7 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
         <div
           ref={holder}
           className="code-details"
-          data-mode={mode}
+          data-mode={hand ? "hand" : mode}
           hidden={!shown}
           onPointerDown={(event) => {
             // The sheet's shade, around the card: a press there closes it.
@@ -286,18 +314,20 @@ export function ThreadDetails({ thread, client }: { thread: Thread; client: Quar
             // A dialog while it floats, a region of the page while docked: the
             // same element, so nothing in it is drawn anew as it moves.
             // Modal as a sheet, whose scrim keeps Tab in it.
-            {...(asDialog
-              ? {
-                  role: "dialog",
-                  "aria-label": "Thread details",
-                  "aria-modal": mode === "sheet",
-                }
-              : { role: "complementary", "aria-label": "Thread details" })}
+            {...(hand
+              ? {}
+              : asDialog
+                ? {
+                    role: "dialog",
+                    "aria-label": "Thread details",
+                    "aria-modal": mode === "sheet",
+                  }
+                : { role: "complementary", "aria-label": "Thread details" })}
             tabIndex={-1}
           >
             {/* A phone's sheet has no title row: the grab, then the repository.
                 Its name stays the dialog's; a press outside, Back and Escape close it. */}
-            {mode === "sheet" ? (
+            {hand ? null : mode === "sheet" ? (
               <div className="code-details-grab" aria-hidden="true" />
             ) : (
               <div className="code-details-head">

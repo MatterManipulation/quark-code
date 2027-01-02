@@ -1,5 +1,6 @@
 import { defineUi } from "@matter/sdk/window";
 import { GuideSettings } from "./guides/GuideSettings.tsx";
+import { Layout } from "./Layout.tsx";
 import { ThreadGluon } from "./list/ThreadGluon.tsx";
 import { PullPlace } from "./pulls/PullPlace.tsx";
 import { PullsPlace } from "./pulls/PullsPlace.tsx";
@@ -12,9 +13,11 @@ import { ThreadPlace } from "./thread/ThreadPlace.tsx";
 import { views } from "./views.ts";
 import { WorktreesPlace } from "./worktrees/WorktreesPlace.tsx";
 import "./styles.css";
+import "./hand.css";
 
 export default defineUi({
   views,
+  layout: Layout,
   settingsPages: {
     connections: ConnectionsSettings,
     guides: GuideSettings,

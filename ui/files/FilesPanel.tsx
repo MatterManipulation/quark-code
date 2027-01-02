@@ -12,7 +12,10 @@ import {
   Switch,
   Tooltip,
   useCompact,
+  useEscapeToClose,
+  useInHand,
   useSidebar,
+  WindowActions,
 } from "@matter/ui";
 import { Fragment, memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -28,6 +31,7 @@ import { sharedPrefix, splitName } from "../git/switcher.ts";
 import { MiddleTruncate } from "../middle.tsx";
 import { ReadFailed } from "../ReadFailed.tsx";
 import { useReadAgainAt } from "../review/reading.ts";
+import { usePlainRows } from "../thread/HandMenu.tsx";
 import { useThreadLocation } from "../thread/location.tsx";
 import { bytesWords } from "../worktrees/words.ts";
 import "../review/review.css";
@@ -56,6 +60,8 @@ export function FilesPanel({
   endSlot?: HTMLElement | null;
 }) {
   const compact = useCompact();
+  const hand = useInHand();
+  const rows = usePlainRows();
   const { change } = useThreadLocation();
   const { endPanelCollapsed } = useSidebar();
   const active = front && !endPanelCollapsed;
@@ -71,6 +77,13 @@ export function FilesPanel({
     const turn = all[thread.agentKey];
     return String(turn?._tag === "done" ? turn.at : 0);
   });
+  const close = () => {
+    setOpen(null);
+    change?.({ file: undefined, line: undefined });
+  };
+  // In the hand the page's own Back goes from a file to the folder first.
+  const body = useRef<HTMLDivElement>(null);
+  useEscapeToClose(close, hand && active && open !== null, () => body.current);
   const back = (
     <Tooltip label="Back to files">
       <Button
@@ -78,10 +91,7 @@ export function FilesPanel({
         variant="ghost"
         icon={<ChromeIcon name="back" />}
         aria-label="Back to files"
-        onClick={() => {
-          setOpen(null);
-          change?.({ file: undefined, line: undefined });
-        }}
+        onClick={close}
       />
     </Tooltip>
   );
@@ -100,7 +110,27 @@ export function FilesPanel({
   );
   return (
     <section className="code-review code-files" aria-label="Files">
-      {compact ? (
+      {hand ? (
+        front && (
+          <WindowActions
+            more={[
+              ...(open === null
+                ? [
+                    [
+                      {
+                        kind: "choice" as const,
+                        label: "Hidden files",
+                        checked: hidden,
+                        onSelect: () => setHidden(!hidden),
+                      },
+                    ],
+                  ]
+                : []),
+              ...rows,
+            ]}
+          />
+        )
+      ) : compact ? (
         front && open === null && endSlot !== null && createPortal(eye, endSlot)
       ) : (
         <div className="code-review-bar">
@@ -113,7 +143,7 @@ export function FilesPanel({
           )}
         </div>
       )}
-      <div className="code-review-body">
+      <div ref={body} className="code-review-body">
         {open === null ? (
           <div className="code-files-tree" role="tree" aria-label="The thread's folder">
             <Folder
@@ -136,7 +166,8 @@ export function FilesPanel({
             ended={ended}
             active={active}
             at={shown?.path === open ? shown : undefined}
-            back={compact ? back : undefined}
+            phone={compact}
+            back={compact && !hand ? back : undefined}
           />
         )}
       </div>
@@ -312,6 +343,7 @@ function FileShown({
   ended,
   active,
   at,
+  phone,
   back,
 }: {
   thread: Thread;
@@ -320,7 +352,9 @@ function FileShown({
   active: boolean;
   /** The ask that showed it, whose line is marked and scrolled to. */
   at: ShownFile | undefined;
-  /** On a phone, Back to files: first in the file's row, with its name, its
+  /** On a compact page, its name and folder on a row of their own. */
+  phone: boolean;
+  /** On a narrow window, Back to files: first in the file's row, with its name, its
    * folder quietly, and Open in editor. */
   back?: ReactNode;
 }) {
@@ -341,7 +375,7 @@ function FileShown({
   const open = useOpenButton(thread, path);
   return (
     <article className="code-files-file" aria-label={path}>
-      {back === undefined ? (
+      {!phone ? (
         <header className="code-files-head">
           <h3 className="code-files-path">{path}</h3>
           {open.button}

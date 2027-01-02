@@ -165,7 +165,7 @@ async function setup(
   shownThread: Thread = thread,
   answer: (member: string, input: unknown) => unknown = () => null,
   start: Partial<ThreadParams> = {},
-  compact = false,
+  compact: boolean | "hand" = false,
 ) {
   const code = backend(async (member, input) => ({
     ok: true,
@@ -207,7 +207,7 @@ async function setup(
       </ThreadLocation.Provider>
     );
   }
-  const frame = testFrame({ compact, endPanel: true });
+  const frame = testFrame({ compact: compact !== false, hand: compact === "hand", endPanel: true });
   // On a phone the pull request is in the thread's end panel, which the frame shows or puts away.
   const window = await drawn(
     code.port,
@@ -1176,30 +1176,82 @@ test("on a phone, with the thread's panel put away, its pull request's acts leav
   expect(button(document.body, "Write a comment")).toBeDefined();
 });
 
+test("in the hand a pull request out of sight isn't followed, and is again as it comes back", async () => {
+  const code = await setup({}, thread, () => null, {}, "hand");
+  expect([code.listening("live"), code.listening("shown")]).toEqual([1, 1]);
+  await act(async () => code.frame.setEndPanel(false));
+  expect([code.listening("live"), code.listening("shown")]).toEqual([0, 0]);
+  await act(async () => code.frame.setEndPanel(true));
+  expect([code.listening("live"), code.listening("shown")]).toEqual([1, 1]);
+  expect(code.element.querySelector(".code-pr-hold")).not.toBeNull();
+  await code.gone();
+  const list = await setup({ pullRequests: twoPrs }, two, () => null, {}, "hand");
+  expect(list.listening("live")).toBe(2);
+  await act(async () => list.frame.setEndPanel(false));
+  expect(list.listening("live")).toBe(0);
+});
+
+const written = {
+  guide: {
+    headSha: HEAD,
+    generatedAt: at(1),
+    writer: { engine: "claude", model: "Opus" },
+    stops: [
+      {
+        title: "The login",
+        summary: "It checks the password first.",
+        attention: null,
+        excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
+        files: [],
+        notes: [],
+        questions: [],
+      },
+    ],
+  },
+  run: null,
+  currentHeadSha: HEAD,
+};
+
+test("in the hand a pull request's Code and Guide out of sight follow nothing, and keep what they had", async () => {
+  for (const [prTab, reads, words, diff] of [
+    ["code", ["diff", "viewed"], "src/words.ts", codePage],
+    // Its tour follows the diff until it has the stop's files: here, not yet.
+    ["guide", ["guide", "diff"], "It checks the password first.", null],
+  ] as const) {
+    const states = { ...codeStates, guide: written, diff };
+    const code = await setup(states, thread, () => null, { prTab }, "hand");
+    const follows = () => reads.map((read) => code.listening(read) > 0);
+    expect(follows()).toEqual([true, true]);
+    await act(async () => code.frame.setEndPanel(false));
+    expect(follows()).toEqual([false, false]);
+    expect(code.element.textContent).toContain(words);
+    await act(async () => code.frame.setEndPanel(true));
+    expect(follows()).toEqual([true, true]);
+    await code.gone();
+  }
+});
+
+test("a comment not sent is there again once the thread's pull request is left and opened", async () => {
+  const code = await setup({ pullRequests: twoPrs }, two);
+  const opens = () =>
+    act(async () => code.element.querySelector<HTMLElement>(".code-pr-row")?.click());
+  const field = () =>
+    code.element.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment on this pull request"]',
+    );
+  await opens();
+  await typeInto(field(), "Not yet sent");
+  await act(async () => button(code.element, "Back to this thread's pull requests")?.click());
+  expect(field()).toBeNull();
+  await opens();
+  expect(field()?.value).toBe("Not yet sent");
+});
+
 test("from Guide on a picked commit, opening a file goes to Code on every commit in one move of the thread's place", async () => {
   const code = await setup(
     {
       ...codeStates,
-      guide: {
-        guide: {
-          headSha: HEAD,
-          generatedAt: at(1),
-          writer: { engine: "claude", model: "Opus" },
-          stops: [
-            {
-              title: "The login",
-              summary: "It checks the password first.",
-              attention: null,
-              excerpts: [{ path: "src/login.ts", side: "new", start: 3, end: 6, caption: "" }],
-              files: [],
-              notes: [],
-              questions: [],
-            },
-          ],
-        },
-        run: null,
-        currentHeadSha: HEAD,
-      },
+      guide: written,
       diff: {
         value: { files: [], next: null, withheldPart: false, withheldReadable: false },
         readAt: 1,

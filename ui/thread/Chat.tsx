@@ -22,6 +22,7 @@ import type { Held, SetupStep, Thread } from "../../src/stored/threads.ts";
 import { threadsService } from "../../src/threads/service.ts";
 import { problemOf } from "../failure.ts";
 import { readKey, threadReads, useKeptValue } from "../kept-reads.ts";
+import { useChangedCard } from "./ChangedCard.tsx";
 import { useFocusWaiting } from "./focus-waiting.ts";
 import { heldOf, type PanelTab } from "./panel-tabs.ts";
 
@@ -206,6 +207,7 @@ export function Chat({
   );
   const openFile = useOpenAnswerFile(thread.id, showFile);
   const beside = useBesideThread(panel);
+  const { card, counts } = useChangedCard(thread, agent?._tag === "open" && !agent.running);
   // Opened from Needs you: what it waits on takes the focus.
   const root = useRef<HTMLDivElement>(null);
   useFocusWaiting(thread.id, root);
@@ -224,12 +226,14 @@ export function Chat({
   if (!opened) return <ListState tone="loading">Opening the conversation…</ListState>;
   return (
     <div ref={root} className="code-chat-root">
+      {panel !== undefined && counts}
       <AgentConversation
         agent={{ key: thread.agentKey, name: thread.title }}
         onOpenLink={(url) => client.openExternal(url)}
         onOpenFile={openFile}
         placeholder="Message the agent"
         {...(beside === undefined ? {} : { beside })}
+        after={card}
         // The first message goes first: one written now would reach the agent
         // before it, and be answered first.
         {...(thread.held?.failure === null

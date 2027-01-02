@@ -175,11 +175,52 @@ export function QuickActions({
 }
 
 /** An act on where one thread is, as a menu's entry. */
-const entry = (act: keyof typeof VERBS, onSelect: () => void) => ({
-  label: `${VERBS[act].verb} thread`,
+const entry = (act: keyof typeof VERBS, onSelect: () => void, hand = false) => ({
+  label: hand ? VERBS[act].verb : `${VERBS[act].verb} thread`,
   icon: VERBS[act].icon,
   onSelect,
 });
+
+/** Where a thread can go from where it is: Pin, Settle and Snooze, or back.
+ * In the hand each is its word alone. */
+export const placeEntries = ({
+  thread,
+  offs,
+  now,
+  acts,
+  hand = false,
+  ours = () => undefined,
+}: {
+  thread: Thread;
+  /** Why each act that waits does. */
+  offs: ReturnType<typeof offsOf>;
+  now: number;
+  acts: Omit<RowActs, "restore">;
+  hand?: boolean;
+  /** An act's keys, on the open thread's. */
+  ours?: <C>(command: C) => C | undefined;
+}): MenuEntry<Signed>[] => {
+  const offers = offersOf(thread);
+  if (offers.settle === "unsettle") return [entry("unsettle", acts.unsettle, hand)];
+  return [
+    { ...entry(offers.pin, acts[offers.pin], hand), keys: ours(commands.pinThread) },
+    {
+      ...entry("settle", acts.settle, hand),
+      ...(hand ? {} : { detail: "Puts the thread away and removes its clean worktrees" }),
+      disabled: offs.settle,
+      keys: ours(commands.settleThread),
+    },
+    offers.snooze === "wake"
+      ? entry("wake", acts.wake, hand)
+      : {
+          kind: "submenu",
+          label: VERBS.snooze.verb,
+          icon: VERBS.snooze.icon,
+          disabled: offs.snooze,
+          groups: snoozeGroups(now, acts),
+        },
+  ];
+};
 
 /** The thread's whole menu, in T3's order: a new thread beside it, where
  * it is, its name and reading state, what to take from it, and Delete…
@@ -190,6 +231,7 @@ export function threadMenu({
   snoozable,
   current,
   now,
+  hand = false,
   acts,
   naming,
   steps,
@@ -205,6 +247,8 @@ export function threadMenu({
   snoozable: boolean;
   current: boolean;
   now: number;
+  /** In the hand: where it goes comes first, each act in its word alone. */
+  hand?: boolean;
   acts: RowActs;
   /** Mark unread, where it changes what the row says. */
   unread?: (() => void) | undefined;
@@ -218,7 +262,6 @@ export function threadMenu({
   remove: () => void;
 }): MenuGroups {
   const ours = <C,>(command: C) => (current ? command : undefined);
-  const offers = offersOf(thread);
   const offs = offsOf({ working, snoozable });
   const marked: MenuEntry<Signed>[] =
     unread === undefined ? [] : [{ label: "Mark unread", icon: "current", onSelect: unread }];
@@ -235,27 +278,7 @@ export function threadMenu({
         },
       ]
     : [];
-  const placed: MenuEntry<Signed>[] =
-    offers.settle === "unsettle"
-      ? [entry("unsettle", acts.unsettle)]
-      : [
-          { ...entry(offers.pin, acts[offers.pin]), keys: ours(commands.pinThread) },
-          {
-            ...entry("settle", acts.settle),
-            detail: "Puts the thread away and removes its clean worktrees",
-            disabled: offs.settle,
-            keys: ours(commands.settleThread),
-          },
-          offers.snooze === "wake"
-            ? entry("wake", acts.wake)
-            : {
-                kind: "submenu",
-                label: VERBS.snooze.verb,
-                icon: VERBS.snooze.icon,
-                disabled: offs.snooze,
-                groups: snoozeGroups(now, acts),
-              },
-        ];
+  const placed = placeEntries({ thread, offs, now, acts, hand, ours });
   const members = thread.repositories;
   const several = members.length > 1;
   const copies: MenuAction[] = members.flatMap((member) => {
@@ -300,19 +323,20 @@ export function threadMenu({
     ...steps,
   ];
   const [byHand, byAgent] = naming;
+  const beside = members.map((member) => ({
+    label: `New thread in ${titleOf(member.repositoryId)}`,
+    icon: "add" as const,
+    onSelect: () => navigate("start", { repository: member.repositoryId }),
+  }));
   return [
-    members.map((member) => ({
-      label: `New thread in ${titleOf(member.repositoryId)}`,
-      icon: "add" as const,
-      onSelect: () => navigate("start", { repository: member.repositoryId }),
-    })),
+    ...(hand ? [] : [beside]),
     [...placed, ...restorable],
     [
-      { ...byHand, label: "Rename thread", icon: "pencil" },
+      { ...byHand, label: hand ? "Rename" : "Rename thread", icon: "pencil" },
       { ...byAgent, icon: "naming" },
       ...marked,
     ],
-    around,
+    hand ? [...beside, ...around] : around,
     [
       {
         label: `${VERBS.delete.verb}…`,

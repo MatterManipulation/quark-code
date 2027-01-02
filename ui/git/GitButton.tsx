@@ -14,6 +14,7 @@ import {
   Tooltip,
   useAgentConversation,
   useCompact,
+  useInHand,
   useSidebar,
   type WindowLead,
 } from "@matter/ui";
@@ -160,6 +161,7 @@ function OnRepository({
 }) {
   const at = { threadId: thread.id, membershipId: membership.id };
   const owner = useAgentConversation(thread.agentKey).address;
+  const hand = useInHand();
   const covered = useActLink("slot") !== null;
   const [dialog, setDialog] = useState<
     { readonly kind: "commit" } | { readonly kind: "pr"; readonly head: string } | null
@@ -418,18 +420,13 @@ function OnRepository({
     ? `${act.label} ${middleCut(name, DOCK_LETTERS - act.label.length, (each) => each.length)}`
     : act.label;
   const dockedDetail = act.detail ?? (short === lead.label ? undefined : lead.label);
-  const docked = useMemo(
-    () => ({
-      disabled: act.disabled,
-      busy: act.busy,
-      waiting: act.waiting,
-      icon: undefined,
-      label: short,
-      detail: dockedDetail,
-      onSelect: stablePress,
-    }),
-    [act.disabled, act.busy, act.waiting, short, dockedDetail, stablePress],
-  );
+  const { disabled, busy, waiting: waits, icon } = act;
+  const whole = lead.label;
+  const docked = useMemo((): WindowLead => {
+    const said = { disabled, busy, waiting: waits, detail: dockedDetail, onSelect: stablePress };
+    // In the hand the act has the bar's whole row, and a sign in the "…".
+    return hand ? { ...said, label: whole, icon } : { ...said, label: short };
+  }, [disabled, busy, waits, icon, hand, whole, short, dockedDetail, stablePress]);
   const link = useContext(ActLink);
   useLayoutEffect(() => link.say({ lead: docked }), [link, docked]);
   useLayoutEffect(() => () => link.say({ lead: null }), [link]);

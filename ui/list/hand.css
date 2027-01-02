@@ -1,0 +1,154 @@
+/* The list in the hand: the desktop's rows in a finger's size, edge to edge,
+   everything on them in its place. */
+[data-hand] :scope .code-threads {
+  padding: 0;
+}
+[data-hand] :scope .code-threads .code-thread-list {
+  gap: 0;
+}
+[data-hand] :scope .code-threads .code-search-heading {
+  margin: 0;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+  color: var(--matter-text-secondary);
+}
+.code-hand-needs {
+  margin-block: -8px -4px;
+  padding-inline: var(--matter-gutter);
+}
+.code-hand-needs > .code-places-needs {
+  appearance: none;
+  min-height: var(--matter-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--matter-accent);
+  font: inherit;
+  font-size: var(--matter-size-small);
+  font-weight: 500;
+}
+.code-hand-needs > .code-places-needs[aria-pressed="true"] {
+  font-weight: 650;
+}
+[data-hand] :scope .code-threads .code-trow {
+  padding: 0;
+}
+[data-hand] :scope .code-threads .code-trow[data-variant="card"] .code-trow-surface {
+  height: auto;
+  padding: 12px var(--matter-gutter);
+  border-radius: 0;
+}
+[data-hand] :scope .code-threads .code-trow[data-variant="slim"] .code-trow-surface {
+  height: var(--matter-row);
+  padding: 0 var(--matter-gutter);
+  border-radius: 0;
+}
+[data-hand] :scope .code-threads .code-trow-surface:hover:not(:active) {
+  background: none;
+}
+[data-hand] :scope .code-threads :is(.code-trow-line1, .code-trow-line3) {
+  gap: 8px;
+  height: 20px;
+}
+[data-hand] :scope .code-threads .code-trow-line2 {
+  gap: 10px;
+  margin-top: 3px;
+}
+[data-hand] :scope .code-threads .code-trow-line3 {
+  margin-top: 3px;
+}
+[data-hand]
+  :scope
+  .code-threads
+  :is(
+    .code-trow-where,
+    .code-trow-line3,
+    .code-trow-slot,
+    .code-trow-status,
+    .code-trow-woke,
+    .code-trow-pr
+  ) {
+  font-size: var(--matter-size-caption);
+}
+[data-hand] :scope .code-threads .code-trow .code-trow-title {
+  font-size: var(--matter-size-body);
+  line-height: 1.35;
+}
+[data-hand] :scope .code-threads .code-trow-marks {
+  gap: 8px;
+  color: var(--matter-text-secondary);
+  opacity: 1;
+}
+[data-hand]
+  :scope
+  .code-threads
+  :is(.code-trow-marks svg, .code-trow-worktree-icon, .code-repo-none, .code-trow-woke > svg) {
+  width: 16px;
+  height: 16px;
+}
+[data-hand] :scope .code-threads :is(.code-trow-pr, .code-trow-pin, .code-trow-wake) > .code-glyph {
+  width: 14px;
+  height: 14px;
+}
+[data-hand] :scope .code-threads .code-repo-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 10.5px;
+}
+[data-hand] :scope .code-threads .code-trow-rename {
+  inset: 4px 8px auto;
+  padding: 4px 7px;
+  font-size: var(--matter-size-body);
+}
+
+/* What is put away: its heading folds it. */
+[data-hand] :scope .code-threads .code-shelf {
+  height: var(--matter-row);
+  margin: 8px 0 0;
+}
+[data-hand] :scope .code-threads :is(.code-shelf-button, .code-more) {
+  height: 100%;
+  min-height: var(--matter-target);
+  padding-inline: var(--matter-gutter);
+  border-radius: 0;
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+[data-hand] :scope .code-threads .code-threads-none {
+  padding: 12px var(--matter-gutter);
+  text-align: start;
+  font-size: var(--matter-size-small);
+}
+
+/* What a search found, as the same rows. */
+[data-hand] :scope .code-threads .code-search-heading {
+  padding: 16px var(--matter-gutter) 4px;
+}
+[data-hand] :scope .code-threads .code-search-row {
+  min-height: var(--matter-row-tall);
+  padding: 8px var(--matter-gutter);
+  border-radius: 0;
+}
+[data-hand] :scope .code-threads .code-search-mark {
+  display: none;
+}
+[data-hand] :scope .code-threads .code-search-title {
+  font-size: var(--matter-size-body);
+}
+[data-hand] :scope .code-threads .code-search-match {
+  font-size: var(--matter-size-small);
+}
+[data-hand] :scope .code-threads .code-search-time {
+  width: auto;
+  font-size: var(--matter-size-caption);
+}
+
+/* What was just done, over the bar. */
+[data-hand] :scope .code-threads ~ .code-sidebar-foot {
+  padding-inline: var(--matter-gutter);
+}
+[data-hand] :scope .code-threads ~ .code-sidebar-foot .code-undo {
+  height: var(--matter-target);
+  font-size: var(--matter-size-small);
+  line-height: var(--matter-target);
+}

@@ -5,7 +5,7 @@
 // and a working timer that ticks each
 // second on its own, so the list isn't drawn again for it, and stops while
 // the window is hidden.
-import { useAgentConversation, useNow } from "@matter/ui";
+import { useAgentConversation, useInHand, useNow, useWindowInSight } from "@matter/ui";
 import { useEffect, useState } from "react";
 import { Glyph, type GlyphName } from "./glyphs.tsx";
 import { durationLabel, type PrTone, relativeLabel } from "./sidebar-logic.ts";
@@ -37,21 +37,27 @@ export function PrGlyph({ tone }: { tone: PrTone }) {
 
 /** What a waiting agent asks, in its own short words: the title of the
  * first question or approval it waits on, read from its conversation only
- * while it waits. Nothing until the conversation is read. */
-export function WaitingTitle({ agentKey }: { agentKey: string }) {
+ * while it waits. Until the conversation is read, `meanwhile`, else nothing. */
+export function WaitingTitle({ agentKey, meanwhile }: { agentKey: string; meanwhile?: string }) {
   const { journal } = useAgentConversation(agentKey);
   const title = journal?.state.waiting[0]?.title;
   return title ? (
     <span className="code-trow-asks code-truncate" title={title}>
       {title}
     </span>
-  ) : null;
+  ) : (
+    meanwhile
+  );
 }
 
-/** The time since `since`, again each second while the window shows. */
+/** The time since `since`, again each second while the window shows, and on a
+ * phone while its page does. */
 export function WorkingDuration({ since }: { since: number }) {
   const [now, setNow] = useState(Date.now);
+  const inSight = useWindowInSight();
+  const covered = useInHand() && !inSight;
   useEffect(() => {
+    if (covered) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = () => {
       setNow(Date.now());
@@ -67,7 +73,7 @@ export function WorkingDuration({ since }: { since: number }) {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, []);
+  }, [covered]);
   return <span aria-hidden="true"> {durationLabel(now - since)}</span>;
 }
 

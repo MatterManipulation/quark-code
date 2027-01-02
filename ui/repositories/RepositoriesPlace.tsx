@@ -14,6 +14,7 @@ import {
   TextField,
   Tooltip,
   useCompact,
+  useInHand,
   WindowDock,
 } from "@matter/ui";
 import {
@@ -32,6 +33,7 @@ import type { RepositoryId } from "../../src/stored/ids.ts";
 import type { Repository } from "../../src/stored/repositories.ts";
 import { ClientContext } from "../client.ts";
 import { Frame } from "../Frame.tsx";
+import { HandSheet } from "../HandSheet.tsx";
 import type { Asked } from "../thread/arrived.tsx";
 import type { views } from "../views.ts";
 import { additionOf } from "./add-state.ts";
@@ -211,14 +213,12 @@ export function Add({
 const ASKS: Asked = [repositoriesService.syncRecords, repositoriesService.progress];
 
 export function RepositoriesPlace(props: PlaceProps<typeof views, "repositories">) {
-  const navigate = useNavigate<typeof views>();
   const compact = useCompact();
   const [query, setQuery] = useState("");
   return (
     <ClientContext value={props.client}>
       <Frame
-        at={{ place: "repositories" }}
-        navigate={navigate}
+        name="Repositories"
         asks={ASKS}
         // A phone has no title or head: the search and Add are at the thumb.
         head={
@@ -328,6 +328,7 @@ function PhonePage(
   },
 ) {
   const { rows, wanted } = useAsked(props);
+  const hand = useInHand();
   const [adding, setAdding] = useState(false);
   // What was typed stays when the sheet closes, until an add starts.
   const draft = useState("");
@@ -347,7 +348,9 @@ function PhonePage(
           onValue={props.setQuery}
         />
       </WindowDock>
-      {rows.length === 0 ? (
+      {rows.length === 0 && hand ? (
+        <p className="code-hand-none">The repositories you add show here.</p>
+      ) : rows.length === 0 ? (
         <div className="code-repos-none">
           <ListState>No repositories yet. Add one to start threads in it.</ListState>
           <Button variant="primary" onClick={open}>
@@ -375,6 +378,14 @@ function AddSheet({
   const heading = useId();
   // Choosing a folder or adding, it holds open: what comes back is said in it.
   const [busy, setBusy] = useState(false);
+  const hand = useInHand();
+  const add = <Add sheet onAdded={close} onBusy={setBusy} draft={draft} />;
+  if (hand)
+    return (
+      <HandSheet title="Add a repository" close={close} held={busy}>
+        {add}
+      </HandSheet>
+    );
   return (
     <ModalBackdrop onClose={close} label="Close Add a repository" dismissible={!busy}>
       <div
@@ -403,7 +414,7 @@ function AddSheet({
               onClick={close}
             />
           </div>
-          <Add sheet onAdded={close} onBusy={setBusy} draft={draft} />
+          {add}
         </div>
       </div>
     </ModalBackdrop>

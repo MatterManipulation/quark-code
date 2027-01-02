@@ -12,10 +12,12 @@ interface Said {
   readonly slot: HTMLElement | null;
   /** The repository in view there, of several. */
   readonly inView: MembershipId | null;
+  /** How many files the whole thread changed, once Changes has listed them. */
+  readonly files: number | null;
 }
 
 export const makeActLink = () => {
-  let said: Said = { lead: null, slot: null, inView: null };
+  let said: Said = { lead: null, slot: null, inView: null, files: null };
   const hearing = new Set<() => void>();
   return {
     get: () => said,
@@ -37,6 +39,10 @@ export const makeActLink = () => {
     },
   };
 };
+
+/** The act for the hand, which shows it only while there is something to do. */
+export const actNow = (lead: WindowLead | null): WindowLead | undefined =>
+  lead === null || (!lead.busy && lead.disabled !== false) ? undefined : lead;
 
 export const ActLink = createContext(makeActLink());
 

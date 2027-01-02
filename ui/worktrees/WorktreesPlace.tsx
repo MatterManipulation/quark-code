@@ -14,6 +14,8 @@ import {
   Tooltip,
   useActionMenu,
   useCompact,
+  useInHand,
+  WindowActions,
   WindowDock,
 } from "@matter/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -226,6 +228,7 @@ const SEARCHED_FROM = 6;
 export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">) {
   const navigate = useNavigate<typeof views>();
   const compact = useCompact();
+  const hand = useInHand();
   const more = useActionMenu();
   const list = useRead(threadsService.worktrees);
   const [query, setQuery] = useState("");
@@ -270,10 +273,19 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
   };
   const kept = compact ? (shown?.filter(isKept) ?? []) : [];
   const inUse = compact ? (shown?.filter((row) => !isKept(row)) ?? []) : [];
+  const refresh = {
+    label: "Refresh",
+    // It alone waits while the list is read.
+    disabled: list.kind === "loading" ? "Reading the worktrees…" : false,
+    onSelect: list.again,
+  };
+  const cleanup = {
+    label: "Cleanup settings",
+    onSelect: () => void client.openSettings("storage"),
+  };
   return (
     <Frame
-      at={{ place: "worktrees" }}
-      navigate={navigate}
+      name="Worktrees"
       // A phone has no title or head: the search and the rest at the thumb.
       head={
         compact ? undefined : (
@@ -307,6 +319,16 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
         )
       }
     >
+      {hand && (
+        <WindowActions
+          more={[
+            [
+              { ...refresh, icon: "reload" },
+              { ...cleanup, icon: "settings" },
+            ],
+          ]}
+        />
+      )}
       {compact ? (
         <WindowDock label="Search worktrees">
           <SearchField
@@ -316,36 +338,19 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
             value={query}
             onValue={setQuery}
           />
-          <Button
-            {...more.button}
-            variant="ghost"
-            className="code-wt-more"
-            icon={<ChromeIcon name="more" />}
-            aria-label="More"
-            active={more.open}
-          />
-          <ActionMenu
-            menu={more}
-            label="More"
-            groups={
-              more.open
-                ? [
-                    [
-                      // Only Refresh waits while the list is read.
-                      {
-                        label: "Refresh",
-                        disabled: list.kind === "loading" ? "Reading the worktrees…" : false,
-                        onSelect: list.again,
-                      },
-                      {
-                        label: "Cleanup settings",
-                        onSelect: () => void client.openSettings("storage"),
-                      },
-                    ],
-                  ]
-                : []
-            }
-          />
+          {!hand && (
+            <>
+              <Button
+                {...more.button}
+                variant="ghost"
+                className="code-wt-more"
+                icon={<ChromeIcon name="more" />}
+                aria-label="More"
+                active={more.open}
+              />
+              <ActionMenu menu={more} label="More" groups={more.open ? [[refresh, cleanup]] : []} />
+            </>
+          )}
         </WindowDock>
       ) : (
         <p className="code-hint">
@@ -356,7 +361,11 @@ export function WorktreesPlace({ client }: PlaceProps<typeof views, "worktrees">
       {rows === undefined ? (
         list.kind === "loading" && <ListState tone="loading">Reading the worktrees…</ListState>
       ) : rows.length === 0 ? (
-        <ListState>No worktrees yet. A thread in a repository gets one when it starts.</ListState>
+        hand ? (
+          <p className="code-hand-none">Each thread in a repository has its own copy here.</p>
+        ) : (
+          <ListState>No worktrees yet. A thread in a repository gets one when it starts.</ListState>
+        )
       ) : shown?.length === 0 ? (
         <ListState>No worktree matches “{query.trim()}”.</ListState>
       ) : compact ? (

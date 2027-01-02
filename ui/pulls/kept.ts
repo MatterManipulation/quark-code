@@ -2,7 +2,8 @@
 // this window lives: an opened pull request is a page of its own there
 // (`PullPlace.tsx`), and the list it came back to has no place of its own.
 // In memory, as each window's runtime keeps it; nothing is stored. The
-// unsent comments are the phone's page's and the desktop's alike.
+// unsent comments are the phone's page's, the desktop's and a thread's alike.
+import type { CommentDraft } from "../pr/Composer.tsx";
 import type { PullsParams } from "./place.ts";
 
 /** What of the list's place is the list's: its filters, sort, words and the
@@ -45,6 +46,18 @@ export const takeScroll = (params: PullsParams): number => {
 
 /** Comments written and not sent, by computer and pull request. */
 export const commentDrafts = new Map<string, string>();
+
+/** The comment not sent on pull request `key` (`prKey`) of the computer `on`. */
+export const commentDraftOf = (on: string | undefined, key: string): CommentDraft => {
+  const draftKey = `${on ?? ""}\0${key}`;
+  return {
+    initial: commentDrafts.get(draftKey) ?? "",
+    keep: (body) => {
+      if (body.length === 0) commentDrafts.delete(draftKey);
+      else commentDrafts.set(draftKey, body);
+    },
+  };
+};
 
 /** Forgets all of it: each test starts from a window just opened. */
 export const forgetKept = () => {

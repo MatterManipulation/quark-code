@@ -2,8 +2,15 @@
 // on. Send hands it to the thread's agent as the person's message; its id is
 // the box's, so a send tried again is the same message.
 import { useCall } from "@matter/sdk/window";
-import { Button, ProblemNotice, TextAreaField } from "@matter/ui";
-import { useId, useState } from "react";
+import {
+  Button,
+  ModalBackdrop,
+  ModalPanel,
+  ProblemNotice,
+  TextAreaField,
+  useInHand,
+} from "@matter/ui";
+import { type FormEvent, useId, useState } from "react";
 import type { Comparison } from "../../src/domain/diffs/shapes.ts";
 import { type LineRange, reviewService } from "../../src/review/service.ts";
 import { newLineThreadId, type ThreadId } from "../../src/stored/ids.ts";
@@ -35,17 +42,51 @@ export function CommentBox({
   const [text, setText] = useState("");
   const send = useCall(reviewService.comment);
   const field = useId();
+  const hand = useInHand();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void send
+      .run({ threadId, comparison, lineThread, pair, id, path, range, text: text.trim() })
+      .then((ran) => {
+        if (ran.ok) close();
+      });
+  };
+  // In the hand it is a sheet, over the keyboard.
+  if (hand)
+    return (
+      // Words in it are let go by Cancel alone, not by Back or a press beside it.
+      <ModalBackdrop onClose={close} label="Cancel" dismissible={!send.busy && !text.trim()}>
+        <ModalPanel
+          as="form"
+          width="medium"
+          aria-labelledby={field}
+          className="code-snooze-dialog"
+          onSubmit={submit}
+        >
+          <h2 id={field}>Comment on {linesWords(range)}</h2>
+          <TextAreaField
+            aria-labelledby={field}
+            placeholder="To the agent"
+            rows={3}
+            value={text}
+            autoFocus
+            readOnly={send.busy}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <ProblemNotice problem={send.problem} />
+          <div className="code-actions">
+            <Button onClick={close}>Cancel</Button>
+            <Button type="submit" variant="primary" busy={send.busy} disabled={!text.trim()}>
+              Send
+            </Button>
+          </div>
+        </ModalPanel>
+      </ModalBackdrop>
+    );
   return (
     <form
       className="code-comment-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void send
-          .run({ threadId, comparison, lineThread, pair, id, path, range, text: text.trim() })
-          .then((ran) => {
-            if (ran.ok) close();
-          });
-      }}
+      onSubmit={submit}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.stopPropagation();

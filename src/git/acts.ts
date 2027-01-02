@@ -752,6 +752,8 @@ export const gitActs = Effect.gen(function* () {
                 ),
               ),
           );
+        // What it merged is fetched: the thread's changes may start later now.
+        yield* points.readAgain(input.threadId);
         return kept;
       }),
     );

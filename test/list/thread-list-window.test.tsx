@@ -50,7 +50,13 @@ async function list(
     await code.set(member, value);
   const went: unknown[] = [];
   const drawing = await drawn(code.port, () => (
-    <ThreadList current={current} opened={opened} navigate={(...to) => void went.push(to)} />
+    <ThreadList
+      current={current}
+      opened={opened}
+      navigate={(...to) => void went.push(to)}
+      needsOnly={false}
+      keepNeedsOnly={() => {}}
+    />
   ));
   return { ...code, element: drawing.element, went };
 }
@@ -305,7 +311,15 @@ test("each shelf remembers how the person left it when the list reopens", async 
     prStatuses: {},
   }))
     await code.set(member, value);
-  const show = () => drawn(code.port, () => <ThreadList current={undefined} navigate={() => {}} />);
+  const show = () =>
+    drawn(code.port, () => (
+      <ThreadList
+        current={undefined}
+        navigate={() => {}}
+        needsOnly={false}
+        keepNeedsOnly={() => {}}
+      />
+    ));
   const first = await show();
   expect(titles(first.element)).toEqual([a.title]);
   await click(shelf(first.element, "Working"));

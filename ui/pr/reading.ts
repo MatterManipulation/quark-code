@@ -13,13 +13,11 @@ import {
 export const answered = (part: { readonly readAt: number | null; readonly failure: unknown }) =>
   part.readAt !== null || part.failure != null;
 
-export function usePrShown(at: PrAt, ref: PrRef) {
+export function usePrShown(at: PrAt, ref: PrRef, active = true) {
   const cache = usePrReadCache();
   const key = prKey(ref);
-  const read = useRead(prService.shown, {
-    ...at,
-    ...followRevision(cache, `detail:${key}`, `activity:${key}`, `breakdown:${key}`),
-  });
+  const revision = followRevision(cache, `detail:${key}`, `activity:${key}`, `breakdown:${key}`);
+  const read = useRead(prService.shown, active ? { ...at, ...revision } : undefined);
   const answer = answerOf(read);
   const next = answer && prKey(answer.ref) === key ? answer : undefined;
   const detail = usePrPart(key, "detail", next?.detail, cache);

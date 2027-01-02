@@ -11,7 +11,7 @@
 // On a phone it is laid out for a thumb (`Phone.tsx`): no crumbs, header acts
 // or meta rows; what holds it up in one line, its facts in a sheet, its acts
 // in the dock and the window title's menu.
-import { useCall, useRead } from "@matter/sdk/window";
+import { useCall, useComputer, useRead } from "@matter/sdk/window";
 import {
   Button,
   ListState,
@@ -20,6 +20,8 @@ import {
   TextField,
   Tooltip,
   useCompact,
+  useInHand,
+  useWindowInSight,
 } from "@matter/ui";
 import {
   type ReactNode,
@@ -56,6 +58,7 @@ import {
   useKeptValue,
   usePrReadCache,
 } from "../kept-reads.ts";
+import { commentDraftOf } from "../pulls/kept.ts";
 import { Part, useChangesArrived } from "../thread/arrived.tsx";
 import { useThreadLocation, useThreadParam } from "../thread/location.tsx";
 import { ActSaidLine, ApproveWorkflows, HeaderActs, UpdateButtons, usePrActs } from "./Acts.tsx";
@@ -845,11 +848,16 @@ export function PrDetail({
   );
   // Before the reads: its wait for a state would let them go and begin them again.
   const acts = usePrActs(at, kept.ref, page?.openThread);
-  const { read: shown, value } = usePrShown(at, kept.ref);
+  // In the hand it stays drawn behind the thread's conversation: out of sight it reads nothing.
+  const inSight = useWindowInSight();
+  const covered = useInHand() && !inSight;
+  const { read: shown, value } = usePrShown(at, kept.ref, !covered);
   const cache = usePrReadCache();
   const key = prKey(kept.ref);
+  const computer = useComputer();
+  const commentDraft = page?.commentDraft ?? commentDraftOf(computer?.on, key);
   const revision = followRevision(cache, `status:${key}`);
-  const shownPr = useRead(prService.live, { ...at, ...revision });
+  const shownPr = useRead(prService.live, covered ? undefined : { ...at, ...revision });
   const status = answerOf(shownPr);
   const lastLive = useKeptValue(
     prReads,
@@ -1131,7 +1139,7 @@ export function PrDetail({
             {mounted.has("guide") && (
               <div className="code-pr-body-tab" hidden={current !== "guide"}>
                 <GuideTab
-                  active={current === "guide"}
+                  active={current === "guide" && !covered}
                   write={guideWrite}
                   onOpenFile={openFile}
                   onFinishReview={canReview ? openReview : null}
@@ -1146,7 +1154,7 @@ export function PrDetail({
                   fallback={<ListState tone="loading">Loading pull request diff…</ListState>}
                 >
                   <CodeTab
-                    active={current === "code"}
+                    active={current === "code" && !covered}
                     reveal={reveal}
                     revealed={clearReveal}
                     openReview={openReview}
@@ -1183,14 +1191,11 @@ export function PrDetail({
                 first={first}
                 thread={thread}
                 reviewAsked={reviewAsked}
-                commentDraft={page?.commentDraft}
+                commentDraft={commentDraft}
               />
             </Part>
           ) : (
-            <Composer
-              reviewAsked={reviewAsked}
-              {...(page?.commentDraft === undefined ? {} : { commentDraft: page.commentDraft })}
-            />
+            <Composer reviewAsked={reviewAsked} commentDraft={commentDraft} />
           )}
           {sheet && (
             <DetailsSheet

@@ -3,7 +3,7 @@
 // page shown, and picking a file in it takes the view to that file. On a
 // desktop the tree is in the bar's file chooser; on a phone, in the options.
 import { useCall, useRead } from "@matter/sdk/window";
-import { Button, ListState, ProblemNotice, Tooltip, useCompact } from "@matter/ui";
+import { Button, ListState, ProblemNotice, Tooltip, useCompact, useInHand } from "@matter/ui";
 import {
   createContext,
   memo,
@@ -225,6 +225,12 @@ interface Viewing {
   reread(): void;
 }
 
+/** A file as it was shown when a comment on its lines was begun. */
+interface Begun {
+  readonly file: DiffFile;
+  readonly comparison: Comparison;
+}
+
 /** A page of a comparison's files, and the next once the person asks. */
 function FilePage({
   threadId,
@@ -259,6 +265,14 @@ function FilePage({
       ? params.file
       : undefined;
   const [more, setMore] = useState(false);
+  const hand = useInHand();
+  // A file being commented on stays as it was begun on until its box closes:
+  // the agent's edit would take the box, and the lines it is about, away.
+  const [begun, setBegun] = useState<Readonly<Record<string, Begun | undefined>>>({});
+  const begin = useCallback(
+    (path: string, on: Begun | undefined) => setBegun((all) => ({ ...all, [path]: on })),
+    [],
+  );
   const keptPage = useReviewValue(reviewService.files, input, read);
   const inPlace = useHeld(read);
   const page = keptPage ?? inPlace;
@@ -276,7 +290,18 @@ function FilePage({
       </p>
     );
   const { files, next } = page;
-  if (after === undefined && files.length === 0)
+  // One that left the listing (put back, renamed) stays in its place, in path order.
+  const left = Object.values(begun).flatMap((on) =>
+    on === undefined || files.some((file) => file.path === on.file.path) ? [] : [on],
+  );
+  const rows = left.reduce<readonly Begun[]>(
+    (all, on) => {
+      const next = all.findIndex(({ file }) => file.path > on.file.path);
+      return all.toSpliced(next < 0 ? all.length : next, 0, on);
+    },
+    shownFiles(files, view.hideTests, target).shown.map((file) => ({ file, comparison })),
+  );
+  if (after === undefined && files.length + left.length === 0)
     return (
       <ListState>
         {target === undefined ? nothing : "That file has no changes in this comparison."}
@@ -290,19 +315,27 @@ function FilePage({
         !files.some((file) => file.path === target) && (
           <ListState>That file has no changes in this comparison.</ListState>
         )}
-      {shownFiles(files, view.hideTests, target).shown.map((file) => (
-        <ChangedFile
-          key={`${file.path}:${file.pair}`}
-          anchor={anchorOf(membershipId, file.path)}
-          viewed={viewing.isViewed(file)}
-          reread={viewing.reread}
-          threadId={threadId}
-          membershipId={membershipId}
-          comparison={comparison}
-          file={file}
-          view={view}
-        />
-      ))}
+      {rows.map((now, at) => {
+        const kept = begun[now.file.path];
+        const { file, comparison: on } =
+          kept !== undefined && kept.file.pair !== now.file.pair ? kept : now;
+        return (
+          <ChangedFile
+            key={`${file.path}:${file.pair}`}
+            // In the hand the files are rows, the first unfolded.
+            startsFolded={hand && (at > 0 || after !== undefined)}
+            anchor={anchorOf(membershipId, file.path)}
+            viewed={viewing.isViewed(file)}
+            reread={viewing.reread}
+            threadId={threadId}
+            membershipId={membershipId}
+            comparison={on}
+            file={file}
+            view={view}
+            begin={begin}
+          />
+        );
+      })}
       {next !== null &&
         (more || (target !== undefined && target > next) ? (
           <FilePage
@@ -342,6 +375,7 @@ const sameFile = <P extends { readonly file: DiffFile; readonly comparison: Comp
  * draw to the next, so an edit elsewhere draws none of them again. */
 const ChangedFile = memo(function ChangedFile({
   anchor,
+  startsFolded,
   viewed,
   reread,
   threadId,
@@ -349,8 +383,10 @@ const ChangedFile = memo(function ChangedFile({
   comparison,
   file,
   view,
+  begin,
 }: {
   anchor: string;
+  startsFolded: boolean;
   /** The worktree the file is in now, which its path opens in. */
   membershipId: MembershipId;
   viewed: boolean;
@@ -360,6 +396,8 @@ const ChangedFile = memo(function ChangedFile({
   comparison: Comparison;
   file: DiffFile;
   view: View;
+  /** Keeps the file as it is shown now, or lets it go. */
+  begin(path: string, on: Begun | undefined): void;
 }) {
   const { params, change } = useThreadLocation();
   const compact = useCompact();
@@ -427,6 +465,13 @@ const ChangedFile = memo(function ChangedFile({
   const opening = useOpenFile(threadId, membershipId, file.path);
   const undo = (target: RestoreTarget) => void restore.run({ threadId, target });
   const [chosen, setPicked] = useState<Picked | null>(null);
+  const writing = chosen !== null;
+  const beginNow = useEffectEvent(() => begin(file.path, { file, comparison }));
+  useEffect(() => {
+    if (!writing) return;
+    beginNow();
+    return () => begin(file.path, undefined);
+  }, [writing, begin, file.path]);
   const conversations = useLineThreads();
   const { path, from, pair } = file;
   const { repository } = comparison;
@@ -503,6 +548,7 @@ const ChangedFile = memo(function ChangedFile({
       anchor={anchor}
       sectionRef={section}
       foldedWhen={requested ? false : viewed}
+      startsFolded={startsFolded && !requested}
       // The file a link names stays drawn, so its line is there to be shown.
       kept={requested}
       revealLine={requested ? params.line : undefined}

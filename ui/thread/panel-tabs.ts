@@ -65,9 +65,12 @@ export const panelLabel = (
   held: Held,
   picked: PanelTab | null,
   prs: readonly number[] = [],
+  /** What Changes is called where it says more than its name. */
+  changes: string = LABELS.changes,
 ) => {
   const tab = tabShown(thread, held, picked, prs.length);
   if (tab === "pr") return prTabLabel(prs);
+  if (tab === "changes") return changes;
   if (tab === null) return "Gone from beside the thread";
   if (!tab.startsWith("held:")) return LABELS[tab as keyof typeof LABELS];
   const item = heldOf(held, tab);

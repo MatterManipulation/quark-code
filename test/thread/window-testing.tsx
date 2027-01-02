@@ -277,6 +277,8 @@ export async function drawn(
     element,
     /** Where the window was asked to go, in order. */
     navigationRequests: window.navigationRequests,
+    /** Moves the window, as a link or an agent does. */
+    navigate: (to: Parameters<typeof window.navigate>[0]) => act(async () => window.navigate(to)),
     /** Holds the window's computer away until the returned release. */
     away: () => computer.away("here"),
     gone,
